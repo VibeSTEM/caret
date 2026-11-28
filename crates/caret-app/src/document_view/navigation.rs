@@ -468,7 +468,7 @@ impl DocumentViewRuntime {
             self.preferred_visual_x_pt = Some(target_margin.map_or(x, |margin| x - margin));
             return Ok(result);
         }
-        let at_vertical_edge = {
+        let (at_vertical_edge, at_line_start) = {
             let focus = self.session.selection().focus.clone();
             let visual_affinity = self.session.selection_visual_affinity();
             let preferred_x = self.preferred_visual_x_pt;
@@ -476,21 +476,38 @@ impl DocumentViewRuntime {
             let Some(paragraph_index) = snapshot.paragraph_index_by_id(&focus.paragraph_id) else {
                 return Err("navigation.unknown_paragraph".to_owned());
             };
-            let paragraph = &snapshot.paragraphs[paragraph_index];
-            let Some(cursor) = paragraph.layout.cursor_at(focus.offset, visual_affinity) else {
+            let layout = &snapshot.paragraphs[paragraph_index].layout;
+            let Some(cursor) = layout.cursor_at(focus.offset, visual_affinity) else {
                 return Err("navigation.invalid_caret".to_owned());
             };
-            paragraph
-                .layout
+            let at_vertical_edge = layout
                 .move_vertical(cursor, line_delta, preferred_x)
-                .is_none()
+                .is_none();
+            let at_line_start = at_vertical_edge
+                && extend
+                && layout
+                    .move_to_visual_line_edge(cursor, false)
+                    .is_some_and(|start| {
+                        if start == cursor {
+                            return true;
+                        }
+                        // 折行和双向文本以实际视觉位置判同行行首。
+                        layout
+                            .cursor_geometry_with_line(start, 0.0)
+                            .zip(layout.cursor_geometry_with_line(cursor, 0.0))
+                            .is_some_and(|((start, start_line), (current, current_line))| {
+                                start_line == current_line
+                                    && (start.x0 - current.x0).abs() <= f64::EPSILON
+                            })
+                    });
+            (at_vertical_edge, at_line_start)
         };
         if at_vertical_edge {
             let focus_before_edge = self.session.selection().focus.clone();
             let candidate = if extend {
                 let generation = navigation_generation(self)?;
                 self.session
-                    .adjacent_atomic_selection_candidate(direction, generation)
+                    .adjacent_atomic_selection_candidate(direction, at_line_start, generation)
                     .map_err(|error| format!("navigation.vertical_edge: {error}"))?
             } else {
                 None

@@ -43,10 +43,12 @@ pub enum EnvironmentSource {
 pub enum EnvironmentKind {
     Section,
     Custom,
+    BlockAlignment,
     Bold,
     Italic,
     Underline,
     Font,
+    InlineAlignment,
     InlineMath,
     Equation,
     Align,
@@ -71,25 +73,32 @@ impl EnvironmentKind {
 
     pub const fn level(self) -> EnvironmentLevel {
         match self {
-            Self::Bold | Self::Italic | Self::Underline | Self::Font | Self::InlineMath => {
-                EnvironmentLevel::Inline
+            Self::Bold
+            | Self::Italic
+            | Self::Underline
+            | Self::Font
+            | Self::InlineAlignment
+            | Self::InlineMath => EnvironmentLevel::Inline,
+            Self::Section | Self::Custom | Self::BlockAlignment | Self::Equation | Self::Align => {
+                EnvironmentLevel::Block
             }
-            Self::Section | Self::Custom | Self::Equation | Self::Align => EnvironmentLevel::Block,
         }
     }
 
     pub const fn capabilities(self) -> Capabilities {
         match self {
-            Self::Section | Self::Custom => Capabilities {
+            Self::Section | Self::Custom | Self::BlockAlignment => Capabilities {
                 unwrap_preserving_content: true,
                 editable_interior: true,
                 atomic_in_host: false,
             },
-            Self::Bold | Self::Italic | Self::Underline | Self::Font => Capabilities {
-                unwrap_preserving_content: true,
-                editable_interior: true,
-                atomic_in_host: false,
-            },
+            Self::Bold | Self::Italic | Self::Underline | Self::Font | Self::InlineAlignment => {
+                Capabilities {
+                    unwrap_preserving_content: true,
+                    editable_interior: true,
+                    atomic_in_host: false,
+                }
+            }
             Self::InlineMath | Self::Equation | Self::Align => Capabilities {
                 unwrap_preserving_content: false,
                 editable_interior: true,
@@ -102,10 +111,12 @@ impl EnvironmentKind {
         match self {
             Self::Section => "section",
             Self::Custom => "custom",
+            Self::BlockAlignment => "alignment",
             Self::Bold => "bold",
             Self::Italic => "italic",
             Self::Underline => "underline",
             Self::Font => "font",
+            Self::InlineAlignment => "inline_alignment",
             Self::InlineMath => "inline_math",
             Self::Equation => "equation",
             Self::Align => "align",

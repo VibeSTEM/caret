@@ -145,7 +145,7 @@ impl Session {
         })
     }
 
-    /// 空覆盖范围不建立结构选区：文本对保留普通选区，块外侧端点重新停靠并清除结构状态。
+    /// 无整块覆盖时保留可见文本范围；没有文本范围的块外侧端点继续停靠。
     fn extend_to_empty_coverage(
         &mut self,
         selection: StructureSelection,
@@ -185,12 +185,32 @@ impl Session {
             }
             DocumentRangeEndpoint::BlockEdge { block_id, side } => {
                 let (caret, host) = self.park_beside_block_host(block_id, *side)?;
+                // 存在文本范围时沿用普通选区，替换和撤销都使用段落切口。
+                let text_anchor = match &selection.anchor {
+                    DocumentRangeEndpoint::Text(anchor)
+                        if anchor.story == caret.story
+                            && (anchor.paragraph_id != caret.paragraph_id
+                                || anchor.offset != caret.offset) =>
+                    {
+                        Some(anchor.clone())
+                    }
+                    _ => None,
+                };
+                let host = if text_anchor.is_some() {
+                    None
+                } else {
+                    Some(host)
+                };
+                self.selection_visual_affinity = if host.is_some() {
+                    visual_affinity_for_block_edge(*side)
+                } else {
+                    visual_affinity_for(caret.affinity)
+                };
                 self.selection = Selection {
-                    anchor: caret.clone(),
+                    anchor: text_anchor.unwrap_or_else(|| caret.clone()),
                     focus: caret,
                 };
-                self.set_host_caret_position(Some(host));
-                self.selection_visual_affinity = visual_affinity_for_block_edge(*side);
+                self.set_host_caret_position(host);
             }
         }
         self.pending_inline_style.clear();

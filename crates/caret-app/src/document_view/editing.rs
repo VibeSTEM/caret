@@ -29,10 +29,13 @@ impl DocumentViewRuntime {
             self.clear_composition_state();
             return self.layout_snapshot_json_after_composition_cancel();
         }
-        if effect.selection_changed {
+        if effect.selection_changed || effect.reuse_shaped_paragraphs {
             self.preferred_visual_x_pt = None;
         }
         if effect.document_changed {
+            if effect.reuse_shaped_paragraphs {
+                self.relayout_reusing_shaped_paragraphs()?;
+            }
             self.layout_snapshot_json()
         } else {
             self.interaction_state_json()
@@ -147,8 +150,12 @@ impl DocumentViewRuntime {
             .session
             .run(command)
             .map_err(|error| format!("{context}: {error}"))?;
-        let previous = self.last_snapshot.take();
         self.preferred_visual_x_pt = None;
+        if effect.reuse_shaped_paragraphs && effect.changed_paragraph_id.is_none() {
+            self.relayout_reusing_shaped_paragraphs()?;
+            return self.layout_snapshot_json();
+        }
+        let previous = self.last_snapshot.take();
 
         let (Some(previous), Some(paragraph_id)) = (previous, effect.changed_paragraph_id) else {
             self.last_snapshot = None;
@@ -197,6 +204,7 @@ impl DocumentViewRuntime {
             .math_text_input_context()
             .map(|context| context.target);
         let math_edit_active = self.session.math_edit().is_some();
+        let command_line_active = self.session.command_line().is_some();
         // 结构选区（含只覆盖 Equation/Align 的范围）会被一次事务替换，不能只复用单段布局。
         let has_structure_selection = self.session.has_structure_selection();
         let (reusable_paragraph_id, reuse_all_paragraphs) = match math_text_target.as_ref() {
@@ -214,7 +222,8 @@ impl DocumentViewRuntime {
             None => (None, false),
         };
         let layout = &self.layout;
-        self.session
+        let effect = self
+            .session
             .run_text_input_with_font_choices_lazy(text, || {
                 (
                     layout.font_family_names(),
@@ -222,6 +231,13 @@ impl DocumentViewRuntime {
                 )
             })
             .map_err(|error| format!("text.insert: {error}"))?;
+        if command_line_active {
+            if effect.document_changed || effect.composition_changed {
+                return self.publish_editor_effect_json(effect, "text.insert");
+            }
+            // 原生文本输入入口安装完整布局，命令查询可复用未变化的分页。
+            return self.layout_snapshot_json();
+        }
         self.preferred_visual_x_pt = None;
         let mut page_start_index = None;
         let mut base_generation = None;

@@ -226,6 +226,7 @@ fn align_candidate_is_disabled_when_insertion_would_exceed_document_depth() -> R
             props: Default::default(),
             title: None,
             children: vec![block],
+            alignment: None,
             extra: Default::default(),
         });
     }

@@ -514,6 +514,12 @@ fn same_kind_shell_keeps_atomic_descendant_styles_for_body_and_math() -> Result<
                     .props
                     .insert("fontFamily".to_owned(), Value::String("Old".to_owned()));
             }
+            InlineFormatChange::Alignment(alignment) => {
+                environment.props.insert(
+                    "alignment".to_owned(),
+                    serde_json::to_value(alignment).unwrap_or(Value::Null),
+                );
+            }
         }
         shell
     }
@@ -842,6 +848,12 @@ fn zero_length_environment_boundaries_are_unchanged_for_body_and_math() -> Resul
                             .props
                             .insert("fontFamily".to_owned(), Value::String("Old".to_owned()));
                     }
+                    InlineFormatChange::Alignment(alignment) => {
+                        environment.props.insert(
+                            "alignment".to_owned(),
+                            serde_json::to_value(alignment).unwrap_or(Value::Null),
+                        );
+                    }
                 }
                 environment
                     .extra
@@ -882,6 +894,9 @@ fn explicit_false_is_not_confused_with_unset_or_enabled_inheritance() -> Result<
                 InlineEnvironmentKind::Bold => style.bold = inherited,
                 InlineEnvironmentKind::Italic => style.italic = inherited,
                 InlineEnvironmentKind::Font => return Err(EditError::UnsupportedInlineFormat),
+                InlineEnvironmentKind::Alignment => {
+                    return Err(EditError::UnsupportedInlineFormat);
+                }
             }
             let result = format_flow_range(
                 &original,

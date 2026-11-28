@@ -137,6 +137,30 @@ const CANDIDATES: &[RegisteredCandidate] = &[
         available: true,
     },
     RegisteredCandidate {
+        alias: "\\left",
+        command_id: command_ids::BLOCK_ALIGNMENT_LEFT,
+        label: "Align left",
+        available: true,
+    },
+    RegisteredCandidate {
+        alias: "\\center",
+        command_id: command_ids::BLOCK_ALIGNMENT_CENTER,
+        label: "Align center",
+        available: true,
+    },
+    RegisteredCandidate {
+        alias: "\\centered",
+        command_id: command_ids::BLOCK_ALIGNMENT_CENTER,
+        label: "Align center",
+        available: true,
+    },
+    RegisteredCandidate {
+        alias: "\\right",
+        command_id: command_ids::BLOCK_ALIGNMENT_RIGHT,
+        label: "Align right",
+        available: true,
+    },
+    RegisteredCandidate {
         alias: "\\bold",
         command_id: command_ids::TEXT_FORMAT_BOLD,
         label: "Bold",

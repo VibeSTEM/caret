@@ -68,3 +68,4 @@ Rust 根据命令描述符和当前编辑上下文确定候选是否可执行；
 | `\singlecharspace` `\doublecharspace` | 分别插入一个 / 两个字符宽的空格；Tab 等同于 `\doublecharspace`。正文普通 U+0020 空格按排版规则调整为半字宽 |
 | `\font` | 打开字体族候选；接受后创建或应用 Font 行内环境 |
 | `\firstlineindent` | 设置当前段落首行缩进为 2 个字符宽度 |
+| `\left` `\center` / `\centered` `\right` | 共用对齐入口。空正文创建对齐块，已有正文使用行内分区，Section、Custom 与单元格设置容器对齐。 |

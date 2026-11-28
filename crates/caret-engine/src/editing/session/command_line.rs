@@ -151,13 +151,19 @@ impl Session {
         }
         match candidate.command_id {
             command_ids::STRUCT_SECTION_CREATE => self.command_line.as_ref().is_some_and(|line| {
-                line.at.story == StoryId::Body
-                    && self.selection.anchor == self.selection.focus
+                matches!(line.at.story, StoryId::Body | StoryId::TableCell { .. })
+                    && self
+                        .selection
+                        .anchor
+                        .same_text_position(&self.selection.focus)
                     && self.paragraph_index.contains_key(&line.at.paragraph_id)
             }),
             command_ids::INSERT_TABLE => self.can_insert_table(),
             command_ids::INSERT_EQUATION => self.can_insert_display_math(false),
             command_ids::INSERT_ALIGN => self.can_insert_display_math(true),
+            command_ids::BLOCK_ALIGNMENT_LEFT
+            | command_ids::BLOCK_ALIGNMENT_CENTER
+            | command_ids::BLOCK_ALIGNMENT_RIGHT => self.can_set_alignment(),
             command_ids::INSERT_INLINE_MATH => self.inline_math_insert_is_available(),
             command_ids::TEXT_FORMAT_BOLD
             | command_ids::TEXT_FORMAT_ITALIC
@@ -526,6 +532,15 @@ impl Session {
                 .unwrap_or_else(|| Ok(Effect::default())),
             command_ids::PARAGRAPH_FIRST_LINE_INDENT_SET => {
                 self.run(Command::SetParagraphFirstLineIndentChars(2))
+            }
+            command_ids::BLOCK_ALIGNMENT_LEFT => {
+                self.run(Command::SetAlignment(caret_doc::BlockAlignment::Left))
+            }
+            command_ids::BLOCK_ALIGNMENT_CENTER => {
+                self.run(Command::SetAlignment(caret_doc::BlockAlignment::Center))
+            }
+            command_ids::BLOCK_ALIGNMENT_RIGHT => {
+                self.run(Command::SetAlignment(caret_doc::BlockAlignment::Right))
             }
             command_ids::STRUCT_SECTION_CREATE => self.run(Command::CreateBlockEnvironment(
                 BlockEnvironmentKind::Section,

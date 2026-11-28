@@ -41,48 +41,20 @@ impl Session {
                 .get(&anchor.paragraph_id)
                 .cloned()
                 .ok_or_else(|| EditError::UnknownParagraph(anchor.paragraph_id.to_string()))?;
-            if anchor.offset == 0
-                && direction == Direction::Backward
-                && let Some(result) = merge_paragraph_after_empty_section_into_title(
+            let title_merge = if anchor.offset == 0 && direction == Direction::Backward {
+                let previous = merge_paragraph_after_empty_section_into_title(
                     &mut self.document.body,
                     &location,
-                )?
-            {
-                let merge = result.merge;
-                self.paragraph_index =
-                    super::super::paragraph_ops::build_paragraph_index(&self.document.body);
-                self.text_map_cache.clear();
-                let title_id = merge.left_id;
-                let position_map = PositionMap::Composite(vec![
-                    PositionMap::ParagraphMerge {
-                        left_id: title_id.clone(),
-                        right_id: merge.right_id,
-                        left_len: merge.left_len,
-                        result_boundaries: merge.result_boundaries,
-                    },
-                    PositionMap::StoryChange {
-                        paragraph_id: title_id,
-                        from: StoryId::Body,
-                        to: StoryId::EnvironmentTitle(result.environment_id),
-                    },
-                ]);
-                let position = position_map.map(&anchor);
-                self.selection = Selection {
-                    anchor: position.clone(),
-                    focus: position,
-                };
-                return Ok(Effect {
-                    document_changed: true,
-                    selection_changed: true,
-                    position_map: Some(position_map),
-                    ..Effect::default()
-                });
-            }
-            if anchor.offset == 0
-                && direction == Direction::Backward
-                && let Some(result) =
+                )?;
+                if previous.is_some() {
+                    previous
+                } else {
                     merge_section_body_into_title(&mut self.document.body, &location)?
-            {
+                }
+            } else {
+                None
+            };
+            if let Some(result) = title_merge {
                 let merge = result.merge;
                 self.paragraph_index =
                     super::super::paragraph_ops::build_paragraph_index(&self.document.body);
@@ -97,7 +69,7 @@ impl Session {
                     },
                     PositionMap::StoryChange {
                         paragraph_id: title_id,
-                        from: StoryId::Body,
+                        from: anchor.story.clone(),
                         to: StoryId::EnvironmentTitle(result.environment_id),
                     },
                 ]);
@@ -115,7 +87,7 @@ impl Session {
             }
             if anchor.offset == 0
                 && direction == Direction::Backward
-                && matches!(&anchor.story, StoryId::Body)
+                && matches!(&anchor.story, StoryId::Body | StoryId::TableCell { .. })
                 && let Some(ParagraphMergeResult {
                     left_id,
                     right_id,
@@ -150,13 +122,14 @@ impl Session {
                     selection_changed: true,
                     composition_changed: false,
                     changed_paragraph_id: None,
+                    reuse_shaped_paragraphs: false,
                     clipboard_action: None,
                     position_map: Some(position_map),
                 });
             }
             if anchor.offset == map.text.len()
                 && direction == Direction::Forward
-                && matches!(&anchor.story, StoryId::Body)
+                && matches!(&anchor.story, StoryId::Body | StoryId::TableCell { .. })
                 && let Some(ParagraphMergeResult {
                     left_id,
                     right_id,
@@ -191,6 +164,7 @@ impl Session {
                     selection_changed: true,
                     composition_changed: false,
                     changed_paragraph_id: None,
+                    reuse_shaped_paragraphs: false,
                     clipboard_action: None,
                     position_map: Some(position_map),
                 });
@@ -215,6 +189,7 @@ impl Session {
                 selection_changed: true,
                 composition_changed: false,
                 changed_paragraph_id: Some(paragraph_id.clone()),
+                reuse_shaped_paragraphs: false,
                 clipboard_action: None,
                 position_map: Some(PositionMap::TextEdit {
                     paragraph_id,
@@ -252,6 +227,7 @@ impl Session {
             selection_changed: true,
             composition_changed: false,
             changed_paragraph_id: None,
+            reuse_shaped_paragraphs: false,
             clipboard_action: None,
             position_map: Some(PositionMap::TextEdit {
                 paragraph_id,

@@ -107,6 +107,7 @@ fn inline_math(source: &str) -> ParagraphContent {
 
 fn table_cell(blocks: Vec<Block>) -> TableCell {
     TableCell {
+        alignment: None,
         id: NodeId::generate(),
         blocks,
     }
@@ -151,6 +152,7 @@ fn table_block(rows: Vec<Vec<Vec<Block>>>) -> (Block, NodeId, Vec<NodeId>, Vec<N
         .collect();
     let table = Table {
         id: NodeId::generate(),
+        alignment_ranges: Vec::new(),
         rows,
     };
     let table_id = table.id.clone();
@@ -619,6 +621,7 @@ fn copy_blocks_preserve_text_format_math_and_environment_content() {
         props: Default::default(),
         title: None,
         children: vec![paragraph_with(NodeId::generate(), "env child")],
+        alignment: None,
         extra: Default::default(),
     });
     let first = NodeId::generate();
@@ -697,6 +700,7 @@ fn copy_whole_environment_keeps_environment_block() {
         props: Default::default(),
         title: Some(Paragraph::empty(NodeId::generate())),
         children: vec![paragraph_with(NodeId::generate(), "body")],
+        alignment: None,
         extra: Default::default(),
     });
     let mut session = session_with_body(vec![
@@ -882,6 +886,7 @@ fn paste_whole_environment_block_replaces_caret_paragraph_content() {
             title
         }),
         children: vec![paragraph_with(NodeId::generate(), "body")],
+        alignment: None,
         extra: Default::default(),
     });
     let mut source = session_with_body(vec![
@@ -959,6 +964,7 @@ fn paste_into_title_is_rejected_without_state_change() {
         props: Default::default(),
         title: Some(Paragraph::empty(title_id.clone())),
         children: vec![paragraph_with(NodeId::generate(), "body")],
+        alignment: None,
         extra: Default::default(),
     });
     let mut session = session_with_body(vec![environment]);
@@ -1114,6 +1120,7 @@ fn external_paste_without_target_falls_back_to_plain_text() {
         props: Default::default(),
         title: Some(Paragraph::empty(title_id.clone())),
         children: vec![paragraph_with(NodeId::generate(), "body")],
+        alignment: None,
         extra: Default::default(),
     });
     let mut session = session_with_body(vec![environment]);
@@ -1210,6 +1217,7 @@ fn paste_blocks_undoes_and_redoes_the_full_body_snapshot() {
         props: Default::default(),
         title: None,
         children: vec![paragraph_with(NodeId::generate(), "env body")],
+        alignment: None,
         extra: Default::default(),
     });
     let mut source = session_with_body(vec![
@@ -1279,6 +1287,7 @@ fn paste_blocks_over_document_structure_selection_replaces_covered_blocks() {
         props: Default::default(),
         title: None,
         children: vec![paragraph_with(NodeId::generate(), "covered")],
+        alignment: None,
         extra: Default::default(),
     });
     let mut target = session_with_body(vec![
@@ -1332,6 +1341,7 @@ fn paste_blocks_inside_environment_stays_in_environment_children() {
         props: Default::default(),
         title: None,
         children: vec![paragraph_with(child_id.clone(), "hello world")],
+        alignment: None,
         extra: Default::default(),
     });
     let mut target = session_with_body(vec![

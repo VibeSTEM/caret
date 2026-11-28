@@ -239,20 +239,37 @@ impl Session {
             .filter(|(_, kind)| kind.is_atomic_block()))
     }
 
-    /// 布局确认段落已到对应视觉边缘后，返回相邻原子块的远侧选区端点。
-    /// 文档顺序由 Session 判定，候选在提交时仍需校验布局代际。
+    /// 视觉行首先扩到相邻原子块的近侧；从行中或已选到近侧时跨过整块。
+    /// 布局提供行首判定和代际，提交候选时再校验代际。
     pub fn adjacent_atomic_selection_candidate(
-        &self,
+        &mut self,
         direction: Direction,
+        at_line_start: bool,
         generation: NavigationGeneration,
     ) -> Result<Option<NavigationCandidate>, EditError> {
-        Ok(self
-            .adjacent_atomic_block(&self.selection.focus, direction)?
-            .map(|(block_id, _)| NavigationCandidate::BlockEdge {
-                block_id: block_id.clone(),
-                side: direction,
-                generation,
-            }))
+        let focus = self.selection.focus.clone();
+        let Some(block_id) = self
+            .adjacent_atomic_block(&focus, direction)?
+            .map(|(block_id, _)| block_id.clone())
+        else {
+            return Ok(None);
+        };
+        let mut side = direction;
+        if at_line_start {
+            let paragraph_edge = match direction {
+                Direction::Backward => 0,
+                Direction::Forward => self.text_map_for(&focus)?.text.len(),
+            };
+            let collapsed = self.selection.anchor == focus && !self.has_structure_selection();
+            if collapsed || focus.offset != paragraph_edge {
+                side = opposite(direction);
+            }
+        }
+        Ok(Some(NavigationCandidate::BlockEdge {
+            block_id,
+            side,
+            generation,
+        }))
     }
 
     /// 先停在相邻原子块的近侧。水平入口要求到达文本边界，纵向入口由布局识别视觉行边界。

@@ -25,7 +25,7 @@ mod validation;
 pub(crate) use features::math_node_requires_syntax;
 pub use validation::{MAX_DOCUMENT_NESTING_DEPTH, is_valid_language_tag};
 
-pub use block::{Block, BlockEnvironment, BlockEnvironmentKind, ExplicitBreak};
+pub use block::{Block, BlockAlignment, BlockEnvironment, BlockEnvironmentKind, ExplicitBreak};
 pub(crate) use codec::{MathTreeSupport, supported_math_tree};
 pub use inline::{FlowContent, MathContent, ParagraphContent, SoftBreak, TextFlow};
 pub use inline_environment::{
@@ -45,7 +45,7 @@ pub use math::{
 pub(crate) use math::{math_node_attributes_supported, math_node_structure_supported};
 pub use paragraph::{Paragraph, ParagraphLayoutOverrides};
 pub use run::Run;
-pub use table::{Table, TableCell, TableRow};
+pub use table::{Table, TableAlignmentAxis, TableAlignmentRange, TableCell, TableRow};
 
 /// 文档字体设置的统一默认标记；具体字体由字体角色解析。
 pub const DEFAULT_FONT_FAMILY: &str = "<default>";

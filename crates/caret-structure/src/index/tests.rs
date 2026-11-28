@@ -65,8 +65,10 @@ fn nested_environment_stack_is_stable_id_ordered() {
             props: BTreeMap::new(),
             title: None,
             children: vec![Block::Paragraph(text)],
+            alignment: None,
             extra: BTreeMap::new(),
         })],
+        alignment: None,
         extra: BTreeMap::new(),
     })];
 
@@ -134,6 +136,7 @@ fn structure_stack_orders_heading_and_nested_environment_by_document_tree() {
             props: BTreeMap::new(),
             title: None,
             children: vec![Block::Paragraph(child)],
+            alignment: None,
             extra: BTreeMap::new(),
         }),
     ];
@@ -163,6 +166,7 @@ fn environment_title_is_a_navigation_paragraph_owned_by_its_environment() {
         props: BTreeMap::new(),
         title: Some(title),
         children: vec![Block::Paragraph(paragraph("body", None))],
+        alignment: None,
         extra: BTreeMap::new(),
     })];
 
@@ -216,6 +220,7 @@ fn physical_locations_keep_real_slots_and_order_titles_before_children() {
                 }),
                 Block::Paragraph(child),
             ],
+            alignment: None,
             extra: BTreeMap::new(),
         }),
         Block::Paragraph(after),
@@ -315,6 +320,7 @@ fn physical_node_edges_order_nested_content_and_share_adjacent_gaps() {
             props: BTreeMap::new(),
             title: Some(title),
             children: vec![Block::Paragraph(child)],
+            alignment: None,
             extra: BTreeMap::new(),
         }),
         Block::Paragraph(next),
@@ -470,6 +476,7 @@ fn semantic_stack_can_be_resolved_from_a_block_without_paragraph_anchor() {
             },
             extra: BTreeMap::new(),
         })],
+        alignment: None,
         extra: BTreeMap::new(),
     })];
 
@@ -624,8 +631,10 @@ fn environment_parent_paths_share_read_and_write_block_list_resolution() {
             props: BTreeMap::new(),
             title: None,
             children: vec![Block::Paragraph(Paragraph::empty(paragraph_id.clone()))],
+            alignment: None,
             extra: BTreeMap::new(),
         })],
+        alignment: None,
         extra: BTreeMap::new(),
     })];
     assert_eq!(
@@ -657,6 +666,7 @@ fn environment_parent_paths_reject_wrong_missing_and_ambiguous_ids() {
         props: BTreeMap::new(),
         title: None,
         children: Vec::new(),
+        alignment: None,
         extra: BTreeMap::new(),
     };
     let paragraph = Paragraph::empty(NodeId::generate());
@@ -706,9 +716,11 @@ fn environment_parent_location_uses_physical_parent_path_and_real_slot() {
                 props: BTreeMap::new(),
                 title: None,
                 children: Vec::new(),
+                alignment: None,
                 extra: BTreeMap::new(),
             }),
         ],
+        alignment: None,
         extra: BTreeMap::new(),
     })];
     let location = find_block_node(&blocks, &target_id)

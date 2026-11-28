@@ -32,6 +32,7 @@ const KNOWN_FEATURES: &[&str] = &[
     Document::MATH_FEATURE_EQUATION,
     Document::MATH_FEATURE_INLINE,
     Document::MATH_FEATURE_SYNTAX_V1,
+    Document::BLOCK_ALIGNMENT_FEATURE,
     "caret.paragraph.content-flow.v1",
     "caret.paragraph.layout-settings",
     Document::TABLE_FEATURE,
@@ -49,6 +50,7 @@ fn requires_explicit_feature_declaration(feature: &str) -> bool {
             | "caret.env.inline-text-templates.v1"
             | "caret.text.underline"
             | Document::TABLE_FEATURE
+            | Document::BLOCK_ALIGNMENT_FEATURE
     ) || Document::requires_explicit_math_declaration(feature)
 }
 

@@ -32,6 +32,7 @@ id 用小写点分段，段内使用 snake_case：`text.insert`、`para.heading`
 | `struct.section.create` | 把当前 Paragraph block 转为 Section 标题，保留标题段落属性与行内内容项 | 一步，可撤销 |
 | `text.format.bold` / `text.format.italic` / `text.format.font_family` | 应用粗体、斜体或所选字体族行内环境 | 一步，可撤销；空选区的待输入样式亦可撤销 |
 | `paragraph.first_line_indent.set` | 将当前段落首行缩进设为 2 个字符宽度 | 一步，可撤销；由 `\firstlineindent` 调用，与 Tab 插入空格无关 |
+| `block.alignment.left` / `block.alignment.center` / `block.alignment.right` | 解析焦点后创建或修改独立对齐块、设置行内分区或修改内容容器。 | 变更可撤销并保留文字和焦点 |
 | `interaction.escape` / `interaction.enter` / `interaction.shift_enter` / `interaction.tab` / `interaction.shift_tab` / `interaction.mod_backspace` | 编辑器按键意图；由 Rust Session 根据活动交互上下文裁决，优先级见[键盘路由](../interface/keyboard-routing.md) | 视分支而定；文档变更各作为一个编辑撤销 |
 | `struct.remove_preserving_content` | 将当前块环境标题与正文提升为父级内容并移除环境外壳 | 一步，可撤销 |
 | `text.format.remove_environment_preserving_content` | 移除指定行内环境外壳并保留子节点；由 Mod+Backspace 的 Rust 仲裁调用 | 一步，可撤销 |

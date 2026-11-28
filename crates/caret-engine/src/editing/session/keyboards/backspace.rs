@@ -8,7 +8,7 @@ use crate::editing::{Command, Direction, EditError, Effect, HostCaretKind, HostC
 use caret_doc::NodeId;
 
 impl Session {
-    /// 先尊重组合输入与命令行焦点，再清理光标处的空行内环境，最后委托共享领域删除事务。
+    /// 按输入上下文、空行内环境、表格边界和正文删除的优先级处理退格。
     pub(super) fn handle_backspace(&mut self) -> Result<Effect, EditError> {
         if self.composition.is_some() {
             return Ok(Effect::default());
@@ -20,6 +20,11 @@ impl Session {
             return self.run(Command::RemoveInlineEnvironmentPreservingContent(
                 environment_id,
             ));
+        }
+        if self.math_edit.is_none()
+            && let Some(effect) = self.backspace_at_table_cell_start()?
+        {
+            return Ok(effect);
         }
         self.run(Command::Delete(Direction::Backward))
     }

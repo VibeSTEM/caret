@@ -88,6 +88,7 @@ impl Session {
             let adapter = match entry.kind {
                 StructureKind::Section => for_block_environment(BlockEnvironmentKind::Section),
                 StructureKind::Custom => for_block_environment(BlockEnvironmentKind::Custom),
+                StructureKind::Alignment => for_block_environment(BlockEnvironmentKind::Alignment),
                 _ => continue,
             };
             block.push(EnvironmentEntry {

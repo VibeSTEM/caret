@@ -460,6 +460,11 @@ message_077:
   tr: 自定义环境
   st: finished
 
+message_168:
+  src: Alignment block
+  tr: 对齐块
+  st: finished
+
 message_158:
   src: Equation
   tr: 方程
@@ -557,6 +562,21 @@ message_089:
   st: finished
 
 [CommandCompletion]
+message_165:
+  src: Align left
+  tr: 左对齐
+  st: finished
+
+message_166:
+  src: Align center
+  tr: 居中
+  st: finished
+
+message_167:
+  src: Align right
+  tr: 右对齐
+  st: finished
+
 message_090:
   src: Chapter
   tr: 章

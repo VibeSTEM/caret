@@ -83,6 +83,94 @@ fn inline_text_template_feature_is_required_and_validated() -> Result<(), Box<dy
 }
 
 #[test]
+fn block_alignment_requires_its_declared_feature() -> Result<(), Box<dyn std::error::Error>> {
+    let mut envelope = blank_envelope()?;
+    envelope["document"]["body"][0]["layout"] = json!({"alignment": "right"});
+    let mut features = envelope["requiredFeatures"]
+        .as_array()
+        .ok_or("requiredFeatures should be an array")?
+        .clone();
+    features.push(json!("caret.block.alignment.v1"));
+    features.sort_by(|left, right| left.as_str().cmp(&right.as_str()));
+    envelope["requiredFeatures"] = Value::Array(features);
+
+    assert!(matches!(
+        open(envelope.to_string().as_bytes())?,
+        OpenedDocument::Editable(_)
+    ));
+    envelope["requiredFeatures"] = Value::Array(
+        envelope["requiredFeatures"]
+            .as_array()
+            .ok_or("requiredFeatures should be an array")?
+            .iter()
+            .filter(|feature| feature.as_str() != Some("caret.block.alignment.v1"))
+            .cloned()
+            .collect(),
+    );
+    let OpenedDocument::SafePreview(preview) = open(envelope.to_string().as_bytes())? else {
+        panic!("undeclared block alignment should open as a safe preview");
+    };
+    assert!(
+        preview
+            .reasons
+            .contains(&PreviewReason::MissingRequiredFeature(
+                "caret.block.alignment.v1".to_owned()
+            ))
+    );
+    Ok(())
+}
+
+#[test]
+fn table_alignment_ranges_require_the_shared_alignment_feature()
+-> Result<(), Box<dyn std::error::Error>> {
+    let mut envelope = blank_envelope()?;
+    envelope["document"]["body"] = json!([{
+        "type": "table",
+        "id": "table",
+        "rows": [{
+            "id": "row",
+            "cells": [{
+                "id": "cell",
+                "blocks": [{"type": "paragraph", "id": "paragraph", "inlines": []}]
+            }]
+        }],
+        "alignmentRanges": [{"axis": "row", "start": 0, "end": 1, "alignment": "center"}]
+    }]);
+    let mut features = envelope["requiredFeatures"]
+        .as_array()
+        .ok_or("requiredFeatures should be an array")?
+        .clone();
+    features.extend([json!("caret.table.v1"), json!("caret.block.alignment.v1")]);
+    features.sort_by(|left, right| left.as_str().cmp(&right.as_str()));
+    envelope["requiredFeatures"] = Value::Array(features);
+
+    assert!(matches!(
+        open(envelope.to_string().as_bytes())?,
+        OpenedDocument::Editable(_)
+    ));
+    envelope["requiredFeatures"] = Value::Array(
+        envelope["requiredFeatures"]
+            .as_array()
+            .ok_or("requiredFeatures should be an array")?
+            .iter()
+            .filter(|feature| feature.as_str() != Some("caret.block.alignment.v1"))
+            .cloned()
+            .collect(),
+    );
+    let OpenedDocument::SafePreview(preview) = open(envelope.to_string().as_bytes())? else {
+        panic!("undeclared table alignment ranges should enter safe preview");
+    };
+    assert!(
+        preview
+            .reasons
+            .contains(&PreviewReason::MissingRequiredFeature(
+                "caret.block.alignment.v1".to_owned()
+            ))
+    );
+    Ok(())
+}
+
+#[test]
 fn legacy_inline_template_reference_opens_as_safe_preview() -> Result<(), Box<dyn std::error::Error>>
 {
     let mut envelope = blank_envelope()?;

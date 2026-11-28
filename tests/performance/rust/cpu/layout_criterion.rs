@@ -57,6 +57,7 @@ fn layout_options() -> ParagraphLayoutOptions {
         line_grid_metrics: metrics,
         line_grid_font_size_centipoints: BASE_FONT_SIZE_CENTIPOINTS,
         first_line_indent_chars: None,
+        alignment: None,
     }
 }
 

@@ -22,6 +22,165 @@ fn command_candidate_snapshot_includes_rust_owned_display_labels() -> Result<(),
 }
 
 #[test]
+fn cell_alignment_commands_relayout_the_caret_and_are_undoable()
+-> Result<(), Box<dyn std::error::Error>> {
+    let mut runtime = DocumentViewRuntime::new_blank()?;
+    runtime.handle_editor_key_json("insert-table")?;
+    runtime.insert_text_json("cell contents".to_owned())?;
+    let focus = runtime.session.selection().clone();
+    let sibling = runtime
+        .session
+        .document()
+        .body
+        .iter()
+        .find_map(|block| match block {
+            caret_doc::Block::Table(table) => match &table.rows[0].cells[1].blocks[0] {
+                caret_doc::Block::Paragraph(paragraph) => Some(paragraph.id.clone()),
+                _ => None,
+            },
+            _ => None,
+        })
+        .ok_or("missing sibling cell paragraph")?;
+    let sibling_layout = |runtime: &mut DocumentViewRuntime| {
+        runtime
+            .current_snapshot()?
+            .paragraph_by_id(&sibling)
+            .map(|paragraph| paragraph.layout.clone())
+            .ok_or_else(|| "missing sibling layout".to_owned())
+    };
+    let original_sibling_layout = sibling_layout(&mut runtime)?;
+    let caret_x = |json: &str| -> Result<f64, Box<dyn std::error::Error>> {
+        let snapshot: Value = serde_json::from_str(json)?;
+        snapshot["caretGeometry"]["xPt"]
+            .as_f64()
+            .ok_or_else(|| "missing caret x in alignment result".into())
+    };
+    let initial = caret_x(&runtime.interaction_state_json()?)?;
+    let mut previous = initial;
+    for (query, alias, label) in [
+        ("Centered", "\\centered", "Align center"),
+        ("right", "\\right", "Align right"),
+    ] {
+        runtime.command_line_command_json("begin", String::new())?;
+        let candidates: Value =
+            serde_json::from_str(&runtime.command_line_command_json("type", query.to_owned())?)?;
+        let candidate = &candidates["commandLine"]["candidates"][0];
+        assert_eq!(candidate["alias"], alias);
+        assert_eq!(candidate["label"], label);
+        assert_eq!(candidate["available"], true);
+        runtime.command_line_command_json("accept", String::new())?;
+        let x = caret_x(&runtime.interaction_state_json()?)?;
+        assert!(x > previous + 1.0);
+        assert_eq!(runtime.session.selection(), &focus);
+        assert!(std::sync::Arc::ptr_eq(
+            &sibling_layout(&mut runtime)?,
+            &original_sibling_layout
+        ));
+        previous = x;
+    }
+
+    runtime.handle_editor_key_json("mod-z")?;
+    let centered = caret_x(&runtime.interaction_state_json()?)?;
+    assert!(centered > initial + 1.0 && centered < previous - 1.0);
+    runtime.handle_editor_key_json("mod-z")?;
+    assert_eq!(caret_x(&runtime.interaction_state_json()?)?, initial);
+    assert_eq!(runtime.session.selection(), &focus);
+    assert!(std::sync::Arc::ptr_eq(
+        &sibling_layout(&mut runtime)?,
+        &original_sibling_layout
+    ));
+    Ok(())
+}
+
+#[test]
+fn display_math_command_palette_excludes_adjustable_alignment()
+-> Result<(), Box<dyn std::error::Error>> {
+    for formula in ["equation", "align"] {
+        let mut runtime = DocumentViewRuntime::new_blank()?;
+        runtime.command_line_command_json("begin", String::new())?;
+        runtime.command_line_command_json("type", formula.to_owned())?;
+        runtime.command_line_command_json("accept", String::new())?;
+        assert!(runtime.session.math_edit().is_some());
+
+        runtime.command_line_command_json("begin", String::new())?;
+        let state: Value = serde_json::from_str(&runtime.command_line_state_json()?)?;
+        assert_eq!(state["mode"], "math");
+        let candidates = state["candidates"].as_array().ok_or("missing candidates")?;
+        assert!(candidates.iter().all(|candidate| {
+            candidate["commandId"]
+                .as_str()
+                .is_none_or(|id| !id.starts_with("block.alignment."))
+        }));
+    }
+    Ok(())
+}
+
+#[test]
+fn centered_command_in_section_moves_title_and_body_without_typing()
+-> Result<(), Box<dyn std::error::Error>> {
+    let mut document = caret_doc::Document::blank();
+    let [caret_doc::Block::Paragraph(paragraph)] = document.body.as_mut_slice() else {
+        return Err("blank document should have one paragraph".into());
+    };
+    paragraph.layout = Some(caret_doc::ParagraphLayoutOverrides {
+        alignment: Some(caret_doc::BlockAlignment::Left),
+        ..Default::default()
+    });
+    let mut runtime = DocumentViewRuntime::new(document)?;
+    let run_command = |runtime: &mut DocumentViewRuntime, query: &str| -> Result<(), String> {
+        runtime.handle_editor_key_json("backslash")?;
+        runtime.insert_text_json(query.to_owned())?;
+        runtime.handle_editor_key_json("enter")?;
+        Ok(())
+    };
+    run_command(&mut runtime, "section")?;
+    runtime.insert_text_json("Section title".to_owned())?;
+    let title = runtime.session.selection().focus.paragraph_id.clone();
+    runtime.handle_editor_key_json("enter")?;
+    runtime.insert_text_json("Section body".to_owned())?;
+    let body = runtime.session.selection().focus.paragraph_id.clone();
+    assert_ne!(title, body);
+
+    let text_positions = |runtime: &mut DocumentViewRuntime| -> Result<[f64; 2], String> {
+        let snapshot = runtime.current_snapshot()?;
+        let line_start_x = |id| {
+            snapshot
+                .paragraph_by_id(id)
+                .and_then(|paragraph| {
+                    let cursor = paragraph
+                        .layout
+                        .cursor_at(0, caret_engine::VisualAffinity::Downstream)?;
+                    Some(paragraph.layout.cursor_geometry(cursor, 0.0).x0)
+                })
+                .ok_or_else(|| format!("missing Section line start for {id}"))
+        };
+        Ok([line_start_x(&title)?, line_start_x(&body)?])
+    };
+    let initial = text_positions(&mut runtime)?;
+    run_command(&mut runtime, "centered")?;
+    let centered = text_positions(&mut runtime)?;
+    assert!(
+        centered[0] > initial[0] + 1.0,
+        "title: {initial:?} -> {centered:?}"
+    );
+    assert!(
+        centered[1] > initial[1] + 1.0,
+        "body: {initial:?} -> {centered:?}"
+    );
+
+    runtime.handle_editor_key_json("mod-z")?;
+    assert_eq!(text_positions(&mut runtime)?, initial);
+    runtime.handle_editor_key_json("backslash")?;
+    runtime.insert_text_json("center".to_owned())?;
+    let command_line: Value = serde_json::from_str(&runtime.command_line_state_json()?)?;
+    assert_eq!(command_line["candidates"][0]["alias"], "\\center");
+    assert_eq!(command_line["candidates"][0]["available"], true);
+    runtime.handle_editor_key_json("enter")?;
+    assert_eq!(text_positions(&mut runtime)?, centered);
+    Ok(())
+}
+
+#[test]
 fn structure_snapshot_keeps_parent_highlight_after_virtual_inner_exit() -> Result<(), String> {
     use caret_doc::{Block, BlockEnvironment, BlockEnvironmentKind, Document, NodeId, Paragraph};
     use std::collections::BTreeMap;
@@ -34,6 +193,7 @@ fn structure_snapshot_keeps_parent_highlight_after_virtual_inner_exit() -> Resul
         props: BTreeMap::new(),
         title: None,
         children: vec![Block::Paragraph(paragraph())],
+        alignment: None,
         extra: BTreeMap::new(),
     });
     let outer = BlockEnvironment {
@@ -43,6 +203,7 @@ fn structure_snapshot_keeps_parent_highlight_after_virtual_inner_exit() -> Resul
         props: BTreeMap::new(),
         title: Some(paragraph()),
         children: vec![inner],
+        alignment: None,
         extra: BTreeMap::new(),
     };
     let outer_node_id = outer.id.clone();
@@ -139,6 +300,7 @@ fn structure_snapshot_keeps_parent_highlight_after_virtual_inner_exit() -> Resul
         props: BTreeMap::new(),
         title: Some(paragraph()),
         children: vec![Block::Paragraph(paragraph())],
+        alignment: None,
         extra: BTreeMap::new(),
     };
     let mut root_runtime = DocumentViewRuntime::new(Document {

@@ -517,10 +517,12 @@ mod tests {
         let paragraph_id = paragraph.id.clone();
         let table = Table {
             id: NodeId::generate(),
+            alignment_ranges: Vec::new(),
             rows: vec![TableRow {
                 id: NodeId::generate(),
                 cells: vec![TableCell {
                     id: NodeId::generate(),
+                    alignment: None,
                     blocks: vec![Block::Paragraph(paragraph)],
                 }],
             }],
@@ -535,6 +537,7 @@ mod tests {
             props: Default::default(),
             title: None,
             children: vec![Block::Table(table)],
+            alignment: None,
             extra: Default::default(),
         };
         let environment_id = environment.id.clone();

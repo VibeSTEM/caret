@@ -9,6 +9,7 @@ use caret_doc::{
 
 use super::{EnvironmentKind, MathTextPosition, Pos, Selection};
 use caret_layout::VisualAffinity;
+use std::ops::Range;
 
 /// 命令稳定 ID 的单一来源：`Command::id`、候选表、命令行分派与字体选择器共用同一符号，
 /// 避免同一 ID 在多个模块各写一份字面量后静默漂移。
@@ -27,6 +28,7 @@ pub(crate) mod command_ids {
     pub(crate) const TABLE_INSERT_COL_BEFORE: &str = "table.insert_col_before";
     pub(crate) const TABLE_INSERT_COL_AFTER: &str = "table.insert_col_after";
     pub(crate) const TABLE_DELETE_COL: &str = "table.delete_col";
+    pub(crate) const TABLE_ALIGNMENT_RANGE_SET: &str = "table.alignment_range.set";
     pub(crate) const INSERT_EQUATION: &str = "insert.equation";
     pub(crate) const INSERT_ALIGN: &str = "insert.align";
     pub(crate) const STRUCT_SECTION_CREATE: &str = "struct.section.create";
@@ -36,6 +38,9 @@ pub(crate) mod command_ids {
     pub(crate) const TEXT_FORMAT_FONT: &str = "text.format.font";
     pub(crate) const TEXT_FORMAT_FONT_FAMILY: &str = "text.format.font_family";
     pub(crate) const PARAGRAPH_FIRST_LINE_INDENT_SET: &str = "paragraph.first_line_indent.set";
+    pub(crate) const BLOCK_ALIGNMENT_LEFT: &str = "block.alignment.left";
+    pub(crate) const BLOCK_ALIGNMENT_CENTER: &str = "block.alignment.center";
+    pub(crate) const BLOCK_ALIGNMENT_RIGHT: &str = "block.alignment.right";
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -185,11 +190,18 @@ pub enum Command {
     TableDeleteRow,
     TableInsertColumn(Direction),
     TableDeleteColumn,
+    /// 对当前单元格所属表格的零基半开行或列范围设置对齐。
+    SetTableRangeAlignment {
+        axis: caret_doc::TableAlignmentAxis,
+        range: Range<usize>,
+        alignment: caret_doc::BlockAlignment,
+    },
     CreateBlockEnvironment(BlockEnvironmentKind),
     ToggleInlineFormat(InlineEnvironmentKind),
     ToggleRunUnderline,
     SetInlineFontFamily(String),
     SetParagraphFirstLineIndentChars(u16),
+    SetAlignment(caret_doc::BlockAlignment),
     SetDefaultFontFamily(Option<String>),
     SetDocumentFontFamily {
         target: DocumentFontTarget,
@@ -248,6 +260,7 @@ impl Command {
             Self::TableInsertColumn(Direction::Forward) => command_ids::TABLE_INSERT_COL_AFTER,
             Self::TableInsertColumn(Direction::Backward) => command_ids::TABLE_INSERT_COL_BEFORE,
             Self::TableDeleteColumn => command_ids::TABLE_DELETE_COL,
+            Self::SetTableRangeAlignment { .. } => command_ids::TABLE_ALIGNMENT_RANGE_SET,
             Self::Delete(_) => "text.delete",
             Self::MoveCaret(_) => "caret.move",
             Self::MoveStructure(Direction::Forward) => "struct.next",
@@ -267,15 +280,31 @@ impl Command {
                 command_ids::STRUCT_SECTION_CREATE
             }
             Self::CreateBlockEnvironment(BlockEnvironmentKind::Custom) => "struct.custom.create",
+            Self::CreateBlockEnvironment(BlockEnvironmentKind::Alignment) => {
+                "block.alignment.create"
+            }
             Self::ToggleInlineFormat(InlineEnvironmentKind::Bold) => command_ids::TEXT_FORMAT_BOLD,
             Self::ToggleInlineFormat(InlineEnvironmentKind::Italic) => {
                 command_ids::TEXT_FORMAT_ITALIC
             }
             Self::ToggleInlineFormat(InlineEnvironmentKind::Font) => command_ids::TEXT_FORMAT_FONT,
+            Self::ToggleInlineFormat(InlineEnvironmentKind::Alignment) => "text.format.unsupported",
             Self::ToggleRunUnderline => command_ids::TEXT_FORMAT_UNDERLINE,
             Self::SetInlineFontFamily(_) => command_ids::TEXT_FORMAT_FONT_FAMILY,
             Self::SetParagraphFirstLineIndentChars(_) => {
                 command_ids::PARAGRAPH_FIRST_LINE_INDENT_SET
+            }
+            Self::SetAlignment(caret_doc::BlockAlignment::Left) => {
+                command_ids::BLOCK_ALIGNMENT_LEFT
+            }
+            Self::SetAlignment(caret_doc::BlockAlignment::Center) => {
+                command_ids::BLOCK_ALIGNMENT_CENTER
+            }
+            Self::SetAlignment(caret_doc::BlockAlignment::Right) => {
+                command_ids::BLOCK_ALIGNMENT_RIGHT
+            }
+            Self::SetAlignment(caret_doc::BlockAlignment::AlignmentPoints) => {
+                "block.alignment.points"
             }
             Self::SetDefaultFontFamily(_) => "document.default_font_family.set",
             Self::SetDocumentFontFamily { .. } => "document.font_family.set",

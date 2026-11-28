@@ -78,6 +78,7 @@ fn section(title: &str, children: Vec<Block>) -> Block {
         props: BTreeMap::new(),
         title: Some(paragraph_with_text(title)),
         children,
+        alignment: None,
         extra: BTreeMap::new(),
     })
 }
@@ -921,6 +922,7 @@ fn object_only_structure_range_keeps_ordered_text_bounds() -> Result<(), Box<dyn
         props: BTreeMap::new(),
         title: None,
         children: Vec::new(),
+        alignment: None,
         extra: BTreeMap::new(),
     });
     let custom_id = environment_id(&custom);

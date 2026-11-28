@@ -13,6 +13,7 @@ pub(crate) const fn for_block_environment(kind: BlockEnvironmentKind) -> BlockAd
         kind: match kind {
             BlockEnvironmentKind::Section => EnvironmentKind::Section,
             BlockEnvironmentKind::Custom => EnvironmentKind::Custom,
+            BlockEnvironmentKind::Alignment => EnvironmentKind::BlockAlignment,
         },
     }
 }

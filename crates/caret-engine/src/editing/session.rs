@@ -3,6 +3,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // 署名：Yuki Lu
 
+mod alignment;
 mod block_navigation;
 mod block_rows;
 mod checkpoint;
@@ -674,12 +675,8 @@ impl Session {
             })
             .into_iter()
             .rfind(|entry| {
-                matches!(
-                    entry.kind,
-                    caret_structure::StructureKind::Section
-                        | caret_structure::StructureKind::Custom
-                        | caret_structure::StructureKind::Table
-                )
+                entry.kind.is_block_environment()
+                    || entry.kind == caret_structure::StructureKind::Table
             })
             .map(|entry| HostCaretPosition::Inside {
                 host_id: entry.id.clone(),
@@ -1052,6 +1049,9 @@ impl Session {
         if matches!(command, Command::Undo | Command::Redo) {
             return self.handle_history_command(command == Command::Redo);
         }
+        if let Command::SetAlignment(alignment) = command {
+            return self.set_alignment(alignment);
+        }
         // 剪贴板粘贴命令在此转换为自身事务；外部纯文本无数学片段时回退到既有
         // 普通文本粘贴路径，继续共享结构选区消费与历史补丁。
         let command = match command {
@@ -1258,6 +1258,7 @@ impl Session {
                 | Command::TableDeleteRow
                 | Command::TableInsertColumn(_)
                 | Command::TableDeleteColumn
+                | Command::SetTableRangeAlignment { .. }
         ) {
             return self.run_table_command(command);
         }
@@ -1480,7 +1481,8 @@ impl Session {
             | Command::TableInsertRow(_)
             | Command::TableDeleteRow
             | Command::TableInsertColumn(_)
-            | Command::TableDeleteColumn => {
+            | Command::TableDeleteColumn
+            | Command::SetTableRangeAlignment { .. } => {
                 unreachable!("table/structure edit commands returned above")
             }
             Command::ToggleInlineFormat(kind) => self.toggle_inline_format(kind),
@@ -1495,6 +1497,7 @@ impl Session {
             Command::SetParagraphFirstLineIndentChars(chars) => {
                 self.set_paragraph_first_line_indent_chars(chars)
             }
+            Command::SetAlignment(_) => unreachable!("alignment is resolved before edit dispatch"),
             Command::SetDefaultFontFamily(family) => self.set_default_font_family(family),
             Command::SetDocumentFontFamily { target, family } => {
                 self.set_document_font_family(&target, family)
@@ -1604,6 +1607,7 @@ impl Session {
             state_id,
             changed_paragraph_id,
             document_changed,
+            reuse_shaped_paragraphs,
             math_edit: math_edit_position,
             host_caret_position,
             inline_range,
@@ -1784,6 +1788,7 @@ impl Session {
             document_changed,
             selection_changed,
             changed_paragraph_id,
+            reuse_shaped_paragraphs,
             ..Effect::default()
         })
     }

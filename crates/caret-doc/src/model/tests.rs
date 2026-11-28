@@ -298,6 +298,377 @@ fn documents_declare_paragraph_layout_semantics() {
 }
 
 #[test]
+fn block_alignment_has_stable_wire_names_and_requires_the_feature()
+-> Result<(), Box<dyn std::error::Error>> {
+    use super::{
+        BlockAlignment, BlockEnvironment, BlockEnvironmentKind, Paragraph,
+        ParagraphLayoutOverrides, Table, TableAlignmentAxis, TableAlignmentRange, TableCell,
+        TableRow,
+    };
+
+    let mut document = Document::blank();
+    let Block::Paragraph(mut paragraph) = document.body.remove(0) else {
+        unreachable!();
+    };
+    paragraph.layout = Some(ParagraphLayoutOverrides {
+        alignment: Some(BlockAlignment::Left),
+        ..ParagraphLayoutOverrides::default()
+    });
+    document.body = vec![Block::Environment(BlockEnvironment {
+        id: NodeId::generate(),
+        kind: BlockEnvironmentKind::Section,
+        definition_id: None,
+        props: BTreeMap::new(),
+        alignment: Some(BlockAlignment::Center),
+        title: None,
+        children: vec![Block::Table(Table {
+            id: NodeId::generate(),
+            alignment_ranges: vec![TableAlignmentRange {
+                axis: TableAlignmentAxis::Column,
+                start: 0,
+                end: 1,
+                alignment: BlockAlignment::Center,
+            }],
+            rows: vec![TableRow {
+                id: NodeId::generate(),
+                cells: vec![TableCell {
+                    id: NodeId::generate(),
+                    alignment: Some(BlockAlignment::Right),
+                    blocks: vec![Block::Paragraph(Paragraph::empty(NodeId::generate()))],
+                }],
+            }],
+        })],
+        extra: BTreeMap::from([("vendorField".to_owned(), serde_json::json!("kept"))]),
+    })];
+    // The paragraph alignment is in the table cell's content so every supported owner is visited.
+    let Block::Environment(environment) = &mut document.body[0] else {
+        unreachable!();
+    };
+    let Block::Table(table) = &mut environment.children[0] else {
+        unreachable!();
+    };
+    table.rows[0].cells[0].blocks[0] = Block::Paragraph(paragraph);
+    let features = document.required_features();
+    assert!(
+        features
+            .iter()
+            .any(|feature| feature == "caret.block.alignment.v1")
+    );
+
+    let encoded = serde_json::to_value(&document)?;
+    assert_eq!(encoded["body"][0]["alignment"], "center");
+    assert_eq!(encoded["body"][0]["vendorField"], "kept");
+    assert_eq!(
+        encoded["body"][0]["children"][0]["alignmentRanges"],
+        serde_json::json!([{
+            "axis": "column", "start": 0, "end": 1, "alignment": "center"
+        }])
+    );
+    assert_eq!(
+        encoded["body"][0]["children"][0]["rows"][0]["cells"][0]["alignment"],
+        "right"
+    );
+    assert_eq!(
+        encoded["body"][0]["children"][0]["rows"][0]["cells"][0]["blocks"][0]["layout"]["alignment"],
+        "left"
+    );
+
+    let decoded: Document = serde_json::from_value(encoded.clone())?;
+    assert_eq!(decoded, document);
+    assert!(serde_json::from_value::<BlockAlignment>(serde_json::json!("alignmentPoints")).is_ok());
+    assert!(
+        serde_json::from_value::<BlockAlignment>(serde_json::json!("alignmentpoints")).is_err()
+    );
+    assert_eq!(
+        serde_json::from_value::<Document>(encoded.clone())?,
+        document
+    );
+    assert!(
+        document
+            .required_features()
+            .iter()
+            .any(|feature| feature == "caret.block.alignment.v1")
+    );
+
+    // Missing alignment stays absent on write, preserving the legacy wire shape.
+    let legacy: Block = serde_json::from_value(serde_json::json!({
+        "type": "environment", "scope": "block", "id": "legacy-env",
+        "kind": "section", "children": []
+    }))?;
+    let legacy_wire = serde_json::to_value(legacy)?;
+    assert!(legacy_wire.get("alignment").is_none());
+    Ok(())
+}
+
+#[test]
+fn alignment_points_is_rejected_on_adjustable_non_align_owners() {
+    use super::{
+        BlockAlignment, BlockEnvironment, BlockEnvironmentKind, ParagraphLayoutOverrides, Table,
+        TableAlignmentAxis, TableAlignmentRange, TableCell, TableRow,
+    };
+    let mut document = Document::blank();
+    let Block::Paragraph(paragraph) = document.body.remove(0) else {
+        unreachable!();
+    };
+    for block in [
+        Block::Paragraph(super::Paragraph {
+            layout: Some(ParagraphLayoutOverrides {
+                alignment: Some(BlockAlignment::AlignmentPoints),
+                ..ParagraphLayoutOverrides::default()
+            }),
+            ..paragraph.clone()
+        }),
+        Block::Environment(BlockEnvironment {
+            id: NodeId::generate(),
+            kind: BlockEnvironmentKind::Section,
+            definition_id: None,
+            props: BTreeMap::new(),
+            alignment: Some(BlockAlignment::AlignmentPoints),
+            title: None,
+            children: vec![Block::Paragraph(paragraph.clone())],
+            extra: BTreeMap::new(),
+        }),
+        Block::Table(Table {
+            id: NodeId::generate(),
+            alignment_ranges: vec![TableAlignmentRange {
+                axis: TableAlignmentAxis::Row,
+                start: 0,
+                end: 1,
+                alignment: BlockAlignment::AlignmentPoints,
+            }],
+            rows: vec![TableRow {
+                id: NodeId::generate(),
+                cells: vec![TableCell {
+                    id: NodeId::generate(),
+                    alignment: Some(BlockAlignment::AlignmentPoints),
+                    blocks: vec![Block::Paragraph(paragraph.clone())],
+                }],
+            }],
+        }),
+    ] {
+        document.body = vec![block];
+        assert!(document.validate().is_err());
+    }
+
+    document.body = vec![Block::Environment(BlockEnvironment {
+        id: NodeId::generate(),
+        kind: BlockEnvironmentKind::Alignment,
+        definition_id: None,
+        props: BTreeMap::new(),
+        alignment: Some(BlockAlignment::AlignmentPoints),
+        title: None,
+        children: vec![Block::Paragraph(paragraph)],
+        extra: BTreeMap::new(),
+    })];
+    assert!(document.validate().is_ok());
+    assert!(
+        document
+            .required_features()
+            .iter()
+            .any(|feature| feature == "caret.block.alignment.v1")
+    );
+}
+
+#[test]
+fn table_alignment_ranges_are_compact_validated_and_backward_compatible()
+-> Result<(), Box<dyn std::error::Error>> {
+    use super::{
+        Block, BlockAlignment, Paragraph, Table, TableAlignmentAxis, TableAlignmentRange,
+        TableCell, TableRow,
+    };
+
+    let table = Table {
+        id: NodeId::generate(),
+        alignment_ranges: Vec::new(),
+        rows: (0..2)
+            .map(|_| TableRow {
+                id: NodeId::generate(),
+                cells: (0..2)
+                    .map(|_| TableCell {
+                        id: NodeId::generate(),
+                        alignment: None,
+                        blocks: vec![Block::Paragraph(Paragraph::empty(NodeId::generate()))],
+                    })
+                    .collect(),
+            })
+            .collect(),
+    };
+    let crossing_ranges = [
+        TableAlignmentRange {
+            axis: TableAlignmentAxis::Row,
+            start: 0,
+            end: 1,
+            alignment: BlockAlignment::Center,
+        },
+        TableAlignmentRange {
+            axis: TableAlignmentAxis::Row,
+            start: 1,
+            end: 2,
+            alignment: BlockAlignment::Right,
+        },
+        TableAlignmentRange {
+            axis: TableAlignmentAxis::Column,
+            start: 0,
+            end: 2,
+            alignment: BlockAlignment::Left,
+        },
+    ];
+    table.validate_alignment_ranges(&crossing_ranges)?;
+    assert!(
+        table
+            .validate_alignment_ranges(&[
+                crossing_ranges[0],
+                TableAlignmentRange {
+                    axis: TableAlignmentAxis::Row,
+                    start: 0,
+                    end: 2,
+                    alignment: BlockAlignment::Right,
+                },
+            ])
+            .is_err()
+    );
+    assert!(
+        table
+            .validate_alignment_ranges(&[TableAlignmentRange {
+                axis: TableAlignmentAxis::Column,
+                start: 1,
+                end: 3,
+                alignment: BlockAlignment::Right,
+            }])
+            .is_err()
+    );
+
+    let mut document = Document::blank();
+    document.body = vec![Block::Table(table.clone())];
+    let old_shape = serde_json::to_value(&document)?;
+    let old_table = &old_shape["body"][0];
+    assert!(old_table.get("alignmentRanges").is_none());
+    assert_eq!(serde_json::from_value::<Document>(old_shape)?, document);
+
+    let mut ranged_table = table.clone();
+    ranged_table.alignment_ranges = crossing_ranges.to_vec();
+    document.body = vec![Block::Table(ranged_table)];
+    assert!(
+        document
+            .required_features()
+            .iter()
+            .any(|feature| feature == "caret.block.alignment.v1")
+    );
+    let wire = serde_json::to_value(&document)?;
+    assert_eq!(
+        wire["body"][0]["alignmentRanges"].as_array().map(Vec::len),
+        Some(3)
+    );
+    assert_eq!(serde_json::from_value::<Document>(wire.clone())?, document);
+
+    let mut unknown = wire;
+    unknown["body"][0]["alignmentRanges"][0]["surprise"] = serde_json::json!(true);
+    assert!(serde_json::from_value::<Document>(unknown).is_err());
+    Ok(())
+}
+
+#[test]
+fn alignment_block_and_inline_alignment_use_layout_metadata()
+-> Result<(), Box<dyn std::error::Error>> {
+    use super::{BlockAlignment, BlockEnvironmentKind, ParagraphContent};
+
+    let document_with_body = |body| -> Result<Document, serde_json::Error> {
+        let mut document = Document::blank();
+        document.body = serde_json::from_value(body)?;
+        Ok(document)
+    };
+
+    let block_document = document_with_body(serde_json::json!([{
+        "type": "environment", "scope": "block", "kind": "alignment",
+        "id": "alignment-block", "alignment": "center",
+        "children": [{"type": "paragraph", "id": "block-paragraph", "inlines": []}]
+    }]))?;
+    block_document.validate()?;
+    let Block::Environment(block) = &block_document.body[0] else {
+        panic!("Alignment must decode as a block environment");
+    };
+    assert_eq!(block.kind, BlockEnvironmentKind::Alignment);
+    assert_eq!(
+        serde_json::to_value(&block_document.body)?[0]["kind"],
+        "alignment"
+    );
+    assert!(
+        block_document
+            .required_features()
+            .iter()
+            .any(|feature| feature == "caret.block.alignment.v1")
+    );
+
+    let inline_document = document_with_body(serde_json::json!([{
+        "type": "paragraph", "id": "paragraph", "inlines": [{
+            "type": "environment", "scope": "inline", "kind": "alignment",
+            "id": "alignment-span", "props": {"alignment": "right"},
+            "children": [{"type": "text", "runs": [{"text": "right aligned"}]}]
+        }]
+    }]))?;
+    inline_document.validate()?;
+    let Block::Paragraph(paragraph) = &inline_document.body[0] else {
+        panic!("expected paragraph containing an inline Alignment");
+    };
+    let ParagraphContent::Environment(environment) = &paragraph.inlines[0] else {
+        panic!("expected inline Alignment environment");
+    };
+    assert_eq!(environment.alignment(), Some(BlockAlignment::Right));
+    assert_eq!(
+        environment.kind.required_feature(),
+        "caret.block.alignment.v1"
+    );
+    assert!(
+        inline_document
+            .required_features()
+            .iter()
+            .any(|feature| feature == "caret.block.alignment.v1")
+    );
+    assert!(
+        !inline_document
+            .required_features()
+            .iter()
+            .any(|feature| feature == "caret.env.inline-text-templates.v1")
+    );
+
+    for malformed in [
+        serde_json::json!({"alignment": "invalid"}),
+        serde_json::json!({"alignment": "alignmentPoints"}),
+        serde_json::json!({"alignment": {"left": null}}),
+        serde_json::json!({"alignment": "left", "fontFamily": "serif"}),
+    ] {
+        let invalid = serde_json::json!([{"type": "paragraph", "id": "paragraph", "inlines": [{
+            "type": "environment", "scope": "inline", "kind": "alignment",
+            "id": "alignment-span", "props": malformed,
+            "children": [{"type": "text", "runs": [{"text": "text"}]}]
+        }]}]);
+        assert!(document_with_body(invalid).is_ok_and(|document| { document.validate().is_err() }));
+    }
+
+    let mut nested = serde_json::to_value(&inline_document.body)?;
+    nested[0]["inlines"][0]["children"] = serde_json::json!([{
+        "type": "environment", "scope": "inline", "kind": "alignment",
+        "id": "nested-alignment", "props": {"alignment": "center"},
+        "children": [{"type": "text", "runs": [{"text": "nested"}]}]
+    }]);
+    assert!(document_with_body(nested).is_ok_and(|document| document.validate().is_err()));
+
+    let math_alignment = serde_json::json!([{"type": "paragraph", "id": "paragraph", "inlines": [{
+        "type": "inlineMath", "id": "inline-math", "mathTree": {
+            "schemaVersion": MATH_TREE_SCHEMA_VERSION,
+            "root": {"id": "root", "content": [{
+                "type": "environment", "scope": "inline", "kind": "alignment",
+                "id": "math-alignment", "props": {"alignment": "center"},
+                "children": [{"type": "text", "runs": [{"text": "math"}]}]
+            }]}
+        }
+    }]}]);
+    assert!(document_with_body(math_alignment).is_err());
+
+    Ok(())
+}
+
+#[test]
 fn math_content_flow_declares_its_required_feature() -> Result<(), Box<dyn std::error::Error>> {
     let mut document = Document::blank();
     document.body = serde_json::from_value(serde_json::json!([{
@@ -994,6 +1365,7 @@ fn custom_environment_names_are_optional_and_validated_by_unicode_character_coun
             )]),
             title: None,
             children: vec![Block::Paragraph(paragraph)],
+            alignment: None,
             extra: BTreeMap::new(),
         }));
     assert!(document.validate().is_ok());
@@ -1032,6 +1404,7 @@ fn custom_environment_display_name_rejects_empty_and_non_text_values() {
                 props: BTreeMap::from([("displayName".to_owned(), value)]),
                 title: None,
                 children: vec![Block::Paragraph(paragraph)],
+                alignment: None,
                 extra: BTreeMap::new(),
             }));
         assert!(document.validate().is_err());

@@ -38,6 +38,10 @@ fn environment(
             "fontFamily".to_owned(),
             serde_json::Value::String("Sans".to_owned()),
         )]),
+        InlineEnvironmentKind::Alignment => BTreeMap::from([(
+            "alignment".to_owned(),
+            serde_json::Value::String("left".to_owned()),
+        )]),
     };
     ParagraphContent::Environment(InlineEnvironment {
         id,
@@ -420,6 +424,7 @@ fn backspace_keeps_structure_range_deletion_ahead_of_empty_inline_cleanup() {
             props: BTreeMap::new(),
             title: None,
             children: vec![Block::Paragraph(Paragraph::empty(NodeId::generate()))],
+            alignment: None,
             extra: BTreeMap::new(),
         }),
     ];

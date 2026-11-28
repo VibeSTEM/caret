@@ -120,6 +120,7 @@ impl Session {
             selection_changed: true,
             composition_changed: false,
             changed_paragraph_id: None,
+            reuse_shaped_paragraphs: false,
             clipboard_action: None,
             position_map: Some(PositionMap::TextEdit {
                 paragraph_id,
@@ -229,6 +230,7 @@ impl Session {
             selection_changed: true,
             composition_changed: false,
             changed_paragraph_id: None,
+            reuse_shaped_paragraphs: false,
             clipboard_action: None,
             position_map: Some(PositionMap::TextEdit {
                 paragraph_id,
@@ -480,6 +482,7 @@ impl Session {
             selection_changed: true,
             composition_changed: false,
             changed_paragraph_id: None,
+            reuse_shaped_paragraphs: false,
             clipboard_action: None,
             position_map: Some(PositionMap::TextEdit {
                 paragraph_id,

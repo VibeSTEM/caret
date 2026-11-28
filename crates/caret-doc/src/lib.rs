@@ -18,7 +18,7 @@ pub use fragment::{
     decode_clipboard_fragment_json, encode_clipboard_fragment_json, regenerate_clipboard_ids,
 };
 pub use model::{
-    Align, Block, BlockEnvironment, BlockEnvironmentKind, DEFAULT_FONT_FAMILY,
+    Align, Block, BlockAlignment, BlockEnvironment, BlockEnvironmentKind, DEFAULT_FONT_FAMILY,
     DEFAULT_MATH_MATRIX_STYLE, Document, DocumentFontTarget, DocumentSettings, Equation,
     ExplicitBreak, FlowContent, InlineEnvironment, InlineEnvironmentKind,
     InlineEnvironmentTemplateError, InlineEnvironmentTemplates, InlineMath, InlineTextStyle,
@@ -30,9 +30,9 @@ pub use model::{
     MathMatrixCellSize, MathMatrixColumnGap, MathMatrixStyle, MathNode, MathNodeKind, MathPathStep,
     MathTree, Media, ModelError, NodeId, OpaqueNode, PageSection, Paragraph, ParagraphContent,
     ParagraphLayoutOverrides, ParagraphLayoutStyle, ParagraphLineSpacing, Run, SoftBreak, Table,
-    TableCell, TableRow, TextFlow, ThemeSnapshot, default_font_size_centipoints,
-    is_valid_language_tag, is_valid_math_delimiter, math_accent_by_command, math_accent_by_value,
-    math_matrix_style,
+    TableAlignmentAxis, TableAlignmentRange, TableCell, TableRow, TextFlow, ThemeSnapshot,
+    default_font_size_centipoints, is_valid_language_tag, is_valid_math_delimiter,
+    math_accent_by_command, math_accent_by_value, math_matrix_style,
 };
 pub use page_geometry::{
     Orientation, PageGeometry, PageGeometryError, PageMargins, PaperSize, millimeters_to_points,

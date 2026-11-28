@@ -20,12 +20,24 @@ pub enum Block {
     Opaque(OpaqueNode),
 }
 
-/// 内置块环境类型；Section 有章节语义，Custom 是可重命名的通用容器。
+/// 内置块环境类型；Section 管理章节内容，Custom 与 Alignment 提供可嵌套的块宿主。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum BlockEnvironmentKind {
     Section,
     Custom,
+    Alignment,
+}
+
+/// 块内容的水平对齐方式；未设置时由容器或既有默认值决定。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum BlockAlignment {
+    Left,
+    Center,
+    Right,
+    #[serde(rename = "alignmentPoints")]
+    AlignmentPoints,
 }
 
 /// 可嵌套的块环境；标题独立于其有序正文子项。
@@ -35,6 +47,7 @@ pub struct BlockEnvironment {
     pub kind: BlockEnvironmentKind,
     pub definition_id: Option<String>,
     pub props: BTreeMap<String, Value>,
+    pub alignment: Option<BlockAlignment>,
     pub title: Option<Paragraph>,
     pub children: Vec<Block>,
     pub extra: BTreeMap<String, Value>,

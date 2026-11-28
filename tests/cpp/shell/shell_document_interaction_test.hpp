@@ -12,6 +12,8 @@ class ShellDocumentInteractionTest final : public ShellTestBase {
     void textFontWarningStatusBarTracksLayoutDiagnostics();
     void environmentHighlightSnapshotSelectsAndClearsActiveRects();
     void commandLineQueryProjectsRustCandidatesWithoutEditingTheDocument();
+    void tableCellAlignmentMovesCanvasCaretAndUndoesWithoutTyping();
+    void alignmentBlockAndInlineCommandsUseTheirSharedCanvasGeometry();
     void inputMethodContextFlowsFromViewModelToCanvas();
     void cancelledInputMethodStateAllowsTheNextCommit();
     void documentCanvasRoutesCommandKeysAndKeepsNormalEditingBehavior();

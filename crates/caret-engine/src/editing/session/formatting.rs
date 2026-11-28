@@ -6,6 +6,7 @@
 use super::super::environment::inline_adapter::{
     RunPropertyEnvironment, run_property_for_key, run_property_for_kind,
 };
+use super::super::environment::{EnvironmentKind, EnvironmentSource};
 use super::super::flow_format::{
     InheritedInlineStyle, inline_format_range_state, run_property_range_state,
 };
@@ -14,13 +15,17 @@ use super::super::session::history::{DocumentEditSnapshot, DocumentPatch, Sessio
 use super::super::text_map::TextMap;
 use super::super::{Affinity, EditError, Effect, InlineSpan, Pos};
 use super::Session;
-use caret_doc::{DocumentFontTarget, InlineEnvironmentKind, NodeId, Paragraph};
+use caret_doc::{
+    BlockAlignment, DocumentFontTarget, FlowContent, InlineEnvironmentKind, NodeId, Paragraph,
+    ParagraphContent,
+};
 #[cfg(test)]
 use inline_tree::format_value;
 use inline_tree::{
-    apply_font_family_to_range, apply_formats_to_range, clear_run_property_to_range,
-    effective_format_at_with_inherited, format_spans, format_spans_with_inherited,
-    set_run_property_to_range, unwrap_inline_environment, wrap_format_range,
+    apply_alignment_to_range, apply_font_family_to_range, apply_formats_to_range,
+    clear_run_property_to_range, effective_format_at_with_inherited, format_spans,
+    format_spans_with_inherited, set_run_property_to_range, unwrap_inline_environment,
+    wrap_format_range,
 };
 use std::collections::BTreeMap;
 
@@ -32,9 +37,7 @@ fn inherited_inline_style(
 }
 
 fn is_collapsed_text_range(anchor: &Pos, focus: &Pos) -> bool {
-    anchor.story == focus.story
-        && anchor.paragraph_id == focus.paragraph_id
-        && anchor.offset == focus.offset
+    anchor.same_text_position(focus)
 }
 
 /// 以选区起点为模板，把编辑目标换到 `location` 所在段落。
@@ -50,12 +53,48 @@ fn paragraph_inline_depth(location: &ParagraphLocation) -> usize {
     location.container.environment_depth() + 1
 }
 
+fn find_inline_alignment(nodes: &[ParagraphContent], target: &NodeId) -> Option<BlockAlignment> {
+    for node in nodes {
+        if let FlowContent::Environment(environment) = node {
+            if &environment.id == target && environment.kind == InlineEnvironmentKind::Alignment {
+                return environment.alignment();
+            }
+            if let Some(alignment) = find_inline_alignment(&environment.children, target) {
+                return Some(alignment);
+            }
+        }
+    }
+    None
+}
+
+fn update_inline_alignment(
+    nodes: &mut [ParagraphContent],
+    target: &NodeId,
+    alignment: BlockAlignment,
+) -> Result<bool, EditError> {
+    for node in nodes {
+        if let FlowContent::Environment(environment) = node {
+            if &environment.id == target && environment.kind == InlineEnvironmentKind::Alignment {
+                environment
+                    .set_alignment(alignment)
+                    .map_err(|_| EditError::UnsupportedInlineFormat)?;
+                return Ok(true);
+            }
+            if update_inline_alignment(&mut environment.children, target, alignment)? {
+                return Ok(true);
+            }
+        }
+    }
+    Ok(false)
+}
+
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub(super) struct PendingInlineStyle {
     bold: Option<bool>,
     italic: Option<bool>,
     run_properties: BTreeMap<&'static str, bool>,
     font_family: Option<String>,
+    alignment: Option<BlockAlignment>,
 }
 
 impl PendingInlineStyle {
@@ -64,6 +103,7 @@ impl PendingInlineStyle {
         self.italic = None;
         self.run_properties.clear();
         self.font_family = None;
+        self.alignment = None;
     }
 
     pub(super) fn get(&self, kind: InlineEnvironmentKind) -> Option<bool> {
@@ -71,6 +111,7 @@ impl PendingInlineStyle {
             InlineEnvironmentKind::Bold => self.bold,
             InlineEnvironmentKind::Italic => self.italic,
             InlineEnvironmentKind::Font => None,
+            InlineEnvironmentKind::Alignment => None,
         }
     }
 
@@ -83,6 +124,9 @@ impl PendingInlineStyle {
             InlineEnvironmentKind::Bold => self.bold = Some(value),
             InlineEnvironmentKind::Italic => self.italic = Some(value),
             InlineEnvironmentKind::Font => return Err(EditError::UnsupportedInlineFormat),
+            InlineEnvironmentKind::Alignment => {
+                return Err(EditError::UnsupportedInlineFormat);
+            }
         }
         Ok(())
     }
@@ -126,6 +170,11 @@ impl PendingInlineStyle {
             || self.italic.is_some()
             || !self.run_properties.is_empty()
             || self.font_family.is_some()
+            || self.alignment.is_some()
+    }
+
+    pub(super) fn has_pending_alignment(&self) -> bool {
+        self.alignment.is_some()
     }
 
     pub(super) fn shows_insertion_slot(&self) -> bool {
@@ -133,10 +182,138 @@ impl PendingInlineStyle {
             || self.italic == Some(true)
             || self.run_properties.values().any(|enabled| *enabled)
             || self.font_family.is_some()
+            || self.alignment.is_some()
     }
 }
 
 impl Session {
+    /// 是否能在当前文本焦点应用行内对齐；数学、组合输入和结构选区不支持。
+    pub(super) fn can_set_inline_alignment(&self) -> bool {
+        self.math_edit.is_none()
+            && self.composition.is_none()
+            && !self.has_structure_selection()
+            && self.paragraph_for(&self.selection.focus).is_ok()
+    }
+
+    /// 当前光标是否处于行内对齐环境；命令路由用于优先更新已有环境。
+    pub(super) fn has_current_inline_alignment(&self) -> bool {
+        self.can_set_inline_alignment()
+            && self
+                .current_inline_alignment_target()
+                .ok()
+                .flatten()
+                .is_some()
+    }
+
+    fn current_inline_alignment_target(
+        &self,
+    ) -> Result<Option<(Option<BlockAlignment>, NodeId)>, EditError> {
+        let focus = &self.selection.focus;
+        let paragraph = self.paragraph_for(focus)?;
+        let map = TextMap::new(paragraph)?;
+        for span in map
+            .inline_environment_stack_at(focus.offset, focus.affinity)
+            .into_iter()
+            .rev()
+        {
+            if span.source != EnvironmentSource::InlineEnvironment
+                || span.kind != EnvironmentKind::InlineAlignment
+            {
+                continue;
+            }
+            let Some(id) = span.id.as_ref() else {
+                continue;
+            };
+            return Ok(Some((
+                find_inline_alignment(&paragraph.inlines, id),
+                id.clone(),
+            )));
+        }
+        Ok(None)
+    }
+
+    /// 在换行拆分后清除待输入的对齐，避免样式扩散到新段落。
+    pub(super) fn clear_pending_inline_alignment(&mut self) {
+        self.pending_inline_style.alignment = None;
+    }
+
+    /// 按既有待输入样式历史移除对齐，并保留其他 pending 格式。
+    pub(super) fn remove_pending_inline_alignment(&mut self) -> Result<bool, EditError> {
+        if self.pending_inline_style.alignment.is_none() {
+            return Ok(false);
+        }
+        self.record_pending_style_edit(|style| {
+            style.alignment = None;
+            Ok(())
+        })?;
+        Ok(true)
+    }
+
+    /// 将当前文本选区包装为行内对齐，或为折叠光标设置后续输入样式。
+    pub(super) fn set_inline_alignment(
+        &mut self,
+        alignment: BlockAlignment,
+    ) -> Result<Effect, EditError> {
+        if alignment == BlockAlignment::AlignmentPoints {
+            return Err(EditError::UnsupportedInlineFormat);
+        }
+        if self.composition.is_some() {
+            return Err(EditError::CompositionPending);
+        }
+        if self.math_edit.is_some() || self.has_structure_selection() {
+            return Ok(Effect::default());
+        }
+        let inherited = inherited_inline_style(self.document.global_settings.theme.as_ref())?;
+        let (anchor, focus) = self.edit_range()?;
+
+        if is_collapsed_text_range(&anchor, &focus) {
+            if let Some((current, id)) = self.current_inline_alignment_target()? {
+                if current == Some(alignment) {
+                    return Ok(Effect::default());
+                }
+                let mut paragraph = self.paragraph_for(&focus)?.clone();
+                if !update_inline_alignment(&mut paragraph.inlines, &id, alignment)? {
+                    return Err(EditError::InvalidPosition);
+                }
+                return self.commit_alignment_paragraph(paragraph, &focus, true);
+            }
+
+            if self.pending_inline_style.alignment == Some(alignment) {
+                return Ok(Effect::default());
+            }
+            self.record_pending_style_edit(|style| {
+                style.alignment = Some(alignment);
+                Ok(())
+            })?;
+            return Ok(Effect::default());
+        }
+
+        let (start, end) = self.ordered_text_range(&anchor, &focus)?;
+        let mut edits = Vec::new();
+        self.visit_ordered_paragraph_ranges(&start, &end, |location, paragraph, _, range| {
+            if range.is_empty() {
+                return Ok(());
+            }
+            let mut updated = paragraph.clone();
+            apply_alignment_to_range(
+                &mut updated,
+                range.start,
+                range.end,
+                alignment,
+                paragraph_inline_depth(location),
+                inherited.clone(),
+            )?;
+            if updated != *paragraph {
+                edits.push((paragraph_edit_position(&start, location), updated));
+            }
+            Ok(())
+        })?;
+        if edits.is_empty() {
+            return Ok(Effect::default());
+        }
+        self.commit_alignment_paragraphs(edits, &start, &end)
+    }
+
     pub(super) fn remove_inline_environment_preserving_content(
         &mut self,
         environment_id: &NodeId,
@@ -377,7 +554,7 @@ impl Session {
                 end.offset,
                 family,
                 paragraph_inline_depth(location),
-                inherited,
+                inherited.clone(),
             )?;
             let mut edits = Vec::new();
             if paragraph != *original {
@@ -412,7 +589,10 @@ impl Session {
         &mut self,
         kind: InlineEnvironmentKind,
     ) -> Result<Effect, EditError> {
-        if matches!(kind, InlineEnvironmentKind::Font) {
+        if matches!(
+            kind,
+            InlineEnvironmentKind::Font | InlineEnvironmentKind::Alignment
+        ) {
             return Err(EditError::UnsupportedInlineFormat);
         }
         if self.composition.is_some() {
@@ -533,7 +713,11 @@ impl Session {
             .pending_inline_style
             .active_font_family()
             .map(str::to_owned);
-        if (formats.is_empty() && run_properties.is_empty() && font_family.is_none())
+        let alignment = self.pending_inline_style.alignment;
+        if (formats.is_empty()
+            && run_properties.is_empty()
+            && font_family.is_none()
+            && alignment.is_none())
             || start >= end
         {
             return Ok(());
@@ -565,10 +749,109 @@ impl Session {
                 snapped_end,
                 &family,
                 inline_depth,
+                inherited.clone(),
+            )?;
+        }
+        if let Some(alignment) = alignment {
+            apply_alignment_to_range(
+                paragraph,
+                snapped_start,
+                snapped_end,
+                alignment,
+                inline_depth,
                 inherited,
             )?;
         }
         Ok(())
+    }
+
+    fn commit_alignment_paragraph(
+        &mut self,
+        paragraph: Paragraph,
+        position: &Pos,
+        clear_pending_style: bool,
+    ) -> Result<Effect, EditError> {
+        self.commit_alignment_paragraphs_with_pending(
+            vec![(position.clone(), paragraph)],
+            position,
+            position,
+            clear_pending_style,
+        )
+    }
+
+    fn commit_alignment_paragraphs(
+        &mut self,
+        edits: Vec<(Pos, Paragraph)>,
+        start: &Pos,
+        end: &Pos,
+    ) -> Result<Effect, EditError> {
+        self.commit_alignment_paragraphs_with_pending(edits, start, end, true)
+    }
+
+    fn commit_alignment_paragraphs_with_pending(
+        &mut self,
+        edits: Vec<(Pos, Paragraph)>,
+        start: &Pos,
+        end: &Pos,
+        clear_pending_style: bool,
+    ) -> Result<Effect, EditError> {
+        if edits.is_empty() {
+            return Ok(Effect::default());
+        }
+        let before_selection = self.selection.clone();
+        let before_visual_affinity = self.selection_visual_affinity;
+        let before_anchor_visual_affinity = self.selection_anchor_visual_affinity;
+        let before_pending_style = self.pending_inline_style.clone();
+        let before_state_id = self.history_state_id;
+        let before_math_edit = self
+            .math_edit
+            .as_ref()
+            .map(super::math_edit::history_position);
+        let before_host_caret_position = self.host_caret_position.clone();
+        let ids = edits
+            .iter()
+            .map(|(position, _)| position.paragraph_id.clone());
+        let before =
+            super::history::paragraph_states_for_ids(&self.document, &self.paragraph_index, ids);
+        for (position, paragraph) in edits {
+            self.replace_paragraph(&position, paragraph)?;
+        }
+        let ids = before.iter().map(|state| state.id.clone());
+        let after =
+            super::history::paragraph_states_for_ids(&self.document, &self.paragraph_index, ids);
+        if before.is_empty() || after.is_empty() {
+            return Err(EditError::InvalidPosition);
+        }
+        if clear_pending_style {
+            self.pending_inline_style.clear();
+        }
+        self.text_map_cache.clear();
+        self.advance_history_merge_epoch();
+        let before_state = SessionHistoryState::new(
+            before_selection,
+            before_visual_affinity,
+            before_pending_style,
+            before_state_id,
+        )
+        .with_anchor_visual_affinity(before_anchor_visual_affinity)
+        .with_math_edit(before_math_edit)
+        .with_host_caret_position(before_host_caret_position);
+        self.commit_document_edit(
+            DocumentPatch::Paragraphs {
+                before,
+                after,
+                merge_group: None,
+                merge_epoch: self.history_merge_epoch,
+            },
+            before_state,
+            DocumentEditSnapshot::Body,
+        );
+        Ok(Effect {
+            document_changed: true,
+            changed_paragraph_id: (start.paragraph_id == end.paragraph_id)
+                .then_some(start.paragraph_id.clone()),
+            ..Effect::default()
+        })
     }
 
     /// 记录一次仅修改待输入格式的事务；撤销合并粒度沿用 `PendingStyle` 补丁语义。
@@ -627,3 +910,6 @@ pub(super) mod inline_tree;
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+mod alignment_tests;

@@ -117,10 +117,11 @@ TextFlow { runs: Vec<Run> }
 Run { text, language?, props }  # text 保留原始 Unicode 码点序列
 InlineEnvironment<Child> { id, kind, definitionId?, props, children: Vec<Child> }
 
-BlockEnvironment { id, kind, definitionId?, props, title?: Paragraph, children: Vec<Block> }
-Table { id, rows: Vec<TableRow> }
+BlockEnvironment { id, kind, definitionId?, props, alignment?, title?: Paragraph, children: Vec<Block> }
+Table { id, rows: Vec<TableRow>, alignmentRanges?: Vec<TableAlignmentRange> }
+TableAlignmentRange { axis, start, end, alignment }
 TableRow { id, cells: Vec<TableCell> }
-TableCell { id, blocks: Vec<Block> }
+TableCell { id, alignment?, blocks: Vec<Block> }
 Equation { id, mathTree }
 Align { id, rows: Vec<MathAlignRow> }
 MathAlignRow { id, cells: Vec<MathTree> }

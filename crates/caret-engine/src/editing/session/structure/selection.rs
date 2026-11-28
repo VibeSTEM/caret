@@ -53,7 +53,7 @@ struct StructureRangeTextEdits {
 impl Session {
     /// 删除结构选区覆盖的文字与块节点，并作为一个历史操作提交。
     ///
-    /// 覆盖的 Section/Custom 以整棵环境删除，Equation/Align 作为原子块删除；范围
+    /// 覆盖的 Section/Custom 以整棵环境删除，Equation/Align/Table 作为原子块删除；范围
     /// 中间与终点侧的普通文本段落按纯文本跨段删除语义并入起点段落。端点不是文本
     /// （含块外侧边界）或两端结构上不可合并（不同容器、标题段落、中间夹有不可合并
     /// 块等）时退回对象删除语义，仅截断两端文字并移除中间段落。校验失败时文档、
@@ -67,6 +67,22 @@ impl Session {
         let Some(plan) = self.plan_structure_range_deletion()? else {
             return Ok(None);
         };
+        Ok(Some(self.commit_structure_range_deletion(plan)))
+    }
+
+    /// 删除一个已确认的原子块，保留当前光标作为撤销落点。
+    pub(in crate::editing::session) fn delete_atomic_block(
+        &mut self,
+        block_id: NodeId,
+    ) -> Result<Effect, EditError> {
+        let (start, end) = super::block_range(block_id.clone(), true);
+        let plan = self
+            .plan_block_range_deletion(&start, &end, &[], &[block_id], None)?
+            .ok_or(EditError::InvalidPosition)?;
+        Ok(self.commit_structure_range_deletion(plan))
+    }
+
+    fn commit_structure_range_deletion(&mut self, plan: StructureRangeDeletion) -> Effect {
         let mut patches = plan.node_patches;
         // 合并或中间段删除可能只登记 before 快照（after 为空即删除段落），因此不能
         // 只在 after 非空时补丁；否则重做无法删除段落、撤销也会与文档状态不一致。
@@ -82,11 +98,11 @@ impl Session {
         self.park_structure_range_caret(&plan.caret);
         self.document = plan.document;
         self.install_structure_range_edit(patches, before);
-        Ok(Some(Effect {
+        Effect {
             document_changed: true,
             selection_changed: true,
             ..Effect::default()
-        }))
+        }
     }
 
     /// 用一次可编辑操作替换整个结构选区，并合并为一个历史操作。
@@ -399,9 +415,18 @@ impl Session {
         };
         let (environments, atomic_blocks) = self.structure_range_block_nodes()?;
         let text_bounds = self.usable_structure_text_bounds()?;
+        self.plan_block_range_deletion(&start, &end, &environments, &atomic_blocks, text_bounds)
+    }
 
-        let mut node_patches =
-            self.structure_node_deletion_patches(&environments, &atomic_blocks)?;
+    fn plan_block_range_deletion(
+        &self,
+        start: &DocumentRangeEndpoint,
+        end: &DocumentRangeEndpoint,
+        environments: &[NodeId],
+        atomic_blocks: &[NodeId],
+        text_bounds: Option<(Pos, Pos, usize, usize)>,
+    ) -> Result<Option<StructureRangeDeletion>, EditError> {
+        let mut node_patches = self.structure_node_deletion_patches(environments, atomic_blocks)?;
         let mut document_after_nodes = self.document.clone();
         for patch in &node_patches {
             if !patch.redo(&mut document_after_nodes) {
@@ -430,10 +455,10 @@ impl Session {
             before_ids,
             surviving_ids,
         } = self.plan_structure_range_text(
-            &start,
-            &end,
+            start,
+            end,
             &text_bounds,
-            &environments,
+            environments,
             &document_after_nodes,
         )?;
         // 移除范围中间的普通段落也可能再次清空文档；与节点删除一样补一个可编辑空段落。
@@ -473,8 +498,8 @@ impl Session {
             return Err(EditError::InvalidPosition);
         }
         let caret = self.structure_range_caret(
-            &start,
-            &end,
+            start,
+            end,
             &text_bounds,
             &document,
             &after_index,

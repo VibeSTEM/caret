@@ -521,9 +521,16 @@ impl Session {
         if location.is_title || location.story != focus.story {
             return Err(EditError::InvalidPosition);
         }
-        let container = location.container.clone();
-        let Some(&sibling_index) = location.block_path.last() else {
-            return Err(EditError::InvalidPosition);
+        let alignment_block = paragraph_ops::alignment_block_slot(&self.document.body, &location);
+        let (container, sibling_index) = match alignment_block {
+            Some(slot) => slot,
+            None => (
+                location.container.clone(),
+                *location
+                    .block_path
+                    .last()
+                    .ok_or(EditError::InvalidPosition)?,
+            ),
         };
         let paragraph = self.paragraph_for(&focus)?.clone();
         let paragraph_map = TextMap::new(&paragraph)?;
@@ -574,7 +581,9 @@ impl Session {
             }
             _ => return Err(EditError::InvalidPosition),
         };
-        let current = Block::Paragraph(paragraph.clone());
+        let current = paragraph_ops::block_list_in_container(&self.document.body, &container)
+            .and_then(|blocks| blocks.get(sibling_index))
+            .ok_or(EditError::InvalidPosition)?;
         let (after, next_position) = if paragraph_empty {
             (vec![block, current.clone()], focus.clone())
         } else {
@@ -596,7 +605,17 @@ impl Session {
                 affinity: Affinity::Downstream,
             };
             (
-                vec![Block::Paragraph(left), block, Block::Paragraph(next)],
+                vec![
+                    if let Block::Environment(environment) = current {
+                        let mut environment = environment.clone();
+                        environment.children[0] = Block::Paragraph(left);
+                        Block::Environment(environment)
+                    } else {
+                        Block::Paragraph(left)
+                    },
+                    block,
+                    Block::Paragraph(next),
+                ],
                 position,
             )
         };
@@ -610,7 +629,7 @@ impl Session {
         Ok(DisplayMathInsertPlan {
             container,
             sibling_index,
-            before: current,
+            before: current.clone(),
             after,
             next_position,
             target: MathEditTarget::Block { block_id, align },

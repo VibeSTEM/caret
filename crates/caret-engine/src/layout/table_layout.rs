@@ -76,6 +76,7 @@ pub(super) struct TableShapingRequest<'a> {
     pub(super) document: &'a Document,
     pub(super) table: &'a caret_doc::Table,
     pub(super) container: &'a BlockContainerPath,
+    pub(super) inherited_alignment: Option<caret_doc::BlockAlignment>,
     pub(super) space_before_pt: f32,
     pub(super) space_after_pt: f32,
     pub(super) reuse: Option<(&'a DocumentLayoutSnapshot, Option<&'a NodeId>)>,
@@ -95,6 +96,7 @@ enum CellLayoutItem<'a> {
         paragraph: &'a Paragraph,
         story: StoryId,
         container: BlockContainerPath,
+        inherited_alignment: Option<caret_doc::BlockAlignment>,
     },
     Math(MathBlockSource),
 }
@@ -103,6 +105,7 @@ fn flatten_cell_layout_blocks<'a>(
     blocks: &'a [Block],
     container: &BlockContainerPath,
     cell_story: &StoryId,
+    inherited_alignment: Option<caret_doc::BlockAlignment>,
     output: &mut Vec<CellLayoutItem<'a>>,
 ) -> Result<(), DocumentLayoutError> {
     for block in blocks {
@@ -111,6 +114,7 @@ fn flatten_cell_layout_blocks<'a>(
                 paragraph,
                 story: cell_story.clone(),
                 container: container.clone(),
+                inherited_alignment,
             }),
             Block::Equation(equation) => {
                 output.push(CellLayoutItem::Math(MathBlockSource::Equation(
@@ -121,6 +125,7 @@ fn flatten_cell_layout_blocks<'a>(
                 output.push(CellLayoutItem::Math(MathBlockSource::Align(align.clone())));
             }
             Block::Environment(environment) => {
+                let inherited_alignment = environment.alignment.or(inherited_alignment);
                 let mut child_container = container.clone();
                 child_container.push(ContainerStep::Environment(environment.id.clone()));
                 if let Some(title) = &environment.title {
@@ -128,12 +133,14 @@ fn flatten_cell_layout_blocks<'a>(
                         paragraph: title,
                         story: StoryId::EnvironmentTitle(environment.id.clone()),
                         container: child_container.clone(),
+                        inherited_alignment,
                     });
                 }
                 flatten_cell_layout_blocks(
                     &environment.children,
                     &child_container,
                     cell_story,
+                    inherited_alignment,
                     output,
                 )?;
             }
@@ -146,6 +153,26 @@ fn flatten_cell_layout_blocks<'a>(
     Ok(())
 }
 
+fn resolved_axis_alignments(
+    table: &caret_doc::Table,
+    axis: caret_doc::TableAlignmentAxis,
+    count: usize,
+) -> Vec<Option<caret_doc::BlockAlignment>> {
+    let mut alignments = vec![None; count];
+    for range in table
+        .alignment_ranges
+        .iter()
+        .filter(|range| range.axis == axis)
+    {
+        let start = range.start.min(count);
+        let end = range.end.min(count);
+        for alignment in alignments.get_mut(start..end).into_iter().flatten() {
+            *alignment = Some(range.alignment);
+        }
+    }
+    alignments
+}
+
 impl DocumentLayoutService {
     pub(super) fn shape_table(
         &mut self,
@@ -156,6 +183,7 @@ impl DocumentLayoutService {
             document,
             table,
             container,
+            inherited_alignment,
             space_before_pt,
             space_after_pt,
             reuse,
@@ -189,14 +217,24 @@ impl DocumentLayoutService {
         )
         .map_err(|error| DocumentLayoutError::Paragraph(error.to_string()))?;
         let table_id = table.id.clone();
+        let row_alignments =
+            resolved_axis_alignments(table, caret_doc::TableAlignmentAxis::Row, table.rows.len());
+        let column_alignments =
+            resolved_axis_alignments(table, caret_doc::TableAlignmentAxis::Column, column_count);
         let mut paragraphs = Vec::new();
         let mut styles = Vec::new();
         let mut measured_rows = Vec::with_capacity(table.rows.len());
         let mut shaped_rows = Vec::with_capacity(table.rows.len());
-        for row in &table.rows {
+        for (row_index, row) in table.rows.iter().enumerate() {
+            let row_alignment = row_alignments.get(row_index).copied().flatten();
             let mut measured_cells = Vec::with_capacity(row.cells.len());
             let mut shaped_cells = Vec::with_capacity(row.cells.len());
             for (cell_index, cell) in row.cells.iter().enumerate() {
+                let inherited_cell_alignment = cell
+                    .alignment
+                    .or(row_alignment)
+                    .or_else(|| column_alignments.get(cell_index).copied().flatten())
+                    .or(inherited_alignment);
                 let story = StoryId::TableCell {
                     table_id: table_id.clone(),
                     row_id: row.id.clone(),
@@ -219,6 +257,7 @@ impl DocumentLayoutService {
                     &cell.blocks,
                     &cell_container,
                     &story,
+                    inherited_cell_alignment,
                     &mut layout_items,
                 )?;
                 for item in layout_items {
@@ -250,10 +289,14 @@ impl DocumentLayoutService {
                                     math_block_host_metrics(&source, &layout, &math_context)?;
                                 (layout, text_layouts, host_metrics)
                             };
+                            let x_offset_pt = caret_layout::alignment_points_offset_pt(
+                                column_width_pt,
+                                layout.width,
+                            ) as f32;
                             math_blocks.push(ShapedCellMathBlock {
                                 math_id: math_id_for_source(&source),
                                 source,
-                                x_offset_pt: (column_width_pt as f32 - layout.width as f32) / 2.0,
+                                x_offset_pt,
                                 layout,
                                 text_layouts,
                                 baseline_pt: f64::from(host_metrics.baseline_pt),
@@ -271,6 +314,7 @@ impl DocumentLayoutService {
                             paragraph,
                             story: paragraph_story,
                             container: paragraph_container,
+                            inherited_alignment,
                         } => {
                             let (laid_out, style) = self.shape_paragraph(
                                 catalog,
@@ -280,6 +324,7 @@ impl DocumentLayoutService {
                                     story: paragraph_story,
                                     container: &paragraph_container,
                                     width_pt: column_width_pt as f32,
+                                    inherited_alignment,
                                     reuse,
                                     settings,
                                 },
@@ -505,4 +550,273 @@ pub(super) fn expand_table_fragments(
         }
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use std::collections::BTreeMap;
+
+    use caret_doc::{
+        Block, BlockAlignment, BlockEnvironment, BlockEnvironmentKind, Document, InlineEnvironment,
+        InlineEnvironmentKind, NodeId, Paragraph, ParagraphContent, Run, Table, TableAlignmentAxis,
+        TableAlignmentRange, TableCell, TableRow, TextFlow,
+    };
+    use caret_layout::{FontCatalog, PositionedGlyphLayoutItem, ShapingStyle};
+
+    use super::super::{DocumentLayoutService, DocumentLayoutSnapshot};
+
+    fn paragraph(text: &str) -> Paragraph {
+        let mut paragraph = Paragraph::empty(NodeId::generate());
+        paragraph.inlines = vec![ParagraphContent::Text(TextFlow {
+            runs: vec![Run {
+                text: text.to_owned(),
+                language: Some("en".to_owned()),
+                props: BTreeMap::new(),
+                extra: BTreeMap::new(),
+            }],
+            extra: BTreeMap::new(),
+        })];
+        paragraph
+    }
+
+    fn first_glyph_x(snapshot: &DocumentLayoutSnapshot, paragraph_id: &NodeId) -> f32 {
+        snapshot
+            .paragraph_by_id(paragraph_id)
+            .and_then(|paragraph| paragraph.layout.layout.lines().next())
+            .and_then(|line| {
+                line.items().find_map(|item| match item {
+                    PositionedGlyphLayoutItem::GlyphRun(run) => {
+                        run.positioned_glyphs().next().map(|glyph| glyph.x)
+                    }
+                    PositionedGlyphLayoutItem::InlineBox(_) => None,
+                })
+            })
+            .unwrap_or_else(|| panic!("missing first glyph for paragraph {paragraph_id}"))
+    }
+
+    #[test]
+    fn table_alignment_ranges_resolve_axes_once_with_explicit_and_nested_precedence() {
+        let make_cell = |block| TableCell {
+            id: NodeId::generate(),
+            alignment: None,
+            blocks: vec![block],
+        };
+        let nested = paragraph("shared cell text");
+        let nested_id = nested.id.clone();
+        let nested_environment = BlockEnvironment {
+            id: NodeId::generate(),
+            kind: BlockEnvironmentKind::Custom,
+            definition_id: None,
+            props: BTreeMap::new(),
+            alignment: Some(BlockAlignment::Left),
+            title: None,
+            children: vec![Block::Paragraph(nested)],
+            extra: BTreeMap::new(),
+        };
+        let row_paragraph = paragraph("shared cell text");
+        let row_id = row_paragraph.id.clone();
+        let outer_paragraph = paragraph("shared cell text");
+        let outer_id = outer_paragraph.id.clone();
+        let column_text = "cell prefix Label!";
+        let column_prefix = "cell prefix ";
+        let mut column_paragraph = paragraph(column_text);
+        column_paragraph.layout = Some(caret_doc::ParagraphLayoutOverrides {
+            first_line_indent_chars: Some(1),
+            ..caret_doc::ParagraphLayoutOverrides::default()
+        });
+        column_paragraph.inlines = vec![
+            ParagraphContent::Text(TextFlow {
+                runs: vec![Run {
+                    text: column_prefix.to_owned(),
+                    language: Some("en".to_owned()),
+                    props: BTreeMap::new(),
+                    extra: BTreeMap::new(),
+                }],
+                extra: BTreeMap::new(),
+            }),
+            ParagraphContent::Environment(InlineEnvironment {
+                id: NodeId::generate(),
+                kind: InlineEnvironmentKind::Alignment,
+                definition_id: None,
+                props: BTreeMap::from([(
+                    "alignment".to_owned(),
+                    serde_json::Value::String("right".to_owned()),
+                )]),
+                children: vec![ParagraphContent::Text(TextFlow {
+                    runs: vec![Run {
+                        text: "Label".to_owned(),
+                        language: Some("en".to_owned()),
+                        props: BTreeMap::new(),
+                        extra: BTreeMap::new(),
+                    }],
+                    extra: BTreeMap::new(),
+                })],
+                extra: BTreeMap::new(),
+            }),
+            ParagraphContent::Text(TextFlow {
+                runs: vec![Run {
+                    text: "!".to_owned(),
+                    language: Some("en".to_owned()),
+                    props: BTreeMap::new(),
+                    extra: BTreeMap::new(),
+                }],
+                extra: BTreeMap::new(),
+            }),
+        ];
+        let column_id = column_paragraph.id.clone();
+        let mut explicit = paragraph("shared cell text");
+        explicit.layout = Some(caret_doc::ParagraphLayoutOverrides {
+            alignment: Some(BlockAlignment::Right),
+            ..caret_doc::ParagraphLayoutOverrides::default()
+        });
+        let explicit_id = explicit.id.clone();
+        let table = Table {
+            id: NodeId::generate(),
+            rows: vec![
+                TableRow {
+                    id: NodeId::generate(),
+                    cells: vec![
+                        make_cell(Block::Environment(nested_environment)),
+                        make_cell(Block::Paragraph(row_paragraph)),
+                        make_cell(Block::Paragraph(paragraph("shared cell text"))),
+                    ],
+                },
+                TableRow {
+                    id: NodeId::generate(),
+                    cells: vec![
+                        make_cell(Block::Paragraph(outer_paragraph)),
+                        make_cell(Block::Paragraph(column_paragraph)),
+                        make_cell(Block::Paragraph(explicit)),
+                    ],
+                },
+            ],
+            alignment_ranges: vec![
+                TableAlignmentRange {
+                    axis: TableAlignmentAxis::Row,
+                    start: 0,
+                    end: 1,
+                    alignment: BlockAlignment::Right,
+                },
+                TableAlignmentRange {
+                    axis: TableAlignmentAxis::Column,
+                    start: 1,
+                    end: 2,
+                    alignment: BlockAlignment::Center,
+                },
+            ],
+        };
+        let mut document = Document::blank();
+        document.body = vec![Block::Environment(BlockEnvironment {
+            id: NodeId::generate(),
+            kind: BlockEnvironmentKind::Section,
+            definition_id: None,
+            props: BTreeMap::new(),
+            alignment: Some(BlockAlignment::Left),
+            title: None,
+            children: vec![Block::Table(table)],
+            extra: BTreeMap::new(),
+        })];
+        let section_text = "section prefix Label!";
+        let section_prefix = "section prefix ";
+        let mut section_paragraph = paragraph(section_text);
+        section_paragraph.layout = Some(caret_doc::ParagraphLayoutOverrides {
+            first_line_indent_chars: Some(1),
+            ..caret_doc::ParagraphLayoutOverrides::default()
+        });
+        section_paragraph.inlines = vec![
+            ParagraphContent::Text(TextFlow {
+                runs: vec![Run {
+                    text: section_prefix.to_owned(),
+                    language: Some("en".to_owned()),
+                    props: BTreeMap::new(),
+                    extra: BTreeMap::new(),
+                }],
+                extra: BTreeMap::new(),
+            }),
+            ParagraphContent::Environment(InlineEnvironment {
+                id: NodeId::generate(),
+                kind: InlineEnvironmentKind::Alignment,
+                definition_id: None,
+                props: BTreeMap::from([(
+                    "alignment".to_owned(),
+                    serde_json::Value::String("right".to_owned()),
+                )]),
+                children: vec![ParagraphContent::Text(TextFlow {
+                    runs: vec![Run {
+                        text: "Label".to_owned(),
+                        language: Some("en".to_owned()),
+                        props: BTreeMap::new(),
+                        extra: BTreeMap::new(),
+                    }],
+                    extra: BTreeMap::new(),
+                })],
+                extra: BTreeMap::new(),
+            }),
+            ParagraphContent::Text(TextFlow {
+                runs: vec![Run {
+                    text: "!".to_owned(),
+                    language: Some("en".to_owned()),
+                    props: BTreeMap::new(),
+                    extra: BTreeMap::new(),
+                }],
+                extra: BTreeMap::new(),
+            }),
+        ];
+        let section_paragraph_id = section_paragraph.id.clone();
+        document.body.push(Block::Environment(BlockEnvironment {
+            id: NodeId::generate(),
+            kind: BlockEnvironmentKind::Section,
+            definition_id: None,
+            props: BTreeMap::new(),
+            alignment: Some(BlockAlignment::Center),
+            title: None,
+            children: vec![Block::Paragraph(section_paragraph)],
+            extra: BTreeMap::new(),
+        }));
+        let mut service = DocumentLayoutService::new();
+        let mut catalog = FontCatalog::system()
+            .unwrap_or_else(|error| panic!("system font catalog failed: {error}"));
+        let snapshot = service
+            .layout(&document, 1, &mut catalog, &ShapingStyle::new(1200))
+            .unwrap_or_else(|error| panic!("table alignment layout failed: {error}"));
+
+        let nested_x = first_glyph_x(&snapshot, &nested_id);
+        let row_x = first_glyph_x(&snapshot, &row_id);
+        let outer_x = first_glyph_x(&snapshot, &outer_id);
+        let column_x = first_glyph_x(&snapshot, &column_id);
+        let explicit_x = first_glyph_x(&snapshot, &explicit_id);
+        assert!(nested_x < row_x, "nested alignment overrides the row rule");
+        assert!(
+            row_x > column_x && column_x > outer_x,
+            "row > column > outer precedence must hold"
+        );
+        assert!(
+            explicit_x > outer_x,
+            "explicit paragraph alignment overrides table and outer rules"
+        );
+        let column_layout = snapshot
+            .paragraph_by_id(&column_id)
+            .unwrap_or_else(|| panic!("missing column paragraph"));
+        let label_bounds = column_layout
+            .layout
+            .selection_geometry(column_prefix.len()..column_prefix.len() + "Label".len())
+            .and_then(|rectangles| rectangles.first().map(|(bounds, _)| *bounds))
+            .unwrap_or_else(|| panic!("column label has no selection geometry"));
+        assert!(
+            label_bounds.x1 > f64::from(column_layout.layout_width_pt - 10.0),
+            "column Center alignment and paragraph indent must compose with the right label: {label_bounds:?}"
+        );
+        let section_layout = snapshot
+            .paragraph_by_id(&section_paragraph_id)
+            .unwrap_or_else(|| panic!("missing section paragraph"));
+        let section_label_bounds = section_layout
+            .layout
+            .selection_geometry(section_prefix.len()..section_prefix.len() + "Label".len())
+            .and_then(|rectangles| rectangles.first().map(|(bounds, _)| *bounds))
+            .unwrap_or_else(|| panic!("section label has no selection geometry"));
+        assert!(
+            section_label_bounds.x1 > f64::from(section_layout.layout_width_pt - 10.0),
+            "Section Center alignment and paragraph indent must compose with the right label: {section_label_bounds:?}"
+        );
+    }
 }

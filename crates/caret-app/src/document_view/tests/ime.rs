@@ -158,6 +158,7 @@ fn section_with_body(title: &str, body: &str) -> (Block, NodeId) {
             props: BTreeMap::new(),
             title: Some(paragraph_with_text(title)),
             children: vec![Block::Paragraph(paragraph)],
+            alignment: None,
             extra: BTreeMap::new(),
         }),
         id,

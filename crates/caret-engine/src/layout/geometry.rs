@@ -777,6 +777,62 @@ impl DocumentLayoutSnapshot {
 }
 
 impl DocumentLayoutSnapshot {
+    /// 返回显式设置过块对齐的段落行框几何；容器继承对齐不生成段落独立高亮。
+    pub fn explicit_paragraph_alignment_geometry(
+        &self,
+        paragraph_id: &NodeId,
+    ) -> Option<Vec<PageSelectionRect>> {
+        let paragraph = self.paragraph_by_id(paragraph_id)?;
+        paragraph
+            .source_paragraph
+            .layout
+            .as_ref()
+            .and_then(|layout| layout.alignment)?;
+
+        let width_pt = f64::from(paragraph.layout_width_pt);
+        if !width_pt.is_finite() || width_pt <= 0.0 {
+            return None;
+        }
+        let mut rectangles = Vec::new();
+        for (line_index, line) in paragraph.layout.paragraph.lines.iter().enumerate() {
+            let Some(location) = paragraph
+                .line_locations
+                .get(line_index)
+                .and_then(Option::as_ref)
+            else {
+                continue;
+            };
+            let page = self.pages.get(location.page_index)?;
+            let mut rectangle = PageSelectionRect {
+                page_index: location.page_index,
+                x0_pt: location.x0_pt,
+                y0_pt: location.y0_pt,
+                x1_pt: location.x0_pt + width_pt,
+                y1_pt: location.y0_pt + f64::from(line.metrics.height_pt),
+            };
+            if let Some(clip) = location.clip {
+                rectangle.x0_pt = rectangle.x0_pt.max(clip.x0_pt);
+                rectangle.y0_pt = rectangle.y0_pt.max(clip.y0_pt);
+                rectangle.x1_pt = rectangle.x1_pt.min(clip.x1_pt);
+                rectangle.y1_pt = rectangle.y1_pt.min(clip.y1_pt);
+            }
+            rectangle.x0_pt = rectangle.x0_pt.clamp(0.0, page.width_pt);
+            rectangle.y0_pt = rectangle.y0_pt.clamp(0.0, page.height_pt);
+            rectangle.x1_pt = rectangle.x1_pt.clamp(rectangle.x0_pt, page.width_pt);
+            rectangle.y1_pt = rectangle.y1_pt.clamp(rectangle.y0_pt, page.height_pt);
+            if rectangle.x0_pt.is_finite()
+                && rectangle.y0_pt.is_finite()
+                && rectangle.x1_pt.is_finite()
+                && rectangle.y1_pt.is_finite()
+                && rectangle.x0_pt < rectangle.x1_pt
+                && rectangle.y0_pt < rectangle.y1_pt
+            {
+                rectangles.push(rectangle);
+            }
+        }
+        Some(rectangles)
+    }
+
     /// 根据已提交的 Rust 光标位置返回插入点几何，覆盖分页片段和自定义行框。
     pub fn caret_geometry(
         &self,

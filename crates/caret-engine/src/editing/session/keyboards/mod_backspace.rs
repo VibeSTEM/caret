@@ -30,7 +30,18 @@ impl Session {
             }
             return self.math_mod_backspace();
         }
-        if self.selection.anchor == self.selection.focus
+        let collapsed = self
+            .selection
+            .anchor
+            .same_text_position(&self.selection.focus);
+        if collapsed
+            && self.pending_inline_style.has_pending_alignment()
+            && !self.has_current_inline_alignment()
+        {
+            self.remove_pending_inline_alignment()?;
+            return Ok(Effect::default());
+        }
+        if collapsed
             && let Some(environment) = self
                 .current_environment_view()?
                 .innermost_unwrappable_inline()

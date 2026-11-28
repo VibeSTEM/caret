@@ -40,7 +40,9 @@ pub(crate) fn block_from_value(value: Value) -> Result<Block, ModelError> {
         Some("environment") if object.get("scope").and_then(Value::as_str) == Some("block") => {
             let kind = object.get("kind").and_then(Value::as_str);
             match kind {
-                Some("section") | Some("custom") => parse_block_environment(value),
+                Some("section") | Some("custom") | Some("alignment") => {
+                    parse_block_environment(value)
+                }
                 _ => Ok(Block::Opaque(OpaqueNode { raw: value })),
             }
         }
@@ -358,6 +360,9 @@ fn supported_inline_environment(value: &Value) -> MathTreeSupport {
     let Some(kind) = InlineEnvironmentKind::from_storage_name(kind_name) else {
         return MathTreeSupport::FutureOpaque;
     };
+    if kind == InlineEnvironmentKind::Alignment {
+        return MathTreeSupport::Invalid;
+    }
     if !valid_node_id(object) {
         return MathTreeSupport::Invalid;
     }
@@ -644,8 +649,18 @@ fn parse_table(value: Value) -> Result<Block, ModelError> {
     object.remove("type");
     let id = parse_id_field(&mut object)?;
     let rows = take_nodes(&mut object, "rows", parse_table_row)?;
+    let alignment_ranges = object
+        .remove("alignmentRanges")
+        .map(serde_json::from_value)
+        .transpose()
+        .map_err(|error| ModelError::InvalidDocument(error.to_string()))?
+        .unwrap_or_default();
     reject_unknown_table_fields(&object, "table")?;
-    Ok(Block::Table(Table { id, rows }))
+    Ok(Block::Table(Table {
+        id,
+        rows,
+        alignment_ranges,
+    }))
 }
 
 fn parse_table_row(value: Value) -> Result<TableRow, ModelError> {
@@ -663,9 +678,18 @@ fn parse_table_cell(value: Value) -> Result<TableCell, ModelError> {
         ModelError::InvalidDocument("table cell node must be an object".to_owned())
     })?;
     let id = parse_id_field(&mut object)?;
+    let alignment = object
+        .remove("alignment")
+        .map(serde_json::from_value)
+        .transpose()
+        .map_err(|error| ModelError::InvalidDocument(error.to_string()))?;
     let blocks = take_nodes(&mut object, "blocks", block_from_value)?;
     reject_unknown_table_fields(&object, "table cell")?;
-    Ok(TableCell { id, blocks })
+    Ok(TableCell {
+        id,
+        alignment,
+        blocks,
+    })
 }
 
 fn reject_unknown_table_fields(object: &Map<String, Value>, node: &str) -> Result<(), ModelError> {
@@ -691,6 +715,13 @@ fn table_to_value(table: &Table) -> Result<Value, ModelError> {
                 .collect::<Result<Vec<_>, _>>()?;
             let mut cell_object = Map::new();
             cell_object.insert("id".to_owned(), Value::String(cell.id.0.clone()));
+            if let Some(alignment) = cell.alignment {
+                cell_object.insert(
+                    "alignment".to_owned(),
+                    serde_json::to_value(alignment)
+                        .map_err(|error| ModelError::InvalidDocument(error.to_string()))?,
+                );
+            }
             cell_object.insert("blocks".to_owned(), Value::Array(blocks));
             cells.push(Value::Object(cell_object));
         }
@@ -703,6 +734,13 @@ fn table_to_value(table: &Table) -> Result<Value, ModelError> {
     object.insert("type".to_owned(), Value::String("table".to_owned()));
     object.insert("id".to_owned(), Value::String(table.id.0.clone()));
     object.insert("rows".to_owned(), Value::Array(rows));
+    if !table.alignment_ranges.is_empty() {
+        object.insert(
+            "alignmentRanges".to_owned(),
+            serde_json::to_value(&table.alignment_ranges)
+                .map_err(|error| ModelError::InvalidDocument(error.to_string()))?,
+        );
+    }
     Ok(Value::Object(object))
 }
 
@@ -719,6 +757,7 @@ fn parse_block_environment(value: Value) -> Result<Block, ModelError> {
     let kind = match kind.as_str() {
         "section" => BlockEnvironmentKind::Section,
         "custom" => BlockEnvironmentKind::Custom,
+        "alignment" => BlockEnvironmentKind::Alignment,
         _ => return Err(ModelError::InvalidEnvironmentScope(kind)),
     };
     let children = take_nodes(&mut object, "children", block_from_value)?;
@@ -733,6 +772,11 @@ fn parse_block_environment(value: Value) -> Result<Block, ModelError> {
         kind,
         definition_id: take_optional_string(&mut object, "definitionId")?,
         props: take_map(&mut object, "props")?,
+        alignment: object
+            .remove("alignment")
+            .map(serde_json::from_value)
+            .transpose()
+            .map_err(|error| ModelError::InvalidDocument(error.to_string()))?,
         title,
         children,
         extra: object.into_iter().collect(),
@@ -843,6 +887,7 @@ pub(crate) fn block_to_value(block: &Block) -> Result<Value, ModelError> {
                 id: &value.id,
                 definition_id: &value.definition_id,
                 props: &value.props,
+                alignment: value.alignment,
                 title: value.title.as_ref(),
                 children: &value.children,
                 extra: &value.extra,
@@ -866,6 +911,7 @@ pub(crate) fn paragraph_content_to_value(content: &ParagraphContent) -> Result<V
                 id: &value.id,
                 definition_id: &value.definition_id,
                 props: &value.props,
+                alignment: None,
                 title: None,
                 children: &value.children,
                 extra: &value.extra,
@@ -888,6 +934,7 @@ pub(crate) fn math_content_to_value(content: &MathContent) -> Result<Value, Mode
                 id: &value.id,
                 definition_id: &value.definition_id,
                 props: &value.props,
+                alignment: None,
                 title: None,
                 children: &value.children,
                 extra: &value.extra,
@@ -926,6 +973,7 @@ impl EnvironmentKindName for BlockEnvironmentKind {
         match self {
             Self::Section => "section",
             Self::Custom => "custom",
+            Self::Alignment => "alignment",
         }
     }
 }
@@ -936,6 +984,7 @@ struct EnvironmentValue<'a, K, T> {
     id: &'a NodeId,
     definition_id: &'a Option<String>,
     props: &'a BTreeMap<String, Value>,
+    alignment: Option<super::BlockAlignment>,
     title: Option<&'a Paragraph>,
     children: &'a [T],
     extra: &'a BTreeMap<String, Value>,
@@ -966,6 +1015,13 @@ fn environment_to_value<K: EnvironmentKindName, T>(
         "props".to_owned(),
         Value::Object(environment.props.clone().into_iter().collect()),
     );
+    if let Some(alignment) = environment.alignment {
+        object.insert(
+            "alignment".to_owned(),
+            serde_json::to_value(alignment)
+                .map_err(|error| ModelError::InvalidDocument(error.to_string()))?,
+        );
+    }
     if let Some(title) = environment.title {
         object.insert(
             "title".to_owned(),

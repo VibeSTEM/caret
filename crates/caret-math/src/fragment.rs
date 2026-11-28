@@ -497,6 +497,14 @@ fn check_environment(
                 }
             }
         }
+        InlineEnvironmentKind::Alignment => {
+            return Err(loss(
+                path,
+                MathLossReason::EnvironmentProperty {
+                    key: "alignment".to_owned(),
+                },
+            ));
+        }
     }
     for (index, child) in environment.children.iter().enumerate() {
         let child_path = path.child(MathFragmentPathStep::EnvironmentChild(index));

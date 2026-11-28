@@ -126,6 +126,7 @@ pub(super) struct ParagraphShapingRequest<'a> {
     pub(super) story: StoryId,
     pub(super) container: &'a BlockContainerPath,
     pub(super) width_pt: f32,
+    pub(super) inherited_alignment: Option<caret_doc::BlockAlignment>,
     pub(super) reuse: Option<(&'a DocumentLayoutSnapshot, Option<&'a NodeId>)>,
     pub(super) settings: &'a ParagraphShapingSettings<'a>,
 }
@@ -296,6 +297,7 @@ impl DocumentLayoutService {
                     story,
                     container,
                     width_pt,
+                    inherited_alignment,
                 } => {
                     let (laid_out, style) = self.shape_paragraph(
                         catalog,
@@ -305,6 +307,7 @@ impl DocumentLayoutService {
                             story: story.clone(),
                             container,
                             width_pt: *width_pt,
+                            inherited_alignment: *inherited_alignment,
                             reuse,
                             settings: &settings,
                         },
@@ -315,6 +318,7 @@ impl DocumentLayoutService {
                 LayoutInput::Table {
                     table,
                     container,
+                    inherited_alignment,
                     space_before_pt,
                     space_after_pt,
                 } => {
@@ -325,6 +329,7 @@ impl DocumentLayoutService {
                             document,
                             table,
                             container,
+                            inherited_alignment: *inherited_alignment,
                             space_before_pt: *space_before_pt,
                             space_after_pt: *space_after_pt,
                             reuse,
@@ -364,6 +369,7 @@ impl DocumentLayoutService {
             story,
             container,
             width_pt,
+            inherited_alignment,
             reuse,
             settings,
         } = request;
@@ -372,8 +378,12 @@ impl DocumentLayoutService {
             text_settings,
             ..
         } = settings;
-        let style = resolve_paragraph_style(&document.global_settings, paragraph.layout.as_ref())
-            .map_err(|error| DocumentLayoutError::Paragraph(error.to_string()))?;
+        let style = caret_layout::resolve_paragraph_style_with_alignment(
+            &document.global_settings,
+            paragraph.layout.as_ref(),
+            inherited_alignment,
+        )
+        .map_err(|error| DocumentLayoutError::Paragraph(error.to_string()))?;
         if let Some((previous, changed_paragraph_id)) = reuse
             && changed_paragraph_id.is_none_or(|changed_id| &paragraph.id != changed_id)
             && let Some(previous_paragraph) = previous.paragraph_by_id(&paragraph.id)
@@ -442,6 +452,7 @@ impl DocumentLayoutService {
                     line_grid_metrics,
                     line_grid_font_size_centipoints: base_style.font_size_centipoints,
                     first_line_indent_chars: style.first_line_indent_chars,
+                    alignment: style.alignment,
                 },
                 &inline_object_layouts,
             )
@@ -555,6 +566,7 @@ impl DocumentLayoutService {
                 &document.body,
                 &mut ordered_inputs,
                 &mut BlockContainerPath::default(),
+                None,
                 &mut math_context,
                 reuse.map(|(previous, _)| previous),
             )?;
@@ -714,7 +726,8 @@ impl PageGeometries {
                         })?;
                         table_index += 1;
                         let width_pt = shaped.grid.width_pt as f32;
-                        let x_offset_pt = ((content_width_pt as f32 - width_pt) / 2.0).max(0.0);
+                        let x_offset_pt =
+                            table_horizontal_offset_pt(content_width_pt, f64::from(width_pt));
                         pagination_items.push(PaginationItem::Table(
                             caret_layout::TablePaginationInput {
                                 table_id: &shaped.table_id,
@@ -2126,10 +2139,12 @@ enum LayoutInput<'a> {
         container: BlockContainerPath,
         /// 该段落可用的版心宽度；正文为全局版心，单元格为列内容宽度。
         width_pt: f32,
+        inherited_alignment: Option<caret_doc::BlockAlignment>,
     },
     Table {
         table: &'a caret_doc::Table,
         container: BlockContainerPath,
+        inherited_alignment: Option<caret_doc::BlockAlignment>,
         space_before_pt: f32,
         space_after_pt: f32,
     },
@@ -2174,6 +2189,7 @@ fn collect_blocks<'a>(
     blocks: &'a [Block],
     ordered: &mut Vec<LayoutInput<'a>>,
     container: &mut BlockContainerPath,
+    inherited_alignment: Option<caret_doc::BlockAlignment>,
     context: &mut MathLayoutContext<'_>,
     previous: Option<&DocumentLayoutSnapshot>,
 ) -> Result<(), DocumentLayoutError> {
@@ -2184,8 +2200,10 @@ fn collect_blocks<'a>(
                 story: StoryId::Body,
                 container: container.clone(),
                 width_pt: context.content_width_pt,
+                inherited_alignment,
             }),
             Block::Environment(environment) => {
+                let inherited_alignment = environment.alignment.or(inherited_alignment);
                 container.push(ContainerStep::Environment(environment.id.clone()));
                 if let Some(title) = &environment.title {
                     ordered.push(LayoutInput::Paragraph {
@@ -2193,9 +2211,17 @@ fn collect_blocks<'a>(
                         story: StoryId::EnvironmentTitle(environment.id.clone()),
                         container: container.clone(),
                         width_pt: context.content_width_pt,
+                        inherited_alignment,
                     });
                 }
-                collect_blocks(&environment.children, ordered, container, context, previous)?;
+                collect_blocks(
+                    &environment.children,
+                    ordered,
+                    container,
+                    inherited_alignment,
+                    context,
+                    previous,
+                )?;
                 container.pop();
             }
             Block::ExplicitBreak(page_break) => {
@@ -2233,6 +2259,7 @@ fn collect_blocks<'a>(
             Block::Table(table) => ordered.push(LayoutInput::Table {
                 table,
                 container: container.clone(),
+                inherited_alignment,
                 space_before_pt: context.space_before_pt,
                 space_after_pt: context.space_after_pt,
             }),
@@ -2413,7 +2440,10 @@ fn push_math_block<'a>(
         layout,
         text_layouts,
         environment_ids,
-        x_offset_pt: (context.content_width_pt - width_pt) / 2.0,
+        x_offset_pt: caret_layout::alignment_points_offset_pt(
+            f64::from(context.content_width_pt),
+            f64::from(width_pt),
+        ) as f32,
         width_pt,
         height_pt,
         baseline_pt: host_metrics.baseline_pt,
@@ -2424,6 +2454,15 @@ fn push_math_block<'a>(
         space_after_pt: context.space_after_pt,
     });
     Ok(())
+}
+
+pub(super) fn table_horizontal_offset_pt(content_width_pt: f64, table_width_pt: f64) -> f32 {
+    caret_layout::block_alignment_offset_pt(
+        content_width_pt,
+        table_width_pt,
+        caret_doc::BlockAlignment::Center,
+    )
+    .max(0.0) as f32
 }
 
 /// 显示公式宿主行框度量；Equation 与 Align 共用同一入口。

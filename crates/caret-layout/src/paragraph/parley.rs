@@ -13,15 +13,15 @@ use std::{
     },
 };
 
-use caret_doc::{DocumentUnits, Paragraph};
+use caret_doc::{BlockAlignment, DocumentUnits, Paragraph};
 use icu_locale_core::subtags::Script;
 use icu_properties::{CodePointMapData, CodePointSetDataBorrowed, PropertyNamesShort, props};
 use parley::{
-    Alignment, AlignmentOptions, FontFamilyName, GenericFamily, IndentOptions, InlineBox,
-    InlineBoxKind, Language, Layout, LayoutContext, StyleProperty, VerticalAlign,
-    WhiteSpaceCollapse,
+    FontFamilyName, GenericFamily, IndentOptions, InlineBox, InlineBoxKind, Language, Layout,
+    LayoutContext, StyleProperty, VerticalAlign, WhiteSpaceCollapse,
 };
 
+use crate::alignment::{InlineAlignmentSpacer, has_alignment_environment, spacers_for_paragraph};
 use crate::{
     FontCatalog, FontLineMetrics, InlineObjectLayout, LineSpacing, ParagraphLayout,
     ParagraphLayoutError, ResolvedDocumentTextSettings, ShapingStyle,
@@ -92,8 +92,6 @@ pub struct ParleyParagraphLayout {
     pub parley_line_heights_pt: Vec<f32>,
     /// 每条行框的文档级基线锚点相对 Parley baseline 的调整量。
     pub baseline_adjustments_pt: Vec<f32>,
-    /// 空段落首行的缩进位置，用于放置没有字形锚点的插入点。
-    pub empty_line_indent_pt: f32,
     /// 文档字体偏好中至少一个候选族未安装。
     pub requested_family_missing: bool,
     /// 首选候选族缺失时记录其族名，供公式布局诊断精确说明回退对象。
@@ -102,6 +100,17 @@ pub struct ParleyParagraphLayout {
     pub has_missing_glyph: bool,
     /// Parley inline-box ID 与逻辑 U+FFFC 源范围的映射，供命中和选区几何使用。
     inline_object_source_ranges: Vec<(u64, Range<usize>)>,
+    /// 零源字节行内对齐推进盒与其覆盖的逻辑范围。
+    inline_alignment_spacer_ranges: Vec<(u64, Range<usize>)>,
+}
+
+impl ParleyParagraphLayout {
+    /// 判断当前布局的 inline-box ID 是否只占据对齐所需的空白，无需绘制。
+    pub fn is_inline_alignment_spacer(&self, id: u64) -> bool {
+        self.inline_alignment_spacer_ranges
+            .iter()
+            .any(|(spacer_id, _)| *spacer_id == id)
+    }
 }
 
 /// 段落布局的版心宽度、行距和共享行网格度量。
@@ -115,6 +124,8 @@ pub struct ParagraphLayoutOptions {
     pub line_grid_font_size_centipoints: u16,
     /// 首行缩进的字符数；字符宽度按段落基础字号的 em 计算。
     pub first_line_indent_chars: Option<u16>,
+    /// 显式物理对齐；None 保留既有 Parley Start 行为。
+    pub alignment: Option<BlockAlignment>,
 }
 
 /// 可复用 Parley LayoutContext；字体目录和字体数据由 FontCatalog 共享。
@@ -318,6 +329,7 @@ impl ParagraphLayouter {
                     width_pt: None,
                     first_line_indent_chars: None,
                     inline_objects: &[],
+                    alignment_spacers: &[],
                 },
             )
             .map_err(|_| TextIslandError::InconsistentShaping)?;
@@ -466,10 +478,8 @@ impl ParagraphLayouter {
             line_grid_metrics,
             line_grid_font_size_centipoints,
             first_line_indent_chars,
+            alignment,
         } = options;
-        let empty_line_indent_pt = first_line_indent_chars
-            .map(|chars| font_size_pt(base_style.font_size_centipoints) * f32::from(chars))
-            .unwrap_or(0.0);
         if !width_pt.is_finite() || width_pt <= 0.0 {
             return Err(ParagraphLayoutError::InvalidWidth);
         }
@@ -477,14 +487,7 @@ impl ParagraphLayouter {
             return Err(ParagraphLayoutError::InvalidFontSize);
         }
         let spans = paragraph_style_spans(paragraph, settings, base_style);
-        let PreparedShaping {
-            text,
-            layout,
-            grapheme_boundaries,
-            requested_family_missing,
-            missing_requested_families,
-            has_missing_glyph,
-        } = self.prepare_shaping(
+        let mut prepared = self.prepare_shaping(
             catalog,
             settings,
             &spans,
@@ -494,8 +497,71 @@ impl ParagraphLayouter {
                 width_pt: Some(width_pt),
                 first_line_indent_chars,
                 inline_objects,
+                alignment_spacers: &[],
             },
         )?;
+        let mut spacers = if has_alignment_environment(paragraph) {
+            let mut measured_layout = prepared.layout.clone();
+            crate::alignment::align_paragraph(
+                &mut measured_layout,
+                alignment,
+                first_line_indent_chars.is_some(),
+            );
+            spacers_for_paragraph(
+                paragraph,
+                &prepared.text,
+                &measured_layout,
+                &prepared.grapheme_boundaries,
+                width_pt,
+                alignment,
+                inline_objects.iter().map(|object| object.id),
+            )
+        } else {
+            Vec::new()
+        };
+        if !spacers.is_empty() {
+            let candidate = self.prepare_shaping(
+                catalog,
+                settings,
+                &spans,
+                base_style,
+                None,
+                PreparedLayoutOptions {
+                    width_pt: Some(width_pt),
+                    first_line_indent_chars,
+                    inline_objects,
+                    alignment_spacers: &spacers,
+                },
+            )?;
+            let previous_lines = prepared
+                .layout
+                .lines()
+                .map(|line| line.text_range())
+                .collect::<Vec<_>>();
+            let candidate_lines = candidate
+                .layout
+                .lines()
+                .map(|line| line.text_range())
+                .collect::<Vec<_>>();
+            if previous_lines == candidate_lines {
+                prepared = candidate;
+            } else {
+                spacers.clear();
+            }
+        }
+        let PreparedShaping {
+            text,
+            mut layout,
+            grapheme_boundaries,
+            requested_family_missing,
+            missing_requested_families,
+            has_missing_glyph,
+        } = prepared;
+        crate::alignment::align_paragraph(
+            &mut layout,
+            alignment,
+            first_line_indent_chars.is_some(),
+        );
         let ParagraphLineMapping {
             paragraph: paragraph_layout,
             line_top_offsets_pt,
@@ -522,13 +588,16 @@ impl ParagraphLayouter {
                 parley_line_tops_pt,
                 parley_line_heights_pt,
                 baseline_adjustments_pt,
-                empty_line_indent_pt,
                 requested_family_missing,
                 missing_requested_families,
                 has_missing_glyph,
                 inline_object_source_ranges: inline_objects
                     .iter()
                     .map(|object| (object.id, object.source_bytes.clone()))
+                    .collect(),
+                inline_alignment_spacer_ranges: spacers
+                    .iter()
+                    .map(|spacer| (spacer.id, spacer.source_range.clone()))
                     .collect(),
             },
         ))
@@ -577,6 +646,7 @@ impl ParagraphLayouter {
                 line_grid_metrics: fallback,
                 line_grid_font_size_centipoints: base_style.font_size_centipoints,
                 first_line_indent_chars: None,
+                alignment: None,
             },
         )?;
         result
@@ -608,6 +678,7 @@ struct PreparedLayoutOptions<'a> {
     width_pt: Option<f32>,
     first_line_indent_chars: Option<u16>,
     inline_objects: &'a [InlineObjectLayout],
+    alignment_spacers: &'a [InlineAlignmentSpacer],
 }
 
 fn build_prepared_layout(
@@ -623,6 +694,7 @@ fn build_prepared_layout(
         width_pt,
         first_line_indent_chars,
         inline_objects,
+        alignment_spacers,
     } = options;
     let mut build =
         |context: &mut LayoutContext<[u8; 4]>,
@@ -639,6 +711,7 @@ fn build_prepared_layout(
                 width_pt,
                 first_line_indent_chars,
                 inline_objects,
+                alignment_spacers,
             };
             build_parley_layout(context, catalog, &input)
         };
@@ -1212,6 +1285,7 @@ struct ParleyLayoutInput<'a> {
     width_pt: Option<f32>,
     first_line_indent_chars: Option<u16>,
     inline_objects: &'a [InlineObjectLayout],
+    alignment_spacers: &'a [InlineAlignmentSpacer],
 }
 
 /// 构建 Parley 布局，并在对应空白范围应用由实际字体度量得出的 advance 修正。
@@ -1232,6 +1306,7 @@ fn build_parley_layout(
         width_pt,
         first_line_indent_chars,
         inline_objects,
+        alignment_spacers,
     } = *input;
     // Parley 会把 inline box 插入指定索引，但不会替换该索引上的文本。保留三字节宽度，
     // 将逻辑 U+FFFC 换成等长、零推进的 U+200B；避免原替换字符贡献独立 advance，并保持源字节偏移不变。
@@ -1322,6 +1397,17 @@ fn build_parley_layout(
             vertical_align: VerticalAlign::BASELINE,
         });
     }
+    for spacer in alignment_spacers {
+        builder.push_inline_box(InlineBox {
+            id: spacer.id,
+            kind: InlineBoxKind::InFlow,
+            index: spacer.index,
+            width: spacer.width_pt,
+            height: 0.0,
+            baseline: Some(0.0),
+            vertical_align: VerticalAlign::BASELINE,
+        });
+    }
 
     let callback_index = Arc::new(AtomicUsize::new(0));
     let callback_cursor = Arc::clone(&callback_index);
@@ -1335,9 +1421,6 @@ fn build_parley_layout(
         layout.set_text_indent(indent_pt, IndentOptions::default());
     }
     layout.break_all_lines(width_pt);
-    if first_line_indent_chars.is_some() {
-        layout.align(Alignment::Start, AlignmentOptions::default());
-    }
     (layout, callback_index.load(Ordering::Relaxed))
 }
 

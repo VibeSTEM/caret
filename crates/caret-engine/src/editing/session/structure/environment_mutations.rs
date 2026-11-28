@@ -5,6 +5,7 @@
 
 use super::*;
 use crate::editing::paragraph_ops;
+use caret_doc::BlockAlignment;
 
 impl Session {
     /// 将当前段落按容器语义原子转换为 Section 或可命名的 Custom 环境。
@@ -12,14 +13,29 @@ impl Session {
         &mut self,
         kind: BlockEnvironmentKind,
     ) -> Result<Effect, EditError> {
+        self.create_block_environment_with_alignment(kind, None)
+    }
+
+    pub(in crate::editing::session) fn create_block_environment_with_alignment(
+        &mut self,
+        kind: BlockEnvironmentKind,
+        alignment: Option<BlockAlignment>,
+    ) -> Result<Effect, EditError> {
         if self.composition.is_some() || self.command_line.is_some() {
             return Ok(Effect::default());
         }
-        if self.selection.anchor != self.selection.focus {
+        if kind == BlockEnvironmentKind::Alignment && alignment.is_none() {
+            return Err(EditError::InvalidPosition);
+        }
+        if !self
+            .selection
+            .anchor
+            .same_text_position(&self.selection.focus)
+        {
             return Err(EditError::InvalidStructureSelection);
         }
         let position = self.selection.focus.clone();
-        if position.story != StoryId::Body {
+        if !matches!(position.story, StoryId::Body | StoryId::TableCell { .. }) {
             return Err(EditError::WrongStory);
         }
         let location = self
@@ -27,33 +43,31 @@ impl Session {
             .get(&position.paragraph_id)
             .cloned()
             .ok_or_else(|| EditError::UnknownParagraph(position.paragraph_id.to_string()))?;
+        if let Some((container, index)) =
+            paragraph_ops::alignment_block_slot(&self.document.body, &location)
+        {
+            return if kind == BlockEnvironmentKind::Section {
+                self.insert_section_after_content(container, index + 1)
+            } else {
+                Err(EditError::InvalidPosition)
+            };
+        }
         let paragraph = paragraph_at_location(&self.document.body, &location)
             .ok_or_else(|| EditError::UnknownParagraph(position.paragraph_id.to_string()))?
             .clone();
-        let (parent_environment_ids, sibling_index) =
-            paragraph_ops::paragraph_parent_path(&self.document.body, &location)
+        let (container, sibling_index) =
+            paragraph_ops::paragraph_parent_container_path(&self.document.body, &location)
                 .ok_or(EditError::InvalidPosition)?;
         if kind == BlockEnvironmentKind::Section && !TextMap::new(&paragraph)?.text.is_empty() {
-            return self.insert_section_after_content(
-                parent_environment_ids,
-                sibling_index.saturating_add(1),
-            );
+            return self.insert_section_after_content(container, sibling_index.saturating_add(1));
         }
         let environment_id = NodeId::generate();
-        let environment = BlockEnvironment {
-            id: environment_id.clone(),
+        let replacement = Block::Environment(paragraph_ops::environment_from_paragraph(
+            environment_id.clone(),
             kind,
-            definition_id: None,
-            props: BTreeMap::new(),
-            title: (kind == BlockEnvironmentKind::Section).then(|| paragraph.clone()),
-            children: if kind == BlockEnvironmentKind::Custom {
-                vec![Block::Paragraph(paragraph.clone())]
-            } else {
-                Vec::new()
-            },
-            extra: BTreeMap::new(),
-        };
-        let replacement = Block::Environment(environment.clone());
+            paragraph.clone(),
+            alignment,
+        ));
         if !paragraph_ops::replace_block_at_location(
             &mut self.document.body,
             &location,
@@ -79,7 +93,7 @@ impl Session {
         let position_map =
             (kind == BlockEnvironmentKind::Section).then(|| PositionMap::StoryChange {
                 paragraph_id: position.paragraph_id.clone(),
-                from: StoryId::Body,
+                from: position.story.clone(),
                 to: StoryId::EnvironmentTitle(environment_id.clone()),
             });
         let next_position = if kind == BlockEnvironmentKind::Section {
@@ -101,12 +115,13 @@ impl Session {
         };
         let paragraph_estimated_bytes = history::paragraph_estimated_bytes(&paragraph);
         let patch = DocumentPatch::EnvironmentCreation {
-            parent_environment_ids,
+            container,
             sibling_index,
             paragraph: Box::new(paragraph),
             paragraph_estimated_bytes,
             environment_id,
             kind,
+            alignment,
         };
         self.finalize_structure_edit(
             paragraph_ops::build_paragraph_index(&self.document.body),
@@ -127,7 +142,7 @@ impl Session {
     /// 在已有文本段落后插入空标题 Section，避免命令把原段落改成标题。
     fn insert_section_after_content(
         &mut self,
-        parent_environment_ids: Vec<NodeId>,
+        container: BlockContainerPath,
         sibling_index: usize,
     ) -> Result<Effect, EditError> {
         let environment = BlockEnvironment {
@@ -137,10 +152,11 @@ impl Session {
             props: BTreeMap::new(),
             title: Some(Paragraph::empty(NodeId::generate())),
             children: Vec::new(),
+            alignment: None,
             extra: BTreeMap::new(),
         };
         let Some(siblings) =
-            block_list_by_parent_ids_mut(&mut self.document.body, &parent_environment_ids)
+            paragraph_ops::block_list_in_container_mut(&mut self.document.body, &container)
         else {
             return Err(EditError::InvalidPosition);
         };
@@ -150,7 +166,7 @@ impl Session {
         siblings.insert(sibling_index, Block::Environment(environment.clone()));
         if let Err(error) = self.document.validate() {
             if let Some(siblings) =
-                block_list_by_parent_ids_mut(&mut self.document.body, &parent_environment_ids)
+                paragraph_ops::block_list_in_container_mut(&mut self.document.body, &container)
             {
                 siblings.remove(sibling_index);
             }
@@ -180,7 +196,7 @@ impl Session {
         self.finalize_structure_edit(
             paragraph_ops::build_paragraph_index(&self.document.body),
             DocumentPatch::EnvironmentInsertion {
-                parent_environment_ids,
+                container,
                 sibling_index,
                 environment: Box::new(environment),
                 environment_estimated_bytes,
@@ -219,12 +235,11 @@ impl Session {
         let Some(environment_id) = environment_id else {
             return Ok(None);
         };
-        let Some((parent_environment_ids, sibling_index)) =
-            environment_parent_location(&self.document.body, &environment_id)
-        else {
-            return Err(EditError::InvalidPosition);
-        };
-        let siblings = block_list_by_parent_ids(&self.document.body, &parent_environment_ids)
+        let location = caret_structure::find_block_node(&self.document.body, &environment_id)
+            .ok_or(EditError::InvalidPosition)?;
+        let sibling_index = location.sibling_index.ok_or(EditError::InvalidPosition)?;
+        let container = location.container;
+        let siblings = block_list_in_container(&self.document.body, &container)
             .ok_or(EditError::InvalidPosition)?;
         let Some(Block::Environment(environment)) = siblings.get(sibling_index) else {
             return Err(EditError::InvalidPosition);
@@ -236,7 +251,7 @@ impl Session {
         let environment_estimated_bytes = history::environment_estimated_bytes(&environment);
         let title_id = environment.title.as_ref().map(|title| title.id.clone());
         let Some(siblings) =
-            block_list_by_parent_ids_mut(&mut self.document.body, &parent_environment_ids)
+            paragraph_ops::block_list_in_container_mut(&mut self.document.body, &container)
         else {
             return Err(EditError::InvalidPosition);
         };
@@ -254,7 +269,13 @@ impl Session {
         let position_map = title_id.map(|paragraph_id| PositionMap::StoryChange {
             paragraph_id,
             from: StoryId::EnvironmentTitle(environment.id.clone()),
-            to: StoryId::Body,
+            to: container
+                .innermost_cell()
+                .map_or(StoryId::Body, |cell| StoryId::TableCell {
+                    table_id: cell.table_id.clone(),
+                    row_id: cell.row_id.clone(),
+                    cell_id: cell.cell_id.clone(),
+                }),
         });
         if let Some(position_map) = &position_map {
             self.selection.anchor = position_map.map(&self.selection.anchor);
@@ -264,7 +285,7 @@ impl Session {
         self.finalize_structure_edit(
             paragraph_ops::build_paragraph_index(&self.document.body),
             DocumentPatch::EnvironmentUnwrap {
-                parent_environment_ids,
+                container,
                 sibling_index,
                 environment: Box::new(environment),
                 environment_estimated_bytes,

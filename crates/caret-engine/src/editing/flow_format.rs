@@ -6,7 +6,9 @@
 use std::ops::Range;
 use std::sync::Arc;
 
-use caret_doc::{FlowContent, InlineEnvironment, InlineEnvironmentKind, NodeId, TextFlow};
+use caret_doc::{
+    BlockAlignment, FlowContent, InlineEnvironment, InlineEnvironmentKind, NodeId, TextFlow,
+};
 use serde_json::Value;
 
 use crate::editing::environment::inline_adapter::{RunPropertyEnvironment, set_run_property_value};
@@ -23,6 +25,7 @@ const ATOM_LEN: usize = '\u{fffc}'.len_utf8();
 pub(super) enum InlineFormatChange<'a> {
     State(InlineEnvironmentKind, bool),
     FontFamily(&'a str),
+    Alignment(BlockAlignment),
 }
 
 #[derive(Clone, Default)]
@@ -31,6 +34,7 @@ pub(super) struct InheritedInlineStyle {
     pub(super) bold: Option<bool>,
     pub(super) italic: Option<bool>,
     pub(super) font_family: Option<String>,
+    pub(super) alignment: Option<BlockAlignment>,
     templates: Option<Arc<caret_doc::InlineEnvironmentTemplates>>,
 }
 
@@ -56,6 +60,7 @@ impl InheritedInlineStyle {
             InlineEnvironmentKind::Bold => Some(self.bold.unwrap_or(false)),
             InlineEnvironmentKind::Italic => Some(self.italic.unwrap_or(false)),
             InlineEnvironmentKind::Font => None,
+            InlineEnvironmentKind::Alignment => None,
         }
     }
 
@@ -75,6 +80,9 @@ impl InheritedInlineStyle {
         if let Some(font_family) = delta.font_family {
             style.font_family = Some(font_family);
         }
+        if let Some(alignment) = environment.alignment() {
+            style.alignment = Some(alignment);
+        }
         style
     }
 }
@@ -91,6 +99,7 @@ impl InlineFormatChange<'_> {
         match self {
             Self::State(kind, _) => kind,
             Self::FontFamily(_) => InlineEnvironmentKind::Font,
+            Self::Alignment(_) => InlineEnvironmentKind::Alignment,
         }
     }
 
@@ -99,11 +108,13 @@ impl InlineFormatChange<'_> {
             Self::State(InlineEnvironmentKind::Bold, value) => inherited.bold == Some(value),
             Self::State(InlineEnvironmentKind::Italic, value) => inherited.italic == Some(value),
             Self::State(InlineEnvironmentKind::Font, _) => false,
+            Self::State(InlineEnvironmentKind::Alignment, _) => false,
             Self::FontFamily(family) => inherited.font_family.as_deref() == Some(family),
+            Self::Alignment(alignment) => inherited.alignment == Some(alignment),
         }
     }
 
-    fn set<T>(self, environment: &mut InlineEnvironment<T>) {
+    fn set<T>(self, environment: &mut InlineEnvironment<T>) -> Result<(), EditError> {
         match self {
             Self::State(_, value) => {
                 environment
@@ -115,7 +126,13 @@ impl InlineFormatChange<'_> {
                     .props
                     .insert("fontFamily".to_owned(), Value::String(family.to_owned()));
             }
+            Self::Alignment(alignment) => {
+                environment
+                    .set_alignment(alignment)
+                    .map_err(|_| EditError::UnsupportedInlineFormat)?;
+            }
         }
+        Ok(())
     }
 }
 
@@ -129,7 +146,10 @@ pub(super) fn format_flow_range<T: Clone + PartialEq>(
     context: InlineFormatContext,
 ) -> Result<Vec<FlowContent<T>>, EditError> {
     match change {
-        InlineFormatChange::State(InlineEnvironmentKind::Font, _) => {
+        InlineFormatChange::State(
+            InlineEnvironmentKind::Font | InlineEnvironmentKind::Alignment,
+            _,
+        ) => {
             return Err(EditError::UnsupportedInlineFormat);
         }
         InlineFormatChange::FontFamily(family) if family.trim().is_empty() => {
@@ -653,7 +673,7 @@ fn apply_selected<T: Clone>(
             children: std::mem::take(pending),
             extra: Default::default(),
         };
-        change.set(&mut environment);
+        change.set(&mut environment)?;
         result.push(FlowContent::Environment(environment));
         Ok(())
     };

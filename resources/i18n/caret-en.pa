@@ -460,6 +460,11 @@ message_077:
   tr: Custom environment
   st: finished
 
+message_168:
+  src: Alignment block
+  tr: Alignment block
+  st: finished
+
 message_158:
   src: Equation
   tr: Equation
@@ -557,6 +562,21 @@ message_089:
   st: finished
 
 [CommandCompletion]
+message_165:
+  src: Align left
+  tr: Align left
+  st: finished
+
+message_166:
+  src: Align center
+  tr: Align center
+  st: finished
+
+message_167:
+  src: Align right
+  tr: Align right
+  st: finished
+
 message_090:
   src: Chapter
   tr: Chapter
