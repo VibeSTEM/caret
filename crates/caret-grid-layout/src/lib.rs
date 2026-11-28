@@ -44,6 +44,22 @@ pub enum HorizontalAlignment {
     Right,
 }
 
+/// 返回固定宽度宿主内的有符号水平放置偏移。
+///
+/// 居中内容超宽时有意返回负偏移，使裁剪宿主保留既有的居中溢出几何。
+pub fn horizontal_alignment_offset(
+    host_width: f64,
+    content_width: f64,
+    alignment: HorizontalAlignment,
+) -> f64 {
+    let slack = host_width - content_width;
+    match alignment {
+        HorizontalAlignment::Left => 0.0,
+        HorizontalAlignment::Center => slack / 2.0,
+        HorizontalAlignment::Right => slack,
+    }
+}
+
 #[derive(Debug, Clone, PartialEq)]
 /// 计算网格布局的输入规则。长度和坐标都使用与 `CellMetrics` 相同的布局单位。
 pub struct GridSpec {
@@ -391,17 +407,12 @@ pub fn layout_grid(rows: &[GridRow], spec: &GridSpec) -> Result<GridLayout, Grid
             GridRow::Cells(cells) => {
                 for (column, cell) in cells.iter().enumerate() {
                     let (column_x, column_width) = columns[column];
-                    let slack = column_width - cell.width;
-                    let offset = match spec
+                    let alignment = spec
                         .column_alignments
                         .get(column)
                         .copied()
-                        .unwrap_or(HorizontalAlignment::Center)
-                    {
-                        HorizontalAlignment::Left => 0.0,
-                        HorizontalAlignment::Center => slack / 2.0,
-                        HorizontalAlignment::Right => slack,
-                    };
+                        .unwrap_or(HorizontalAlignment::Center);
+                    let offset = horizontal_alignment_offset(column_width, cell.width, alignment);
                     layout.cells.push(CellPosition {
                         x: column_x + offset,
                         baseline,

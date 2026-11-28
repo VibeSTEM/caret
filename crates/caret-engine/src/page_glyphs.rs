@@ -401,6 +401,9 @@ impl DocumentLayoutSnapshot {
                         let PositionedGlyphLayoutItem::InlineBox(inline_box) = item else {
                             return Err(PageGlyphError::UnsupportedInlineBox);
                         };
+                        if paragraph.layout.is_inline_alignment_spacer(inline_box.id) {
+                            continue;
+                        }
                         let index = usize::try_from(inline_box.id)
                             .map_err(|_| PageGlyphError::UnsupportedInlineBox)?;
                         let (math_layout, math_text_layouts, math_id) = paragraph

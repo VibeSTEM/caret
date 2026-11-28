@@ -13,7 +13,7 @@ use super::super::super::flow_format::{
 };
 use super::super::super::text_map::{EditNode, from_edit_nodes, to_edit_nodes};
 use super::super::{Affinity, EditError};
-use caret_doc::{InlineEnvironmentKind, NodeId, ParagraphContent};
+use caret_doc::{BlockAlignment, InlineEnvironmentKind, NodeId, ParagraphContent};
 use std::collections::BTreeMap;
 
 #[derive(Debug, Clone)]
@@ -66,6 +66,27 @@ pub(in crate::editing::session) fn apply_font_family_to_range(
         &paragraph.inlines,
         start..end,
         InlineFormatChange::FontFamily(family),
+        format_context(inline_depth, inherited),
+    )?;
+    Ok(())
+}
+
+pub(in crate::editing::session) fn apply_alignment_to_range(
+    paragraph: &mut caret_doc::Paragraph,
+    start: usize,
+    end: usize,
+    alignment: BlockAlignment,
+    inline_depth: usize,
+    inherited: InheritedInlineStyle,
+) -> Result<(), EditError> {
+    if start >= end {
+        return Ok(());
+    }
+    let _editable = to_edit_nodes(&paragraph.inlines)?;
+    paragraph.inlines = format_flow_range(
+        &paragraph.inlines,
+        start..end,
+        InlineFormatChange::Alignment(alignment),
         format_context(inline_depth, inherited),
     )?;
     Ok(())
@@ -208,7 +229,7 @@ pub(super) fn format_value(span: &FormatSpan, kind: InlineEnvironmentKind) -> bo
     match kind {
         InlineEnvironmentKind::Bold => span.bold,
         InlineEnvironmentKind::Italic => span.italic,
-        InlineEnvironmentKind::Font => false,
+        InlineEnvironmentKind::Font | InlineEnvironmentKind::Alignment => false,
     }
 }
 

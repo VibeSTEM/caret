@@ -30,6 +30,7 @@ fn document_with_paragraph_section_paragraph() -> (Document, String, String) {
             props: Default::default(),
             title: Some(title),
             children: vec![Block::Paragraph(body)],
+            alignment: None,
             extra: Default::default(),
         }),
         Block::Paragraph(after),
@@ -510,6 +511,7 @@ fn backspace_after_empty_section_merges_into_the_section_title()
             props: Default::default(),
             title: Some(title),
             children: Vec::new(),
+            alignment: None,
             extra: Default::default(),
         }),
         Block::Paragraph(following),
@@ -590,6 +592,7 @@ fn backspace_on_keyboard_selected_environment_deletes_and_restores_its_subtree()
             props: Default::default(),
             title: None,
             children: vec![Block::Paragraph(paragraph_with_text("nested"))],
+            alignment: None,
             extra: Default::default(),
         }));
     let section_id = section.id.clone();
@@ -713,6 +716,7 @@ fn backspace_deletes_multiple_selected_sections_and_intervening_paragraph()
             props: Default::default(),
             title: Some(title),
             children: vec![Block::Paragraph(paragraph_with_text("body"))],
+            alignment: None,
             extra: Default::default(),
         })
     };

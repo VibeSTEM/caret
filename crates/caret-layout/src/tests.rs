@@ -1213,6 +1213,122 @@ fn first_line_indent_offsets_only_the_first_visual_line() {
 }
 
 #[test]
+fn physical_alignment_positions_each_wrapped_visual_line() {
+    use caret_doc::BlockAlignment;
+
+    let mut catalog = font_catalog();
+    let mut layouter = ParagraphLayouter::new();
+    let source = paragraph("one two three four five six", Some("en"));
+    let settings = document_settings();
+    let style = ShapingStyle::new(1200);
+    let mut first_glyph_x = |alignment| {
+        let (_, layout) = layouter
+            .layout(
+                &mut catalog,
+                &source,
+                &settings,
+                &style,
+                ParagraphLayoutOptions {
+                    alignment: Some(alignment),
+                    ..layout_options(90.0)
+                },
+            )
+            .unwrap_or_else(|error| panic!("aligned paragraph failed to layout: {error}"));
+        layout
+            .layout
+            .lines()
+            .map(|line| {
+                line.items()
+                    .find_map(|item| match item {
+                        parley::PositionedLayoutItem::GlyphRun(run) => {
+                            run.positioned_glyphs().next().map(|glyph| glyph.x)
+                        }
+                        parley::PositionedLayoutItem::InlineBox(_) => None,
+                    })
+                    .unwrap_or_else(|| panic!("visual line has no glyph"))
+            })
+            .collect::<Vec<_>>()
+    };
+    let left = first_glyph_x(BlockAlignment::Left);
+    let center = first_glyph_x(BlockAlignment::Center);
+    let right = first_glyph_x(BlockAlignment::Right);
+    assert!(left.len() > 1, "fixture must wrap to multiple lines");
+    assert_eq!(left.len(), center.len());
+    assert_eq!(left.len(), right.len());
+    for ((left, center), right) in left.iter().zip(&center).zip(&right) {
+        assert!(
+            *center > *left,
+            "center alignment should move each line right"
+        );
+        assert!(
+            *right > *center,
+            "right alignment should move each line furthest right"
+        );
+    }
+}
+
+#[test]
+fn explicit_physical_alignment_applies_to_overflowing_unbreakable_lines() {
+    use caret_doc::BlockAlignment;
+
+    let mut catalog = font_catalog();
+    let mut layouter = ParagraphLayouter::new();
+    let source = paragraph("MMMMMMMMMMMM", Some("en"));
+    let settings = document_settings();
+    let style = ShapingStyle::new(1200);
+    let mut first_glyph_x = |alignment| {
+        let (_, layout) = layouter
+            .layout(
+                &mut catalog,
+                &source,
+                &settings,
+                &style,
+                ParagraphLayoutOptions {
+                    width_pt: 20.0,
+                    alignment,
+                    ..layout_options(20.0)
+                },
+            )
+            .unwrap_or_else(|error| panic!("overflowing paragraph failed to layout: {error}"));
+        assert!(
+            layout
+                .paragraph
+                .lines
+                .first()
+                .is_some_and(|line| line.overflows_width),
+            "unbreakable fixture must overflow"
+        );
+        layout
+            .layout
+            .lines()
+            .next()
+            .and_then(|line| {
+                line.items().find_map(|item| match item {
+                    parley::PositionedLayoutItem::GlyphRun(run) => {
+                        run.positioned_glyphs().next().map(|glyph| glyph.x)
+                    }
+                    parley::PositionedLayoutItem::InlineBox(_) => None,
+                })
+            })
+            .unwrap_or_else(|| panic!("overflowing visual line has no glyph"))
+    };
+
+    let default_start = first_glyph_x(None);
+    let left = first_glyph_x(Some(BlockAlignment::Left));
+    let center = first_glyph_x(Some(BlockAlignment::Center));
+    let right = first_glyph_x(Some(BlockAlignment::Right));
+    assert!((left - default_start).abs() < 1e-5);
+    assert!(
+        center < left,
+        "center alignment should center an overwide line: {center} < {left}"
+    );
+    assert!(
+        right < center,
+        "right alignment should move an overwide line furthest left: {right} < {center}"
+    );
+}
+
+#[test]
 fn empty_first_line_indent_places_the_caret_after_the_indent() {
     let mut catalog = font_catalog();
     let mut layouter = ParagraphLayouter::new();
@@ -1237,6 +1353,85 @@ fn empty_first_line_indent_places_the_caret_after_the_indent() {
     assert!(
         cursor_x >= 23.9,
         "empty first-line caret should follow the 2 em indent: {cursor_x}"
+    );
+}
+
+#[test]
+fn empty_paragraph_caret_uses_resolved_horizontal_alignment() {
+    use caret_doc::BlockAlignment;
+
+    let mut catalog = font_catalog();
+    let mut layouter = ParagraphLayouter::new();
+    let source = paragraph("", Some("en"));
+    let style = ShapingStyle::new(1200);
+    let mut cursor_x = |alignment| {
+        let (_, layout) = layouter
+            .layout(
+                &mut catalog,
+                &source,
+                &document_settings(),
+                &style,
+                ParagraphLayoutOptions {
+                    alignment: Some(alignment),
+                    ..layout_options(240.0)
+                },
+            )
+            .unwrap_or_else(|error| panic!("empty paragraph failed to layout: {error}"));
+        let cursor = layout
+            .cursor_at(0, crate::VisualAffinity::Downstream)
+            .unwrap_or_else(|| panic!("empty paragraph has no cursor boundary"));
+        layout.cursor_geometry(cursor, 0.0).x0
+    };
+    let left = cursor_x(BlockAlignment::Left);
+    let center = cursor_x(BlockAlignment::Center);
+    let right = cursor_x(BlockAlignment::Right);
+    assert!(
+        left < center && center < right,
+        "empty caret follows physical alignment: {left}, {center}, {right}"
+    );
+
+    let mut empty = paragraph("", Some("en"));
+    let mut text = paragraph("x", Some("en"));
+    let mut right = |paragraph: &mut Paragraph| {
+        layouter
+            .layout(
+                &mut catalog,
+                paragraph,
+                &document_settings(),
+                &style,
+                ParagraphLayoutOptions {
+                    alignment: Some(BlockAlignment::Right),
+                    ..layout_options(240.0)
+                },
+            )
+            .unwrap_or_else(|error| panic!("aligned paragraph failed to layout: {error}"))
+            .1
+    };
+    let empty_layout = right(&mut empty);
+    let text_layout = right(&mut text);
+    let empty_cursor = empty_layout
+        .cursor_at(0, crate::VisualAffinity::Downstream)
+        .unwrap_or_else(|| panic!("empty paragraph has no cursor boundary"));
+    let text_cursor = text_layout
+        .cursor_at(0, crate::VisualAffinity::Downstream)
+        .unwrap_or_else(|| panic!("text paragraph has no cursor boundary"));
+    let empty_x = empty_layout.cursor_geometry(empty_cursor, 0.0).x0;
+    let text_x = text_layout.cursor_geometry(text_cursor, 240.0).x0;
+    let glyph_x = text_layout.layout.lines().next().and_then(|line| {
+        line.items().find_map(|item| match item {
+            parley::PositionedLayoutItem::GlyphRun(run) => {
+                run.positioned_glyphs().next().map(|glyph| glyph.x)
+            }
+            _ => None,
+        })
+    });
+    assert!(
+        empty_x > 230.0,
+        "an empty paragraph's caret immediately follows right alignment: {empty_x}"
+    );
+    assert!(
+        glyph_x.is_some_and(|glyph_x| (f64::from(glyph_x) - text_x).abs() < 1e-5),
+        "the typed glyph begins at its insertion caret: text={text_x}, glyph={glyph_x:?}"
     );
 }
 
@@ -1454,6 +1649,7 @@ fn layout_options(width_pt: f32) -> ParagraphLayoutOptions {
         line_grid_metrics: empty_metrics(),
         line_grid_font_size_centipoints: 1200,
         first_line_indent_chars: None,
+        alignment: None,
     }
 }
 
@@ -1734,6 +1930,370 @@ fn run_language_and_paragraph_environment_styles_reach_parley() {
             .flat_map(|line| line.runs())
             .any(|run| run.font_attrs().weight == fontique::FontWeight::BOLD)
     );
+}
+
+#[test]
+fn inline_left_and_right_alignment_keep_right_marker_and_logical_geometry() {
+    let mut catalog = font_catalog();
+    let settings = document_settings();
+    let mut layouter = ParagraphLayouter::new();
+    let full_text = "左侧正文   Label!";
+    let prefix = "左侧正文   ";
+    let mut marked = paragraph(full_text, Some("zh-Hans"));
+    marked.inlines = vec![
+        ParagraphContent::Environment(InlineEnvironment {
+            id: NodeId::generate(),
+            kind: InlineEnvironmentKind::Alignment,
+            definition_id: None,
+            props: BTreeMap::from([(
+                "alignment".to_owned(),
+                serde_json::Value::String("left".to_owned()),
+            )]),
+            children: vec![text_flow(Run {
+                text: prefix.to_owned(),
+                language: Some("zh-Hans".to_owned()),
+                props: BTreeMap::new(),
+                extra: BTreeMap::new(),
+            })],
+            extra: BTreeMap::new(),
+        }),
+        ParagraphContent::Environment(InlineEnvironment {
+            id: NodeId::generate(),
+            kind: InlineEnvironmentKind::Alignment,
+            definition_id: None,
+            props: BTreeMap::from([(
+                "alignment".to_owned(),
+                serde_json::Value::String("right".to_owned()),
+            )]),
+            children: vec![text_flow(Run {
+                text: "Label".to_owned(),
+                language: Some("en".to_owned()),
+                props: BTreeMap::new(),
+                extra: BTreeMap::new(),
+            })],
+            extra: BTreeMap::new(),
+        }),
+        text_flow(Run {
+            text: "!".to_owned(),
+            language: Some("en".to_owned()),
+            props: BTreeMap::new(),
+            extra: BTreeMap::new(),
+        }),
+    ];
+    let (text, result) = layouter
+        .layout(
+            &mut catalog,
+            &marked,
+            &settings,
+            &ShapingStyle::new(1200),
+            layout_options(300.0),
+        )
+        .unwrap_or_else(|error| panic!("aligned paragraph failed to layout: {error}"));
+    assert_eq!(text, full_text);
+    assert_eq!(result.layout.text_len(), text.len());
+    let suffix_start = prefix.len();
+    let suffix_end = suffix_start + "Label".len();
+    let aligned = result
+        .selection_geometry(suffix_start..suffix_end)
+        .and_then(|rectangles| rectangles.first().map(|(bounds, _)| *bounds))
+        .unwrap_or_else(|| panic!("aligned suffix has no selection geometry"));
+    let line_summary = result.layout.lines().next().map(|line| {
+        line.items()
+            .map(|item| match item {
+                parley::PositionedLayoutItem::InlineBox(box_) => ("box", box_.x, box_.width),
+                parley::PositionedLayoutItem::GlyphRun(run) => {
+                    ("glyph", run.offset(), run.advance())
+                }
+            })
+            .collect::<Vec<_>>()
+    });
+    assert!(aligned.x1 <= 300.0 + 0.1);
+    assert!(aligned.x0 > 200.0, "{line_summary:?}");
+    let suffix_caret = result
+        .cursor_at(suffix_start, VisualAffinity::Downstream)
+        .map(|cursor| result.cursor_geometry(cursor, 300.0))
+        .unwrap_or_else(|| panic!("aligned suffix has no caret geometry"));
+    assert!(suffix_caret.x0 > 200.0, "{suffix_caret:?}");
+    let hit = result
+        .cursor_from_point((aligned.x0 + aligned.x1) as f32 / 2.0, 0.0)
+        .unwrap_or_else(|| panic!("aligned suffix cannot be hit-tested"));
+    assert!((suffix_start..=text.len()).contains(&hit.cursor.byte_index()));
+}
+
+#[test]
+fn underline_does_not_shift_an_inline_right_aligned_label() {
+    let mut catalog = font_catalog();
+    let settings = document_settings();
+    let mut layouter = ParagraphLayouter::new();
+    let mut marked = paragraph("prefix ", Some("en"));
+    marked
+        .inlines
+        .push(ParagraphContent::Environment(InlineEnvironment {
+            id: NodeId::generate(),
+            kind: InlineEnvironmentKind::Alignment,
+            definition_id: None,
+            props: [("alignment".to_owned(), "right".into())].into(),
+            children: vec![text_flow(Run {
+                text: "Label".to_owned(),
+                language: Some("en".to_owned()),
+                props: [("underline".to_owned(), true.into())].into(),
+                extra: BTreeMap::new(),
+            })],
+            extra: BTreeMap::new(),
+        }));
+    marked.inlines.extend(paragraph("!", Some("en")).inlines);
+
+    let (text, result) = layouter
+        .layout(
+            &mut catalog,
+            &marked,
+            &settings,
+            &ShapingStyle::new(1200),
+            layout_options(300.0),
+        )
+        .unwrap_or_else(|error| panic!("underlined label failed to layout: {error}"));
+    assert_eq!(text, "prefix Label!");
+    let end_x = result
+        .cursor_at(text.len(), VisualAffinity::Upstream)
+        .map(|end| result.cursor_geometry(end, 0.0).x0)
+        .unwrap_or_else(|| panic!("aligned label has no trailing caret"));
+    assert!((end_x - 300.0).abs() < 0.1, "trailing caret at {end_x}pt");
+}
+
+#[test]
+fn inline_alignment_falls_back_to_natural_flow_when_range_wraps() {
+    let mut catalog = font_catalog();
+    let settings = document_settings();
+    let mut layouter = ParagraphLayouter::new();
+    let full_text = "左边文字 右边文字";
+    let mut marked = paragraph(full_text, Some("zh-Hans"));
+    marked.inlines = vec![
+        text_flow(Run {
+            text: "左边文字 ".to_owned(),
+            language: Some("zh-Hans".to_owned()),
+            props: BTreeMap::new(),
+            extra: BTreeMap::new(),
+        }),
+        ParagraphContent::Environment(InlineEnvironment {
+            id: NodeId::generate(),
+            kind: InlineEnvironmentKind::Alignment,
+            definition_id: None,
+            props: BTreeMap::from([(
+                "alignment".to_owned(),
+                serde_json::Value::String("right".to_owned()),
+            )]),
+            children: vec![text_flow(Run {
+                text: "右边文字".to_owned(),
+                language: Some("zh-Hans".to_owned()),
+                props: BTreeMap::new(),
+                extra: BTreeMap::new(),
+            })],
+            extra: BTreeMap::new(),
+        }),
+    ];
+    let (_, result) = layouter
+        .layout(
+            &mut catalog,
+            &marked,
+            &settings,
+            &ShapingStyle::new(1200),
+            layout_options(20.0),
+        )
+        .unwrap_or_else(|error| panic!("narrow paragraph failed to layout: {error}"));
+    assert!(result.paragraph.lines.len() > 1);
+    assert_eq!(result.layout.text_len(), full_text.len());
+}
+
+#[test]
+fn inline_right_alignment_composes_with_centered_host_and_first_line_indent() {
+    let mut catalog = font_catalog();
+    let settings = document_settings();
+    let mut layouter = ParagraphLayouter::new();
+    let full_text = "左侧正文 Label";
+    let prefix = "左侧正文 ";
+    let mut marked = paragraph(full_text, Some("zh-Hans"));
+    marked.inlines = vec![
+        text_flow(Run {
+            text: prefix.to_owned(),
+            language: Some("zh-Hans".to_owned()),
+            props: BTreeMap::new(),
+            extra: BTreeMap::new(),
+        }),
+        ParagraphContent::Environment(InlineEnvironment {
+            id: NodeId::generate(),
+            kind: InlineEnvironmentKind::Alignment,
+            definition_id: None,
+            props: BTreeMap::from([(
+                "alignment".to_owned(),
+                serde_json::Value::String("right".to_owned()),
+            )]),
+            children: vec![text_flow(Run {
+                text: "Label".to_owned(),
+                language: Some("en".to_owned()),
+                props: BTreeMap::new(),
+                extra: BTreeMap::new(),
+            })],
+            extra: BTreeMap::new(),
+        }),
+    ];
+    let mut options = layout_options(300.0);
+    options.alignment = Some(caret_doc::BlockAlignment::Center);
+    options.first_line_indent_chars = Some(1);
+    let (text, result) = layouter
+        .layout(
+            &mut catalog,
+            &marked,
+            &settings,
+            &ShapingStyle::new(1200),
+            options,
+        )
+        .unwrap_or_else(|error| panic!("centered host with inline alignment failed: {error}"));
+    assert_eq!(text, full_text);
+    let bounds = result
+        .selection_geometry(prefix.len()..text.len())
+        .and_then(|rectangles| rectangles.first().map(|(bounds, _)| *bounds))
+        .unwrap_or_else(|| panic!("aligned label has no selection geometry"));
+    assert!(bounds.x0 > 250.0, "{bounds:?}");
+    assert!((bounds.x1 - 300.0).abs() < 0.1, "{bounds:?}");
+}
+
+#[test]
+fn invalid_alignment_range_does_not_disable_a_valid_range_on_another_line() {
+    let mut catalog = font_catalog();
+    let settings = document_settings();
+    let mut layouter = ParagraphLayouter::new();
+    let full_text = "bad\nprefix Label";
+    let prefix = "bad\nprefix ";
+    let alignment = |text: &str| {
+        ParagraphContent::Environment(InlineEnvironment {
+            id: NodeId::generate(),
+            kind: InlineEnvironmentKind::Alignment,
+            definition_id: None,
+            props: BTreeMap::from([(
+                "alignment".to_owned(),
+                serde_json::Value::String("right".to_owned()),
+            )]),
+            children: vec![text_flow(Run {
+                text: text.to_owned(),
+                language: Some("en".to_owned()),
+                props: BTreeMap::new(),
+                extra: BTreeMap::new(),
+            })],
+            extra: BTreeMap::new(),
+        })
+    };
+    let mut marked = paragraph(full_text, Some("en"));
+    marked.inlines = vec![
+        ParagraphContent::Environment(InlineEnvironment {
+            id: NodeId::generate(),
+            kind: InlineEnvironmentKind::Alignment,
+            definition_id: None,
+            props: BTreeMap::from([(
+                "alignment".to_owned(),
+                serde_json::Value::String("right".to_owned()),
+            )]),
+            children: vec![
+                text_flow(Run {
+                    text: "bad".to_owned(),
+                    language: Some("en".to_owned()),
+                    props: BTreeMap::new(),
+                    extra: BTreeMap::new(),
+                }),
+                ParagraphContent::SoftBreak(caret_doc::SoftBreak::default()),
+            ],
+            extra: BTreeMap::new(),
+        }),
+        text_flow(Run {
+            text: "prefix ".to_owned(),
+            language: Some("en".to_owned()),
+            props: BTreeMap::new(),
+            extra: BTreeMap::new(),
+        }),
+        alignment("Label"),
+    ];
+    let (text, result) = layouter
+        .layout(
+            &mut catalog,
+            &marked,
+            &settings,
+            &ShapingStyle::new(1200),
+            layout_options(300.0),
+        )
+        .unwrap_or_else(|error| panic!("partially aligned paragraph failed: {error}"));
+    assert_eq!(text, full_text);
+    let label_start = prefix.len();
+    let label = result
+        .selection_geometry(label_start..text.len())
+        .and_then(|rectangles| rectangles.first().map(|(bounds, _)| *bounds))
+        .unwrap_or_else(|| panic!("valid label has no selection geometry"));
+    assert!(label.x0 > 200.0, "{label:?}");
+}
+
+#[test]
+fn same_line_keeps_first_viable_marker_when_an_earlier_marker_cannot_fit() {
+    let mut catalog = font_catalog();
+    let settings = document_settings();
+    let mut layouter = ParagraphLayouter::new();
+    let prefix = "prefix ".repeat(5);
+    let full_text = format!("{prefix}center Right!");
+    let marker = |text: &str, alignment: &str| {
+        ParagraphContent::Environment(InlineEnvironment {
+            id: NodeId::generate(),
+            kind: InlineEnvironmentKind::Alignment,
+            definition_id: None,
+            props: BTreeMap::from([(
+                "alignment".to_owned(),
+                serde_json::Value::String(alignment.to_owned()),
+            )]),
+            children: vec![text_flow(Run {
+                text: text.to_owned(),
+                language: Some("en".to_owned()),
+                props: BTreeMap::new(),
+                extra: BTreeMap::new(),
+            })],
+            extra: BTreeMap::new(),
+        })
+    };
+    let mut marked = paragraph(&full_text, Some("en"));
+    marked.inlines = vec![
+        text_flow(Run {
+            text: prefix.clone(),
+            language: Some("en".to_owned()),
+            props: BTreeMap::new(),
+            extra: BTreeMap::new(),
+        }),
+        marker("center", "center"),
+        text_flow(Run {
+            text: " ".to_owned(),
+            language: Some("en".to_owned()),
+            props: BTreeMap::new(),
+            extra: BTreeMap::new(),
+        }),
+        marker("Right", "right"),
+        text_flow(Run {
+            text: "!".to_owned(),
+            language: Some("en".to_owned()),
+            props: BTreeMap::new(),
+            extra: BTreeMap::new(),
+        }),
+    ];
+    let (text, result) = layouter
+        .layout(
+            &mut catalog,
+            &marked,
+            &settings,
+            &ShapingStyle::new(1200),
+            layout_options(300.0),
+        )
+        .unwrap_or_else(|error| panic!("multiple aligned markers failed to layout: {error}"));
+    assert_eq!(text, full_text);
+    let right_start = prefix.len() + "center ".len();
+    let right_end = right_start + "Right".len();
+    let bounds = result
+        .selection_geometry(right_start..right_end)
+        .and_then(|rectangles| rectangles.first().map(|(bounds, _)| *bounds))
+        .unwrap_or_else(|| panic!("second marker has no selection geometry"));
+    assert!(bounds.x0 > 250.0, "{bounds:?}");
 }
 
 #[test]

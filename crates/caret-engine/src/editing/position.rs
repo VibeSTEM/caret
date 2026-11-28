@@ -42,6 +42,15 @@ pub struct Pos {
     pub affinity: Affinity,
 }
 
+impl Pos {
+    /// 文档文本位置只比较逻辑偏移，两种亲和性可指向同一字节。
+    pub(crate) fn same_text_position(&self, other: &Self) -> bool {
+        self.story == other.story
+            && self.paragraph_id == other.paragraph_id
+            && self.offset == other.offset
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Selection {
     pub anchor: Pos,
@@ -261,7 +270,6 @@ impl PositionMap {
                 Pos {
                     paragraph_id: left_id.clone(),
                     offset: snap_to_boundary(offset, position.affinity, result_boundaries),
-                    story: StoryId::Body,
                     ..position.clone()
                 }
             }

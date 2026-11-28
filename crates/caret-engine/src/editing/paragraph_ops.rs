@@ -6,10 +6,74 @@
 use super::position::compare_affinity;
 use super::text_map::{TextMap, inline_length};
 use super::{Direction, EditError, Pos, StoryId};
-use caret_doc::{Block, FlowContent, NodeId, Paragraph, ParagraphContent};
+use caret_doc::{
+    Block, BlockAlignment, BlockEnvironment, BlockEnvironmentKind, FlowContent, NodeId, Paragraph,
+    ParagraphContent,
+};
 use std::collections::HashMap;
 
 pub(super) use caret_structure::{BlockContainerPath, ContainerStep, TableCellPath};
+
+/// 拆分段落或转换宿主时，只移出直接对齐，保留其他段落属性。
+pub(super) fn take_paragraph_alignment(paragraph: &mut Paragraph) -> Option<BlockAlignment> {
+    let layout = paragraph.layout.as_mut()?;
+    let alignment = layout.alignment.take()?;
+    if *layout == Default::default() {
+        paragraph.layout = None;
+    }
+    Some(alignment)
+}
+
+/// Section 标题的对齐由新容器接管，撤销保留原段落的独立样式。
+pub(super) fn environment_from_paragraph(
+    id: NodeId,
+    kind: BlockEnvironmentKind,
+    mut paragraph: Paragraph,
+    initial_alignment: Option<BlockAlignment>,
+) -> BlockEnvironment {
+    let (title, children, alignment) = match kind {
+        BlockEnvironmentKind::Section => {
+            let alignment = take_paragraph_alignment(&mut paragraph);
+            (Some(paragraph), Vec::new(), alignment)
+        }
+        BlockEnvironmentKind::Custom => (None, vec![Block::Paragraph(paragraph)], None),
+        BlockEnvironmentKind::Alignment => {
+            take_paragraph_alignment(&mut paragraph);
+            (None, vec![Block::Paragraph(paragraph)], initial_alignment)
+        }
+    };
+    BlockEnvironment {
+        id,
+        kind,
+        definition_id: None,
+        props: Default::default(),
+        title,
+        children,
+        alignment,
+        extra: Default::default(),
+    }
+}
+
+/// 定位只收纳当前段落的对齐块及其在外层流中的 slot。
+pub(super) fn alignment_block_slot(
+    blocks: &[Block],
+    location: &ParagraphLocation,
+) -> Option<(BlockContainerPath, usize)> {
+    let ContainerStep::Environment(id) = location.container.last_step()? else {
+        return None;
+    };
+    let parent = location.container.without_last()?;
+    let index = block_list_in_container(blocks, &parent)?
+        .iter()
+        .position(|block| {
+            matches!(block, Block::Environment(environment)
+                if environment.id == *id
+                    && environment.kind == BlockEnvironmentKind::Alignment
+                    && matches!(environment.children.as_slice(), [Block::Paragraph(paragraph)]
+                        if paragraph.id == location.paragraph_id))
+        })?;
+    Some((parent, index))
+}
 
 fn cell_story(cell: &TableCellPath) -> StoryId {
     StoryId::TableCell {
@@ -806,6 +870,9 @@ pub(super) fn replace_paragraph_with_many(
     if location.is_title || paragraphs.is_empty() {
         return false;
     }
+    if let Some((container, index)) = alignment_block_slot(blocks, location) {
+        return replace_alignment_block_paragraph(blocks, &container, index, paragraphs);
+    }
     let Some((&target_index, parent_path)) = location.block_path.split_last() else {
         return false;
     };
@@ -820,6 +887,28 @@ pub(super) fn replace_paragraph_with_many(
         .map(Block::Paragraph)
         .collect::<Vec<_>>();
     parent.splice(target_index..=target_index, replacements);
+    true
+}
+
+/// 对齐块保留第一段，其余段落进入同级正文流。
+pub(super) fn replace_alignment_block_paragraph(
+    blocks: &mut Vec<Block>,
+    container: &BlockContainerPath,
+    index: usize,
+    paragraphs: &mut Vec<Paragraph>,
+) -> bool {
+    let Some(siblings) = block_list_in_container_mut(blocks, container) else {
+        return false;
+    };
+    let Some(Block::Environment(environment)) = siblings.get_mut(index) else {
+        return false;
+    };
+    let mut replacements = std::mem::take(paragraphs).into_iter();
+    let Some(first) = replacements.next() else {
+        return false;
+    };
+    environment.children[0] = Block::Paragraph(first);
+    siblings.splice(index + 1..index + 1, replacements.map(Block::Paragraph));
     true
 }
 
@@ -911,7 +1000,7 @@ pub(super) fn merge_section_body_into_title(
     blocks: &mut Vec<Block>,
     location: &ParagraphLocation,
 ) -> Result<Option<SectionTitleMergeResult>, EditError> {
-    if location.is_title || location.story != StoryId::Body {
+    if location.is_title || !matches!(location.story, StoryId::Body | StoryId::TableCell { .. }) {
         return Ok(None);
     }
     let Some((&index, _parent_path)) = location.block_path.split_last() else {
@@ -971,7 +1060,7 @@ pub(super) fn merge_paragraph_after_empty_section_into_title(
     blocks: &mut Vec<Block>,
     location: &ParagraphLocation,
 ) -> Result<Option<SectionTitleMergeResult>, EditError> {
-    if location.is_title || location.story != StoryId::Body {
+    if location.is_title || !matches!(location.story, StoryId::Body | StoryId::TableCell { .. }) {
         return Ok(None);
     }
     let Some((&paragraph_index, parent_path)) = location.block_path.split_last() else {

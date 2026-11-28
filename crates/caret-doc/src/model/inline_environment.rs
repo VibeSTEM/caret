@@ -3,10 +3,12 @@
 // SPDX-License-Identifier: Apache-2.0
 // 署名：Yuki Lu
 
-use super::{NodeId, ThemeSnapshot};
+use super::{BlockAlignment, ModelError, NodeId, ThemeSnapshot};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::collections::BTreeMap;
+
+const ALIGNMENT_PROPERTY: &str = "alignment";
 
 /// 支持的内置行内环境类型。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
@@ -15,6 +17,7 @@ pub enum InlineEnvironmentKind {
     Bold,
     Italic,
     Font,
+    Alignment,
 }
 
 /// 由内置行内环境提供的样式增量，供正文与数学 TextFlow 合并到继承样式中。
@@ -62,6 +65,11 @@ impl InlineEnvironmentTemplates {
                     "unknown default inline environment kind: {raw_kind}"
                 ))
             })?;
+            if kind == InlineEnvironmentKind::Alignment {
+                return Err(InlineEnvironmentTemplateError(
+                    "Alignment does not support style templates".to_owned(),
+                ));
+            }
             let template_id = template_value.as_str().ok_or_else(|| {
                 InlineEnvironmentTemplateError(format!(
                     "default inline environment template reference must be a string: {raw_kind}"
@@ -143,6 +151,11 @@ impl InlineEnvironmentTemplates {
         &self,
         environment: &InlineEnvironment<Child>,
     ) -> Result<InlineTextStyle, InlineEnvironmentTemplateError> {
+        if environment.kind == InlineEnvironmentKind::Alignment {
+            return Err(InlineEnvironmentTemplateError(
+                "Alignment is layout metadata, not a text style".to_owned(),
+            ));
+        }
         let mut style = self
             .defaults
             .get(&environment.kind)
@@ -166,7 +179,7 @@ impl InlineEnvironmentTemplates {
             let value = match environment.kind {
                 InlineEnvironmentKind::Bold => &mut style.bold,
                 InlineEnvironmentKind::Italic => &mut style.italic,
-                InlineEnvironmentKind::Font => unreachable!(),
+                InlineEnvironmentKind::Font | InlineEnvironmentKind::Alignment => unreachable!(),
             };
             if value.is_none() {
                 *value = Some(true);
@@ -247,6 +260,7 @@ impl InlineEnvironmentKind {
             Self::Bold => "bold",
             Self::Italic => "italic",
             Self::Font => "font",
+            Self::Alignment => "alignment",
         }
     }
 
@@ -256,6 +270,7 @@ impl InlineEnvironmentKind {
             "bold" => Some(Self::Bold),
             "italic" => Some(Self::Italic),
             "font" => Some(Self::Font),
+            "alignment" => Some(Self::Alignment),
             _ => None,
         }
     }
@@ -266,6 +281,7 @@ impl InlineEnvironmentKind {
             Self::Bold => "caret.env.bold",
             Self::Italic => "caret.env.italic",
             Self::Font => "caret.env.font",
+            Self::Alignment => "caret.block.alignment.v1",
         }
     }
 
@@ -296,7 +312,8 @@ impl<Child> InlineEnvironment<Child> {
                 }
                 InlineEnvironmentKind::Bold
                 | InlineEnvironmentKind::Italic
-                | InlineEnvironmentKind::Font => {}
+                | InlineEnvironmentKind::Font
+                | InlineEnvironmentKind::Alignment => {}
             }
         }
         style
@@ -329,8 +346,44 @@ impl<Child> InlineEnvironment<Child> {
                     .map(str::to_owned),
                 ..InlineTextStyle::default()
             },
+            InlineEnvironmentKind::Alignment => InlineTextStyle::default(),
         }
     }
+
+    /// 返回此行内布局环境的显式水平对齐状态。
+    pub fn alignment(&self) -> Option<BlockAlignment> {
+        if self.kind != InlineEnvironmentKind::Alignment {
+            return None;
+        }
+        inline_alignment_from_props(&self.props)
+    }
+
+    /// 写入行内环境的物理对齐。其他环境与对齐点策略会被拒绝，属性保持原值。
+    pub fn set_alignment(&mut self, alignment: BlockAlignment) -> Result<(), ModelError> {
+        if self.kind != InlineEnvironmentKind::Alignment
+            || alignment == BlockAlignment::AlignmentPoints
+        {
+            return Err(ModelError::InvalidDocument(
+                "inline alignment requires an alignment environment and a physical alignment"
+                    .to_owned(),
+            ));
+        }
+        let value = serde_json::to_value(alignment)
+            .map_err(|error| ModelError::InvalidDocument(error.to_string()))?;
+        self.props.insert(ALIGNMENT_PROPERTY.to_owned(), value);
+        Ok(())
+    }
+}
+
+pub(super) fn inline_alignment_from_props(
+    props: &BTreeMap<String, Value>,
+) -> Option<BlockAlignment> {
+    let value @ Value::String(_) = props.get(ALIGNMENT_PROPERTY)? else {
+        return None;
+    };
+    BlockAlignment::deserialize(value)
+        .ok()
+        .filter(|alignment| *alignment != BlockAlignment::AlignmentPoints)
 }
 
 /// 对子节点范围应用的行内格式环境。

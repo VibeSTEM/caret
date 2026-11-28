@@ -141,9 +141,11 @@ fn validate_paragraph_inline_templates(
 ) -> Result<(), ModelError> {
     match content {
         ParagraphContent::Environment(environment) => {
-            environment
-                .resolved_text_style(templates)
-                .map_err(|error| ModelError::InvalidDocument(error.to_string()))?;
+            if environment.kind != InlineEnvironmentKind::Alignment {
+                environment
+                    .resolved_text_style(templates)
+                    .map_err(|error| ModelError::InvalidDocument(error.to_string()))?;
+            }
             for child in &environment.children {
                 validate_paragraph_inline_templates(child, templates)?;
             }
@@ -165,9 +167,11 @@ fn validate_math_flow_inline_templates(
     for content in &flow.content {
         match content {
             MathContent::Environment(environment) => {
-                environment
-                    .resolved_text_style(templates)
-                    .map_err(|error| ModelError::InvalidDocument(error.to_string()))?;
+                if environment.kind != InlineEnvironmentKind::Alignment {
+                    environment
+                        .resolved_text_style(templates)
+                        .map_err(|error| ModelError::InvalidDocument(error.to_string()))?;
+                }
                 for child in &environment.children {
                     validate_math_content_inline_templates(child, templates)?;
                 }
@@ -189,9 +193,11 @@ fn validate_math_content_inline_templates(
 ) -> Result<(), ModelError> {
     match content {
         MathContent::Environment(environment) => {
-            environment
-                .resolved_text_style(templates)
-                .map_err(|error| ModelError::InvalidDocument(error.to_string()))?;
+            if environment.kind != InlineEnvironmentKind::Alignment {
+                environment
+                    .resolved_text_style(templates)
+                    .map_err(|error| ModelError::InvalidDocument(error.to_string()))?;
+            }
             for child in &environment.children {
                 validate_math_content_inline_templates(child, templates)?;
             }
@@ -273,6 +279,7 @@ impl ParagraphLayoutStyle {
 
 impl ParagraphLayoutOverrides {
     fn validate(&self) -> Result<(), ModelError> {
+        validate_non_align_alignment(self.alignment, "ParagraphLayoutOverrides")?;
         if let Some(spacing) = &self.line_spacing {
             validate_line_spacing(spacing)?;
         }
@@ -322,6 +329,22 @@ fn validate_block<'a>(
         }
         Block::Align(align) => validate_align(align, depth, ids, node_count),
         Block::Environment(environment) => {
+            if environment.kind != BlockEnvironmentKind::Alignment {
+                validate_non_align_alignment(environment.alignment, "BlockEnvironment")?;
+            }
+            if environment.kind == BlockEnvironmentKind::Alignment
+                && (environment.alignment.is_none()
+                    || environment.definition_id.is_some()
+                    || !environment.props.is_empty()
+                    || environment.title.is_some()
+                    || environment.children.len() != 1
+                    || !matches!(environment.children.first(), Some(Block::Paragraph(_))))
+            {
+                return Err(ModelError::InvalidDocument(
+                    "Alignment block requires one Paragraph, explicit alignment, and no title or definition"
+                        .to_owned(),
+                ));
+            }
             insert_id(ids, &environment.id)?;
             if environment.kind == BlockEnvironmentKind::Custom
                 && environment
@@ -377,6 +400,7 @@ fn validate_table<'a>(
             "table row must have between 1 and 63 cells".to_owned(),
         ));
     }
+    table.validate_alignment_ranges(&table.alignment_ranges)?;
     for row in &table.rows {
         insert_id(ids, &row.id)?;
         count_document_node(node_count)?;
@@ -386,6 +410,7 @@ fn validate_table<'a>(
             ));
         }
         for cell in &row.cells {
+            validate_non_align_alignment(cell.alignment, "TableCell")?;
             insert_id(ids, &cell.id)?;
             count_document_node(node_count)?;
             if cell.blocks.is_empty() {
@@ -396,6 +421,42 @@ fn validate_table<'a>(
             for child in &cell.blocks {
                 validate_block(child, depth + 1, table_depth + 1, ids, node_count)?;
             }
+        }
+    }
+    Ok(())
+}
+
+pub(super) fn validate_table_alignment_ranges(
+    ranges: &[super::TableAlignmentRange],
+    row_count: usize,
+    column_count: usize,
+) -> Result<(), ModelError> {
+    use super::TableAlignmentAxis;
+    use std::collections::BTreeMap;
+
+    let mut ranges_by_axis = BTreeMap::<TableAlignmentAxis, Vec<(usize, usize)>>::new();
+    for range in ranges {
+        let limit = match range.axis {
+            TableAlignmentAxis::Row => row_count,
+            TableAlignmentAxis::Column => column_count,
+        };
+        if range.start >= range.end || range.end > limit {
+            return Err(ModelError::InvalidDocument(
+                "table alignment range must be a nonempty in-bounds half-open range".to_owned(),
+            ));
+        }
+        validate_non_align_alignment(Some(range.alignment), "TableAlignmentRange")?;
+        ranges_by_axis
+            .entry(range.axis)
+            .or_default()
+            .push((range.start, range.end));
+    }
+    for ranges in ranges_by_axis.values_mut() {
+        ranges.sort_unstable();
+        if ranges.windows(2).any(|pair| pair[0].1 > pair[1].0) {
+            return Err(ModelError::InvalidDocument(
+                "table alignment ranges on the same axis must not overlap".to_owned(),
+            ));
         }
     }
     Ok(())
@@ -415,6 +476,18 @@ fn validate_align<'a>(
         for cell in &row.cells {
             validate_math_tree(cell, ids, node_count)?;
         }
+    }
+    Ok(())
+}
+
+fn validate_non_align_alignment(
+    alignment: Option<BlockAlignment>,
+    node: &str,
+) -> Result<(), ModelError> {
+    if alignment == Some(BlockAlignment::AlignmentPoints) {
+        return Err(ModelError::InvalidDocument(format!(
+            "alignmentPoints is invalid on {node}"
+        )));
     }
     Ok(())
 }
@@ -477,24 +550,15 @@ fn validate_paragraph_content<'a>(
         }
         ParagraphContent::Environment(environment) => {
             insert_id(ids, &environment.id)?;
-            if environment.kind.supports_enabled()
-                && environment
-                    .props
-                    .get("enabled")
-                    .is_some_and(|value| !value.is_boolean())
+            validate_environment_props(environment.kind, &environment.props)?;
+            if environment.kind == InlineEnvironmentKind::Alignment
+                && (environment.definition_id.is_some()
+                    || environment.props.keys().any(|key| key != "alignment")
+                    || environment.children.iter().any(contains_inline_alignment))
             {
                 return Err(ModelError::InvalidDocument(
-                    "Bold/Italic enabled must be boolean".to_owned(),
-                ));
-            }
-            if environment.kind.supports_font_family()
-                && environment
-                    .props
-                    .get("fontFamily")
-                    .is_some_and(|value| !value.is_string())
-            {
-                return Err(ModelError::InvalidDocument(
-                    "Font fontFamily must be a string".to_owned(),
+                    "inline Alignment requires one explicit alignment, no definition, and no nested Alignment"
+                        .to_owned(),
                 ));
             }
             for child in &environment.children {
@@ -503,6 +567,19 @@ fn validate_paragraph_content<'a>(
             Ok(())
         }
         ParagraphContent::SoftBreak(_) | ParagraphContent::Opaque(_) => Ok(()),
+    }
+}
+
+fn contains_inline_alignment(content: &ParagraphContent) -> bool {
+    match content {
+        ParagraphContent::Environment(environment) => {
+            environment.kind == InlineEnvironmentKind::Alignment
+                || environment.children.iter().any(contains_inline_alignment)
+        }
+        ParagraphContent::Math(_)
+        | ParagraphContent::Text(_)
+        | ParagraphContent::SoftBreak(_)
+        | ParagraphContent::Opaque(_) => false,
     }
 }
 
@@ -662,6 +739,11 @@ fn validate_math_content<'a>(
             Ok(())
         }
         MathContent::Environment(environment) => {
+            if environment.kind == InlineEnvironmentKind::Alignment {
+                return Err(ModelError::InvalidDocument(
+                    "inline Alignment cannot occur in a math TextFlow".to_owned(),
+                ));
+            }
             count_math_node(budget)?;
             insert_id(ids, &environment.id)?;
             budget.payload_bytes = budget
@@ -690,6 +772,13 @@ pub(super) fn validate_environment_props(
     kind: InlineEnvironmentKind,
     props: &BTreeMap<String, Value>,
 ) -> Result<(), ModelError> {
+    if kind == InlineEnvironmentKind::Alignment
+        && super::inline_environment::inline_alignment_from_props(props).is_none()
+    {
+        return Err(ModelError::InvalidDocument(
+            "inline Alignment requires a left, center, or right alignment".to_owned(),
+        ));
+    }
     if kind.supports_enabled()
         && props
             .get("enabled")

@@ -1017,10 +1017,12 @@ fn math_locators_resolve_blocks_and_inline_math_inside_table_cells() {
     let para_id = paragraph.id.clone();
     let table = Table {
         id: NodeId::generate(),
+        alignment_ranges: Vec::new(),
         rows: vec![TableRow {
             id: NodeId::generate(),
             cells: vec![TableCell {
                 id: NodeId::generate(),
+                alignment: None,
                 blocks: vec![Block::Paragraph(paragraph)],
             }],
         }],

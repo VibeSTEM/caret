@@ -137,6 +137,7 @@ pub(super) fn current_structure_state(session: &caret_engine::Session) -> Value 
             StructureKind::Heading { level } => ("heading", Some(level)),
             StructureKind::Section => ("section", None),
             StructureKind::Custom => ("custom", None),
+            StructureKind::Alignment => ("alignment", None),
             StructureKind::Equation => ("equation", None),
             StructureKind::Align => ("align", None),
             StructureKind::Table => ("table", None),
@@ -331,6 +332,7 @@ pub(super) fn caret_geometry_with_block_boundary_exit(
 fn block_environment_highlight_rects(
     environment_id: Option<&NodeId>,
     table_id: Option<&NodeId>,
+    paragraph_id: Option<&NodeId>,
     snapshot: &caret_engine::DocumentLayoutSnapshot,
 ) -> Value {
     let mut rectangles = Vec::new();
@@ -355,6 +357,12 @@ fn block_environment_highlight_rects(
                 .atomic_block_geometry(std::slice::from_ref(table_id))
                 .unwrap_or_default(),
         );
+    }
+    if let Some(paragraph_id) = paragraph_id
+        && let Some(paragraph_rectangles) =
+            snapshot.explicit_paragraph_alignment_geometry(paragraph_id)
+    {
+        rectangles.extend(paragraph_rectangles);
     }
     rectangle_values(rectangles)
 }
@@ -493,6 +501,7 @@ struct HighlightState {
     math_text_context: Option<MathTextInputContext>,
     focus_environment_id: Option<NodeId>,
     focus_table_cell: Option<caret_engine::TableCellPath>,
+    focus_paragraph_id: Option<NodeId>,
 }
 
 /// 两个快照入口共享的四个高亮层矩形；字段名沿用各自的 JSON 键。
@@ -514,6 +523,7 @@ impl HighlightState {
             block_environment: block_environment_highlight_rects(
                 self.focus_environment_id.as_ref(),
                 self.focus_table_cell.as_ref().map(|cell| &cell.table_id),
+                self.focus_paragraph_id.as_ref(),
                 snapshot,
             ),
             table_guidelines: rectangle_values(
@@ -570,6 +580,10 @@ fn current_highlight_state(runtime: &mut DocumentViewRuntime) -> Result<Highligh
         .and_then(|_| highlight_session.math_text_input_context());
     let focus_environment_id = current_block_environment_id(highlight_session, &environment_view);
     let focus_table_cell = highlight_session.focused_table_cell();
+    let focus_paragraph_id = (math_block_target.is_none()
+        && !highlight_session.has_structure_selection()
+        && highlight_session.block_boundary_exit().is_none())
+    .then(|| highlight_session.selection().focus.paragraph_id.clone());
     Ok(HighlightState {
         math_block_target,
         inline_environment,
@@ -581,6 +595,7 @@ fn current_highlight_state(runtime: &mut DocumentViewRuntime) -> Result<Highligh
         math_text_context,
         focus_environment_id,
         focus_table_cell,
+        focus_paragraph_id,
     })
 }
 

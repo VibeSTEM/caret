@@ -54,6 +54,7 @@ fn environment(kind: BlockEnvironmentKind, children: Vec<Block>) -> Block {
         props: BTreeMap::new(),
         title: None,
         children,
+        alignment: None,
         extra: BTreeMap::new(),
     })
 }
@@ -160,6 +161,7 @@ fn current_environment_view_keeps_parent_after_virtual_inner_block_boundary_stop
             props: BTreeMap::new(),
             title: None,
             children: vec![Block::Paragraph(paragraph())],
+            alignment: None,
             extra: BTreeMap::new(),
         })],
     ) {
@@ -338,6 +340,7 @@ fn mod_space_expands_table_selection_to_parent_and_preserves_the_outermost_range
             id: NodeId::generate(),
             cells: vec![TableCell {
                 id: cell_id.clone(),
+                alignment: None,
                 blocks: vec![Block::Paragraph(paragraph)],
             }],
         };
@@ -354,6 +357,7 @@ fn mod_space_expands_table_selection_to_parent_and_preserves_the_outermost_range
         };
         let table = Block::Table(Table {
             id: table_id.clone(),
+            alignment_ranges: Vec::new(),
             rows: vec![row],
         });
         let mut document = Document::blank();
@@ -3288,6 +3292,7 @@ fn failed_replace_over_structure_selection_rolls_back_every_interaction_field()
         props: BTreeMap::new(),
         title: Some(title),
         children: vec![equation],
+        alignment: None,
         extra: BTreeMap::new(),
     })];
     let mut session = Session::new(document)?;

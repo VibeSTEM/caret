@@ -255,6 +255,7 @@ fn session_caret_comparison_accepts_real_section_paragraph_focus() {
         props: Default::default(),
         title: None,
         children: vec![Block::Paragraph(child.clone())],
+        alignment: None,
         extra: Default::default(),
     };
     let mut session = Session::new(Document {
@@ -1333,6 +1334,7 @@ fn session_caret_comparison_orders_block_math_with_surrounding_document_position
                 extra: Default::default(),
             }),
         ],
+        alignment: None,
         extra: Default::default(),
     };
     let session = Session::new(Document {
@@ -2419,6 +2421,7 @@ fn session_caret_comparison_orders_inline_math_inside_positions_with_other_host_
             props: Default::default(),
             title: None,
             children: vec![Block::Paragraph(paragraph)],
+            alignment: None,
             extra: Default::default(),
         })],
         ..Document::blank()

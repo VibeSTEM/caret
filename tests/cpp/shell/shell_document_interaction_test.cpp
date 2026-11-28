@@ -1961,6 +1961,96 @@ void ShellDocumentInteractionTest::tablePaintUsesBuiltinThemeColors() {
     }
 }
 
+void ShellDocumentInteractionTest::tableCellAlignmentMovesCanvasCaretAndUndoesWithoutTyping() {
+    DocumentInteractionFixture fixture;
+    QVERIFY2(prepareDocumentInteractionFixture(fixture, QSize(920, 500)),
+             qPrintable(fixture.error));
+    caret::install_icon_provider(*fixture.engine);
+    auto* model = fixture.layout_view_model;
+    QVERIFY(model->handleEditorKey(QStringLiteral("insert-table"))
+                .value(QStringLiteral("valid"))
+                .toBool());
+    fixture.window.requestActivate();
+    fixture.canvas->forceActiveFocus(Qt::OtherFocusReason);
+    QTRY_VERIFY_WITH_TIMEOUT(fixture.canvas->hasActiveFocus(), 3000);
+
+    const auto caret_x = [&fixture] {
+        return fixture.canvas->caretGeometry().value(QStringLiteral("xPt")).toReal();
+    };
+    QVERIFY(fixture.canvas->caretGeometry().contains(QStringLiteral("xPt")));
+    const qreal initial_x = caret_x();
+    QTest::keyClick(&fixture.window, Qt::Key_Backslash);
+    QTRY_VERIFY_WITH_TIMEOUT(model->commandLine().value(QStringLiteral("active")).toBool(), 3000);
+    const auto query = model->commandLineCommand(QStringLiteral("type"), QStringLiteral("right"));
+    QVERIFY(query.value(QStringLiteral("valid")).toBool());
+    QTest::keyClick(&fixture.window, Qt::Key_Return);
+    QTRY_VERIFY_WITH_TIMEOUT(!model->commandLine().value(QStringLiteral("active")).toBool(), 3000);
+    QTRY_VERIFY_WITH_TIMEOUT(caret_x() > initial_x + 1.0, 3000);
+
+    QVERIFY(
+        model->handleEditorKey(QStringLiteral("mod-z")).value(QStringLiteral("valid")).toBool());
+    QTRY_COMPARE_WITH_TIMEOUT(caret_x(), initial_x, 3000);
+}
+
+void ShellDocumentInteractionTest::alignmentBlockAndInlineCommandsUseTheirSharedCanvasGeometry() {
+    DocumentInteractionFixture fixture;
+    QVERIFY2(prepareDocumentInteractionFixture(fixture, QSize(920, 500)),
+             qPrintable(fixture.error));
+    caret::install_icon_provider(*fixture.engine);
+    auto* model = fixture.layout_view_model;
+    fixture.window.requestActivate();
+    fixture.canvas->forceActiveFocus(Qt::OtherFocusReason);
+    QTRY_VERIFY_WITH_TIMEOUT(fixture.canvas->hasActiveFocus(), 3000);
+
+    const auto caret_x = [&fixture] {
+        return fixture.canvas->caretGeometry().value(QStringLiteral("xPt")).toReal();
+    };
+    const auto run_alignment = [&fixture, model](const QString& query) {
+        QTest::keyClick(&fixture.window, Qt::Key_Backslash);
+        QTRY_VERIFY_WITH_TIMEOUT(model->commandLine().value(QStringLiteral("active")).toBool(),
+                                 3000);
+        QVERIFY(model->insertText(query).value(QStringLiteral("valid")).toBool());
+        QTest::keyClick(&fixture.window, Qt::Key_Return);
+        QTRY_VERIFY_WITH_TIMEOUT(!model->commandLine().value(QStringLiteral("active")).toBool(),
+                                 3000);
+    };
+
+    run_alignment(QStringLiteral("center"));
+    QTRY_COMPARE_WITH_TIMEOUT(model->blockHighlightRects().size(), 1, 3000);
+    const qreal left = model->pageMarginsPt().value(QStringLiteral("left")).toReal();
+    QTRY_VERIFY_WITH_TIMEOUT(caret_x() > left + 30.0, 3000);
+    QVERIFY(model->insertText(QStringLiteral("Label")).value(QStringLiteral("valid")).toBool());
+    QTest::keyClick(&fixture.window, Qt::Key_Return);
+    QTRY_VERIFY_WITH_TIMEOUT(model->blockHighlightRects().isEmpty(), 3000);
+    QTRY_COMPARE_WITH_TIMEOUT(caret_x(), left, 3000);
+
+    QVERIFY(
+        model->handleEditorKey(QStringLiteral("mod-z")).value(QStringLiteral("valid")).toBool());
+    QVERIFY(model->handleEditorKey(QStringLiteral("mod-backspace"))
+                .value(QStringLiteral("valid"))
+                .toBool());
+    QTRY_VERIFY_WITH_TIMEOUT(model->blockHighlightRects().isEmpty(), 3000);
+    const qreal label_end = caret_x();
+    QVERIFY2(waitForGlyphFrame(fixture, model->documentGeneration(), 5), qPrintable(fixture.error));
+    run_alignment(QStringLiteral("right"));
+    const QString before_suffix = model->documentGeneration();
+    QTest::keyClick(&fixture.window, Qt::Key_X);
+    QTRY_VERIFY_WITH_TIMEOUT(model->documentGeneration() != before_suffix, 3000);
+    QTRY_VERIFY_WITH_TIMEOUT(caret_x() > label_end + 100.0, 3000);
+    QVERIFY2(waitForGlyphFrame(fixture, model->documentGeneration(), 6), qPrintable(fixture.error));
+    const QVariantMap frame = fixture.canvas->glyphFrames().first().toMap();
+    const QVariantList placements = frame.value(QStringLiteral("placements")).toList();
+    QVERIFY(placements.first().toMap().value(QStringLiteral("xPt")).toReal() < label_end);
+    QVERIFY(placements.last().toMap().value(QStringLiteral("xPt")).toReal() > label_end + 100.0);
+    QTRY_VERIFY_WITH_TIMEOUT(renderedGlyphHasInk(fixture, 0), 3000);
+    QTRY_VERIFY_WITH_TIMEOUT(renderedGlyphHasInk(fixture, placements.size() - 1), 3000);
+    QVERIFY(model->blockHighlightRects().isEmpty());
+    QVERIFY(model->handleEditorKey(QStringLiteral("mod-backspace"))
+                .value(QStringLiteral("valid"))
+                .toBool());
+    QTRY_VERIFY_WITH_TIMEOUT(caret_x() < label_end + 100.0, 3000);
+}
+
 void ShellDocumentInteractionTest::tableBoundaryCaretAndShiftArrowsUseWholeGrid() {
     DocumentInteractionFixture fixture;
     QVERIFY2(prepareDocumentInteractionFixture(fixture, QSize(920, 500)),
@@ -1984,12 +2074,20 @@ void ShellDocumentInteractionTest::tableBoundaryCaretAndShiftArrowsUseWholeGrid(
     const qreal table_top = table.value(QStringLiteral("y0Pt")).toReal();
     const qreal table_bottom = table.value(QStringLiteral("y1Pt")).toReal();
     QVariantMap before;
+    QVariantMap before_line_start;
     QVariantMap after;
     for (const QVariant& entry : hit_map.value(QStringLiteral("stops")).toList()) {
         const QVariantMap stop = entry.toMap();
         const QVariantMap position = stop.value(QStringLiteral("position")).toMap();
-        if (position.value(QStringLiteral("offsetUtf8")).toString() != QStringLiteral("2") ||
-            !stop.value(QStringLiteral("cellId")).toString().isEmpty()) {
+        if (!stop.value(QStringLiteral("cellId")).toString().isEmpty()) {
+            continue;
+        }
+        const QString offset = position.value(QStringLiteral("offsetUtf8")).toString();
+        if (offset == QStringLiteral("0") &&
+            stop.value(QStringLiteral("y1Pt")).toReal() <= table_top) {
+            before_line_start = stop;
+        }
+        if (offset != QStringLiteral("2")) {
             continue;
         }
         if (stop.value(QStringLiteral("y1Pt")).toReal() <= table_top) {
@@ -1999,6 +2097,7 @@ void ShellDocumentInteractionTest::tableBoundaryCaretAndShiftArrowsUseWholeGrid(
         }
     }
     QVERIFY(!before.isEmpty());
+    QVERIFY(!before_line_start.isEmpty());
     QVERIFY(!after.isEmpty());
     fixture.window.requestActivate();
     fixture.canvas->forceActiveFocus(Qt::OtherFocusReason);
@@ -2025,6 +2124,16 @@ void ShellDocumentInteractionTest::tableBoundaryCaretAndShiftArrowsUseWholeGrid(
                                  3000);
         QCOMPARE(model->documentGeneration(), generation);
     }
+
+    QVERIFY(model->setSelection(before_line_start, before_line_start)
+                .value(QStringLiteral("valid"))
+                .toBool());
+    QTest::keyClick(&fixture.window, Qt::Key_Down, Qt::ShiftModifier);
+    QTRY_VERIFY_WITH_TIMEOUT(!fixture.canvas->selectionRects().isEmpty(), 3000);
+    QVERIFY(!fixture.canvas->selectionRects().contains(table_rects.front()));
+    QTest::keyClick(&fixture.window, Qt::Key_Down, Qt::ShiftModifier);
+    QTRY_VERIFY_WITH_TIMEOUT(fixture.canvas->selectionRects().contains(table_rects.front()), 3000);
+    QCOMPARE(model->documentGeneration(), generation);
 }
 
 void ShellDocumentInteractionTest::tableGuidelineUsesTheVisiblePageFragment() {

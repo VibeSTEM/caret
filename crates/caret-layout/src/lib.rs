@@ -13,6 +13,10 @@ mod paragraph_style;
 mod shaping;
 pub mod table;
 
+mod alignment;
+
+pub use alignment::{alignment_points_offset_pt, block_alignment_offset_pt};
+
 pub use font_selection::{FontPreferenceError, FontPreferenceRules, ResolvedDocumentTextSettings};
 pub use fontique::Synthesis as GlyphSynthesis;
 pub use fonts::{FontCatalog, FontCatalogError, FontFamily};
@@ -34,7 +38,10 @@ pub use paragraph::{
     TextIslandError, TextIslandLayout, TextIslandMetrics, TextIslandSpan, VisualAffinity,
     VisualCursor, has_empty_line, paragraph_has_empty_line,
 };
-pub use paragraph_style::{ParagraphStyleError, ResolvedParagraphStyle, resolve_paragraph_style};
+pub use paragraph_style::{
+    ParagraphStyleError, ResolvedParagraphStyle, resolve_paragraph_style,
+    resolve_paragraph_style_with_alignment,
+};
 pub use parley::{FontData as GlyphFontData, PositionedLayoutItem as PositionedGlyphLayoutItem};
 pub use shaping::{FontRole, ShapingStyle, UnicodeBoundaries, paragraph_text, run_has_underline};
 pub use table::{

@@ -1476,7 +1476,29 @@ impl Session {
             planned.caret = fallback_caret(&mut planned.blocks)?;
         }
         let mut body = self.document.body.clone();
+        if let [Block::Paragraph(original)] = children.as_slice()
+            && let Some(location) = self.paragraph_index.get(&original.id)
+            && let Some((parent, index)) =
+                super::super::paragraph_ops::alignment_block_slot(&self.document.body, location)
         {
+            let siblings = caret_structure::block_list_by_container_mut(&mut body, &parent)
+                .ok_or(EditError::InvalidPosition)?;
+            let Some(Block::Environment(environment)) = siblings.get(index) else {
+                return Err(EditError::InvalidPosition);
+            };
+            let merged_suffix = end_clipped
+                && matches!(end, PasteBoundary::InParagraph { paragraph_id, .. } if *paragraph_id == original.id);
+            if let Some(index) =
+                retain_aligned_paste_paragraph(&mut planned, original, merged_suffix)
+            {
+                // 其余粘贴块和拆出的后缀进入外层流。
+                let block = &mut planned.blocks[index];
+                let mut aligned = environment.clone();
+                aligned.children[0] = block.clone();
+                *block = Block::Environment(aligned);
+            }
+            siblings.splice(index..=index, planned.blocks);
+        } else {
             let target = caret_structure::block_list_by_container_mut(&mut body, &common)
                 .ok_or(EditError::InvalidPosition)?;
             *target = planned.blocks;
@@ -2040,6 +2062,36 @@ struct SpliceOptions {
 struct PlannedBlocks {
     blocks: Vec<Block>,
     caret: Option<PasteCaretHint>,
+}
+
+fn retain_aligned_paste_paragraph(
+    planned: &mut PlannedBlocks,
+    original: &Paragraph,
+    merged_suffix: bool,
+) -> Option<usize> {
+    if let Some(index) = planned.blocks.iter().position(
+        |block| matches!(block, Block::Paragraph(paragraph) if paragraph.id == original.id),
+    ) {
+        return Some(index);
+    }
+    if !merged_suffix {
+        return None;
+    }
+    let PasteCaretHint::Paragraph { paragraph_id, .. } = planned.caret.as_mut()? else {
+        return None;
+    };
+    let index = planned.blocks.iter().position(
+        |block| matches!(block, Block::Paragraph(paragraph) if paragraph.id == *paragraph_id),
+    )?;
+    let Block::Paragraph(joined) = &mut planned.blocks[index] else {
+        return None;
+    };
+    // 末段裁切的边界会把原后缀并入片段末段。这一接缝仍属于原对齐段落。
+    let mut retained = original.clone();
+    retained.inlines = std::mem::take(&mut joined.inlines);
+    *joined = retained;
+    paragraph_id.clone_from(&original.id);
+    Some(index)
 }
 
 fn first_paragraph_hint(blocks: &[Block]) -> Result<Option<PasteCaretHint>, EditError> {

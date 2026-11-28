@@ -50,6 +50,8 @@ Esc 和 Shift+Esc 由当前焦点作用域处理；事件到达画布后交给 R
 
 插入行列和删除行列只在表格内可用。插入方向以当前单元格为基准：↑ / ↓ 在前 / 后插入行，← / → 在前 / 后插入列。删除列保持 Alt+Backspace / Delete（macOS Option+Backspace / Delete）；删除行使用 Alt+Shift+Backspace / Delete（macOS Option+Shift+Backspace / Delete）。macOS 的 Option+↑ / ↓ 始终用于导航，不插入行。
 
+在单元格起点按 Backspace 可回到上一格。在整张空表的起点按 Backspace 可删除表格。完整规则见[表格导航](../editor/tables.md#模型与导航)。
+
 ## 命令与公式
 
 交互细节见[命令输入](../editor/command-input.md)和[数学公式](../editor/math.md)。

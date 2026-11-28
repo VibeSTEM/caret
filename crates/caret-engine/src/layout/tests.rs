@@ -9,10 +9,10 @@ use crate::{
     Session, StoryId,
 };
 use caret_doc::{
-    Align, Block, BlockEnvironment, BlockEnvironmentKind, Document, Equation, ExplicitBreak,
-    InlineEnvironment, InlineEnvironmentKind, InlineMath, MathAlignRow, NodeId, OpaqueNode,
-    Orientation, PageGeometry, PageMargins, PaperSize, Paragraph, ParagraphContent, Run, SoftBreak,
-    Table, TableCell, TableRow, TextFlow,
+    Align, Block, BlockAlignment, BlockEnvironment, BlockEnvironmentKind, Document, Equation,
+    ExplicitBreak, InlineEnvironment, InlineEnvironmentKind, InlineMath, MathAlignRow, NodeId,
+    OpaqueNode, Orientation, PageGeometry, PageMargins, PaperSize, Paragraph, ParagraphContent,
+    ParagraphLayoutOverrides, Run, SoftBreak, Table, TableCell, TableRow, TextFlow,
 };
 use caret_layout::{FontCatalog, FontCatalogError, HitAffinity, ShapingStyle, VisualAffinity};
 use std::collections::BTreeMap;
@@ -2704,6 +2704,7 @@ fn cjk_text_keeps_paragraph_spacing_fixed_and_environment_tracks_line_boxes() {
                 kind: BlockEnvironmentKind::Section,
                 definition_id: None,
                 props: BTreeMap::new(),
+                alignment: None,
                 title: Some(title),
                 children: vec![Block::Paragraph(body)],
                 extra: BTreeMap::new(),
@@ -3258,6 +3259,7 @@ fn block_environment_titles_and_children_share_document_layout_and_hit_testing()
         kind: BlockEnvironmentKind::Section,
         definition_id: None,
         props: BTreeMap::new(),
+        alignment: None,
         title: Some(title),
         children: vec![Block::Paragraph(child)],
         extra: BTreeMap::new(),
@@ -3301,6 +3303,181 @@ fn block_environment_titles_and_children_share_document_layout_and_hit_testing()
 }
 
 #[test]
+fn section_and_cell_alignment_inherit_to_paragraphs_but_explicit_style_wins() {
+    let title = paragraph("section title");
+    let title_id = title.id.clone();
+    let mut body = paragraph("body override");
+    body.layout = Some(ParagraphLayoutOverrides {
+        alignment: Some(BlockAlignment::Left),
+        ..ParagraphLayoutOverrides::default()
+    });
+    let body_id = body.id.clone();
+    let section = BlockEnvironment {
+        id: NodeId::generate(),
+        kind: BlockEnvironmentKind::Section,
+        definition_id: None,
+        props: BTreeMap::new(),
+        alignment: Some(BlockAlignment::Right),
+        title: Some(title),
+        children: vec![Block::Paragraph(body)],
+        extra: BTreeMap::new(),
+    };
+    let mut document = Document::blank();
+    document.body = vec![Block::Environment(section)];
+    let snapshot = layout_document(&document);
+    let title_x = first_paragraph_glyph_x(
+        snapshot
+            .paragraph_by_id(&title_id)
+            .unwrap_or_else(|| panic!("missing title paragraph layout")),
+    );
+    let body_x = first_paragraph_glyph_x(
+        snapshot
+            .paragraph_by_id(&body_id)
+            .unwrap_or_else(|| panic!("missing body paragraph layout")),
+    );
+    assert!(
+        title_x > body_x + 20.0,
+        "Section alignment applies to its title and explicit paragraph alignment wins: title={title_x}, body={body_x}"
+    );
+
+    let inherited_cell = TableCell {
+        id: NodeId::generate(),
+        alignment: Some(BlockAlignment::Right),
+        blocks: vec![Block::Paragraph(paragraph("cell right"))],
+    };
+    let explicit_cell = TableCell {
+        id: NodeId::generate(),
+        alignment: Some(BlockAlignment::Right),
+        blocks: vec![Block::Paragraph({
+            let mut paragraph = paragraph("cell left");
+            paragraph.layout = Some(ParagraphLayoutOverrides {
+                alignment: Some(BlockAlignment::Left),
+                ..ParagraphLayoutOverrides::default()
+            });
+            paragraph
+        })],
+    };
+    let inherited_id = match &inherited_cell.blocks[0] {
+        Block::Paragraph(paragraph) => paragraph.id.clone(),
+        _ => unreachable!(),
+    };
+    let explicit_id = match &explicit_cell.blocks[0] {
+        Block::Paragraph(paragraph) => paragraph.id.clone(),
+        _ => unreachable!(),
+    };
+    let mut document = Document::blank();
+    document.body = vec![Block::Table(Table {
+        alignment_ranges: Vec::new(),
+        id: NodeId::generate(),
+        rows: vec![TableRow {
+            id: NodeId::generate(),
+            cells: vec![inherited_cell, explicit_cell],
+        }],
+    })];
+    let snapshot = layout_document(&document);
+    let inherited_x = first_paragraph_glyph_x(
+        snapshot
+            .paragraph_by_id(&inherited_id)
+            .unwrap_or_else(|| panic!("missing inherited paragraph layout")),
+    );
+    let explicit_x = first_paragraph_glyph_x(
+        snapshot
+            .paragraph_by_id(&explicit_id)
+            .unwrap_or_else(|| panic!("missing explicit paragraph layout")),
+    );
+    assert!(
+        inherited_x > explicit_x + 20.0,
+        "cell alignment applies unless paragraph has an explicit override: inherited={inherited_x}, explicit={explicit_x}"
+    );
+}
+
+#[test]
+fn centered_overwide_table_keeps_its_historic_left_edge() {
+    assert_eq!(super::produce::table_horizontal_offset_pt(80.0, 100.0), 0.0);
+    assert_eq!(
+        caret_layout::block_alignment_offset_pt(80.0, 100.0, BlockAlignment::AlignmentPoints),
+        -10.0,
+        "display math retains signed centered overflow placement"
+    );
+}
+
+#[test]
+fn cached_paragraph_shaping_is_invalidated_when_section_alignment_changes() {
+    let first = paragraph("first section line");
+    let first_id = first.id.clone();
+    let second = paragraph("second section line");
+    let second_id = second.id.clone();
+    let environment = BlockEnvironment {
+        id: NodeId::generate(),
+        kind: BlockEnvironmentKind::Section,
+        definition_id: None,
+        props: BTreeMap::new(),
+        alignment: Some(BlockAlignment::Right),
+        title: None,
+        children: vec![Block::Paragraph(first), Block::Paragraph(second)],
+        extra: BTreeMap::new(),
+    };
+    let mut document = Document::blank();
+    document.body = vec![Block::Environment(environment)];
+    let mut session = Session::new(document)
+        .unwrap_or_else(|error| panic!("valid section session should build: {error}"));
+    let mut service = DocumentLayoutService::new();
+    let mut catalog = test_system_font_catalog();
+    let base_style = ShapingStyle::new(1200);
+    let previous = service
+        .layout_session(&session, &mut catalog, &base_style)
+        .unwrap_or_else(|error| panic!("initial section layout should succeed: {error}"));
+    let position = Pos {
+        story: StoryId::Body,
+        paragraph_id: first_id.clone(),
+        offset: 0,
+        affinity: Affinity::Downstream,
+    };
+    session
+        .run(Command::SetSelection(Some(Selection {
+            anchor: position.clone(),
+            focus: position,
+        })))
+        .unwrap_or_else(|error| panic!("paragraph selection should succeed: {error}"));
+    session
+        .run(Command::SetAlignment(BlockAlignment::Left))
+        .unwrap_or_else(|error| panic!("Section alignment change should succeed: {error}"));
+    let snapshot = service
+        .layout_session_reusing(&session, &previous, &first_id, &mut catalog, &base_style)
+        .unwrap_or_else(|error| panic!("section relayout should succeed: {error}"));
+
+    assert!(
+        !std::sync::Arc::ptr_eq(
+            &laid_out_paragraph(&previous, &second_id).layout,
+            &laid_out_paragraph(&snapshot, &second_id).layout,
+        ),
+        "unchanged child paragraph must be reshaped when inherited alignment changes"
+    );
+    assert!(
+        first_paragraph_glyph_x(laid_out_paragraph(&previous, &second_id))
+            > first_paragraph_glyph_x(laid_out_paragraph(&snapshot, &second_id)) + 20.0,
+        "inherited alignment should move the reused child's first glyph"
+    );
+}
+
+fn first_paragraph_glyph_x(paragraph: &super::LaidOutParagraph) -> f32 {
+    paragraph
+        .layout
+        .layout
+        .lines()
+        .next()
+        .and_then(|line| {
+            line.items().find_map(|item| match item {
+                caret_layout::PositionedGlyphLayoutItem::GlyphRun(run) => {
+                    run.positioned_glyphs().next().map(|glyph| glyph.x)
+                }
+                caret_layout::PositionedGlyphLayoutItem::InlineBox(_) => None,
+            })
+        })
+        .unwrap_or_else(|| panic!("paragraph has no positioned glyph"))
+}
+
+#[test]
 fn body_selection_geometry_skips_environment_title_stories() {
     let mut document = Document::blank();
     let before = paragraph("before");
@@ -3317,6 +3494,7 @@ fn body_selection_geometry_skips_environment_title_stories() {
             kind: BlockEnvironmentKind::Section,
             definition_id: None,
             props: BTreeMap::new(),
+            alignment: None,
             title: Some(title),
             children: vec![Block::Paragraph(child)],
             extra: BTreeMap::new(),
@@ -3451,6 +3629,7 @@ fn structural_selection_geometry_combines_text_environment_and_math_hosts() {
         kind: BlockEnvironmentKind::Section,
         definition_id: None,
         props: BTreeMap::new(),
+        alignment: None,
         title: Some(title),
         children: vec![Block::Paragraph(child)],
         extra: BTreeMap::new(),
@@ -5511,6 +5690,7 @@ fn empty_optional_slots_keep_structural_depth() {
 fn basic_table_layout_places_cells_and_shared_caret_geometry() {
     let make_cell = |text: &str| TableCell {
         id: NodeId::generate(),
+        alignment: None,
         blocks: vec![Block::Paragraph(paragraph(text))],
     };
     let first = make_cell("a");
@@ -5532,6 +5712,7 @@ fn basic_table_layout_places_cells_and_shared_caret_geometry() {
     };
     let row0_id = row0.id.clone();
     let table = Table {
+        alignment_ranges: Vec::new(),
         id: NodeId::generate(),
         rows: vec![row0, row1],
     };
@@ -5630,9 +5811,11 @@ fn table_cell_inline_math_is_measured_and_projected() {
     paragraph.inlines = vec![ParagraphContent::Math(inline_math)];
     let cell = TableCell {
         id: NodeId::generate(),
+        alignment: None,
         blocks: vec![Block::Paragraph(paragraph)],
     };
     let table = Table {
+        alignment_ranges: Vec::new(),
         id: NodeId::generate(),
         rows: vec![TableRow {
             id: NodeId::generate(),
@@ -5657,12 +5840,14 @@ fn table_cell_inline_math_is_measured_and_projected() {
 fn table_cell_block_measurements_place_multiple_paragraphs() {
     let cell = TableCell {
         id: NodeId::generate(),
+        alignment: None,
         blocks: vec![
             Block::Paragraph(paragraph("first")),
             Block::Paragraph(paragraph("second")),
         ],
     };
     let table = Table {
+        alignment_ranges: Vec::new(),
         id: NodeId::generate(),
         rows: vec![TableRow {
             id: NodeId::generate(),
@@ -5696,6 +5881,7 @@ fn table_cell_block_measurements_place_multiple_paragraphs() {
 #[test]
 fn table_cell_guidelines_use_symmetric_mesh_rects() {
     let table = Table {
+        alignment_ranges: Vec::new(),
         id: NodeId::generate(),
         rows: (0..2)
             .map(|_| TableRow {
@@ -5703,6 +5889,7 @@ fn table_cell_guidelines_use_symmetric_mesh_rects() {
                 cells: (0..3)
                     .map(|_| TableCell {
                         id: NodeId::generate(),
+                        alignment: None,
                         blocks: vec![Block::Paragraph(paragraph(""))],
                     })
                     .collect(),
@@ -5819,11 +6006,13 @@ fn table_cell_display_equation_is_measured_projected_and_drawn() {
     };
     let equation_id = equation.id.clone();
     let table = Table {
+        alignment_ranges: Vec::new(),
         id: NodeId::generate(),
         rows: vec![TableRow {
             id: NodeId::generate(),
             cells: vec![TableCell {
                 id: NodeId::generate(),
+                alignment: None,
                 blocks: vec![Block::Equation(equation)],
             }],
         }],
@@ -5864,11 +6053,13 @@ fn table_cell_align_is_measured_and_projected() {
     };
     let align_id = align.id.clone();
     let table = Table {
+        alignment_ranges: Vec::new(),
         id: NodeId::generate(),
         rows: vec![TableRow {
             id: NodeId::generate(),
             cells: vec![TableCell {
                 id: NodeId::generate(),
+                alignment: None,
                 blocks: vec![Block::Align(align)],
             }],
         }],
@@ -5924,6 +6115,7 @@ fn table_cell_environment_title_and_body_are_laid_out() {
         kind: BlockEnvironmentKind::Section,
         definition_id: None,
         props: BTreeMap::new(),
+        alignment: None,
         title: Some(paragraph("title")),
         children: vec![Block::Paragraph(paragraph("body"))],
         extra: BTreeMap::new(),
@@ -5935,11 +6127,13 @@ fn table_cell_environment_title_and_body_are_laid_out() {
         .map(|title| title.id.clone())
         .unwrap_or_else(|| panic!("environment must have a title"));
     let table = Table {
+        alignment_ranges: Vec::new(),
         id: NodeId::generate(),
         rows: vec![TableRow {
             id: NodeId::generate(),
             cells: vec![TableCell {
                 id: NodeId::generate(),
+                alignment: None,
                 blocks: vec![Block::Environment(environment)],
             }],
         }],
@@ -5982,11 +6176,13 @@ fn hidden_tall_cell_math_degrades_to_empty_highlight_instead_of_stale_error() {
         .collect();
     blocks.push(Block::Equation(equation));
     let table = Table {
+        alignment_ranges: Vec::new(),
         id: NodeId::generate(),
         rows: vec![TableRow {
             id: NodeId::generate(),
             cells: vec![TableCell {
                 id: NodeId::generate(),
+                alignment: None,
                 blocks,
             }],
         }],
@@ -6005,11 +6201,13 @@ fn hidden_tall_cell_math_degrades_to_empty_highlight_instead_of_stale_error() {
 #[test]
 fn tall_cell_only_publishes_fragments_inside_the_page_content_box() {
     let table = Table {
+        alignment_ranges: Vec::new(),
         id: NodeId::generate(),
         rows: vec![TableRow {
             id: NodeId::generate(),
             cells: vec![TableCell {
                 id: NodeId::generate(),
+                alignment: None,
                 blocks: (0..60)
                     .map(|index| Block::Paragraph(paragraph(&format!("line {index}"))))
                     .collect(),
@@ -6042,11 +6240,13 @@ fn body_before_table_keeps_cell_paragraph_indices_and_hit_geometry_consistent() 
     let cell_paragraph = paragraph("CELLTEXT");
     let cell_id = cell_paragraph.id.clone();
     let table = Table {
+        alignment_ranges: Vec::new(),
         id: NodeId::generate(),
         rows: vec![TableRow {
             id: NodeId::generate(),
             cells: vec![TableCell {
                 id: NodeId::generate(),
+                alignment: None,
                 blocks: vec![Block::Paragraph(cell_paragraph)],
             }],
         }],
@@ -6166,11 +6366,13 @@ fn paragraph_after_table_keeps_its_page_fragment_and_caret() {
     let after_paragraph = paragraph("AFTERTEXT");
     let after_id = after_paragraph.id.clone();
     let table = Table {
+        alignment_ranges: Vec::new(),
         id: NodeId::generate(),
         rows: vec![TableRow {
             id: NodeId::generate(),
             cells: vec![TableCell {
                 id: NodeId::generate(),
+                alignment: None,
                 blocks: vec![Block::Paragraph(cell_paragraph)],
             }],
         }],

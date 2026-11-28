@@ -11,6 +11,7 @@
 | ID | 能力 |
 | --- | --- |
 | `caret.env.bold` | 行内粗体环境 |
+| `caret.block.alignment.v1` | 独立对齐块、行内分区、段落与容器显式对齐，以及表格行列规则。 |
 | `caret.font.family-preferences` | 文档字体族偏好 |
 | `caret.paragraph.layout-settings` | 段落排版设置 |
 | `caret.env.explicit-format-state` | Bold/Italic 环境中显式的 `enabled` 状态，包括局部关闭及重新开启 |
@@ -32,6 +33,8 @@
 
 `requiredFeatures` 按字节序去重排序；除编码器始终声明的基础能力外，只列文档实际使用的能力。读取器发现未知能力时只读打开；能力 ID 的语义在发布后不可变，语义不兼容时使用新 ID 或提升 `.cdoc` 主版本。
 
+`caret.block.alignment.v1` 的新读取器继续支持未声明该能力的旧文档。旧版严格检查表格节点和单元格字段，含 `Table.alignmentRanges` 或 `TableCell.alignment` 的文档可能在进入安全预览前被拒绝。独立对齐块保存 `kind: "alignment"` 及 `alignment`，行内对齐分区保存 `kind: "alignment"` 及 `props.alignment`。`alignmentPoints` 可以保存在独立对齐块中。Equation 和 Align 的固定策略由布局决定。
+
 Page 与 Inline 自定义环境分别使用 scope 专属的必需能力标识；`caret.env.custom` 的语义限定为块级自定义容器。
 
 ### 行内文本环境模板
@@ -52,6 +55,8 @@ Page 与 Inline 自定义环境分别使用 scope 专属的必需能力标识；
 ### 表格能力
 
 `caret.table.v1` 覆盖 `Table`、行、单元格以及单元格 `blocks` 中的通用块序列；单元格内容与正文同构，可递归包含 Paragraph、BlockEnvironment、Equation、Align 与嵌套 Table。表格节点、行、单元格都持有 `NodeId`，并在解码时严格拒绝未知字段；行数、列数、单元格非空、矩形行列与表格嵌套上限由文档校验拒绝，不降级为 Opaque。含表格的文档必须显式声明 `caret.table.v1`；不认识的旧程序按未知节点类型进入只读安全预览。第一版不序列化单元格合并、列宽、行高、边框或布局缓存。
+
+表格可用 `alignmentRanges: [{"axis":"column","start":1,"end":2,"alignment":"center"}]` 将第二列设为居中。`axis` 为 `row` 或 `column`，`start` 与 `end` 为零基半开区间端点。无规则时省略字段。同一轴区间不可重叠，字段不会为区间所覆盖的单元格逐个写入。
 
 ## `.cdoc`
 

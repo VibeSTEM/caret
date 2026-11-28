@@ -2,9 +2,9 @@
 
 use super::*;
 use caret_doc::{
-    Align, Block, BlockEnvironment, BlockEnvironmentKind, Equation, InlineEnvironment,
-    InlineEnvironmentKind, InlineMath, MathAlignRow, MathContent, MathFlow, MathTree, NodeId,
-    Paragraph, ParagraphContent, Run, TextFlow,
+    Align, Block, BlockAlignment, BlockEnvironment, BlockEnvironmentKind, Equation,
+    InlineEnvironment, InlineEnvironmentKind, InlineMath, MathAlignRow, MathContent, MathFlow,
+    MathTree, NodeId, Paragraph, ParagraphContent, ParagraphLayoutOverrides, Run, TextFlow,
 };
 use std::collections::BTreeMap;
 
@@ -64,6 +64,7 @@ fn block_environment_highlight_geometry_tracks_the_active_block_environment()
         props: BTreeMap::new(),
         title: Some(Paragraph::empty(NodeId::generate())),
         children: vec![Block::Paragraph(Paragraph::empty(NodeId::generate()))],
+        alignment: None,
         extra: BTreeMap::new(),
     })];
     let mut runtime = DocumentViewRuntime::new(document)?;
@@ -81,6 +82,74 @@ fn block_environment_highlight_geometry_tracks_the_active_block_environment()
     assert_eq!(
         interaction["blockEnvironmentHighlightRects"],
         snapshot["blockEnvironmentHighlightRects"]
+    );
+    Ok(())
+}
+
+#[test]
+fn explicit_paragraph_alignment_uses_block_highlight_and_clears_when_focus_leaves()
+-> Result<(), Box<dyn std::error::Error>> {
+    let mut aligned = paragraph_with_text("aligned paragraph text");
+    let aligned_id = aligned.id.clone();
+    aligned.layout = Some(ParagraphLayoutOverrides {
+        alignment: Some(BlockAlignment::Right),
+        ..ParagraphLayoutOverrides::default()
+    });
+    let other = paragraph_with_text("ordinary paragraph");
+    let other_id = other.id.clone();
+    let mut document = Document::blank();
+    document.body = vec![Block::Paragraph(aligned), Block::Paragraph(other)];
+    let mut runtime = DocumentViewRuntime::new(document)?;
+
+    let focus = caret_engine::Pos {
+        story: caret_engine::StoryId::Body,
+        paragraph_id: aligned_id,
+        offset: 0,
+        affinity: caret_engine::Affinity::Downstream,
+    };
+    runtime
+        .session
+        .run(caret_engine::Command::SetSelection(Some(
+            caret_engine::Selection {
+                anchor: focus.clone(),
+                focus,
+            },
+        )))?;
+    let snapshot: Value = serde_json::from_str(&runtime.layout_snapshot_json()?)?;
+    let rectangles = snapshot["blockEnvironmentHighlightRects"]
+        .as_array()
+        .ok_or_else(|| std::io::Error::other("paragraph block highlight was omitted"))?;
+    assert!(
+        !rectangles.is_empty(),
+        "explicit paragraph alignment should show a block highlight"
+    );
+    assert!(rectangles.iter().all(|rectangle| {
+        rectangle["x1Pt"].as_f64() > rectangle["x0Pt"].as_f64()
+            && rectangle["y1Pt"].as_f64() > rectangle["y0Pt"].as_f64()
+    }));
+    assert_eq!(
+        serde_json::from_str::<Value>(&runtime.interaction_state_json()?)?["blockEnvironmentHighlightRects"],
+        snapshot["blockEnvironmentHighlightRects"]
+    );
+
+    let focus = caret_engine::Pos {
+        story: caret_engine::StoryId::Body,
+        paragraph_id: other_id,
+        offset: 0,
+        affinity: caret_engine::Affinity::Downstream,
+    };
+    runtime
+        .session
+        .run(caret_engine::Command::SetSelection(Some(
+            caret_engine::Selection {
+                anchor: focus.clone(),
+                focus,
+            },
+        )))?;
+    let moved: Value = serde_json::from_str(&runtime.layout_snapshot_json()?)?;
+    assert_eq!(
+        moved["blockEnvironmentHighlightRects"],
+        serde_json::json!([])
     );
     Ok(())
 }
@@ -447,6 +516,7 @@ fn equation_and_align_text_focus_publish_full_width_block_highlights()
             props: BTreeMap::new(),
             title: Some(Paragraph::empty(NodeId::generate())),
             children: section_children,
+            alignment: None,
             extra: BTreeMap::new(),
         }));
         let mut runtime = DocumentViewRuntime::new(document)?;
@@ -1608,6 +1678,7 @@ fn empty_inline_environment_does_not_hide_visible_block_highlight()
         props: BTreeMap::new(),
         title: Some(Paragraph::empty(NodeId::generate())),
         children: vec![Block::Paragraph(paragraph)],
+        alignment: None,
         extra: BTreeMap::new(),
     })];
     let mut runtime = DocumentViewRuntime::new(document)?;
@@ -1654,6 +1725,7 @@ fn block_environment_geometry_is_emitted_as_page_fragments()
         props: BTreeMap::new(),
         title: Some(Paragraph::empty(NodeId::generate())),
         children,
+        alignment: None,
         extra: BTreeMap::new(),
     })];
 
@@ -2324,6 +2396,7 @@ fn equation_selection_inside_a_section_suppresses_block_and_inline_highlights()
             Block::Paragraph(paragraph_with_id(&p0_id, "p0")),
             equation_block(&math_id, "x"),
         ],
+        alignment: None,
         extra: BTreeMap::new(),
     })];
     let mut runtime = DocumentViewRuntime::new(document)?;
@@ -2823,15 +2896,18 @@ fn empty_inline_slots_stay_in_their_table_cell_when_the_page_is_narrow()
     let text_id = NodeId::generate();
     document.body = vec![Block::Table(caret_doc::Table {
         id: table_id.clone(),
+        alignment_ranges: Vec::new(),
         rows: vec![caret_doc::TableRow {
             id: row_id.clone(),
             cells: vec![
                 caret_doc::TableCell {
                     id: formula_cell_id.clone(),
+                    alignment: None,
                     blocks: vec![Block::Paragraph(formula)],
                 },
                 caret_doc::TableCell {
                     id: NodeId::generate(),
+                    alignment: None,
                     blocks: vec![Block::Paragraph(Paragraph::empty(text_id.clone()))],
                 },
             ],
@@ -2912,15 +2988,18 @@ fn overflowing_display_formula_leaves_the_adjacent_cell_clickable()
     let mut document = Document::blank();
     document.body = vec![Block::Table(caret_doc::Table {
         id: NodeId::generate(),
+        alignment_ranges: Vec::new(),
         rows: vec![caret_doc::TableRow {
             id: NodeId::generate(),
             cells: vec![
                 caret_doc::TableCell {
                     id: formula_cell_id.clone(),
+                    alignment: None,
                     blocks: vec![equation_block(&formula_id, &"M".repeat(120))],
                 },
                 caret_doc::TableCell {
                     id: NodeId::generate(),
+                    alignment: None,
                     blocks: vec![Block::Paragraph(Paragraph::empty(text_id.clone()))],
                 },
             ],
@@ -2975,15 +3054,18 @@ fn narrow_table_runtime(
     document.global_settings.default_font_size_centipoints = font_size_centipoints;
     document.body = vec![Block::Table(caret_doc::Table {
         id: NodeId::generate(),
+        alignment_ranges: Vec::new(),
         rows: vec![caret_doc::TableRow {
             id: NodeId::generate(),
             cells: vec![
                 caret_doc::TableCell {
                     id: NodeId::generate(),
+                    alignment: None,
                     blocks: vec![left],
                 },
                 caret_doc::TableCell {
                     id: NodeId::generate(),
+                    alignment: None,
                     blocks: vec![Block::Paragraph(Paragraph::empty(NodeId::generate()))],
                 },
             ],
@@ -3513,6 +3595,7 @@ fn dragging_across_a_block_environment_previews_its_environment_rect()
             props: BTreeMap::new(),
             title: Some(paragraph_with_id(&title_id, "title")),
             children: vec![Block::Paragraph(child)],
+            alignment: None,
             extra: BTreeMap::new(),
         }),
         Block::Paragraph(after),
@@ -4323,6 +4406,158 @@ fn inserted_table_renders_cell_paragraphs_and_navigates() -> Result<(), Box<dyn 
 }
 
 #[test]
+fn backspace_at_new_empty_table_cell_paragraph_start_removes_the_extra_line()
+-> Result<(), Box<dyn std::error::Error>> {
+    let mut runtime = DocumentViewRuntime::new_blank()?;
+    runtime.handle_editor_key_json("insert-table")?;
+    let (table_id, row_id, cell_id) = match &runtime.session.selection().focus.story {
+        caret_engine::StoryId::TableCell {
+            table_id,
+            row_id,
+            cell_id,
+        } => (table_id.clone(), row_id.clone(), cell_id.clone()),
+        story => return Err(format!("focus must start in a table cell: {story:?}").into()),
+    };
+    let cell_blocks = |runtime: &DocumentViewRuntime, wanted_cell_id: &NodeId| {
+        runtime
+            .session
+            .document()
+            .body
+            .iter()
+            .find_map(|block| match block {
+                Block::Table(table) if table.id == table_id => table
+                    .rows
+                    .iter()
+                    .find(|row| row.id == row_id)
+                    .and_then(|row| row.cells.iter().find(|cell| cell.id == *wanted_cell_id))
+                    .map(|cell| cell.blocks.clone()),
+                _ => None,
+            })
+            .unwrap_or_else(|| panic!("inserted table cell {wanted_cell_id} is missing"))
+    };
+    let (other_cell_id, other_blocks) = {
+        let table = runtime
+            .session
+            .document()
+            .body
+            .iter()
+            .find_map(|block| match block {
+                Block::Table(table) if table.id == table_id => Some(table),
+                _ => None,
+            })
+            .ok_or("insert-table must create a table")?;
+        let row = table
+            .rows
+            .iter()
+            .find(|row| row.id == row_id)
+            .ok_or("missing row")?;
+        let other = row
+            .cells
+            .iter()
+            .find(|cell| cell.id != cell_id)
+            .ok_or("missing peer cell")?;
+        assert_eq!(cell_blocks(&runtime, &cell_id).len(), 1);
+        (other.id.clone(), other.blocks.clone())
+    };
+    let row_height =
+        |runtime: &mut DocumentViewRuntime| -> Result<f64, Box<dyn std::error::Error>> {
+            let snapshot = runtime.current_snapshot()?;
+            let region = snapshot
+                .table_cell_hit_regions(0)
+                .iter()
+                .find(|region| region.cell_id == cell_id)
+                .ok_or("focused cell has no hit region")?;
+            Ok(region.y1_pt - region.y0_pt)
+        };
+    let height_before = row_height(&mut runtime)?;
+
+    runtime.handle_editor_key_json("enter")?;
+    let height_after_enter = row_height(&mut runtime)?;
+    assert!(
+        height_after_enter > height_before,
+        "Enter should add a visible line in the cell"
+    );
+    assert_eq!(
+        cell_blocks(&runtime, &cell_id).len(),
+        2,
+        "Enter should split the cell paragraph"
+    );
+    let selection_before_backspace = runtime.session.selection().clone();
+
+    runtime
+        .handle_editor_key_json("backspace")
+        .map_err(|error| format!("Backspace at cell paragraph start: {error}"))?;
+    let height_after_backspace = row_height(&mut runtime)
+        .map_err(|error| format!("cell geometry after Backspace: {error}"))?;
+    assert_eq!(height_after_backspace, height_before);
+    assert_eq!(
+        cell_blocks(&runtime, &cell_id).len(),
+        1,
+        "Backspace should merge the empty paragraph"
+    );
+    assert_eq!(
+        cell_blocks(&runtime, &other_cell_id),
+        other_blocks,
+        "the peer cell must remain unchanged"
+    );
+    let selection_after_backspace = runtime.session.selection().clone();
+
+    runtime
+        .session
+        .run(caret_engine::Command::Undo)
+        .map_err(|error| format!("undo cell paragraph merge: {error}"))?;
+    assert_eq!(runtime.session.selection(), &selection_before_backspace);
+    assert_eq!(cell_blocks(&runtime, &cell_id).len(), 2);
+    assert!(row_height(&mut runtime)? > height_after_backspace);
+    runtime.session.run(caret_engine::Command::Redo)?;
+    assert_eq!(runtime.session.selection(), &selection_after_backspace);
+    assert_eq!(cell_blocks(&runtime, &cell_id).len(), 1);
+    assert_eq!(row_height(&mut runtime)?, height_after_backspace);
+    assert!(matches!(
+        &runtime.session.selection().focus.story,
+        caret_engine::StoryId::TableCell { cell_id: current, .. } if current == &cell_id
+    ));
+    assert_eq!(
+        cell_blocks(&runtime, &cell_id).len(),
+        1,
+        "the first paragraph must remain in its cell"
+    );
+    assert_eq!(
+        cell_blocks(&runtime, &other_cell_id),
+        other_blocks,
+        "the peer cell must remain unchanged through undo and redo"
+    );
+
+    // 首段末尾的前向 Delete 也必须只合并同一单元格内的相邻段落。
+    runtime.handle_editor_key_json("enter")?;
+    runtime
+        .session
+        .run(caret_engine::Command::SetSelection(Some(
+            selection_after_backspace,
+        )))?;
+    let height_before_delete = row_height(&mut runtime)?;
+    runtime.handle_editor_key_json("delete")?;
+    assert_eq!(cell_blocks(&runtime, &cell_id).len(), 1);
+    assert!(row_height(&mut runtime)? < height_before_delete);
+    assert_eq!(cell_blocks(&runtime, &other_cell_id), other_blocks);
+
+    runtime.handle_editor_key_json("backspace")?;
+    assert!(
+        runtime
+            .current_snapshot()?
+            .table_cell_hit_regions(0)
+            .is_empty()
+    );
+    runtime.session.run(caret_engine::Command::Undo)?;
+    assert_eq!(row_height(&mut runtime)?, height_before);
+    assert!(matches!(
+        &runtime.session.selection().focus.story,
+        caret_engine::StoryId::TableCell { cell_id: current, .. } if current == &cell_id
+    ));
+    Ok(())
+}
+
+#[test]
 fn dragging_across_table_cells_selects_each_page_fragment() -> Result<(), Box<dyn std::error::Error>>
 {
     let table_id = NodeId::generate();
@@ -4340,6 +4575,7 @@ fn dragging_across_table_cells_selects_each_page_fragment() -> Result<(), Box<dy
                 id: NodeId::generate(),
                 cells: vec![caret_doc::TableCell {
                     id: NodeId::generate(),
+                    alignment: None,
                     blocks: vec![Block::Paragraph(paragraph_with_id(&paragraph_id, "cell"))],
                 }],
             }
@@ -4348,6 +4584,7 @@ fn dragging_across_table_cells_selects_each_page_fragment() -> Result<(), Box<dy
     let mut document = Document::blank();
     document.body = vec![Block::Table(caret_doc::Table {
         id: table_id.clone(),
+        alignment_ranges: Vec::new(),
         rows,
     })];
     let mut runtime = DocumentViewRuntime::new(document)?;
@@ -4448,15 +4685,18 @@ fn body_drag_hit_map_includes_display_formula_cells_and_selects_the_table()
         document.body = vec![
             Block::Table(caret_doc::Table {
                 id: table_id.clone(),
+                alignment_ranges: Vec::new(),
                 rows: vec![caret_doc::TableRow {
                     id: NodeId::generate(),
                     cells: vec![
                         caret_doc::TableCell {
                             id: NodeId::generate(),
+                            alignment: None,
                             blocks: vec![paragraph_with_math_text_island(&text_id, &inline_id)],
                         },
                         caret_doc::TableCell {
                             id: formula_cell_id.clone(),
+                            alignment: None,
                             blocks: vec![formula],
                         },
                     ],
@@ -4570,10 +4810,12 @@ fn mixed_math_drag_reprojects_its_anchor_after_preedit_repagination()
         Block::Paragraph(paragraph_with_id(&first_id, "first")),
         Block::Table(caret_doc::Table {
             id: table_id.clone(),
+            alignment_ranges: Vec::new(),
             rows: vec![caret_doc::TableRow {
                 id: NodeId::generate(),
                 cells: vec![caret_doc::TableCell {
                     id: NodeId::generate(),
+                    alignment: None,
                     blocks: vec![equation_block(&formula_id, "x")],
                 }],
             }],
@@ -4658,11 +4900,13 @@ fn drag_hit_uses_right_cell_on_blank_lines_beside_taller_neighbor()
     let mut document = Document::blank();
     document.body = vec![Block::Table(caret_doc::Table {
         id: table_id.clone(),
+        alignment_ranges: Vec::new(),
         rows: vec![caret_doc::TableRow {
             id: NodeId::generate(),
             cells: vec![
                 caret_doc::TableCell {
                     id: NodeId::generate(),
+                    alignment: None,
                     blocks: vec![Block::Paragraph(paragraph_with_id(
                         &left_id,
                         &"left text ".repeat(40),
@@ -4670,6 +4914,7 @@ fn drag_hit_uses_right_cell_on_blank_lines_beside_taller_neighbor()
                 },
                 caret_doc::TableCell {
                     id: right_cell_id.clone(),
+                    alignment: None,
                     blocks: vec![Block::Paragraph(paragraph_with_id(&right_id, "short"))],
                 },
             ],

@@ -948,7 +948,7 @@ fn merge_math_at_empty_text_flow(
     })
 }
 
-fn empty_unstyled_text_flow(text: &TextFlow) -> bool {
+pub(super) fn empty_unstyled_text_flow(text: &TextFlow) -> bool {
     text.extra.is_empty()
         && text.runs.iter().all(|run| {
             run.text.is_empty()

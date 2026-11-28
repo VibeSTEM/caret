@@ -15,6 +15,7 @@ fn section(title: &str, body: &str) -> Block {
         props: BTreeMap::new(),
         title: Some(paragraph_with_text(title)),
         children: vec![Block::Paragraph(paragraph_with_text(body))],
+        alignment: None,
         extra: BTreeMap::new(),
     })
 }
@@ -421,10 +422,12 @@ fn horizontal_navigation_crosses_the_page_break_after_a_table()
     document.body = vec![
         Block::Table(caret_doc::Table {
             id: table_id.clone(),
+            alignment_ranges: Vec::new(),
             rows: vec![caret_doc::TableRow {
                 id: NodeId::generate(),
                 cells: vec![caret_doc::TableCell {
                     id: NodeId::generate(),
+                    alignment: None,
                     blocks: vec![Block::Paragraph(Paragraph::empty(NodeId::generate()))],
                 }],
             }],
@@ -485,12 +488,14 @@ fn dragging_from_text_to_inline_math_in_another_cell_previews_the_whole_table()
     let mut document = Document::blank();
     document.body = vec![Block::Table(caret_doc::Table {
         id: table_id.clone(),
+        alignment_ranges: Vec::new(),
         rows: vec![caret_doc::TableRow {
             id: NodeId::generate(),
             cells: [text, math]
                 .into_iter()
                 .map(|paragraph| caret_doc::TableCell {
                     id: NodeId::generate(),
+                    alignment: None,
                     blocks: vec![Block::Paragraph(paragraph)],
                 })
                 .collect(),
@@ -578,15 +583,18 @@ fn body_drag_from_preedit_only_offset_rehits_across_table_cells()
     let mut document = Document::blank();
     document.body = vec![Block::Table(caret_doc::Table {
         id: table_id.clone(),
+        alignment_ranges: Vec::new(),
         rows: vec![caret_doc::TableRow {
             id: NodeId::generate(),
             cells: vec![
                 caret_doc::TableCell {
                     id: first_cell_id.clone(),
+                    alignment: None,
                     blocks: vec![Block::Paragraph(Paragraph::empty(NodeId::generate()))],
                 },
                 caret_doc::TableCell {
                     id: second_cell_id.clone(),
+                    alignment: None,
                     blocks: vec![Block::Paragraph(Paragraph::empty(NodeId::generate()))],
                 },
             ],
@@ -828,6 +836,7 @@ fn table_between_paragraphs() -> (Document, NodeId, NodeId, NodeId, [NodeId; 2])
             id: NodeId::generate(),
             cells: vec![caret_doc::TableCell {
                 id: cell_id.clone(),
+                alignment: None,
                 blocks: (0..2 + row * 2)
                     .map(|_| Block::Paragraph(paragraph_with_text("cell line")))
                     .collect(),
@@ -839,6 +848,7 @@ fn table_between_paragraphs() -> (Document, NodeId, NodeId, NodeId, [NodeId; 2])
         Block::Paragraph(before),
         Block::Table(caret_doc::Table {
             id: table_id.clone(),
+            alignment_ranges: Vec::new(),
             rows,
         }),
         Block::Paragraph(after),
@@ -981,6 +991,61 @@ fn shift_vertical_crosses_each_adjacent_atomic_block_in_one_key()
                     if kept_anchor == &anchor && &focus.paragraph_id == target && focus.offset == target_offset));
             assert_eq!(runtime.document(), &document);
         }
+    }
+    Ok(())
+}
+
+#[test]
+fn shift_vertical_from_line_start_selects_text_before_the_atomic_block()
+-> Result<(), Box<dyn std::error::Error>> {
+    use caret_engine::{Direction, DocumentRangeEndpoint};
+
+    let (document, before, after, table, _) = table_between_paragraphs();
+    for (block, block_id) in [
+        (document.body[1].clone(), table),
+        formula_block(false),
+        formula_block(true),
+    ] {
+        let mut document = document.clone();
+        document.body[1] = block;
+        let mut runtime = DocumentViewRuntime::new(document.clone())?;
+        set_body_caret(&mut runtime, before.clone(), 0)?;
+        let anchor = runtime.session.selection().anchor.clone();
+
+        runtime.move_vertical_caret_json(1, true)?;
+        assert_eq!(runtime.session.selection().anchor, anchor);
+        assert_eq!(runtime.session.selection().focus.paragraph_id, before);
+        assert_eq!(runtime.session.selection().focus.offset, "before".len());
+        assert!(runtime.session.selected_atomic_blocks().is_empty());
+        let copied: Value = serde_json::from_str(&runtime.selected_text_json()?)?;
+        assert_eq!(copied["text"], "before");
+
+        runtime.move_vertical_caret_json(1, true)?;
+        assert_eq!(
+            runtime.session.structure_selection_range(),
+            Some((
+                &DocumentRangeEndpoint::Text(anchor.clone()),
+                &DocumentRangeEndpoint::BlockEdge {
+                    block_id: block_id.clone(),
+                    side: Direction::Forward,
+                },
+            ))
+        );
+        runtime.move_vertical_caret_json(-1, true)?;
+        assert_eq!(runtime.session.selection().anchor, anchor);
+        assert_eq!(runtime.session.selection().focus.offset, "before".len());
+        assert!(runtime.session.selected_atomic_blocks().is_empty());
+
+        set_body_caret(&mut runtime, after.clone(), 0)?;
+        runtime.move_vertical_caret_json(-1, true)?;
+        assert_eq!(
+            runtime.session.block_boundary_exit(),
+            Some((block_id.clone(), Direction::Forward))
+        );
+        assert!(runtime.session.selected_atomic_blocks().is_empty());
+        runtime.move_vertical_caret_json(-1, true)?;
+        assert_eq!(runtime.session.selected_atomic_blocks(), &[block_id]);
+        assert_eq!(runtime.document(), &document);
     }
     Ok(())
 }
@@ -1165,6 +1230,17 @@ fn shift_vertical_reaches_the_table_after_the_last_visual_line()
             },
         ))
     );
+
+    set_body_caret(&mut runtime, before, "before\nsecond".len())?;
+    runtime.move_to_visual_line_edge_json(false, false)?;
+    assert_eq!(runtime.session.selection().anchor.offset, "before\n".len());
+    runtime.move_vertical_caret_json(1, true)?;
+    assert_eq!(runtime.session.selection().anchor.offset, "before\n".len());
+    assert_eq!(
+        runtime.session.selection().focus.offset,
+        "before\nsecond line".len()
+    );
+    assert!(runtime.session.selected_atomic_blocks().is_empty());
     Ok(())
 }
 
@@ -1637,6 +1713,7 @@ fn backspace_after_nested_math_uses_a_surviving_body_anchor()
         props: BTreeMap::new(),
         title: Some(paragraph_with_text("title")),
         children: vec![formula, Block::Paragraph(empty_line)],
+        alignment: None,
         extra: BTreeMap::new(),
     };
     let mut document = Document::blank();
@@ -4156,10 +4233,12 @@ fn block_boundary_preedit_drag_into_table_formula_keeps_tree_anchor_versioned()
         Block::Paragraph(before),
         Block::Table(caret_doc::Table {
             id: table_id.clone(),
+            alignment_ranges: Vec::new(),
             rows: vec![caret_doc::TableRow {
                 id: NodeId::generate(),
                 cells: vec![caret_doc::TableCell {
                     id: NodeId::generate(),
+                    alignment: None,
                     blocks: vec![Block::Equation(caret_doc::Equation {
                         id: equation_id.clone(),
                         math_tree: align_text_tree("x"),
@@ -4827,6 +4906,7 @@ fn exiting_nested_environment_reuses_existing_parent_paragraph()
         props: BTreeMap::new(),
         title: None,
         children: vec![Block::Paragraph(inner_paragraph)],
+        alignment: None,
         extra: BTreeMap::new(),
     });
     let outer = Block::Environment(BlockEnvironment {
@@ -4836,6 +4916,7 @@ fn exiting_nested_environment_reuses_existing_parent_paragraph()
         props: BTreeMap::new(),
         title: Some(outer_title),
         children: vec![inner, Block::Paragraph(parent_paragraph)],
+        alignment: None,
         extra: BTreeMap::new(),
     });
     let mut document = Document::blank();
@@ -7105,6 +7186,7 @@ fn horizontal_navigation_steps_through_equation_inside_environment()
         props: BTreeMap::new(),
         title: Some(paragraph_with_text("S")),
         children: vec![Block::Paragraph(a), equation, Block::Paragraph(b)],
+        alignment: None,
         extra: BTreeMap::new(),
     });
     let mut document = Document::blank();
@@ -7155,6 +7237,7 @@ fn horizontal_navigation_steps_through_equation_inside_environment()
             props: BTreeMap::new(),
             title: Some(paragraph_with_text("S")),
             children: vec![Block::Paragraph(a), equation, Block::Paragraph(b)],
+            alignment: None,
             extra: BTreeMap::new(),
         });
         document.body = vec![environment];

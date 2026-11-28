@@ -226,11 +226,13 @@ fn pointer_range_promotes_the_table_at_the_first_diverging_cell()
     let table = |id: &NodeId, cells: Vec<Vec<Block>>| {
         Block::Table(Table {
             id: id.clone(),
+            alignment_ranges: Vec::new(),
             rows: vec![TableRow {
                 id: NodeId::generate(),
                 cells: cells
                     .into_iter()
                     .map(|blocks| TableCell {
+                        alignment: None,
                         id: NodeId::generate(),
                         blocks,
                     })
@@ -350,15 +352,18 @@ fn pointer_text_to_inline_math_tree_across_table_cells_promotes_table_range() {
     let right_cell_id = NodeId::generate();
     let table = Table {
         id: NodeId::generate(),
+        alignment_ranges: Vec::new(),
         rows: vec![TableRow {
             id: row_id.clone(),
             cells: vec![
                 TableCell {
                     id: left_cell_id.clone(),
+                    alignment: None,
                     blocks: vec![Block::Paragraph(left)],
                 },
                 TableCell {
                     id: right_cell_id,
+                    alignment: None,
                     blocks: vec![Block::Paragraph(right)],
                 },
             ],
@@ -884,6 +889,7 @@ fn section(title: &str, children: Vec<Block>) -> Block {
         props: BTreeMap::new(),
         title: Some(paragraph_with_text(title)),
         children,
+        alignment: None,
         extra: BTreeMap::new(),
     })
 }

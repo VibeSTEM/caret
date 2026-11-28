@@ -1174,12 +1174,14 @@ fn down_from_nested_environment_edge_completes_environment_then_moves_same_table
     let target_id = NodeId::generate();
     let table = Table {
         id: table_id.clone(),
+        alignment_ranges: Vec::new(),
         rows: vec![
             TableRow {
                 id: row_ids[0].clone(),
                 cells: vec![
                     TableCell {
                         id: NodeId::generate(),
+                        alignment: None,
                         blocks: vec![Block::Environment(BlockEnvironment {
                             id: environment_id.clone(),
                             kind: BlockEnvironmentKind::Custom,
@@ -1187,11 +1189,13 @@ fn down_from_nested_environment_edge_completes_environment_then_moves_same_table
                             props: BTreeMap::new(),
                             title: None,
                             children: vec![Block::Paragraph(nested)],
+                            alignment: None,
                             extra: BTreeMap::new(),
                         })],
                     },
                     TableCell {
                         id: NodeId::generate(),
+                        alignment: None,
                         blocks: vec![Block::Paragraph(paragraph_with_run_text("other"))],
                     },
                 ],
@@ -1201,6 +1205,7 @@ fn down_from_nested_environment_edge_completes_environment_then_moves_same_table
                 cells: vec![
                     TableCell {
                         id: NodeId::generate(),
+                        alignment: None,
                         blocks: vec![Block::Paragraph({
                             let mut target = paragraph_with_run_text("target");
                             target.id = target_id.clone();
@@ -1209,6 +1214,7 @@ fn down_from_nested_environment_edge_completes_environment_then_moves_same_table
                     },
                     TableCell {
                         id: NodeId::generate(),
+                        alignment: None,
                         blocks: vec![Block::Paragraph(paragraph_with_run_text("other row"))],
                     },
                 ],
@@ -1279,11 +1285,13 @@ fn down_with_real_layout_candidate_completes_nested_environment_before_crossing_
     let document = Document {
         body: vec![Block::Table(Table {
             id: table_id.clone(),
+            alignment_ranges: Vec::new(),
             rows: vec![
                 TableRow {
                     id: row_ids[0].clone(),
                     cells: vec![TableCell {
                         id: cell_ids[0].clone(),
+                        alignment: None,
                         blocks: vec![Block::Environment(BlockEnvironment {
                             id: environment_id.clone(),
                             kind: BlockEnvironmentKind::Section,
@@ -1294,6 +1302,7 @@ fn down_with_real_layout_candidate_completes_nested_environment_before_crossing_
                                 Block::Paragraph(nested_intro),
                                 Block::Paragraph(nested),
                             ],
+                            alignment: None,
                             extra: BTreeMap::new(),
                         })],
                     }],
@@ -1302,6 +1311,7 @@ fn down_with_real_layout_candidate_completes_nested_environment_before_crossing_
                     id: row_ids[1].clone(),
                     cells: vec![TableCell {
                         id: cell_ids[1].clone(),
+                        alignment: None,
                         blocks: vec![Block::Paragraph(target)],
                     }],
                 },
@@ -2027,6 +2037,7 @@ fn section_block_for_unit_navigation(title: &str, body: &str) -> (Block, NodeId,
             props: std::collections::BTreeMap::new(),
             title: Some(title_paragraph),
             children: vec![Block::Paragraph(body_paragraph)],
+            alignment: None,
             extra: std::collections::BTreeMap::new(),
         }),
         id,
@@ -2047,6 +2058,7 @@ fn horizontal_navigation_skips_an_empty_block_environment() {
         props: Default::default(),
         title: None,
         children: Vec::new(),
+        alignment: None,
         extra: Default::default(),
     });
     let Block::Environment(environment) = &empty_environment else {
@@ -2108,11 +2120,13 @@ fn table_arrow_skips_a_trailing_empty_environment_when_changing_cells() {
     let right_cell_id = NodeId::generate();
     let table = caret_doc::Table {
         id: table_id.clone(),
+        alignment_ranges: Vec::new(),
         rows: vec![caret_doc::TableRow {
             id: row_id.clone(),
             cells: vec![
                 caret_doc::TableCell {
                     id: left_cell_id.clone(),
+                    alignment: None,
                     blocks: vec![
                         Block::Paragraph(left),
                         Block::Environment(BlockEnvironment {
@@ -2122,12 +2136,14 @@ fn table_arrow_skips_a_trailing_empty_environment_when_changing_cells() {
                             props: Default::default(),
                             title: None,
                             children: Vec::new(),
+                            alignment: None,
                             extra: Default::default(),
                         }),
                     ],
                 },
                 caret_doc::TableCell {
                     id: right_cell_id,
+                    alignment: None,
                     blocks: vec![Block::Paragraph(right)],
                 },
             ],

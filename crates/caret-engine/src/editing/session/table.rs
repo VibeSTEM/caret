@@ -4,12 +4,19 @@
 // 署名：Yuki Lu
 
 use super::document_position::visual_affinity_for;
+use super::history::{DocumentEditSnapshot, SessionHistoryState};
 use super::*;
 use crate::editing::paragraph_ops::{
     BlockContainerPath, TableCellPath, block_list_in_container, block_list_in_container_mut,
     build_paragraph_index,
 };
-use caret_doc::{Block, NodeId, Paragraph, Table, TableCell, TableRow};
+use crate::editing::text_map::empty_unstyled_text_flow;
+use caret_doc::{
+    Block, NodeId, Paragraph, ParagraphContent, Table, TableAlignmentAxis, TableCell, TableRow,
+};
+mod alignment;
+
+use alignment::adjust_table_alignment_ranges;
 
 /// 方向键在单元格边界的移动轴。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -123,6 +130,11 @@ impl Session {
             Command::TableDeleteRow => self.delete_table_row(),
             Command::TableInsertColumn(direction) => self.insert_table_column(direction),
             Command::TableDeleteColumn => self.delete_table_column(),
+            Command::SetTableRangeAlignment {
+                axis,
+                range,
+                alignment,
+            } => self.set_table_range_alignment(axis, range, alignment),
             _ => Err(EditError::UnknownCommand),
         }
     }
@@ -149,13 +161,23 @@ impl Session {
         if location.is_title {
             return Err(EditError::InvalidPosition);
         }
-        let Some(&sibling_index) = location.block_path.last() else {
-            return Err(EditError::InvalidPosition);
+        let (container, sibling_index) = if let Some(slot) =
+            super::super::paragraph_ops::alignment_block_slot(&self.document.body, &location)
+        {
+            slot
+        } else {
+            (
+                location.container,
+                *location
+                    .block_path
+                    .last()
+                    .ok_or(EditError::InvalidPosition)?,
+            )
         };
         let table = empty_table(2, 2);
         let target = table_target(&table, 0, 0, true);
         self.apply_block_range(
-            location.container.clone(),
+            container,
             sibling_index + 1,
             Vec::new(),
             vec![Block::Table(table)],
@@ -178,6 +200,7 @@ impl Session {
             Direction::Forward => context.cell.row_index + 1,
         };
         table.rows.insert(insert_at, empty_row(columns));
+        adjust_table_alignment_ranges(&mut table, TableAlignmentAxis::Row, insert_at, true);
         let target = table_target(&table, insert_at, context.cell.cell_index, true);
         self.replace_table(context, before, table, target)
     }
@@ -190,6 +213,12 @@ impl Session {
         }
         let mut table = before.clone();
         table.rows.remove(context.cell.row_index);
+        adjust_table_alignment_ranges(
+            &mut table,
+            TableAlignmentAxis::Row,
+            context.cell.row_index,
+            false,
+        );
         let target_row = context.cell.row_index.min(table.rows.len() - 1);
         let target = table_target(&table, target_row, context.cell.cell_index, true);
         self.replace_table(context, before, table, target)
@@ -209,6 +238,7 @@ impl Session {
         for row in &mut table.rows {
             row.cells.insert(insert_at, empty_cell());
         }
+        adjust_table_alignment_ranges(&mut table, TableAlignmentAxis::Column, insert_at, true);
         let target = table_target(&table, context.cell.row_index, insert_at, true);
         self.replace_table(context, before, table, target)
     }
@@ -225,6 +255,12 @@ impl Session {
                 row.cells.remove(context.cell.cell_index);
             }
         }
+        adjust_table_alignment_ranges(
+            &mut table,
+            TableAlignmentAxis::Column,
+            context.cell.cell_index,
+            false,
+        );
         let target_cell = context.cell.cell_index.min(table.rows[0].cells.len() - 1);
         let target = table_target(&table, context.cell.row_index, target_cell, true);
         self.replace_table(context, before, table, target)
@@ -262,15 +298,70 @@ impl Session {
         if context.cell.row_index == 0 && context.cell.cell_index == 0 {
             return Ok(Some(Effect::default()));
         }
-        let before = self.current_table(&context)?;
-        let columns = before.rows[0].cells.len();
-        let previous = context.cell.row_index * columns + context.cell.cell_index - 1;
-        Ok(Some(self.focus_table_cell(
-            &context.cell.table_id,
-            previous / columns,
-            previous % columns,
-            false,
-        )?))
+        self.move_across_table_cell_boundary(
+            &context.cell,
+            TableArrowAxis::Horizontal,
+            Direction::Backward,
+        )
+        .map(Some)
+    }
+
+    /// 格首退格可回到上一格，或在首格删除仅含空段落的表格。
+    pub(super) fn backspace_at_table_cell_start(&mut self) -> Result<Option<Effect>, EditError> {
+        let edge_id = match self.block_boundary_exit() {
+            Some((id, Direction::Backward)) => Some(id),
+            None if self.selection.focus.offset == 0 => None,
+            _ => return Ok(None),
+        };
+        let Some(context) = self.table_tab_context() else {
+            return Ok(None);
+        };
+        let table = self.current_table(&context)?;
+        let cell = table
+            .rows
+            .get(context.cell.row_index)
+            .and_then(|row| row.cells.get(context.cell.cell_index))
+            .ok_or(EditError::InvalidPosition)?;
+        // 与 Tab 共用进入点，环境标题和公式前侧也能识别为格首。
+        let entry = self.block_sequence_entry(&cell.blocks, Direction::Forward);
+        let at_start = match (entry, edge_id) {
+            (Some(DocumentRangeEndpoint::Text(start)), None) => {
+                start.story == self.selection.focus.story
+                    && start.paragraph_id == self.selection.focus.paragraph_id
+                    && start.offset == self.selection.focus.offset
+            }
+            (
+                Some(DocumentRangeEndpoint::BlockEdge {
+                    block_id,
+                    side: Direction::Backward,
+                }),
+                Some(id),
+            ) => block_id == id,
+            _ => false,
+        };
+        if !at_start {
+            return Ok(None);
+        }
+        if context.cell.row_index != 0 || context.cell.cell_index != 0 {
+            let move_effect = self.move_across_table_cell_boundary(
+                &context.cell,
+                TableArrowAxis::Horizontal,
+                Direction::Backward,
+            );
+            // 单元格可以含有合法但没有光标落点的块。
+            return match move_effect {
+                Err(EditError::UnsupportedTableContent) => Ok(Some(Effect::default())),
+                result => result.map(Some),
+            };
+        }
+        let empty = table.alignment_ranges.is_empty()
+            && table.rows.iter().flat_map(|row| &row.cells).all(|cell| {
+                cell.alignment.is_none() && cell.blocks.iter().all(is_empty_table_block)
+            });
+        if empty {
+            return self.delete_atomic_block(context.cell.table_id).map(Some);
+        }
+        Ok(Some(Effect::default()))
     }
 
     /// 横向结构键在单元格间移动；到达行边缘后交给外侧移动。
@@ -609,10 +700,25 @@ impl Session {
     }
 }
 
+fn is_empty_table_block(block: &Block) -> bool {
+    let Block::Paragraph(paragraph) = block else {
+        return false;
+    };
+    paragraph.language.is_none()
+        && paragraph.layout.is_none()
+        && paragraph.mark_style.is_empty()
+        && paragraph.props.is_empty()
+        && paragraph.extra.is_empty()
+        && paragraph.inlines.iter().all(|inline| {
+            matches!(inline, ParagraphContent::Text(text) if empty_unstyled_text_flow(text))
+        })
+}
+
 fn empty_table(rows: usize, columns: usize) -> Table {
     Table {
         id: NodeId::generate(),
         rows: (0..rows).map(|_| empty_row(columns)).collect(),
+        alignment_ranges: Vec::new(),
     }
 }
 
@@ -626,6 +732,7 @@ fn empty_row(columns: usize) -> TableRow {
 fn empty_cell() -> TableCell {
     TableCell {
         id: NodeId::generate(),
+        alignment: None,
         blocks: vec![Block::Paragraph(Paragraph::empty(NodeId::generate()))],
     }
 }

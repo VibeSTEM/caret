@@ -3,7 +3,7 @@
 use super::*;
 use crate::editing::{Affinity, Command, Direction, Selection, StoryId};
 use caret_doc::{
-    Block, BlockEnvironment, BlockEnvironmentKind, Document, InlineEnvironment,
+    Block, BlockAlignment, BlockEnvironment, BlockEnvironmentKind, Document, InlineEnvironment,
     InlineEnvironmentKind, NodeId, Paragraph, ParagraphContent, Run, TextFlow, ThemeSnapshot,
 };
 use serde_json::Value;
@@ -686,6 +686,73 @@ fn mod_backspace_does_not_unwrap_inline_environment_during_ime_or_command_input(
 }
 
 #[test]
+fn mod_backspace_clears_pending_alignment_before_unwrapping_an_outer_block() {
+    let paragraph = paragraph("plain text");
+    let paragraph_id = paragraph.id.clone();
+    let section_id = NodeId::generate();
+    let mut document = Document::blank();
+    document.body = vec![Block::Environment(BlockEnvironment {
+        id: section_id.clone(),
+        kind: BlockEnvironmentKind::Section,
+        definition_id: None,
+        props: BTreeMap::new(),
+        title: None,
+        children: vec![Block::Paragraph(paragraph)],
+        alignment: None,
+        extra: BTreeMap::new(),
+    })];
+    let mut session = Session::new(document)
+        .unwrap_or_else(|error| panic!("section session setup failed: {error}"));
+    let original_document = session.document().clone();
+
+    session
+        .set_inline_alignment(BlockAlignment::Right)
+        .unwrap_or_else(|error| panic!("pending alignment setup failed: {error}"));
+    session
+        .run(Command::ToggleInlineFormat(InlineEnvironmentKind::Bold))
+        .unwrap_or_else(|error| panic!("pending bold setup failed: {error}"));
+    assert_eq!(
+        session.pending_inline_style.alignment,
+        Some(BlockAlignment::Right)
+    );
+    assert_eq!(session.pending_inline_style.bold, Some(true));
+
+    session
+        .run(Command::EditorKey(crate::editing::EditorKey::ModBackspace))
+        .unwrap_or_else(|error| panic!("pending alignment removal failed: {error}"));
+    assert_eq!(session.pending_inline_style.alignment, None);
+    assert_eq!(session.pending_inline_style.bold, Some(true));
+    let Block::Environment(section) = &session.document().body[0] else {
+        panic!("pending alignment removal must not unwrap the section")
+    };
+    assert_eq!(section.id, section_id);
+    assert_eq!(
+        visible_text(
+            &session
+                .paragraph_for(&Pos {
+                    paragraph_id,
+                    offset: 0,
+                    affinity: Affinity::Downstream,
+                    ..session.selection.focus.clone()
+                })
+                .unwrap_or_else(|error| panic!("paragraph query failed: {error}"))
+                .inlines
+        ),
+        "plain text"
+    );
+
+    session
+        .run(Command::Undo)
+        .unwrap_or_else(|error| panic!("pending alignment undo failed: {error}"));
+    assert_eq!(
+        session.pending_inline_style.alignment,
+        Some(BlockAlignment::Right)
+    );
+    assert_eq!(session.pending_inline_style.bold, Some(true));
+    assert_eq!(session.document(), &original_document);
+}
+
+#[test]
 fn bold_command_candidate_applies_to_the_existing_selection() {
     let mut session = session_with_paragraphs(vec![paragraph("selected")]);
     let paragraph_id = session.selection.focus.paragraph_id.clone();
@@ -819,6 +886,7 @@ fn selection_format_applies_inside_a_block_environment() {
         props: BTreeMap::new(),
         title: None,
         children: vec![Block::Paragraph(child)],
+        alignment: None,
         extra: BTreeMap::new(),
     })];
     let mut session =
@@ -1730,6 +1798,7 @@ fn font_environment_rejects_nesting_overflow_without_mutating_the_document() {
             props: BTreeMap::new(),
             title: None,
             children: vec![nested_custom_environment(remaining - 1, child)],
+            alignment: None,
             extra: BTreeMap::new(),
         })
     }
@@ -1772,6 +1841,7 @@ fn inline_format_rejects_nesting_overflow_without_mutating_the_document() {
             props: BTreeMap::new(),
             title: None,
             children: vec![nested_custom_environment(remaining - 1, child)],
+            alignment: None,
             extra: BTreeMap::new(),
         })
     }
@@ -1874,6 +1944,7 @@ fn cross_paragraph_inline_depth_failure_does_not_commit_earlier_paragraphs() {
             props: BTreeMap::new(),
             title: None,
             children: vec![nested_custom_environment(remaining - 1, child)],
+            alignment: None,
             extra: BTreeMap::new(),
         })
     }
@@ -1952,6 +2023,7 @@ fn cross_paragraph_font_depth_failure_does_not_partially_change_earlier_paragrap
             props: BTreeMap::new(),
             title: None,
             children: vec![nested_custom_environment(remaining - 1, child)],
+            alignment: None,
             extra: BTreeMap::new(),
         })
     }
@@ -2297,6 +2369,7 @@ fn formatting_depth_boundary_succeeds_at_64_and_rejects_65_atomically_across_par
                 props: Default::default(),
                 title: None,
                 children: vec![child],
+                alignment: None,
                 extra: Default::default(),
             });
         }

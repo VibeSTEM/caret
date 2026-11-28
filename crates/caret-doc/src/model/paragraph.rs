@@ -3,7 +3,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // 署名：Yuki Lu
 
-use super::{NodeId, ParagraphContent, ParagraphLineSpacing};
+use super::{BlockAlignment, NodeId, ParagraphContent, ParagraphLineSpacing};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::collections::BTreeMap;
@@ -45,6 +45,8 @@ impl Paragraph {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
 #[serde(default, rename_all = "camelCase")]
 pub struct ParagraphLayoutOverrides {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub alignment: Option<BlockAlignment>,
     pub line_spacing: Option<ParagraphLineSpacing>,
     pub first_line_indent_chars: Option<u16>,
     pub space_before_centipoints: Option<u32>,

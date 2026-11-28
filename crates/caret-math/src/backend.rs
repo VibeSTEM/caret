@@ -306,6 +306,7 @@ fn content_nodes(
                     _ if scope_id.is_some() => Some("font"),
                     _ => Some("rm"),
                 },
+                InlineEnvironmentKind::Alignment => None,
             };
             let mut attributes =
                 BTreeMap::from([("style".to_owned(), style.unwrap_or("rm").to_owned())]);

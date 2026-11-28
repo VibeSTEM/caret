@@ -24,6 +24,7 @@ impl<'a> BlockEnvironmentAtom<'a> {
         match self.environment.kind {
             BlockEnvironmentKind::Section => StructureKind::Section,
             BlockEnvironmentKind::Custom => StructureKind::Custom,
+            BlockEnvironmentKind::Alignment => StructureKind::Alignment,
         }
     }
 

@@ -82,6 +82,7 @@ fn paragraph_locator_rejects_same_id_and_slot_after_parent_environment_changes()
         props: Default::default(),
         title: None,
         children: vec![Block::Paragraph(paragraph)],
+        alignment: None,
         extra: Default::default(),
     });
     let second_environment = Block::Environment(BlockEnvironment {
@@ -91,6 +92,7 @@ fn paragraph_locator_rejects_same_id_and_slot_after_parent_environment_changes()
         props: Default::default(),
         title: None,
         children: Vec::new(),
+        alignment: None,
         extra: Default::default(),
     });
     let mut session = Session::new(Document {
@@ -1050,6 +1052,7 @@ fn inline_math_candidate_remains_available_in_section_titles() {
         props: BTreeMap::new(),
         title: Some(Paragraph::empty(title_id.clone())),
         children: vec![Block::Paragraph(Paragraph::empty(NodeId::generate()))],
+        alignment: None,
         extra: BTreeMap::new(),
     })];
     let mut session = Session::new(document)
@@ -1179,6 +1182,7 @@ fn environment_creation_candidates_are_disabled_in_section_titles() {
         props: BTreeMap::new(),
         title: Some(title),
         children: vec![Block::Paragraph(Paragraph::empty(NodeId::generate()))],
+        alignment: None,
         extra: BTreeMap::new(),
     };
     document.body = vec![Block::Environment(section)];
@@ -1847,6 +1851,7 @@ fn paragraph_position_order_places_environment_title_before_nested_children() {
         props: Default::default(),
         title: Some(title),
         children: vec![Block::Paragraph(child)],
+        alignment: None,
         extra: Default::default(),
     })];
     let session =
@@ -2276,6 +2281,7 @@ fn current_inline_environment_is_the_view_projection_for_innermost_inline_enviro
         props: BTreeMap::new(),
         title: None,
         children: Vec::new(),
+        alignment: None,
         extra: BTreeMap::new(),
     }));
     let mut session =
@@ -2344,6 +2350,7 @@ fn install_structure_selection_rejects_empty_coverage_without_side_effects() {
             props: BTreeMap::new(),
             title: None,
             children: Vec::new(),
+            alignment: None,
             extra: BTreeMap::new(),
         }));
     // 先安装一个合法结构选区，确保“拒绝空覆盖”不会清空已有范围。
@@ -3194,6 +3201,177 @@ fn insert_table_command_creates_default_grid_and_undoes_once() {
 }
 
 #[test]
+fn backspace_in_the_first_cell_of_an_empty_table_deletes_it_and_restores_focus_on_undo()
+-> Result<(), EditError> {
+    for table_only in [false, true] {
+        let mut document = Document::blank();
+        let previous = Block::Paragraph(paragraph_with("before"));
+        document.body = vec![previous.clone()];
+        let mut session = Session::new(document)?;
+        session.run(Command::InsertTable)?;
+        if table_only {
+            let mut document = session.document().clone();
+            document
+                .body
+                .retain(|block| matches!(block, Block::Table(_)));
+            session = Session::new(document)?;
+        }
+        let original = session.document().clone();
+        let first_cell = session.selection().clone();
+        let removed = session.run(Command::EditorKey(EditorKey::Backspace))?;
+        assert!(removed.document_changed);
+        assert!(
+            session
+                .document()
+                .body
+                .iter()
+                .all(|block| !matches!(block, Block::Table(_)))
+        );
+        assert_eq!(session.selection().focus.story, StoryId::Body);
+        if !table_only {
+            assert_eq!(session.document().body, [previous]);
+            assert_eq!(session.selection().focus.offset, "before".len());
+        }
+        let after = session.document().clone();
+        let after_selection = session.selection().clone();
+
+        session.run(Command::Undo)?;
+        assert_eq!(session.document(), &original);
+        assert_eq!(session.selection(), &first_cell);
+        session.run(Command::Redo)?;
+        assert_eq!(session.document(), &after);
+        assert_eq!(session.selection(), &after_selection);
+    }
+    Ok(())
+}
+
+#[test]
+fn backspace_at_cell_start_visits_the_previous_cell_without_editing_the_table()
+-> Result<(), EditError> {
+    let (mut session, ..) = two_by_two_table_session();
+    let original = session.document().clone();
+    let generation = session.document_generation();
+    let mut first = session.selection().focus.clone();
+    first.offset = 0;
+    session.set_selection(Some(Selection {
+        anchor: first.clone(),
+        focus: first,
+    }))?;
+    let first_cell_backspace = session.run(Command::EditorKey(EditorKey::Backspace))?;
+    assert!(!first_cell_backspace.document_changed);
+    assert_eq!(session.document(), &original);
+    for (tabs, target_column) in [(1, 0), (2, 1)] {
+        let target_cell = table_from_session(&session).rows[0].cells[target_column]
+            .id
+            .clone();
+        for _ in 0..tabs {
+            session.run(Command::EditorKey(EditorKey::Tab))?;
+        }
+        let moved = session.run(Command::EditorKey(EditorKey::Backspace))?;
+        assert!(moved.selection_changed && !moved.document_changed);
+        assert_eq!(session.selection().focus.offset, 2);
+        assert!(
+            matches!(&session.selection().focus.story, StoryId::TableCell { cell_id, .. } if cell_id == &target_cell)
+        );
+        assert_eq!(session.document(), &original);
+        assert_eq!(session.document_generation(), generation);
+        assert!(!session.can_undo());
+    }
+    Ok(())
+}
+
+#[test]
+fn backspace_in_the_first_cell_checks_content_in_other_cells() -> Result<(), EditError> {
+    let mut session = Session::new(Document::blank())?;
+    session.run(Command::InsertTable)?;
+    session.run(Command::EditorKey(EditorKey::Tab))?;
+    session.run(Command::InsertText("x".to_owned()))?;
+    session.run(Command::EditorKey(EditorKey::ShiftTab))?;
+    let before = session.document().clone();
+
+    let effect = session.run(Command::EditorKey(EditorKey::Backspace))?;
+    assert!(!effect.document_changed);
+    assert_eq!(session.document(), &before);
+
+    session.run(Command::EditorKey(EditorKey::Tab))?;
+    session.run(Command::MoveCaret(Direction::Forward))?;
+    session.run(Command::EditorKey(EditorKey::Backspace))?;
+    session.run(Command::EditorKey(EditorKey::ShiftTab))?;
+    let effect = session.run(Command::EditorKey(EditorKey::Backspace))?;
+    assert!(effect.document_changed);
+    assert!(
+        session
+            .document()
+            .body
+            .iter()
+            .all(|block| !matches!(block, Block::Table(_)))
+    );
+    Ok(())
+}
+
+#[test]
+fn backspace_preserves_a_table_with_persisted_nontext_content() -> Result<(), EditError> {
+    let mut formatted = Paragraph::empty(NodeId::generate());
+    formatted.language = Some("en".to_owned());
+    let mut extended = Paragraph::empty(NodeId::generate());
+    extended
+        .extra
+        .insert("custom".to_owned(), serde_json::json!(true));
+    let page_break = Block::ExplicitBreak(caret_doc::ExplicitBreak {
+        kind: "page".to_owned(),
+        extra: Default::default(),
+    });
+    let mut aligned_cell = cell_with(vec![Block::Paragraph(Paragraph::empty(NodeId::generate()))]);
+    aligned_cell.alignment = Some(caret_doc::BlockAlignment::Right);
+    for protected_cell in [
+        cell_with(vec![Block::Paragraph(formatted)]),
+        cell_with(vec![Block::Paragraph(extended)]),
+        cell_with(vec![page_break]),
+        aligned_cell,
+    ] {
+        let (mut document, ..) =
+            table_only_document(vec![Block::Paragraph(Paragraph::empty(NodeId::generate()))]);
+        let Block::Table(table) = &mut document.body[0] else {
+            return Err(EditError::InvalidPosition);
+        };
+        table.rows[0].cells.push(protected_cell);
+        let mut session = Session::new(document.clone())?;
+        let before = session.selection().clone();
+        let effect = session.run(Command::EditorKey(EditorKey::Backspace))?;
+        assert!(!effect.document_changed && !effect.selection_changed);
+        assert_eq!(session.document(), &document);
+        assert_eq!(session.selection(), &before);
+    }
+    Ok(())
+}
+
+#[test]
+fn backspace_keeps_its_position_when_the_previous_cell_has_no_caret() -> Result<(), EditError> {
+    let (mut document, ..) =
+        table_only_document(vec![Block::ExplicitBreak(caret_doc::ExplicitBreak {
+            kind: "page".to_owned(),
+            extra: Default::default(),
+        })]);
+    let Block::Table(table) = &mut document.body[0] else {
+        return Err(EditError::InvalidPosition);
+    };
+    let second = cell_with(vec![Block::Paragraph(paragraph_with("cell"))]);
+    let second_id = second.id.clone();
+    table.rows[0].cells.push(second);
+    let mut session = Session::new(document.clone())?;
+    assert_eq!(
+        session.focused_table_cell().map(|cell| cell.cell_id),
+        Some(second_id)
+    );
+    let before = session.selection().clone();
+    let effect = session.run(Command::EditorKey(EditorKey::Backspace))?;
+    assert!(!effect.document_changed && !effect.selection_changed);
+    assert_eq!(session.document(), &document);
+    assert_eq!(session.selection(), &before);
+    Ok(())
+}
+
+#[test]
 fn table_tab_and_shift_tab_move_between_cells_and_grow_the_last_row() {
     let mut document = Document::blank();
     let mut session = Session::new(document.clone())
@@ -3235,7 +3413,7 @@ fn table_tab_and_shift_tab_move_between_cells_and_grow_the_last_row() {
 }
 
 #[test]
-fn table_tab_uses_the_block_boundary_owner_cell_without_changing_the_document()
+fn table_tab_and_backspace_use_the_block_boundary_owner_cell_without_editing()
 -> Result<(), EditError> {
     let equation_id = NodeId::generate();
     let caret_math::ParsedMath::Tree(math_tree) =
@@ -3251,9 +3429,21 @@ fn table_tab_uses_the_block_boundary_owner_cell_without_changing_the_document()
     });
     let first = cell_with(vec![Block::Paragraph(paragraph_with("first"))]);
     let second = cell_with(vec![equation, Block::Paragraph(paragraph_with("second"))]);
-    let third = cell_with(vec![Block::Paragraph(paragraph_with("third"))]);
+    let title = paragraph_with("third");
+    let title_id = title.id.clone();
+    let third = cell_with(vec![Block::Environment(BlockEnvironment {
+        id: NodeId::generate(),
+        kind: BlockEnvironmentKind::Section,
+        definition_id: None,
+        props: Default::default(),
+        title: Some(title),
+        children: vec![Block::Paragraph(paragraph_with("body"))],
+        alignment: None,
+        extra: Default::default(),
+    })]);
     let table = Table {
         id: NodeId::generate(),
+        alignment_ranges: Vec::new(),
         rows: vec![TableRow {
             id: NodeId::generate(),
             cells: vec![first, second, third],
@@ -3295,6 +3485,17 @@ fn table_tab_uses_the_block_boundary_owner_cell_without_changing_the_document()
         Some(2)
     );
 
+    assert_eq!(session.selection().focus.paragraph_id, title_id);
+    assert!(
+        session
+            .run(Command::EditorKey(EditorKey::Backspace))?
+            .selection_changed
+    );
+    assert_eq!(
+        session.focused_table_cell().map(|cell| cell.cell_index),
+        Some(1)
+    );
+    session.run(Command::EditorKey(EditorKey::Tab))?;
     session.run(Command::EditorKey(EditorKey::ShiftTab))?;
     assert_eq!(session.document(), &before);
     assert_eq!(session.document_generation(), generation);
@@ -3303,17 +3504,19 @@ fn table_tab_uses_the_block_boundary_owner_cell_without_changing_the_document()
         Some(1)
     );
     session.run(Command::EditorKey(EditorKey::ShiftTab))?;
-    session.run(Command::EditorKey(EditorKey::Tab))?;
-    assert_eq!(
-        session.block_boundary_exit(),
-        Some((equation_id, Direction::Backward))
-    );
-    let effect = session.run(Command::EditorKey(EditorKey::ShiftTab))?;
-    assert!(effect.selection_changed);
-    assert_eq!(
-        session.focused_table_cell().map(|cell| cell.cell_index),
-        Some(0)
-    );
+    for key in [EditorKey::ShiftTab, EditorKey::Backspace] {
+        session.run(Command::EditorKey(EditorKey::Tab))?;
+        assert_eq!(
+            session.block_boundary_exit(),
+            Some((equation_id.clone(), Direction::Backward))
+        );
+        let effect = session.run(Command::EditorKey(key))?;
+        assert!(effect.selection_changed);
+        assert_eq!(
+            session.focused_table_cell().map(|cell| cell.cell_index),
+            Some(0)
+        );
+    }
     assert_eq!(session.document(), &before);
     assert_eq!(session.document_generation(), generation);
 
@@ -3821,6 +4024,7 @@ fn section_body_into_title_merge_keeps_environment_view_resolvable() {
             props: Default::default(),
             title: Some(title),
             children: vec![Block::Paragraph(body)],
+            alignment: None,
             extra: Default::default(),
         }),
     ];
@@ -3952,6 +4156,7 @@ fn table_column_limit_failure_keeps_document_and_generation_unchanged() {
     let cells = (0..63)
         .map(|_| TableCell {
             id: NodeId::generate(),
+            alignment: None,
             blocks: vec![Block::Paragraph(Paragraph::empty(NodeId::generate()))],
         })
         .collect::<Vec<_>>();
@@ -3961,6 +4166,7 @@ fn table_column_limit_failure_keeps_document_and_generation_unchanged() {
     };
     let table = Table {
         id: NodeId::generate(),
+        alignment_ranges: Vec::new(),
         rows: vec![row],
     };
     let table_id = table.id.clone();
@@ -4016,6 +4222,7 @@ fn paragraph_with(text: &str) -> Paragraph {
 
 fn cell_with(blocks: Vec<Block>) -> TableCell {
     TableCell {
+        alignment: None,
         id: NodeId::generate(),
         blocks,
     }
@@ -4029,6 +4236,7 @@ fn table_only_document(cell_blocks: Vec<Block>) -> (Document, NodeId, NodeId, No
     };
     let table = Table {
         id: NodeId::generate(),
+        alignment_ranges: Vec::new(),
         rows: vec![row.clone()],
     };
     let table_id = table.id.clone();
@@ -4207,6 +4415,7 @@ fn table_cell_environment_title_split_keeps_cell_story() {
         props: Default::default(),
         title: Some(title),
         children: vec![Block::Paragraph(paragraph_with("body"))],
+        alignment: None,
         extra: Default::default(),
     };
     let (document, ..) = table_only_document(vec![Block::Environment(environment)]);
@@ -4538,6 +4747,7 @@ fn vertical_navigation_exits_a_nested_formula_through_its_cell_boundaries() -> R
                 math_tree,
                 extra: Default::default(),
             })],
+            alignment: None,
             extra: Default::default(),
         })]);
     document

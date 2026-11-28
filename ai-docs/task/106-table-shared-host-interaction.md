@@ -1,10 +1,10 @@
 # 106 — 表格接入共享宿主交互与编辑几何（046 后续）
 
-- 状态：implemented
+- 状态：done
 - 依赖：045、046、076、080、082、083、027
 - 优先级：P1
 - 创建 / 更新：2026-11-22 / 2026-11-28
-- PR：[#169](https://github.com/VibeSTEM/caret/pull/169)
+- PR：[#169](https://github.com/VibeSTEM/caret/pull/169)、[#171](https://github.com/VibeSTEM/caret/pull/171)
 
 ## 目标与背景
 
@@ -69,7 +69,7 @@
 - [x] 方向键在 cell 内容边界移动相邻 cell（左右行优先、上下同列优先），有文本时保持文本导航；失败不改变文档/焦点。
 - [x] `table_keys.rs` 删除，Shift+Tab 在 tab.rs、Alt+T 在 alt_t.rs、Alt+方向键在对应方向键文件、Alt(+Shift)+Backspace/Delete 在 backspace/delete 文件；helpers 不复制上下文优先级。
 - [x] 2×2 表格左右起始/几何对称，测试断言表格外框/规则线/内容 x/辅助线一致。
-- [ ] 行为/native/QML/快照回归、fmt/format/clippy/lint 及独立评审通过，当前分支创建 PR 并通过 CI。历史 PR #169 的 12 项作业已通过，本轮 CI 待执行。
+- [x] 行为/native/QML/快照回归、fmt/format/clippy/lint 及独立评审通过。PR #169 的 12 项作业通过；PR #171 的 8 项适用作业通过，并已合入 `main`。
 
 ## 验证计划与结果
 
@@ -83,6 +83,7 @@
 | 2026-11-22 | `cargo test --locked --offline --workspace` | 全量 Rust/native/QML 回归 | 通过：2083 passed / 1 ignored（34 个测试 target，合计 2084 项，含 native 聚合；engine 973/app 369/layout 160/structure 15） |
 | 2026-11-22 | `cargo lint --check` | Rust/C++/QML/CMake/依赖 9 阶段 | 通过：9/9 |
 | 2026-11-22 | PR [#169](https://github.com/VibeSTEM/caret/pull/169) CI（HEAD `71318c7`，run 45027580206） | 适用作业通过 | 通过：12/12 作业成功 |
+| 2026-11-28 | PR [#171](https://github.com/VibeSTEM/caret/pull/171) [CI 46133906837](https://github.com/VibeSTEM/caret/actions/runs/46133906837)（HEAD `391ed2a`） | 适用作业通过 | 8 项通过，4 项按改动范围跳过。合入 `main` 的提交为 [`6008ceb`](https://github.com/VibeSTEM/caret/commit/6008ceb26d8e50a8c598538a7af65ae528d83862)。 |
 | 2026-11-28 | 生产浅色及深色主题的表格抓帧 | 整表背景与当前格虚线清晰可辨 | Cocoa 与离屏软件渲染通过。应用间前后台切换仍待桌面验收。 |
 | — | bidi/RTL 视觉边界、跨格 Shift 扩选、cell 内嵌环境/公式停靠点 | 后续同族任务 | 未验证/未实现：不属于本任务范围，已列限制 |
 
@@ -177,13 +178,42 @@ Qt 鼠标回归从较长单元格拖到较短单元格的空白处，检查拖�
 ### 外侧光标与纵向扩选复查
 
 - 表格前后光标按首末可见网格行垂直居中。前侧保留左边线，后侧保留右边线，跨页沿用对应表格片段。
-- 布局确认段落已到首末视觉行后，由 Session 取相邻 Table、Equation 或 Align 的远侧 `BlockEdge`。Shift+↑／↓ 一次跨完整块，保留原锚点。继续扩选使用相邻段落的视觉行。
+- PR #171 让布局确认段落已到首末视觉行后，由 Session 取相邻 Table、Equation 或 Align 的远侧 `BlockEdge`，保留原锚点。后续反馈区分了视觉行首和行中的首次扩选，见[段落行首扩选与格内退格](#段落行首扩选与格内退格)。
 - 从块外侧朝外移动时，Session 先解析同级相邻块的真实入口。普通上下键从该块外侧进入导航序列，Shift 按完整块扩选。相邻表格逐个纳入范围，以表格为入口的块环境沿用子块停靠和完整环境选区。
 - 对已覆盖的块反按 Shift+↑／↓ 时，Session 按块边界收缩。双向用例各按一次撤出整棵环境，前一张表、原锚点和环境近侧焦点保持一致。
 - 越过表格外框时，候选行按页面及片段裁切后的范围参与排序。空段落的单一插入点和超高行中裁掉的文本不会充当不存在的相邻行。单行单元格内的上下扩选保持原位置。
 - 回归分别复现了外侧光标贴顶／底、相邻段落扩选逐字、格内扩选误走横向以及超高表格行挡住跨页。用例同时检查折行段落、分页光标、公式反向收缩和 Qt 焦点下真实键事件。
 - 解锁后在 Cocoa 通过实键中心高度及整表扩选、双窗焦点恢复、70 行表格分页辅助线三项用例。实窗验证使用 Qt Quick 软件渲染。
 - 本次工作区测试通过 2138 项、忽略 1 项，原生 CTest 20/20。领域复核和独立终审确认了相邻表格及环境表格入口的双向回归。
+
+### 段落行首扩选与格内退格
+
+- 从紧邻 Table、Equation 或 Align 的视觉行首按 Shift+↑／↓，先扩到块近侧。可见正文保留为普通选区，已有正文范围不会在反向缩回块近侧时丢失。从行中扩选仍可一次纳入整块。
+- 在空单元格按 Enter 再按 Backspace，格内相接的两段沿用正文合并事务。合并保留单元格身份并重新测量行高。撤销恢复第二段和原焦点，重做再次合并。
+
+| 2026-11-28 本地验证（macOS arm64） | 结果 |
+| --- | --- |
+| `cargo test --locked --offline --workspace` | 2140 项通过，1 项忽略，原生 CTest 20/20。覆盖表格、Equation、Align 双向扩选、软换行、格内退格与前向 Delete、行高和 Undo/Redo。 |
+| Cocoa `tableBoundaryCaretAndShiftArrowsUseWholeGrid` | Qt Quick 软件渲染窗口通过。Qt Test 向窗口发送 Shift+↓，检查第一次只选正文，第二次纳入整张表。 |
+| `cargo coverage` | Rust 函数 86.15%，行 89.13%，通过 85% 门槛。使用宿主的 LLVM 23 工具读取覆盖数据。 |
+| `cargo coverage native` | CTest 20/20。原生产品源码函数 91.59%，行 86.89%，通过 85% 门槛。LLVM 报告 4 个函数的覆盖数据不匹配。 |
+| `cargo format --check`、`cargo lint --check`、相对文档链接与 `git diff HEAD --check` | 通过。跨语言 lint 9/9。 |
+
+分领域复查覆盖视觉亲和性、格内 Story 与历史、文档规则。修复了同一字节的不同视觉位置可能被误判为行首，以及文档对 Align 结构行退格和表格段落退格的描述。独立终审对照 `6008ceb` 的完整差异，未发现待修问题。此轮实窗验证为 macOS Cocoa。
+
+### 单元格起点退格
+
+- 光标位于单元格首个可停靠位置时，Backspace 沿用 Shift+Tab 的行优先顺序，落到上一格的末端。单元格入口和 Tab 共用同一解析，支持段落、显示公式前侧和有标题的环境。行首格返回上一行最后一格，换格只更新光标。格内的选中文字、字素和后续段落继续使用原有删除与合并规则。
+- 首格退格检查整张表。每一格都只含无格式、无扩展数据的空段落时，调用共享结构删除事务移除整表。文档只有该表时补一个正文段落。撤销恢复表格和首格光标，重做恢复删除后的正文落点。
+- 上一格没有可用停靠点时保持光标和文档。测试以模型允许的格内分页符验证这一回退。
+
+`cargo test --locked --offline -p caret-engine -p caret-app --lib` 通过，共 1401 项。回归检查表格为文档唯一块时的正文补位、跨行退格、保留其他格的文字与元数据，以及删除和撤销后的网格命中与行高。
+
+`cargo fmt --all -- --check`、`cargo clippy --locked --offline -p caret-engine -p caret-app --all-targets -- -D warnings`、相对文档链接与差异检查通过。
+
+全量 `cargo test --locked --offline --workspace` 通过 2145 项，1 项忽略，原生 CTest 20/20。Rust 覆盖率函数 86.17%、行 89.15%，通过 85% 门槛。
+
+分领域评审发现上一格没有停靠点时会报错，已改为保留当前位置。独立终审对照 `6008ceb` 的完整差异，发现以 Section 标题开头的格首与 Tab 落点不同，已统一使用同一入口并验证修复，复核无待修问题。
 
 ### 限制
 

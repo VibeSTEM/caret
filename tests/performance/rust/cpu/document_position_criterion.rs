@@ -35,6 +35,7 @@ fn position_fixture() -> PositionFixture {
             props: BTreeMap::new(),
             title: None,
             children,
+            alignment: None,
             extra: BTreeMap::new(),
         })];
     }

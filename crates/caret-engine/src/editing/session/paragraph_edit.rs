@@ -4,8 +4,9 @@
 // 署名：Yuki Lu
 
 use super::super::paragraph_ops::{
-    ParagraphLocation, build_paragraph_index, insert_paragraph_after, replace_paragraph_with_many,
-    split_environment_title, update_index_after_split,
+    ParagraphLocation, alignment_block_slot, build_paragraph_index, insert_paragraph_after,
+    replace_alignment_block_paragraph, replace_paragraph_with_many, split_environment_title,
+    take_paragraph_alignment, update_index_after_split,
 };
 use super::super::text_map::{TextMap, split_inline_nodes};
 use super::super::{Affinity, EditError, Effect, Pos, PositionMap, Selection, StoryId};
@@ -50,6 +51,7 @@ impl Session {
             let mut left_paragraph = source.clone();
             left_paragraph.inlines = left;
             let mut right_paragraph = source;
+            take_paragraph_alignment(&mut right_paragraph);
             right_paragraph.id = NodeId::generate();
             right_paragraph.inlines = right;
             let right_id = right_paragraph.id.clone();
@@ -75,6 +77,7 @@ impl Session {
                 anchor: position.clone(),
                 focus: position,
             };
+            self.clear_pending_inline_alignment();
             return Ok(Effect {
                 document_changed: true,
                 selection_changed: true,
@@ -120,6 +123,7 @@ impl Session {
         let mut left_paragraph = source.clone();
         left_paragraph.inlines = left;
         let mut right_paragraph = source;
+        take_paragraph_alignment(&mut right_paragraph);
         right_paragraph.id = NodeId::generate();
         right_paragraph.inlines = right;
         right_paragraph.extra.clear();
@@ -136,36 +140,54 @@ impl Session {
             .cloned()
             .ok_or_else(|| EditError::UnknownParagraph(anchor.paragraph_id.to_string()))?;
         let right_story = split_right_story(&anchor.story, &location);
+        let alignment_block = alignment_block_slot(&self.document.body, &location);
 
-        match &anchor.story {
-            StoryId::Body | StoryId::TableCell { .. } => {
-                if !insert_paragraph_after(
-                    &mut self.document.body,
-                    &location,
-                    &mut left_paragraph,
-                    &mut right_paragraph,
-                ) {
-                    return Err(EditError::UnknownParagraph(anchor.paragraph_id.to_string()));
-                }
+        if let Some((container, index)) = &alignment_block {
+            let left = left_paragraph.take().ok_or(EditError::InvalidPosition)?;
+            let right = right_paragraph.take().ok_or(EditError::InvalidPosition)?;
+            if !replace_alignment_block_paragraph(
+                &mut self.document.body,
+                container,
+                *index,
+                &mut vec![left, right],
+            ) {
+                return Err(EditError::InvalidPosition);
             }
-            StoryId::EnvironmentTitle(_) => {
-                if !split_environment_title(
-                    &mut self.document.body,
-                    &location,
-                    &mut left_paragraph,
-                    &mut right_paragraph,
-                ) {
-                    return Err(EditError::UnknownParagraph(anchor.paragraph_id.to_string()));
+        } else {
+            match &anchor.story {
+                StoryId::Body | StoryId::TableCell { .. } => {
+                    if !insert_paragraph_after(
+                        &mut self.document.body,
+                        &location,
+                        &mut left_paragraph,
+                        &mut right_paragraph,
+                    ) {
+                        return Err(EditError::UnknownParagraph(anchor.paragraph_id.to_string()));
+                    }
+                }
+                StoryId::EnvironmentTitle(_) => {
+                    if !split_environment_title(
+                        &mut self.document.body,
+                        &location,
+                        &mut left_paragraph,
+                        &mut right_paragraph,
+                    ) {
+                        return Err(EditError::UnknownParagraph(anchor.paragraph_id.to_string()));
+                    }
                 }
             }
         }
         self.text_map_cache.clear();
-        update_index_after_split(
-            &self.document.body,
-            &mut self.paragraph_index,
-            &right_id,
-            &location,
-        );
+        if alignment_block.is_some() {
+            self.paragraph_index = build_paragraph_index(&self.document.body);
+        } else {
+            update_index_after_split(
+                &self.document.body,
+                &mut self.paragraph_index,
+                &right_id,
+                &location,
+            );
+        }
         let pos = Pos {
             story: right_story.clone(),
             paragraph_id: right_id.clone(),
@@ -176,11 +198,13 @@ impl Session {
             anchor: pos.clone(),
             focus: pos,
         };
+        self.clear_pending_inline_alignment();
         Ok(Effect {
             document_changed: true,
             selection_changed: true,
             composition_changed: false,
             changed_paragraph_id: None,
+            reuse_shaped_paragraphs: false,
             clipboard_action: None,
             position_map: Some(if replaced_start == replaced_end {
                 PositionMap::ParagraphSplit {

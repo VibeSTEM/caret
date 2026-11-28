@@ -435,6 +435,7 @@ fn deleting_a_section_title_text_seam_merges_math_and_restores_tree_focus() -> R
         props: BTreeMap::new(),
         title: Some(title),
         children: vec![Block::Paragraph(Paragraph::empty(NodeId::generate()))],
+        alignment: None,
         extra: BTreeMap::new(),
     })];
     let mut session = Session::new(document).map_err(test_error)?;
@@ -3014,6 +3015,7 @@ fn stale_math_edit_rejects_public_block_selection_without_losing_projection()
             props: Default::default(),
             title: Some(caret_doc::Paragraph::empty(NodeId::generate())),
             children: vec![Block::Paragraph(paragraph)],
+            alignment: None,
             extra: Default::default(),
         }));
     let mut session = Session::new(document)?;
@@ -3741,6 +3743,7 @@ fn structure_selection_blocks_entering_adjacent_inline_math()
             children: vec![Block::Paragraph(caret_doc::Paragraph::empty(
                 NodeId::generate(),
             ))],
+            alignment: None,
             extra: Default::default(),
         }));
     let mut session = Session::new(document)?;

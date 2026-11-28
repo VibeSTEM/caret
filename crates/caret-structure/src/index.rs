@@ -30,6 +30,7 @@ pub enum StructureKind {
     },
     Section,
     Custom,
+    Alignment,
     /// 独立显示公式块；作为结构节点参与索引，内部焦点由 Block 宿主协议管理。
     Equation,
     /// 多行对齐公式块。
@@ -54,7 +55,7 @@ impl StructureKind {
         match self {
             Self::Paragraph => StructureClass::Paragraph,
             Self::Heading { .. } => StructureClass::SingleLine,
-            Self::Equation => StructureClass::SingleLine,
+            Self::Equation | Self::Alignment => StructureClass::SingleLine,
             Self::Section | Self::Custom | Self::Align => StructureClass::MultiLine,
             Self::Table => StructureClass::Table,
         }
@@ -65,9 +66,9 @@ impl StructureKind {
         matches!(self, Self::Equation | Self::Align)
     }
 
-    /// 是否为具有标题和子项的块环境。
+    /// 是否为使用共享进入、退出与解除协议的块环境。
     pub const fn is_block_environment(self) -> bool {
-        matches!(self, Self::Section | Self::Custom)
+        matches!(self, Self::Section | Self::Custom | Self::Alignment)
     }
 }
 

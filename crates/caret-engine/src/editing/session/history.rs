@@ -5,15 +5,17 @@
 
 use super::super::paragraph_ops::{
     BlockContainerPath, ParagraphIndex, block_list_for_location, block_list_in_container_mut,
-    title_environment_in_container_mut, validated_paragraph_location,
+    environment_from_paragraph, title_environment_in_container_mut, validated_paragraph_location,
 };
 use super::super::{HostCaretPosition, Pos, PositionMap, Selection, StoryId};
 use super::Session;
+use super::alignment::AlignmentTarget;
 use super::formatting::PendingInlineStyle;
 use super::math_edit::{MathEdit, MathEditBranch, MathEditTarget};
 use caret_doc::{
-    Align, Block, BlockEnvironment, BlockEnvironmentKind, Document, DocumentFontTarget,
-    DocumentSettings, Equation, MathNode, MathTree, NodeId, PageGeometry, Paragraph,
+    Align, Block, BlockAlignment, BlockEnvironment, BlockEnvironmentKind, Document,
+    DocumentFontTarget, DocumentSettings, Equation, MathNode, MathTree, NodeId, PageGeometry,
+    Paragraph, TableAlignmentRange,
 };
 use caret_layout::VisualAffinity;
 use std::{mem::size_of, sync::Arc};
@@ -124,15 +126,16 @@ pub(super) enum DocumentPatch {
         after: Option<String>,
     },
     EnvironmentCreation {
-        parent_environment_ids: Vec<NodeId>,
+        container: BlockContainerPath,
         sibling_index: usize,
         paragraph: Box<Paragraph>,
         paragraph_estimated_bytes: usize,
         environment_id: NodeId,
         kind: BlockEnvironmentKind,
+        alignment: Option<BlockAlignment>,
     },
     EnvironmentInsertion {
-        parent_environment_ids: Vec<NodeId>,
+        container: BlockContainerPath,
         sibling_index: usize,
         environment: Box<BlockEnvironment>,
         environment_estimated_bytes: usize,
@@ -151,7 +154,7 @@ pub(super) enum DocumentPatch {
         fallback_paragraph: Option<Box<Paragraph>>,
     },
     EnvironmentUnwrap {
-        parent_environment_ids: Vec<NodeId>,
+        container: BlockContainerPath,
         sibling_index: usize,
         environment: Box<BlockEnvironment>,
         environment_estimated_bytes: usize,
@@ -163,6 +166,20 @@ pub(super) enum DocumentPatch {
         before: Vec<Block>,
         after: Vec<Block>,
     },
+    /// 仅记录对齐值与稳定目标路径，避免格式历史复制整个段落或表格子树。
+    Alignment {
+        target: AlignmentTarget,
+        before: Option<BlockAlignment>,
+        after: Option<BlockAlignment>,
+    },
+    /// 行列范围与单元格内容独立，历史仅保留受影响表格的样式规则。
+    TableAlignmentRanges {
+        container: BlockContainerPath,
+        sibling_index: usize,
+        table_id: NodeId,
+        before: Vec<TableAlignmentRange>,
+        after: Vec<TableAlignmentRange>,
+    },
     /// 整棵正文块序列替换；用于跨块环境的剪贴板块粘贴。
     ///
     /// 片段粘贴可能同时改写多个容器（含嵌套环境），无法用单父级 `BlockRange`
@@ -172,6 +189,28 @@ pub(super) enum DocumentPatch {
         before: Vec<Block>,
         after: Vec<Block>,
     },
+}
+
+fn alignment_target_estimated_bytes(target: &AlignmentTarget) -> usize {
+    size_of::<AlignmentTarget>()
+        + match target {
+            AlignmentTarget::Environment {
+                container,
+                environment_id,
+                ..
+            } => container.estimated_bytes() + node_id_bytes(environment_id),
+            AlignmentTarget::Cell {
+                table_container,
+                cell,
+                ..
+            } => {
+                table_container.estimated_bytes()
+                    + size_of::<caret_structure::TableCellPath>()
+                    + node_id_bytes(&cell.table_id)
+                    + node_id_bytes(&cell.row_id)
+                    + node_id_bytes(&cell.cell_id)
+            }
+        }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -312,6 +351,7 @@ pub(super) struct HistoryTransition {
     pub state_id: u64,
     pub changed_paragraph_id: Option<NodeId>,
     pub document_changed: bool,
+    pub reuse_shaped_paragraphs: bool,
     pub valid: bool,
 }
 
@@ -392,6 +432,7 @@ impl SessionHistoryEdit {
             state_id: self.before.state_id,
             changed_paragraph_id: self.patch.single_changed_paragraph_id(),
             document_changed: self.patch.affects_document(),
+            reuse_shaped_paragraphs: self.patch.reuse_shaped_paragraphs(),
             valid: true,
         }
     }
@@ -408,6 +449,7 @@ impl SessionHistoryEdit {
             state_id: self.after.state_id,
             changed_paragraph_id: self.patch.single_changed_paragraph_id(),
             document_changed: self.patch.affects_document(),
+            reuse_shaped_paragraphs: self.patch.reuse_shaped_paragraphs(),
             valid: true,
         }
     }
@@ -572,13 +614,35 @@ impl DocumentPatch {
     }
 
     pub(super) fn single_changed_paragraph_id(&self) -> Option<NodeId> {
-        let Self::Paragraphs { before, after, .. } = self else {
-            return None;
-        };
-        if before.len() != 1 || after.len() != 1 || before[0].id != after[0].id {
-            return None;
+        match self {
+            Self::Paragraphs { before, after, .. }
+                if before.len() == 1 && after.len() == 1 && before[0].id == after[0].id =>
+            {
+                Some(before[0].id.clone())
+            }
+            Self::BlockRange { before, after, .. }
+                if before.len() == 1
+                    && after.len() == 1
+                    && matches!(
+                        (&before[0], &after[0]),
+                        (Block::Paragraph(before), Block::Paragraph(after))
+                            if before.id == after.id
+                    ) =>
+            {
+                let Block::Paragraph(paragraph) = &before[0] else {
+                    unreachable!("guard verified paragraph")
+                };
+                Some(paragraph.id.clone())
+            }
+            _ => None,
         }
-        Some(before[0].id.clone())
+    }
+
+    fn reuse_shaped_paragraphs(&self) -> bool {
+        matches!(
+            self,
+            Self::Alignment { .. } | Self::TableAlignmentRanges { .. }
+        )
     }
 
     pub fn estimated_bytes(&self) -> usize {
@@ -615,15 +679,12 @@ impl DocumentPatch {
                     + size_of::<Option<String>>() * 2
             }
             Self::EnvironmentCreation {
-                parent_environment_ids,
+                container,
                 paragraph_estimated_bytes,
                 environment_id,
                 ..
             } => {
-                parent_environment_ids
-                    .iter()
-                    .map(node_id_bytes)
-                    .sum::<usize>()
+                container.estimated_bytes()
                     + paragraph_estimated_bytes
                     + size_of::<Box<Paragraph>>()
                     + node_id_bytes(environment_id)
@@ -649,17 +710,23 @@ impl DocumentPatch {
                         .map(block_estimated_bytes)
                         .sum::<usize>()
             }
-            Self::EnvironmentInsertion {
-                parent_environment_ids,
-                environment_estimated_bytes,
+            Self::Alignment { target, .. } => alignment_target_estimated_bytes(target),
+            Self::TableAlignmentRanges {
+                container,
+                table_id,
+                before,
+                after,
                 ..
             } => {
-                parent_environment_ids
-                    .iter()
-                    .map(node_id_bytes)
-                    .sum::<usize>()
-                    + environment_estimated_bytes
+                container.estimated_bytes()
+                    + node_id_bytes(table_id)
+                    + size_of::<TableAlignmentRange>() * (before.capacity() + after.capacity())
             }
+            Self::EnvironmentInsertion {
+                container,
+                environment_estimated_bytes,
+                ..
+            } => container.estimated_bytes() + environment_estimated_bytes,
             Self::BlockBoundaryParagraphs {
                 container,
                 paragraphs,
@@ -686,16 +753,10 @@ impl DocumentPatch {
                     })
             }
             Self::EnvironmentUnwrap {
-                parent_environment_ids,
+                container,
                 environment_estimated_bytes,
                 ..
-            } => {
-                parent_environment_ids
-                    .iter()
-                    .map(node_id_bytes)
-                    .sum::<usize>()
-                    + environment_estimated_bytes
-            }
+            } => container.estimated_bytes() + environment_estimated_bytes,
         }
     }
 
@@ -710,6 +771,13 @@ impl DocumentPatch {
     fn apply_transactionally(&self, document: &mut Document, undo: bool) -> bool {
         if matches!(self, Self::PendingStyle) {
             return true;
+        }
+        // 这两种补丁在单次写入前完成路径、旧值和新值校验。
+        if matches!(
+            self,
+            Self::Alignment { .. } | Self::TableAlignmentRanges { .. }
+        ) {
+            return self.apply_unchecked(document, undo);
         }
         let mut candidate = document.clone();
         let changed = if let Self::Compound(patches) = self {
@@ -791,19 +859,20 @@ impl DocumentPatch {
                 restore_document_font_family(document, target, before.clone())
             }
             Self::EnvironmentCreation {
-                parent_environment_ids,
+                container,
                 sibling_index,
                 paragraph,
                 environment_id,
                 kind,
+                alignment,
                 ..
             } => apply_environment_creation(
                 document,
-                parent_environment_ids,
+                container,
                 *sibling_index,
                 paragraph,
                 environment_id,
-                *kind,
+                (*kind, *alignment),
                 false,
             ),
             Self::BlockRange {
@@ -812,19 +881,34 @@ impl DocumentPatch {
                 before,
                 after,
             } => apply_block_range(document, container, *sibling_index, after, before),
+            Self::Alignment {
+                target,
+                before,
+                after,
+            } => apply_alignment(document, target, *after, *before),
+            Self::TableAlignmentRanges {
+                container,
+                sibling_index,
+                table_id,
+                before,
+                after,
+            } => apply_table_alignment_ranges(
+                document,
+                container,
+                *sibling_index,
+                table_id,
+                after,
+                before,
+            ),
             Self::Body { before, after } => apply_body(document, after, before),
             Self::EnvironmentInsertion {
-                parent_environment_ids,
+                container,
                 sibling_index,
                 environment,
                 ..
-            } => apply_environment_insertion(
-                document,
-                parent_environment_ids,
-                *sibling_index,
-                environment,
-                false,
-            ),
+            } => {
+                apply_environment_insertion(document, container, *sibling_index, environment, false)
+            }
             Self::BlockBoundaryParagraphs {
                 container,
                 sibling_index,
@@ -852,17 +936,11 @@ impl DocumentPatch {
                 true,
             ),
             Self::EnvironmentUnwrap {
-                parent_environment_ids,
+                container,
                 sibling_index,
                 environment,
                 ..
-            } => apply_environment_unwrap(
-                document,
-                parent_environment_ids,
-                *sibling_index,
-                environment,
-                true,
-            ),
+            } => apply_environment_unwrap(document, container, *sibling_index, environment, true),
         }
     }
 
@@ -893,19 +971,20 @@ impl DocumentPatch {
                 restore_document_font_family(document, target, after.clone())
             }
             Self::EnvironmentCreation {
-                parent_environment_ids,
+                container,
                 sibling_index,
                 paragraph,
                 environment_id,
                 kind,
+                alignment,
                 ..
             } => apply_environment_creation(
                 document,
-                parent_environment_ids,
+                container,
                 *sibling_index,
                 paragraph,
                 environment_id,
-                *kind,
+                (*kind, *alignment),
                 true,
             ),
             Self::BlockRange {
@@ -914,19 +993,34 @@ impl DocumentPatch {
                 before,
                 after,
             } => apply_block_range(document, container, *sibling_index, before, after),
+            Self::Alignment {
+                target,
+                before,
+                after,
+            } => apply_alignment(document, target, *before, *after),
+            Self::TableAlignmentRanges {
+                container,
+                sibling_index,
+                table_id,
+                before,
+                after,
+            } => apply_table_alignment_ranges(
+                document,
+                container,
+                *sibling_index,
+                table_id,
+                before,
+                after,
+            ),
             Self::Body { before, after } => apply_body(document, before, after),
             Self::EnvironmentInsertion {
-                parent_environment_ids,
+                container,
                 sibling_index,
                 environment,
                 ..
-            } => apply_environment_insertion(
-                document,
-                parent_environment_ids,
-                *sibling_index,
-                environment,
-                true,
-            ),
+            } => {
+                apply_environment_insertion(document, container, *sibling_index, environment, true)
+            }
             Self::BlockBoundaryParagraphs {
                 container,
                 sibling_index,
@@ -954,17 +1048,11 @@ impl DocumentPatch {
                 false,
             ),
             Self::EnvironmentUnwrap {
-                parent_environment_ids,
+                container,
                 sibling_index,
                 environment,
                 ..
-            } => apply_environment_unwrap(
-                document,
-                parent_environment_ids,
-                *sibling_index,
-                environment,
-                false,
-            ),
+            } => apply_environment_unwrap(document, container, *sibling_index, environment, false),
         }
     }
 }
@@ -1178,32 +1266,21 @@ fn apply_paragraph_insertion(
 
 fn apply_environment_creation(
     document: &mut Document,
-    parent_environment_ids: &[NodeId],
+    container: &BlockContainerPath,
     sibling_index: usize,
     paragraph: &Paragraph,
     environment_id: &NodeId,
-    kind: BlockEnvironmentKind,
+    (kind, alignment): (BlockEnvironmentKind, Option<BlockAlignment>),
     create: bool,
 ) -> bool {
-    let Some(blocks) = block_list_mut(&mut document.body, parent_environment_ids) else {
+    let Some(blocks) = block_list_in_container_mut(&mut document.body, container) else {
         return false;
     };
     let Some(current) = blocks.get(sibling_index) else {
         return false;
     };
-    let expected_environment = BlockEnvironment {
-        id: environment_id.clone(),
-        kind,
-        definition_id: None,
-        props: Default::default(),
-        title: (kind == BlockEnvironmentKind::Section).then(|| paragraph.clone()),
-        children: if kind == BlockEnvironmentKind::Custom {
-            vec![Block::Paragraph(paragraph.clone())]
-        } else {
-            Vec::new()
-        },
-        extra: Default::default(),
-    };
+    let expected_environment =
+        environment_from_paragraph(environment_id.clone(), kind, paragraph.clone(), alignment);
     let expected = if create {
         matches!(current, Block::Paragraph(value) if value == paragraph)
     } else {
@@ -1222,12 +1299,12 @@ fn apply_environment_creation(
 
 fn apply_environment_insertion(
     document: &mut Document,
-    parent_environment_ids: &[NodeId],
+    container: &BlockContainerPath,
     sibling_index: usize,
     environment: &BlockEnvironment,
     insert: bool,
 ) -> bool {
-    let Some(blocks) = block_list_mut(&mut document.body, parent_environment_ids) else {
+    let Some(blocks) = block_list_in_container_mut(&mut document.body, container) else {
         return false;
     };
     if insert {
@@ -1267,6 +1344,102 @@ fn apply_block_range(
         return false;
     }
     blocks.splice(sibling_index..end, replacement.iter().cloned());
+    true
+}
+
+/// 按稳定容器路径验证目标身份与当前值，再应用对齐覆盖。
+fn apply_alignment(
+    document: &mut Document,
+    target: &AlignmentTarget,
+    expected: Option<BlockAlignment>,
+    replacement: Option<BlockAlignment>,
+) -> bool {
+    if expected == replacement {
+        return false;
+    }
+    match target {
+        AlignmentTarget::Environment {
+            container,
+            sibling_index,
+            environment_id,
+        } => {
+            let Some(blocks) =
+                caret_structure::block_list_by_container_mut(&mut document.body, container)
+            else {
+                return false;
+            };
+            let Some(Block::Environment(environment)) = blocks.get_mut(*sibling_index) else {
+                return false;
+            };
+            if environment.id != *environment_id
+                || environment.alignment != expected
+                || (environment.kind == BlockEnvironmentKind::Alignment && replacement.is_none())
+                || (environment.kind != BlockEnvironmentKind::Alignment
+                    && replacement == Some(BlockAlignment::AlignmentPoints))
+            {
+                return false;
+            }
+            environment.alignment = replacement;
+            true
+        }
+        AlignmentTarget::Cell {
+            table_container,
+            table_sibling_index,
+            cell,
+        } => {
+            let Some(blocks) =
+                caret_structure::block_list_by_container_mut(&mut document.body, table_container)
+            else {
+                return false;
+            };
+            let Some(Block::Table(table)) = blocks.get_mut(*table_sibling_index) else {
+                return false;
+            };
+            if table.id != cell.table_id {
+                return false;
+            }
+            let Some(row) = table.rows.get_mut(cell.row_index) else {
+                return false;
+            };
+            if row.id != cell.row_id {
+                return false;
+            }
+            let Some(target_cell) = row.cells.get_mut(cell.cell_index) else {
+                return false;
+            };
+            if target_cell.id != cell.cell_id
+                || target_cell.alignment != expected
+                || replacement == Some(BlockAlignment::AlignmentPoints)
+            {
+                return false;
+            }
+            target_cell.alignment = replacement;
+            true
+        }
+    }
+}
+
+fn apply_table_alignment_ranges(
+    document: &mut Document,
+    container: &BlockContainerPath,
+    sibling_index: usize,
+    table_id: &NodeId,
+    expected: &[TableAlignmentRange],
+    replacement: &[TableAlignmentRange],
+) -> bool {
+    let Some(Block::Table(table)) = block_list_in_container_mut(&mut document.body, container)
+        .and_then(|blocks| blocks.get_mut(sibling_index))
+    else {
+        return false;
+    };
+    if table.id != *table_id
+        || table.alignment_ranges != expected
+        || expected == replacement
+        || table.validate_alignment_ranges(replacement).is_err()
+    {
+        return false;
+    }
+    table.alignment_ranges = replacement.to_vec();
     true
 }
 
@@ -1379,12 +1552,12 @@ fn apply_environment_deletion(
 
 fn apply_environment_unwrap(
     document: &mut Document,
-    parent_environment_ids: &[NodeId],
+    container: &BlockContainerPath,
     sibling_index: usize,
     environment: &BlockEnvironment,
     restore: bool,
 ) -> bool {
-    let Some(blocks) = block_list_mut(&mut document.body, parent_environment_ids) else {
+    let Some(blocks) = block_list_in_container_mut(&mut document.body, container) else {
         return false;
     };
     if restore {
@@ -1474,6 +1647,7 @@ fn block_estimated_bytes(block: &Block) -> usize {
 
 fn table_estimated_bytes(table: &caret_doc::Table) -> usize {
     size_of_val(table)
+        + size_of::<TableAlignmentRange>() * table.alignment_ranges.capacity()
         + table
             .rows
             .iter()
@@ -1845,7 +2019,7 @@ pub(super) fn include_adjacent_paragraph_id(
     let prefix_len = current.document_path.len().saturating_sub(1);
     let prefix = &current.document_path[..prefix_len];
     paragraph_index.iter().find_map(|(id, location)| {
-        (location.story == StoryId::Body
+        (location.story == current.story
             && location.document_path.len() == prefix.len() + 1
             && location.document_path[..prefix.len()] == *prefix
             && location.document_path.last() == Some(&target_index))
@@ -1861,6 +2035,7 @@ pub(super) struct RestoredHistoryTransition {
     pub(super) state_id: u64,
     pub(super) changed_paragraph_id: Option<NodeId>,
     pub(super) document_changed: bool,
+    pub(super) reuse_shaped_paragraphs: bool,
     pub(super) math_edit: Option<MathEditPosition>,
     pub(super) host_caret_position: Option<HostCaretPosition<Pos>>,
     pub(super) inline_range: Option<Box<super::StructureSelection>>,
@@ -1878,6 +2053,7 @@ pub(super) fn restore_history_transition(
         state_id: transition.state_id,
         changed_paragraph_id: transition.changed_paragraph_id,
         document_changed: transition.document_changed,
+        reuse_shaped_paragraphs: transition.reuse_shaped_paragraphs,
         math_edit: transition.math_edit,
         host_caret_position: transition.host_caret_position,
         inline_range: transition.inline_range,
@@ -1935,6 +2111,7 @@ mod tests {
                     props: Default::default(),
                     title: Some(title),
                     children: vec![Block::Paragraph(child), Block::Paragraph(nested_sibling)],
+                    alignment: None,
                     extra: Default::default(),
                 }),
                 Block::Paragraph(trailing),
@@ -2034,8 +2211,10 @@ mod tests {
                     props: Default::default(),
                     title: Some(title_with_text(title_id.clone(), "before")),
                     children: Vec::new(),
+                    alignment: None,
                     extra: Default::default(),
                 })],
+                alignment: None,
                 extra: Default::default(),
             })],
             ..Document::blank()
@@ -2198,12 +2377,13 @@ mod tests {
         let source_paragraph = Paragraph::empty(NodeId::generate());
         let environment_id = NodeId::generate();
         let creation_patch = DocumentPatch::EnvironmentCreation {
-            parent_environment_ids: Vec::new(),
+            container: BlockContainerPath::default(),
             sibling_index: 0,
             paragraph: Box::new(source_paragraph.clone()),
             paragraph_estimated_bytes: paragraph_estimated_bytes(&source_paragraph),
             environment_id: environment_id.clone(),
             kind: BlockEnvironmentKind::Custom,
+            alignment: None,
         };
         let mut changed_paragraph = source_paragraph.clone();
         changed_paragraph
@@ -2224,6 +2404,7 @@ mod tests {
             props: Default::default(),
             title: None,
             children: vec![Block::Paragraph(source_paragraph)],
+            alignment: None,
             extra: Default::default(),
         };
         changed_environment
@@ -2244,6 +2425,7 @@ mod tests {
             props: Default::default(),
             title: None,
             children: vec![Block::Paragraph(Paragraph::empty(NodeId::generate()))],
+            alignment: None,
             extra: Default::default(),
         };
         let mut changed_environment = environment.clone();
@@ -2251,7 +2433,7 @@ mod tests {
             .props
             .insert("changed".to_owned(), json!(true));
         let environment_patch = DocumentPatch::EnvironmentInsertion {
-            parent_environment_ids: Vec::new(),
+            container: BlockContainerPath::default(),
             sibling_index: 0,
             environment: Box::new(environment.clone()),
             environment_estimated_bytes: 0,
@@ -2270,7 +2452,7 @@ mod tests {
             ),
             (
                 DocumentPatch::EnvironmentUnwrap {
-                    parent_environment_ids: Vec::new(),
+                    container: BlockContainerPath::default(),
                     sibling_index: 0,
                     environment: Box::new(environment),
                     environment_estimated_bytes: 0,

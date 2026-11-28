@@ -26,6 +26,16 @@
 
 Run/Paragraph 局部显式属性是直接值（如字号、字色、缩进和段后距），不是命名样式引用。Run 不直接保存字体族、粗体或斜体；局部字体通过 inline `Font` 环境表达。
 
+### 块级水平对齐
+
+Paragraph、独立对齐块、Equation、Align、Section、Custom 和 TableCell 共用水平对齐。Section、Custom 和 TableCell 在各自节点的 `alignment` 保存容器值。Paragraph 可在 `layout.alignment` 保存直接值，省略时从最近的容器继承。标题、正文按各视觉行对齐，缺省仍使用文字方向的起始侧。
+
+显示公式固定采用按对齐点排列。Equation 的单格布局在内容区居中。Align 在自身公式网格中使用共享列位置，整组公式再在内容区居中。页面与单元格复用同一显示公式放置规则。独立对齐块也可由模型直接使用按对齐点排列，单段作为一格居中。
+
+- 普通空段落转换为独立对齐块，继续使用原段落身份。块高亮和 Mod+Backspace 解除沿用块环境协议。Enter 在块外创建普通段落，Shift+Enter 留在块内。
+- 普通正文的对齐命令作用于当前分区、所选文字或接下来输入的文字。同一行的对齐分区在可用空间内排版，超过行宽或无法安全分配时保留自然顺序。
+- Section 标题及容器光标设置当前 Section、Custom 或单元格的对齐。正文内选中文字可以单独设置行内分区。显示公式焦点处这些命令不可用。[命令输入](command-input.md#初始别名)
+
 ### 环境树
 
 粗体和斜体各自只用行内 EnvironmentNode 表示，并可互相嵌套。缺少节点表示继承；节点的 `enabled: true|false` 分别显式开启和关闭，缺省 `enabled` 兼容为 true。

@@ -90,6 +90,56 @@ fn paragraph_glyphs_keep_one_anchor_across_mixed_scripts() {
 }
 
 #[test]
+fn inline_alignment_preserves_glyphs_in_both_regions_and_the_rest_of_the_page() {
+    for alignment in ["center", "right"] {
+        let mut document = document_with_text("A");
+        let Block::Paragraph(paragraph) = &mut document.body[0] else {
+            panic!("blank document should contain a paragraph");
+        };
+        let aligned_id = paragraph.id.clone();
+        paragraph
+            .inlines
+            .push(ParagraphContent::Environment(InlineEnvironment {
+                id: NodeId::generate(),
+                kind: InlineEnvironmentKind::Alignment,
+                definition_id: None,
+                props: [("alignment".to_owned(), alignment.into())].into(),
+                children: vec![text_run("B", Some("en"))],
+                extra: Default::default(),
+            }));
+        let other_id = NodeId::generate();
+        let mut other = Paragraph::empty(other_id.clone());
+        other.inlines.push(text_run("C", Some("en")));
+        document.body.push(Block::Paragraph(other));
+
+        let snapshot = layout(&document);
+        let page = snapshot
+            .page_glyphs(0)
+            .unwrap_or_else(|error| panic!("{alignment} page glyphs failed: {error}"));
+        let aligned_glyphs = page
+            .runs
+            .iter()
+            .filter(|run| run.paragraph_id == aligned_id)
+            .flat_map(|run| &run.glyphs)
+            .collect::<Vec<_>>();
+        assert_eq!(aligned_glyphs.len(), 2);
+        assert!(aligned_glyphs[1].x_pt > aligned_glyphs[0].x_pt + 100.0);
+        assert_eq!(
+            aligned_glyphs[0].baseline_y_pt,
+            aligned_glyphs[1].baseline_y_pt
+        );
+        assert_eq!(
+            page.runs
+                .iter()
+                .filter(|run| run.paragraph_id == other_id)
+                .map(|run| run.glyphs.len())
+                .sum::<usize>(),
+            1
+        );
+    }
+}
+
+#[test]
 fn blank_page_has_no_glyphs_and_invalid_page_is_rejected() {
     let snapshot = layout(&Document::blank());
     let page = snapshot
@@ -1013,6 +1063,7 @@ fn environment_range_includes_its_display_math_child() {
         props: Default::default(),
         title: None,
         children: vec![Block::Equation(equation)],
+        alignment: None,
         extra: Default::default(),
     })];
     let snapshot = layout(&document);
@@ -1413,6 +1464,7 @@ fn invalid_fragment_or_glyph_source_rejects_the_page_atomically() {
 fn table_cell_glyphs_and_borders_use_cell_geometry() {
     let make_cell = |text: &str| TableCell {
         id: NodeId::generate(),
+        alignment: None,
         blocks: vec![Block::Paragraph({
             let mut paragraph = Paragraph::empty(NodeId::generate());
             paragraph.inlines = vec![text_run(text, Some("en"))];
@@ -1431,6 +1483,7 @@ fn table_cell_glyphs_and_borders_use_cell_geometry() {
     };
     let table = Table {
         id: NodeId::generate(),
+        alignment_ranges: Vec::new(),
         rows: vec![TableRow {
             id: NodeId::generate(),
             cells: vec![left, right],
@@ -1535,15 +1588,18 @@ fn overflowing_cell_formula_uses_the_same_clip_for_ink_and_pointer_hits() {
         let mut document = Document::blank();
         document.body = vec![Block::Table(Table {
             id: NodeId::generate(),
+            alignment_ranges: Vec::new(),
             rows: vec![TableRow {
                 id: NodeId::generate(),
                 cells: vec![
                     TableCell {
                         id: NodeId::generate(),
+                        alignment: None,
                         blocks: vec![formula],
                     },
                     TableCell {
                         id: NodeId::generate(),
+                        alignment: None,
                         blocks: vec![Block::Paragraph(Paragraph::empty(neighbor_id.clone()))],
                     },
                 ],

@@ -14,11 +14,13 @@ pub(crate) const fn for_inline_environment(kind: InlineEnvironmentKind) -> Inlin
             InlineEnvironmentKind::Bold => EnvironmentKind::Bold,
             InlineEnvironmentKind::Italic => EnvironmentKind::Italic,
             InlineEnvironmentKind::Font => EnvironmentKind::Font,
+            InlineEnvironmentKind::Alignment => EnvironmentKind::InlineAlignment,
         }),
         kind: match kind {
             InlineEnvironmentKind::Bold => EnvironmentKind::Bold,
             InlineEnvironmentKind::Italic => EnvironmentKind::Italic,
             InlineEnvironmentKind::Font => EnvironmentKind::Font,
+            InlineEnvironmentKind::Alignment => EnvironmentKind::InlineAlignment,
         },
     }
 }
@@ -28,6 +30,7 @@ pub(super) const fn precedence(kind: EnvironmentKind) -> u8 {
         EnvironmentKind::Bold => 0,
         EnvironmentKind::Italic => 1,
         EnvironmentKind::Font => 2,
+        EnvironmentKind::InlineAlignment => 3,
         _ => u8::MAX,
     }
 }

@@ -2,6 +2,18 @@
 
 use super::*;
 
+#[test]
+fn shared_horizontal_offset_keeps_signed_centered_overflow() {
+    assert_eq!(
+        horizontal_alignment_offset(80.0, 100.0, HorizontalAlignment::Center),
+        -10.0
+    );
+    assert_eq!(
+        horizontal_alignment_offset(80.0, 100.0, HorizontalAlignment::Right),
+        -20.0
+    );
+}
+
 fn cell(width: f64, ascent: f64, descent: f64) -> CellMetrics {
     CellMetrics {
         width,

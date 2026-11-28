@@ -441,6 +441,7 @@ fn section_title_enter_moves_suffix_to_new_first_body_paragraph() {
             extra: Default::default(),
         }),
         children: vec![Block::Paragraph(existing)],
+        alignment: None,
         extra: Default::default(),
     })];
     let mut session = match Session::new(document) {
@@ -521,8 +522,10 @@ fn section_title_enter_at_end_keeps_nested_body_order_and_creates_empty_paragrap
             props: Default::default(),
             title: None,
             children: vec![Block::Paragraph(nested_paragraph)],
+            alignment: None,
             extra: Default::default(),
         })],
+        alignment: None,
         extra: Default::default(),
     })];
     let mut session = match Session::new(document) {
@@ -588,6 +591,7 @@ fn selection_rejects_cross_title_body_range_before_installation() {
             props: Default::default(),
             extra: Default::default(),
         })],
+        alignment: None,
         extra: Default::default(),
     })];
     let mut session = match Session::new(document) {
@@ -639,6 +643,7 @@ fn cross_environment_selection_rejects_delete_and_replacement_atomically() -> Re
             props: Default::default(),
             title: None,
             children: vec![Block::Paragraph(paragraph)],
+            alignment: None,
             extra: Default::default(),
         })
     };
@@ -2519,6 +2524,7 @@ fn selected_text_includes_title_and_body_across_environment_stories() -> Result<
             props: Default::default(),
             title: Some(title),
             children: vec![Block::Paragraph(body)],
+            alignment: None,
             extra: Default::default(),
         }),
     ];

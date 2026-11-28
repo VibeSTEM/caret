@@ -14,6 +14,7 @@ impl Document {
     pub(crate) const MATH_FEATURE_EQUATION: &'static str = "caret.math.equation";
     pub(crate) const MATH_FEATURE_INLINE: &'static str = "caret.math.inline";
     pub(crate) const MATH_FEATURE_SYNTAX_V1: &'static str = "caret.math.syntax.v1";
+    pub(crate) const BLOCK_ALIGNMENT_FEATURE: &'static str = "caret.block.alignment.v1";
     pub(crate) const TABLE_FEATURE: &'static str = "caret.table.v1";
 
     /// 读取器要求在 `requiredFeatures` 中显式声明、否则按格式错误拒绝的数学能力。
@@ -150,6 +151,11 @@ trait FeatureVisitor {
     fn visit_table(&mut self, _table: &Table) -> bool {
         false
     }
+
+    /// 表格单元格自身；在遍历单元格块序列之前访问。
+    fn visit_table_cell(&mut self, _cell: &TableCell) -> bool {
+        false
+    }
 }
 
 /// 块级遍历骨架：按块类型展开段落、公式块、对齐公式与块环境子树。
@@ -181,9 +187,10 @@ fn walk_block(block: &Block, visitor: &mut impl FeatureVisitor) -> bool {
         Block::Table(table) => {
             visitor.visit_table(table)
                 || table.rows.iter().any(|row| {
-                    row.cells
-                        .iter()
-                        .any(|cell| cell.blocks.iter().any(|child| walk_block(child, visitor)))
+                    row.cells.iter().any(|cell| {
+                        visitor.visit_table_cell(cell)
+                            || cell.blocks.iter().any(|child| walk_block(child, visitor))
+                    })
                 })
         }
         Block::ExplicitBreak(_) | Block::Opaque(_) => false,
@@ -266,6 +273,14 @@ struct FeatureCollector<'a> {
 
 impl FeatureVisitor for FeatureCollector<'_> {
     fn visit_paragraph(&mut self, paragraph: &Paragraph) -> bool {
+        if paragraph
+            .layout
+            .as_ref()
+            .is_some_and(|layout| layout.alignment.is_some())
+        {
+            self.features
+                .insert(Document::BLOCK_ALIGNMENT_FEATURE.to_owned());
+        }
         if paragraph.language.is_some() {
             self.features.insert("caret.text.language-tags".to_owned());
         }
@@ -273,10 +288,15 @@ impl FeatureVisitor for FeatureCollector<'_> {
     }
 
     fn visit_block_environment(&mut self, environment: &BlockEnvironment) -> bool {
+        if environment.alignment.is_some() {
+            self.features
+                .insert(Document::BLOCK_ALIGNMENT_FEATURE.to_owned());
+        }
         self.features.insert(
             match environment.kind {
                 BlockEnvironmentKind::Section => "caret.env.section",
                 BlockEnvironmentKind::Custom => "caret.env.custom",
+                BlockEnvironmentKind::Alignment => Document::BLOCK_ALIGNMENT_FEATURE,
             }
             .to_owned(),
         );
@@ -286,8 +306,20 @@ impl FeatureVisitor for FeatureCollector<'_> {
         false
     }
 
-    fn visit_table(&mut self, _table: &Table) -> bool {
+    fn visit_table(&mut self, table: &Table) -> bool {
         self.features.insert(Document::TABLE_FEATURE.to_owned());
+        if !table.alignment_ranges.is_empty() {
+            self.features
+                .insert(Document::BLOCK_ALIGNMENT_FEATURE.to_owned());
+        }
+        false
+    }
+
+    fn visit_table_cell(&mut self, cell: &TableCell) -> bool {
+        if cell.alignment.is_some() {
+            self.features
+                .insert(Document::BLOCK_ALIGNMENT_FEATURE.to_owned());
+        }
         false
     }
 

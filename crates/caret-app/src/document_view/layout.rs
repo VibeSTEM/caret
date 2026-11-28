@@ -73,6 +73,18 @@ impl DocumentViewRuntime {
         Ok(())
     }
 
+    /// 样式修改可能影响多个段落，由布局服务比较各自的有效样式后决定复用。
+    pub(super) fn relayout_reusing_shaped_paragraphs(&mut self) -> Result<(), String> {
+        if let Some(previous) = self.last_snapshot.as_ref() {
+            self.last_snapshot = Some(
+                self.layout
+                    .layout_session_reusing_all_paragraphs(&self.session, previous)
+                    .map_err(|error| error.to_string())?,
+            );
+        }
+        Ok(())
+    }
+
     pub(super) fn base_snapshot(&mut self) -> Result<&DocumentLayoutSnapshot, String> {
         let font_generation = self.layout.font_generation();
         let current = self

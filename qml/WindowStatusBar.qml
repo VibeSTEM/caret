@@ -23,6 +23,7 @@ Rectangle {
             "heading": qsTranslate("WindowStatusBar", "Heading"),
             "section": qsTranslate("WindowStatusBar", "Section"),
             "custom": qsTranslate("WindowStatusBar", "Custom environment"),
+            "alignment": qsTranslate("WindowStatusBar", "Alignment block"),
             "equation": qsTranslate("WindowStatusBar", "Equation"),
             "align": qsTranslate("WindowStatusBar", "Align environment"),
             "table": qsTranslate("WindowStatusBar", "Table")

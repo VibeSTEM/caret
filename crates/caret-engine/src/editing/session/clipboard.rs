@@ -3,7 +3,9 @@
 // SPDX-License-Identifier: Apache-2.0
 // 署名：Yuki Lu
 
-use super::super::paragraph_ops::{build_paragraph_index, replace_paragraph_with_many};
+use super::super::paragraph_ops::{
+    build_paragraph_index, replace_paragraph_with_many, take_paragraph_alignment,
+};
 use super::super::text_map::{TextMap, split_inline_nodes};
 use super::super::{Affinity, EditError, Effect, Pos, PositionMap, Selection, StoryId};
 use super::Session;
@@ -103,6 +105,7 @@ impl Session {
                 .last()
                 .cloned()
                 .ok_or(EditError::InvalidPosition)?;
+            take_paragraph_alignment(&mut next);
             next.id = right_id.clone();
             next.inlines = right;
             next.extra.clear();
@@ -154,6 +157,7 @@ impl Session {
             anchor: position.clone(),
             focus: position,
         };
+        self.clear_pending_inline_alignment();
         Ok(Effect {
             document_changed: true,
             selection_changed: true,

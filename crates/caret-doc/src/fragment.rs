@@ -657,6 +657,7 @@ mod tests {
                 &format!("{identifier}-child"),
                 vec![text(vec![run("inside")])],
             )],
+            alignment: None,
             extra: BTreeMap::new(),
         })
     }
@@ -1247,13 +1248,78 @@ mod tests {
             vec![text(vec![run("layout")])],
         )];
         if let Block::Paragraph(paragraph) = &mut blocks[0] {
-            paragraph.layout = Some(ParagraphLayoutOverrides::default());
+            paragraph.layout = Some(ParagraphLayoutOverrides {
+                alignment: Some(crate::BlockAlignment::Right),
+                ..ParagraphLayoutOverrides::default()
+            });
         }
         let fragment = ClipboardFragment {
             shape: ClipboardFragmentShape::Blocks,
             start_clipped: false,
             end_clipped: false,
             blocks,
+        };
+        let encoded = encode_clipboard_fragment_json(&fragment)?;
+        assert_eq!(decode_clipboard_fragment_json(&encoded)?, fragment);
+        Ok(())
+    }
+
+    #[test]
+    fn alignment_block_inline_region_and_table_rule_round_trip_together() -> Result<(), ModelError>
+    {
+        use crate::{
+            BlockAlignment, Table, TableAlignmentAxis, TableAlignmentRange, TableCell, TableRow,
+        };
+
+        let fragment = ClipboardFragment {
+            shape: ClipboardFragmentShape::Blocks,
+            start_clipped: false,
+            end_clipped: false,
+            blocks: vec![
+                Block::Environment(BlockEnvironment {
+                    id: NodeId::generate(),
+                    kind: BlockEnvironmentKind::Alignment,
+                    definition_id: None,
+                    props: BTreeMap::new(),
+                    alignment: Some(BlockAlignment::AlignmentPoints),
+                    title: None,
+                    children: vec![paragraph(
+                        "alignment-block-text",
+                        vec![text(vec![run("label")])],
+                    )],
+                    extra: BTreeMap::new(),
+                }),
+                Block::Table(Table {
+                    id: NodeId::generate(),
+                    alignment_ranges: vec![TableAlignmentRange {
+                        axis: TableAlignmentAxis::Column,
+                        start: 0,
+                        end: 1,
+                        alignment: BlockAlignment::Center,
+                    }],
+                    rows: vec![TableRow {
+                        id: NodeId::generate(),
+                        cells: vec![TableCell {
+                            id: NodeId::generate(),
+                            alignment: None,
+                            blocks: vec![paragraph(
+                                "alignment-fragment-cell",
+                                vec![ParagraphContent::Environment(InlineEnvironment {
+                                    id: NodeId::generate(),
+                                    kind: InlineEnvironmentKind::Alignment,
+                                    definition_id: None,
+                                    props: BTreeMap::from([(
+                                        "alignment".to_owned(),
+                                        Value::String("right".to_owned()),
+                                    )]),
+                                    children: vec![text(vec![run("suffix")])],
+                                    extra: BTreeMap::new(),
+                                })],
+                            )],
+                        }],
+                    }],
+                }),
+            ],
         };
         let encoded = encode_clipboard_fragment_json(&fragment)?;
         assert_eq!(decode_clipboard_fragment_json(&encoded)?, fragment);

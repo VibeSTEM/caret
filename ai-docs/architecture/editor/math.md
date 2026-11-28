@@ -86,6 +86,8 @@ Caret 数学树保留 TeX 原子与符号顺序，不解析成代数关系或运
 数学字体的内置默认角色为 STIX Two Math（OFL），三平台不依赖本机字体。文档 `defaultMathFontFamily` 使用统一 `<default>` 字段值；布局与字体选择按[字体选择规范](font-selection.md)解析该标记、显式字体和缺字回退，并为不支持的选择提供诊断。未来扩大支持列表时，应另行处理字体度量、缺字回退、缓存与 `.cdoc` 重现性。
 
 
+显示公式共用块布局的 `AlignmentPoints` 方式。Equation 的单格内容在宿主内居中，Align 的多行先按共享列排版，再以网格整体宽度居中。页面与单元格使用同一水平放置规则。对齐点布局端点、光标和命中均从排版后的公式框派生。[块级水平对齐](text-formatting.md#块级水平对齐)
+
 ## 公式中的普通文本
 
 数学结构槽位中的 `\text{...}` 是 MathFlow 的文本分支，与数学源码编辑分支平级；InlineMath 根层的 `\text{...}` 按本页宿主规则提升为 Paragraph TextFlow。Paragraph 行内流使用 `Vec<ParagraphContent>`，包含 `Text(TextFlow)`、`Math(InlineMath)` 和 `Environment(InlineEnvironment<ParagraphContent>)`；其他语义分支由各自的文档模型定义。MathFlow 与 Paragraph 共用 TextFlow 载体，不建立第二套文本存储或编辑器。TextFlow 只保存文本 Run；Math 和 InlineEnvironment 是同一父序列的其他分支。

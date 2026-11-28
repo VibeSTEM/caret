@@ -275,10 +275,10 @@ impl ParleyParagraphLayout {
                 keep_right: if rtl { starts_before } else { ends_after },
             });
         }
-        Some(normalize_inline_object_selection_rectangles(
-            rectangles,
-            &object_boxes,
-        ))
+        let mut rectangles =
+            normalize_inline_object_selection_rectangles(rectangles, &object_boxes);
+        self.exclude_alignment_spacers(&mut rectangles, start, end);
+        Some(rectangles)
     }
 
     /// 返回可见文字的选区几何；段落及软换行符本身不产生高亮矩形。
@@ -346,7 +346,9 @@ impl ParleyParagraphLayout {
         if self.layout.text_len() == 0
             && let Some(line) = self.paragraph.lines.first()
         {
-            let caret_x = f64::from(self.empty_line_indent_pt);
+            let caret_x = cursor
+                .geometry(&self.layout, width_pt.max(self.layout.width()))
+                .x0;
             return Some((
                 parley::BoundingBox::new(caret_x, 0.0, caret_x, f64::from(line.metrics.height_pt)),
                 0,
@@ -422,6 +424,45 @@ impl ParleyParagraphLayout {
             }
         }
         None
+    }
+
+    fn exclude_alignment_spacers(
+        &self,
+        rectangles: &mut Vec<(parley::BoundingBox, usize)>,
+        selection_start: usize,
+        selection_end: usize,
+    ) {
+        for (id, source_range) in &self.inline_alignment_spacer_ranges {
+            if selection_start >= source_range.end || selection_end <= source_range.start {
+                continue;
+            }
+            let Some((spacer_line, spacer)) = self.positioned_inline_box(*id) else {
+                continue;
+            };
+            let spacer_start = f64::from(spacer.x);
+            let spacer_end = f64::from(spacer.x + spacer.width);
+            let mut adjusted = Vec::with_capacity(rectangles.len() + 1);
+            for (bounds, line_index) in rectangles.drain(..) {
+                if line_index != spacer_line || bounds.x0 >= spacer_end || bounds.x1 <= spacer_start
+                {
+                    adjusted.push((bounds, line_index));
+                    continue;
+                }
+                if selection_start < source_range.start && bounds.x0 < spacer_start {
+                    let mut before = bounds;
+                    before.x1 = spacer_start;
+                    if before.x1 > before.x0 {
+                        adjusted.push((before, line_index));
+                    }
+                }
+                let mut after = bounds;
+                after.x0 = after.x0.max(spacer_end);
+                if after.x1 > after.x0 {
+                    adjusted.push((after, line_index));
+                }
+            }
+            *rectangles = adjusted;
+        }
     }
 
     fn inline_object_cursor_edge(&self, cursor: VisualCursor) -> Option<(usize, f32)> {
