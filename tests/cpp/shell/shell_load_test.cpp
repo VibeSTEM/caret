@@ -36,6 +36,7 @@
 #include <QQuickImageProvider>
 #include <QQuickItem>
 #include <QQuickWindow>
+#include <QRectF>
 #include <QRegularExpression>
 #include <QSignalSpy>
 #include <QString>
@@ -773,16 +774,13 @@ void ShellLoadTest::documentModeSelectorTracksLocalChoice() {
     auto* button_item = qobject_cast<QQuickItem*>(button);
     QVERIFY(button_item != nullptr);
     const qreal button_width = button_item->width();
-    auto* icon = button->findChild<QObject*>(QStringLiteral("titleBarPillButtonIcon"));
-    QVERIFY(icon != nullptr);
-    auto* icon_item = qobject_cast<QQuickItem*>(icon);
-    QVERIFY(icon_item != nullptr);
-    const qreal icon_x = icon_item->mapToItem(button_item, QPointF(0, 0)).x();
-    auto* caret = button->findChild<QObject*>(QStringLiteral("titleBarPillButtonCaret"));
-    QVERIFY(caret != nullptr);
-    auto* caret_item = qobject_cast<QQuickItem*>(caret);
-    QVERIFY(caret_item != nullptr);
-    const qreal caret_x = caret_item->mapToItem(button_item, QPointF(0, 0)).x();
+    QCOMPARE(button->property("iconName").toString(), QStringLiteral("mode-edit"));
+    QCOMPARE(button->property("showCaret").toBool(), true);
+    QTRY_VERIFY(!button->property("iconBounds").toRectF().isEmpty());
+    QTRY_VERIFY(!button->property("caretBounds").toRectF().isEmpty());
+    const QRectF icon_bounds = button->property("iconBounds").toRectF();
+    const QRectF caret_bounds = button->property("caretBounds").toRectF();
+    QVERIFY(icon_bounds.right() < caret_bounds.left());
     const auto button_center =
         button_item->mapToScene(button_item->boundingRect().center()).toPoint();
     QTest::mouseClick(&window, Qt::LeftButton, Qt::NoModifier, button_center);
@@ -805,8 +803,7 @@ void ShellLoadTest::documentModeSelectorTracksLocalChoice() {
     QVERIFY(menu_y >= 0);
     QVERIFY(menu_x + mode_menu->property("width").toReal() <= window.width());
     QVERIFY(menu_y + mode_menu->property("height").toReal() <= window.height());
-    auto* button_background =
-        button->findChild<QObject*>(QStringLiteral("titleBarPillButtonBackground"));
+    auto* button_background = button->property("background").value<QQuickItem*>();
     QVERIFY(button_background != nullptr);
     QTest::mousePress(&window, Qt::LeftButton, Qt::NoModifier, button_center);
     QTRY_VERIFY(button->property("pressed").toBool());
@@ -833,16 +830,18 @@ void ShellLoadTest::documentModeSelectorTracksLocalChoice() {
     QTest::keyClick(&window, Qt::Key_Enter);
     QCOMPARE(selector->property("mode").toString(), QStringLiteral("review"));
     QCOMPARE(button_item->width(), button_width);
-    QCOMPARE(icon_item->mapToItem(button_item, QPointF(0, 0)).x(), icon_x);
-    QCOMPARE(caret_item->mapToItem(button_item, QPointF(0, 0)).x(), caret_x);
+    QCOMPARE(button->property("iconName").toString(), QStringLiteral("mode-review"));
+    QCOMPARE(button->property("iconBounds").toRectF(), icon_bounds);
+    QCOMPARE(button->property("caretBounds").toRectF(), caret_bounds);
     QTest::keyClick(&window, Qt::Key_Space);
     QTRY_VERIFY(mode_menu->property("visible").toBool());
     QTest::keyClick(&window, Qt::Key_Down);
     QTest::keyClick(&window, Qt::Key_Enter);
     QCOMPARE(selector->property("mode").toString(), QStringLiteral("view"));
     QCOMPARE(button_item->width(), button_width);
-    QCOMPARE(icon_item->mapToItem(button_item, QPointF(0, 0)).x(), icon_x);
-    QCOMPARE(caret_item->mapToItem(button_item, QPointF(0, 0)).x(), caret_x);
+    QCOMPARE(button->property("iconName").toString(), QStringLiteral("mode-view"));
+    QCOMPARE(button->property("iconBounds").toRectF(), icon_bounds);
+    QCOMPARE(button->property("caretBounds").toRectF(), caret_bounds);
 
     QVERIFY(QMetaObject::invokeMethod(selector, "modeSelected", Qt::DirectConnection,
                                       Q_ARG(QString, QStringLiteral("review"))));

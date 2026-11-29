@@ -7,6 +7,8 @@ use super::{
     DocumentRuntime, PreparedDocument, bridge, next_prepared_document_ticket, prepared_documents,
 };
 use caret_app::document_recovery::DocumentRecoveryCoordinator;
+use caret_app::document_recovery::RecoverySaveCompletion;
+use caret_app::document_recovery::RecoverySessionBinding;
 pub(crate) use caret_app::document_recovery::RecoveryUpdateGate;
 use caret_app::document_session::DocumentSessionService;
 use caret_app::document_storage::DocumentStorage;
@@ -21,11 +23,6 @@ pub(crate) static RECOVERY_TEST_CONFIGURATION: Mutex<()> = Mutex::new(());
 #[cfg(test)]
 fn existing_recovery_update_gate(id: &str) -> Result<std::sync::Arc<RecoveryUpdateGate>, String> {
     RECOVERY_COORDINATOR.existing_gate(id)
-}
-
-/// 只在恢复文件已成功删除后解除注册；在途任务仍持有原 gate。
-fn forget_recovery_gate(id: &str) {
-    RECOVERY_COORDINATOR.forget_gate(id);
 }
 
 pub(super) fn mark_recovery_rebind_pending(runtime: &DocumentRuntime, document_generation: u64) {
@@ -67,43 +64,32 @@ fn recovery_process_lease()
     LEASE.get_or_init(|| Mutex::new(None))
 }
 
-/// 成功保存后清理关联恢复项；删除失败时保留绑定供下一次编辑刷新。
-pub(super) fn clear_recovery_after_saved(runtime: &mut DocumentRuntime) {
-    let id = runtime
-        .runtime
-        .as_ref()
-        .ok()
-        .and_then(|session| session.recovery_id().map(str::to_owned));
-    if let Some(id) = id {
-        let removed = recovery_storage()
-            .lock()
-            .ok()
-            .and_then(|storage| {
-                storage
-                    .as_ref()
-                    .map(|storage| match runtime.recovery_lease.as_ref() {
-                        Some(lease) if lease.id() == id => storage.remove_leased(lease),
-                        _ => storage.remove(&id),
-                    })
-            })
-            .is_some_and(|result| result.is_ok());
-        if removed {
-            forget_recovery_gate(&id);
-        }
-        if removed && let Ok(session) = &mut runtime.runtime {
-            if session.clear_recovery_id().is_some() {
-                runtime.recovery_binding_generation =
-                    runtime.recovery_binding_generation.saturating_add(1);
-                runtime.recovery_update_gate = None;
-            }
-            runtime.recovery_lease = None;
-        }
+/// 通过应用层校验保存身份并清理绑定；删除失败时保留绑定供下一次编辑刷新。
+pub(super) fn clear_recovery_after_saved(
+    runtime: &mut DocumentRuntime,
+    session_generation: u64,
+    document_revision: u64,
+    history_state_id: u64,
+) {
+    let storage = recovery_storage().lock().ok();
+    if let Ok(session) = &mut runtime.runtime {
+        let mut binding = RecoverySessionBinding {
+            lease: &mut runtime.recovery_lease,
+            generation: &mut runtime.recovery_binding_generation,
+            update_gate: &mut runtime.recovery_update_gate,
+        };
+        let _ = RECOVERY_COORDINATOR.cleanup_recovery_after_saved(
+            storage.as_ref().and_then(|storage| storage.as_ref()),
+            session,
+            &mut runtime.lifecycle,
+            &mut binding,
+            RecoverySaveCompletion {
+                session_generation,
+                document_revision,
+                history_state_id,
+            },
+        );
     }
-    let recovery_enabled = runtime
-        .runtime
-        .as_ref()
-        .is_ok_and(|session| session.recovery_id().is_some());
-    runtime.lifecycle.set_recovery_enabled(recovery_enabled);
 }
 
 /// 由宿主注入 AppLocalDataLocation；恢复策略仍由 Rust 存储服务管理。
@@ -188,7 +174,7 @@ pub(crate) fn discard_recovery(id: String) -> String {
     };
     match storage.remove(&id) {
         Ok(()) => {
-            forget_recovery_gate(&id);
+            RECOVERY_COORDINATOR.forget_gate(&id);
             String::new()
         }
         Err(error) => error.to_string(),
@@ -197,13 +183,13 @@ pub(crate) fn discard_recovery(id: String) -> String {
 
 /// 用户在关闭确认中选择丢弃文档时，先删除恢复项再解除会话绑定。
 pub(crate) fn discard_document_recovery(runtime: &mut DocumentRuntime) -> String {
-    let id = match &runtime.runtime {
-        Ok(session) => session.recovery_id().map(str::to_owned),
+    let session = match &mut runtime.runtime {
+        Ok(session) => session,
         Err(error) => return format!("error:{error}"),
     };
-    let Some(id) = id else {
+    if session.recovery_id().is_none() {
         return String::new();
-    };
+    }
     let storage = match recovery_storage().lock() {
         Ok(storage) => storage.as_ref().cloned(),
         Err(_) => return "recovery.storage_unavailable".to_owned(),
@@ -211,23 +197,18 @@ pub(crate) fn discard_document_recovery(runtime: &mut DocumentRuntime) -> String
     let Some(storage) = storage else {
         return "recovery.storage_unavailable".to_owned();
     };
-    let result = match runtime.recovery_lease.as_ref() {
-        Some(lease) if lease.id() == id => storage.remove_leased(lease),
-        _ => storage.remove(&id),
-    };
-    if let Err(error) = result {
-        return error.to_string();
-    }
-    forget_recovery_gate(&id);
-    if let Ok(session) = &mut runtime.runtime
-        && session.clear_recovery_id().is_some()
-    {
-        runtime.recovery_binding_generation = runtime.recovery_binding_generation.saturating_add(1);
-        runtime.recovery_update_gate = None;
-    }
-    runtime.recovery_lease = None;
-    runtime.lifecycle.set_recovery_enabled(false);
-    String::new()
+    RECOVERY_COORDINATOR
+        .cleanup_bound_session(
+            &storage,
+            session,
+            &mut runtime.lifecycle,
+            &mut RecoverySessionBinding {
+                lease: &mut runtime.recovery_lease,
+                generation: &mut runtime.recovery_binding_generation,
+                update_gate: &mut runtime.recovery_update_gate,
+            },
+        )
+        .map_or_else(|error| error.to_string(), |_| String::new())
 }
 
 /// 在后台将恢复会话的最新 `.cdoc` 字节更新至原恢复项。
@@ -494,12 +475,12 @@ pub(crate) fn mark_document_saved_json(
         return "error:document.stale_save_completion".to_owned();
     }
     runtime.lifecycle.manually_saved(document_generation);
-    if runtime.runtime.as_ref().is_ok_and(|session| {
-        session.document_generation() == document_generation
-            && session.history_state_id() == history_state_id
-    }) {
-        clear_recovery_after_saved(runtime);
-    }
+    clear_recovery_after_saved(
+        runtime,
+        session_generation,
+        document_generation,
+        history_state_id,
+    );
     runtime.runtime.as_ref().map_or_else(
         |error| format!("error:{error}"),
         DocumentSessionService::status_json,
