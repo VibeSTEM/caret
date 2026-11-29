@@ -1,6 +1,6 @@
 # Task 索引
 
-更新日期：2026-11-28。非平凡改动先从[模板](task/_template.md)建 task，在本索引登记，然后再动代码。行为规格在[架构](architecture/README.md)和[规范](standards/README.md)。2026-10-25 删去未执行的旧队列，现行任务从 001 重新编号。
+更新日期：2026-11-29。非平凡改动先从[模板](task/_template.md)建 task，在本索引登记，然后再动代码。行为规格在[架构](architecture/README.md)和[规范](standards/README.md)。2026-10-25 删去未执行的旧队列，现行任务从 001 重新编号。
 
 ## 使用方式
 
@@ -139,5 +139,6 @@
 | 105 | 剪贴板 | [剪贴板 Math 形状、错误呈现与跨平台验证](task/105-clipboard-math-range-and-platform.md) | P2 | 091 | M | planned |
 | 106 | 表格 | [表格接入共享宿主交互与编辑几何](task/106-table-shared-host-interaction.md) | P1 | 045、046、076、080、082、083、027 | L | done |
 | 107 | 排版 | [共享块对齐与公式对齐点](task/107-shared-block-alignment.md) | P2 | 021、026、044、062、068、080、106 | L | implemented |
+| 108 | 质量清理 | [保存替换、拖选与历史的质量整改](task/108-brooks-health-fixes.md) | P1 | 083、099、106 | M | done |
 
 分类描述任务主题；里程碑和实施边界写在对应任务中。任务拆分、状态变更及执行记录以各任务文档为准。

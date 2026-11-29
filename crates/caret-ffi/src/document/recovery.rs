@@ -507,29 +507,14 @@ pub(crate) fn set_document_recovery_id(
 /// 用户确认替换冲突版本前，先把当前外部原始字节存入恢复区再原子写回。
 pub(crate) fn write_document_file_replace_external(path: String, bytes: Vec<u8>) -> String {
     let target = Path::new(&path);
-    let external_bytes = match std::fs::read(target) {
-        Ok(bytes) => bytes,
-        Err(error) => return format!("document.external_backup_read_failed: {error}"),
-    };
     let storage = match recovery_storage().lock() {
         Ok(storage) => storage.as_ref().cloned(),
         Err(_) => None,
     };
-    let Some(storage) = storage else {
-        return "recovery.storage_unavailable".to_owned();
-    };
-    if let Err(error) = storage.store(
-        caret_app::document_recovery::RecoveryKind::ExternalVersion,
-        target,
-        Some(caret_app::document_session::content_digest(&external_bytes)),
-        &external_bytes,
-    ) {
-        return format!("document.external_backup_failed: {error}");
-    }
-    DocumentStorage
-        .save_snapshot(target, &bytes)
+    RECOVERY_COORDINATOR
+        .replace_external(&DocumentStorage, storage.as_ref(), target, &bytes)
         .err()
-        .map_or_else(String::new, |error| error.to_string())
+        .unwrap_or_default()
 }
 
 /// 保存成功后推进对应会话的保存点，并按需移除恢复副本。

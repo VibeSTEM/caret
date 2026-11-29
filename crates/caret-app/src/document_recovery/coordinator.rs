@@ -75,6 +75,36 @@ fn pending_leases() -> &'static Mutex<std::collections::HashMap<String, Recovery
 
 /// 恢复条目的应用层异步协调操作。
 impl DocumentRecoveryCoordinator {
+    /// 将用户确认替换的外部版本先备份到恢复区，再原子写入文档快照。
+    ///
+    /// `target` 是发生外部冲突的文档路径，`bytes` 是待写入的本地文档快照，
+    /// `recovery_storage` 是由调用方配置并借用的恢复存储，不会被本方法持有。
+    /// 成功返回 `Ok(())`；目标读取、恢复区不可用或备份写入失败时返回可呈现的错误，
+    /// 并保持目标文件原样。目标写入失败时，已写入的外部版本恢复副本仍可供用户恢复。
+    pub fn replace_external(
+        &self,
+        document_storage: &crate::document_storage::DocumentStorage,
+        recovery_storage: Option<&DocumentRecoveryStorage>,
+        target: &Path,
+        bytes: &[u8],
+    ) -> Result<(), String> {
+        let external_bytes = std::fs::read(target)
+            .map_err(|error| format!("document.external_backup_read_failed: {error}"))?;
+        let recovery_storage =
+            recovery_storage.ok_or_else(|| "recovery.storage_unavailable".to_owned())?;
+        recovery_storage
+            .store(
+                RecoveryKind::ExternalVersion,
+                target,
+                Some(crate::document_session::content_digest(&external_bytes)),
+                &external_bytes,
+            )
+            .map_err(|error| format!("document.external_backup_failed: {error}"))?;
+        document_storage
+            .save_snapshot(target, bytes)
+            .map_err(|error| error.to_string())
+    }
+
     /// 条件保存文档，并在外部版本冲突时创建或刷新会话恢复副本。
     pub fn save_checked(
         &self,

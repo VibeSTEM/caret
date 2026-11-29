@@ -594,6 +594,65 @@ void ShellDocumentFileTest::manualSaveConflictReplaceBacksUpExternalBytesBeforeW
     QVERIFY(fixture.window->isVisible());
 }
 
+void ShellDocumentFileTest::manualSaveConflictReplaceBackupFailureKeepsExternalAndLocalEdits() {
+    AppFixture fixture;
+    QString error;
+    if (!initializeWindow(fixture, &error)) {
+        QFAIL(qPrintable(error));
+        return;
+    }
+    QVERIFY(waitForStartupScan(fixture));
+    const QString path =
+        fixture.directory.filePath(QStringLiteral("conflict-replace-backup-failure.cdoc"));
+    const QByteArray external_bytes("external bytes that must survive backup failure");
+    QSignalSpy operations(fixture.view_model,
+                          &caret::LayoutViewModel::documentFileOperationFinished);
+    QVERIFY(operations.isValid());
+    if (!beginManualSaveConflict(fixture, path, QStringLiteral("local revision"), external_bytes,
+                                 operations)) {
+        QFAIL("manual save conflict did not reach the conflict dialog");
+        return;
+    }
+    const QList<QVariant> conflict = waitForOperation(operations);
+    QVERIFY(!conflict.isEmpty());
+    QVERIFY(!conflict.at(0).toBool());
+    QVERIFY(conflict.at(2).toBool());
+
+    // 冲突检查已成功写入本地快照；切换到不可用的恢复根，专门令确认后的外部版本备份失败。
+    QVERIFY(!recoveryEntryWithKind(fixture.directory.path(), "local_document").isEmpty());
+    QTemporaryDir blocked_recovery_root;
+    QVERIFY(blocked_recovery_root.isValid());
+    QVERIFY(writeFile(blocked_recovery_root.filePath(QStringLiteral("recovery")),
+                      QByteArrayLiteral("block recovery directory")));
+    QVERIFY(configureDocumentRecovery(blocked_recovery_root.path()));
+
+    QObject* conflict_dialog = fixture.child(QStringLiteral("saveConflictDialog"));
+    QVERIFY(conflict_dialog != nullptr);
+    QVERIFY(objectProperty(conflict_dialog, "replaceAllowed").toBool());
+    QVERIFY(fixture.click(QStringLiteral("saveConflictReplaceButton")));
+    QTRY_VERIFY_WITH_TIMEOUT(!objectProperty(conflict_dialog, "visible").toBool(), 10000);
+    const QList<QVariant> replacement = waitForOperation(operations);
+    QVERIFY(!replacement.isEmpty());
+    QVERIFY(!replacement.at(0).toBool());
+    QVERIFY(replacement.at(1).toString().contains(QStringLiteral("external_backup_failed")));
+
+    QCOMPARE(readFile(path), external_bytes);
+    QVERIFY(fixture.window->isVisible());
+    QVERIFY(fixture.view_model->documentEdited());
+    QCOMPARE(fixture.view_model->documentSaveStatus(), QStringLiteral("edited"));
+    QCOMPARE(fixture.view_model->documentPath(), path);
+    QCOMPARE(fixture.view_model->paragraphLayouts()
+                 .first()
+                 .toMap()
+                 .value(QStringLiteral("text"))
+                 .toString(),
+             QStringLiteral("local revision"));
+    QObject* operation_error = fixture.child(QStringLiteral("documentOperationError"));
+    QVERIFY(operation_error != nullptr);
+    QVERIFY(objectProperty(operation_error, "visible").toBool());
+    QVERIFY(objectProperty(operation_error, "operationError").toString().size() > 0);
+}
+
 void ShellDocumentFileTest::manualSaveConflictCancelKeepsExternalFileAndLocalEdits() {
     AppFixture fixture;
     QString error;

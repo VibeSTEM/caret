@@ -14,6 +14,7 @@ class ShellDocumentFileTest final : public ShellTestBase {
     void documentHistoryUndoRedoTracksRustSession();
     void manualSaveConflictCanSaveACopyWithoutReplacingTheExternalFile();
     void manualSaveConflictReplaceBacksUpExternalBytesBeforeWriting();
+    void manualSaveConflictReplaceBackupFailureKeepsExternalAndLocalEdits();
     void manualSaveConflictCancelKeepsExternalFileAndLocalEdits();
     void manualSaveConflictWithoutRecoveryBackupForbidsReplace();
 #endif

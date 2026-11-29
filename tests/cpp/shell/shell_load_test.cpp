@@ -31,6 +31,8 @@
 #include <QObject>
 #include <QQmlApplicationEngine>
 #include <QQmlComponent>
+#include <QQmlEngine>
+#include <QQmlError>
 #include <QQuickImageProvider>
 #include <QQuickItem>
 #include <QQuickWindow>
@@ -113,8 +115,16 @@ void ShellLoadTest::autoScrollTextMovesOnlyWhenActiveAndOverflowing() {
                                                theme, QColor(QStringLiteral("#ffffff")), 16));
     caret::install_theme_snapshots(std::move(themes), QStringLiteral("light"));
 
+    QStringList candidate_warnings;
     QQmlApplicationEngine engine;
+    caret::install_icon_provider(engine);
     engine.addImportPath(QString::fromUtf8(CARET_QML_IMPORT_PATH));
+    QObject::connect(&engine, &QQmlEngine::warnings, &engine,
+                     [&candidate_warnings](const QList<QQmlError>& warnings) {
+                         for (const QQmlError& warning : warnings) {
+                             candidate_warnings.push_back(warning.toString());
+                         }
+                     });
     QQmlComponent component(&engine);
     component.setData(
         QByteArrayLiteral("import QtQuick\n"
@@ -124,8 +134,10 @@ void ShellLoadTest::autoScrollTextMovesOnlyWhenActiveAndOverflowing() {
                           "    CommandCandidateItem {\n"
                           "        objectName: \"candidateRow\"\n"
                           "        width: 160; height: 28\n"
-                          "        candidate: ({ alias: \"\\\\subsection\", available: true })\n"
-                          "        displayAlias: \"\\\\subsection\"\n"
+                          "        candidate: ({ commandId: \"struct.section.create\", "
+                          "alias: \"\\\\section\", label: \"Section\", available: true, "
+                          "value: null, hasChildren: false })\n"
+                          "        displayAlias: \"\\\\section\"\n"
                           "        label: \"A long localized candidate label\"\n"
                           "        selected: false\n"
                           "        aliasColumnWidth: 40\n"
@@ -134,7 +146,7 @@ void ShellLoadTest::autoScrollTextMovesOnlyWhenActiveAndOverflowing() {
                           "}\n"),
         QUrl());
     QVERIFY2(component.isReady(), qPrintable(component.errorString()));
-    QObject* probe = component.create();
+    std::unique_ptr<QObject> probe(component.create());
     QVERIFY2(probe != nullptr, qPrintable(component.errorString()));
     QQuickItem* candidate_row = probe->findChild<QQuickItem*>(QStringLiteral("candidateRow"));
     QVERIFY(candidate_row != nullptr);
@@ -165,7 +177,7 @@ void ShellLoadTest::autoScrollTextMovesOnlyWhenActiveAndOverflowing() {
     for (QQuickItem* text : scroll_texts) {
         QTRY_COMPARE_WITH_TIMEOUT(text->property("contentX").toReal(), 0.0, 1000);
     }
-    delete probe;
+    QVERIFY2(candidate_warnings.isEmpty(), qPrintable(candidate_warnings.join(QLatin1Char('\n'))));
 }
 
 void ShellLoadTest::autoScrollTextRepeatsWithTheDocumentedPauseCycle() {
