@@ -9,6 +9,7 @@ class ShellDocumentFileTest final : public ShellTestBase {
   private slots:
 #ifdef CARET_ENABLE_APP
     void documentFileFlowPreservesSaveStateAndReopens();
+    void implicitSaveFollowsTheQueuedSaveAsTarget();
     void saveConflictCannotReplaceAPreviousDocumentAfterSaveAs();
     void confirmedConflictReplacementWritesCurrentDocument();
     void documentHistoryUndoRedoTracksRustSession();

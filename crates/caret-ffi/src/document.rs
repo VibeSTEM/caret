@@ -49,6 +49,18 @@ pub struct DocumentRuntime {
     pub(super) monotonic_origin: Instant,
 }
 
+/// 一个 native 待处理保存批次的 Rust 成功写入基线。
+pub struct DocumentWriteBatch {
+    pub(super) storage: caret_app::document_storage::DocumentWriteBatch,
+}
+
+/// 创建由串行 I/O worker 持有的保存批次句柄。
+pub(crate) fn new_document_write_batch() -> Box<DocumentWriteBatch> {
+    Box::new(DocumentWriteBatch {
+        storage: caret_app::document_storage::DocumentWriteBatch::default(),
+    })
+}
+
 /// 创建空白文档运行时；初始化错误由首次快照请求返回。
 pub(crate) fn new_blank_document_runtime() -> Box<DocumentRuntime> {
     Box::new(DocumentRuntime {
@@ -162,14 +174,6 @@ pub(crate) fn install_prepared_document(runtime: &mut DocumentRuntime, ticket: u
         );
     }
     String::new()
-}
-
-/// 在后台将已验证的快照写入同目录临时文件并原子替换目标。
-pub(crate) fn write_document_file(path: String, bytes: Vec<u8>) -> String {
-    DocumentStorage
-        .save_snapshot(Path::new(&path), &bytes)
-        .err()
-        .map_or_else(String::new, |error| error.to_string())
 }
 
 /// 捕获当前文档的保存快照，并在目标文件冲突时先保存本地恢复副本。

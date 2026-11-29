@@ -298,6 +298,33 @@ void ShellDocumentFileTest::documentFileFlowPreservesSaveStateAndReopens() {
              QStringLiteral("段落追加！旧快照新快照"));
 }
 
+void ShellDocumentFileTest::implicitSaveFollowsTheQueuedSaveAsTarget() {
+    AppFixture fixture;
+    QString error;
+    QVERIFY2(initializeWindow(fixture, &error), qPrintable(error));
+    QVERIFY(waitForStartupScan(fixture));
+    const QString original = fixture.directory.filePath(QStringLiteral("original.cdoc"));
+    const QString copy = fixture.directory.filePath(QStringLiteral("queued-copy.cdoc"));
+    QVERIFY(fixture.saveTo(original));
+    const QByteArray original_contents = readFile(original);
+    QVERIFY(!original_contents.isEmpty());
+    QVERIFY(fixture.insert(QStringLiteral("save as")));
+
+    QSignalSpy operations(fixture.view_model,
+                          &caret::LayoutViewModel::documentFileOperationFinished);
+    QVERIFY(fixture.view_model->saveDocument(copy).value(QStringLiteral("valid")).toBool());
+    QVERIFY(fixture.insert(QStringLiteral(" then save again")));
+    QVERIFY(fixture.view_model->saveDocument().value(QStringLiteral("valid")).toBool());
+    QTRY_COMPARE_WITH_TIMEOUT(operations.size(), 2, 10000);
+    for (const QList<QVariant>& result : operations) {
+        QVERIFY2(result.at(0).toBool(), qPrintable(result.at(1).toString()));
+    }
+    QCOMPARE(fixture.view_model->documentPath(), copy);
+    QVERIFY(!fixture.view_model->documentEdited());
+    QCOMPARE(readFile(original), original_contents);
+    QVERIFY(readFile(copy).contains("save as then save again"));
+}
+
 void ShellDocumentFileTest::saveConflictCannotReplaceAPreviousDocumentAfterSaveAs() {
     QTemporaryDir directory;
     QVERIFY(directory.isValid());
@@ -437,9 +464,17 @@ void ShellDocumentFileTest::confirmedConflictReplacementWritesCurrentDocument() 
     const QVariantMap replace = view_model.replaceExternalVersion();
     QVERIFY2(replace.value(QStringLiteral("valid")).toBool(),
              qPrintable(replace.value(QStringLiteral("error")).toString()));
+    QVERIFY(view_model.insertText(QStringLiteral(" queued after replace"))
+                .value(QStringLiteral("valid"))
+                .toBool());
+    QVERIFY(view_model.saveDocument().value(QStringLiteral("valid")).toBool());
+    QTRY_COMPARE_WITH_TIMEOUT(operation_spy.size(), 2, 10000);
     const QList<QVariant> replaced = wait_for_operation();
     QVERIFY(!replaced.isEmpty());
     QVERIFY2(replaced.at(0).toBool(), qPrintable(replaced.at(1).toString()));
+    const QList<QVariant> queued_save = wait_for_operation();
+    QVERIFY(!queued_save.isEmpty());
+    QVERIFY2(queued_save.at(0).toBool(), qPrintable(queued_save.at(1).toString()));
     QVERIFY(!view_model.saveConflictCanReplace());
     QCOMPARE(view_model.documentSaveStatus(), QStringLiteral("saved"));
 

@@ -20,6 +20,7 @@
 #include <QDir>
 #include <QElapsedTimer>
 #include <QFile>
+#include <QFuture>
 #include <QGuiApplication>
 #include <QHash>
 #include <QImage>
@@ -43,6 +44,7 @@
 #include <QRectF>
 #include <QRegularExpression>
 #include <QScopeGuard>
+#include <QSemaphore>
 #include <QSet>
 #include <QShortcut>
 #include <QSignalSpy>
@@ -50,10 +52,12 @@
 #include <QString>
 #include <QStyleHints>
 #include <QTemporaryDir>
+#include <QTimer>
 #include <QVariantList>
 #include <QVariantMap>
 #include <QWindow>
 #include <Qt>
+#include <QtConcurrent/qtconcurrentrun.h>
 #include <QtCore/qglobal.h>
 #include <QtCore/qobject.h>
 #include <QtCore/qobjectdefs.h>
@@ -109,6 +113,16 @@ struct LayoutViewModelTestProbe final {
     }
     static void stopAutoSaveTimer(LayoutViewModel& view_model) {
         view_model.m_auto_save_timer.stop();
+    }
+    static QTimer* autoSaveTimer(LayoutViewModel& view_model) {
+        return &view_model.m_auto_save_timer;
+    }
+    static QFuture<void> blockDocumentIoPool(LayoutViewModel& view_model, QSemaphore& started,
+                                             QSemaphore& release) {
+        return QtConcurrent::run(&view_model.m_document_io_pool, [&started, &release] {
+            started.release();
+            release.acquire();
+        });
     }
 };
 } // namespace caret
@@ -3922,6 +3936,73 @@ void ShellDocumentInteractionTest::interactionResponseErrorsRefreshAutoSaveDeadl
     QCOMPARE(invalid.value(QStringLiteral("error")).toString(),
              QStringLiteral("error:layout.test_failure"));
     QVERIFY(caret::LayoutViewModelTestProbe::autoSaveTimerActive(view_model));
+}
+
+void ShellDocumentInteractionTest::autoSaveDefersAcrossAnInFlightSaveAs() {
+    AppFixture fixture;
+    QString error;
+    QVERIFY2(fixture.initialize(fixture.directory.path(), &error), qPrintable(error));
+    QVERIFY(waitForStartupScan(fixture));
+    caret::LayoutViewModel& view_model = *fixture.view_model;
+    const QString original_path = fixture.directory.filePath(QStringLiteral("original.cdoc"));
+    const QString save_as_path = fixture.directory.filePath(QStringLiteral("save-as.cdoc"));
+    QSignalSpy operations(&view_model, &caret::LayoutViewModel::documentFileOperationFinished);
+    QVERIFY(operations.isValid());
+
+    QVERIFY(view_model.saveDocument(original_path).value(QStringLiteral("valid")).toBool());
+    QTRY_COMPARE_WITH_TIMEOUT(operations.size(), 1, 10000);
+    QVERIFY2(operations.first().at(0).toBool(), qPrintable(operations.first().at(1).toString()));
+    QFile original_file(original_path);
+    QVERIFY(original_file.open(QIODevice::ReadOnly));
+    const QByteArray original_contents = original_file.readAll();
+    QVERIFY(!original_contents.isEmpty());
+    original_file.close();
+    operations.clear();
+
+    QSemaphore worker_started;
+    QSemaphore release_worker;
+    bool worker_released = false;
+    QFuture<void> blocked_worker = caret::LayoutViewModelTestProbe::blockDocumentIoPool(
+        view_model, worker_started, release_worker);
+    const auto release_guard = qScopeGuard([&] {
+        if (!worker_released) {
+            worker_released = true;
+            release_worker.release();
+        }
+        blocked_worker.waitForFinished();
+    });
+    QVERIFY(worker_started.tryAcquire(1, 5000));
+
+    QVERIFY(!view_model.requestAutoSave(true));
+    QVERIFY(view_model.autoSaveCanFlush());
+    const auto disable_auto_save =
+        qScopeGuard([&view_model] { view_model.requestAutoSave(false); });
+    QVERIFY(
+        view_model.insertText(QStringLiteral(" save as")).value(QStringLiteral("valid")).toBool());
+    QTimer* const timer = caret::LayoutViewModelTestProbe::autoSaveTimer(view_model);
+    QSignalSpy timeout(timer, &QTimer::timeout);
+    QVERIFY(timeout.isValid());
+
+    QVERIFY(view_model.saveDocument(save_as_path).value(QStringLiteral("valid")).toBool());
+    QVERIFY(
+        view_model.insertText(QStringLiteral(" later")).value(QStringLiteral("valid")).toBool());
+    QTRY_COMPARE_WITH_TIMEOUT(timeout.size(), 1, 10000);
+    QVERIFY(!timer->isActive());
+
+    worker_released = true;
+    release_worker.release();
+    QTRY_COMPARE_WITH_TIMEOUT(operations.size(), 2, 10000);
+    for (const QList<QVariant>& operation : operations) {
+        QVERIFY2(operation.at(0).toBool(), qPrintable(operation.at(1).toString()));
+    }
+    QCOMPARE(view_model.documentPath(), save_as_path);
+    QVERIFY(!view_model.documentEdited());
+    QFile original_after(original_path);
+    QVERIFY(original_after.open(QIODevice::ReadOnly));
+    QCOMPARE(original_after.readAll(), original_contents);
+    QFile saved_as(save_as_path);
+    QVERIFY(saved_as.open(QIODevice::ReadOnly));
+    QVERIFY(saved_as.readAll().contains("save as later"));
 }
 
 void ShellDocumentInteractionTest::richClipboardCopyPreservesMathStructure() {

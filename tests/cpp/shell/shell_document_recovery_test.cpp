@@ -181,7 +181,8 @@ void ShellDocumentRecoveryTest::recoveryEntriesCanBeRestoredExportedAndDiscarded
     for (const std::uint8_t byte : replacement_snapshot.bytes) {
         replacement_bytes.append(static_cast<char>(byte));
     }
-    QVERIFY(caret::ffi::write_document_file_replace_external(to_rust_string(document_path),
+    const auto batch = caret::ffi::new_document_write_batch();
+    QVERIFY(caret::ffi::write_document_file_replace_external(*batch, to_rust_string(document_path),
                                                              to_rust_bytes(replacement_bytes))
                 .empty());
 

@@ -43,7 +43,13 @@ QtObject {
             return false;
         if (fileBusy) {
             state = WindowCloseFlow.WaitingForFileOperation;
-        } else if (mathSourceDraftPending) {
+            return false;
+        }
+        return decideCloseWhenIdle();
+    }
+
+    function decideCloseWhenIdle(): bool {
+        if (mathSourceDraftPending) {
             confirm();
         } else if (documentEdited && autoSaveCanFlush) {
             state = WindowCloseFlow.FlushingAutoSave;
@@ -134,7 +140,15 @@ QtObject {
     }
 
     function advanceWhenIdle() {
-        if (fileBusy || (state !== WindowCloseFlow.WaitingForFileOperation && state !== WindowCloseFlow.SavedWaitingForActivity))
+        if (fileBusy)
+            return;
+        if (state === WindowCloseFlow.WaitingForFileOperation) {
+            // 首次关窗因文件活动延后，空闲后沿用同一套保存与确认规则。
+            if (decideCloseWhenIdle())
+                closeRequested();
+            return;
+        }
+        if (state !== WindowCloseFlow.SavedWaitingForActivity)
             return;
         if (documentEdited || mathSourceDraftPending) {
             confirm();

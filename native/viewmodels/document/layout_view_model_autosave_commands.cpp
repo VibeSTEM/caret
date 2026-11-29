@@ -1,4 +1,4 @@
-// 负责 AutoSave deadline、串行快照写入和外部冲突替换。
+// 转发 AutoSave 开关意图、单次唤醒和异步快照写入结果。
 //
 // SPDX-License-Identifier: Apache-2.0
 // 署名：Yuki Lu
@@ -8,14 +8,17 @@
 #include "caret_ffi.h"
 #include "document_runtime_bridge.hpp"
 #include "layout_view_model_support.hpp"
+#include "settings_runtime_bridge.hpp"
 #endif
 
+#include <QByteArray>
 #include <QDebug>
 #include <QFutureWatcher>
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QObject>
 #include <QString>
+#include <QVariantMap>
 #include <QtConcurrent/qtconcurrentrun.h>
 #include <QtCore/qlogging.h>
 #include <algorithm>
@@ -23,10 +26,118 @@
 #include <cstddef>
 #include <cstdint>
 #include <memory>
+#include <qcontainerfwd.h>
 #include <qtmetamacros.h>
 #include <utility>
 
 namespace caret {
+bool LayoutViewModel::requestAutoSave(bool enabled) {
+#ifdef CARET_ENABLE_APP
+    return runAutoSavePreference(enabled ? ffi::AutoSavePreferenceIntent::Enable
+                                         : ffi::AutoSavePreferenceIntent::Disable);
+#else
+    Q_UNUSED(enabled)
+    return false;
+#endif
+}
+
+bool LayoutViewModel::requestStartupAutoSave() {
+#ifdef CARET_ENABLE_APP
+    return runAutoSavePreference(ffi::AutoSavePreferenceIntent::Startup);
+#else
+    return false;
+#endif
+}
+
+void LayoutViewModel::cancelAutoSavePath() {
+#ifdef CARET_ENABLE_APP
+    runAutoSavePreference(ffi::AutoSavePreferenceIntent::CancelPath);
+#endif
+}
+
+QVariantMap LayoutViewModel::saveAutoSavePath(const QString& path) {
+#ifdef CARET_ENABLE_APP
+    ffi::DocumentRuntime* runtime = document_runtime();
+    if (path.isEmpty() || runtime == nullptr) {
+        cancelAutoSavePath();
+        return {{QStringLiteral("valid"), false},
+                {QStringLiteral("error"), QStringLiteral("document.folder_unavailable")}};
+    }
+    const quint64 attempt = ffi::begin_auto_save_path(*runtime);
+    if (attempt == 0) {
+        return {{QStringLiteral("valid"), false},
+                {QStringLiteral("error"), QStringLiteral("document.stale_save_completion")}};
+    }
+    const QVariantMap result = saveDocument(path, attempt);
+    if (!result.value(QStringLiteral("valid")).toBool()) {
+        finishAutoSavePath(attempt, {});
+    }
+    return result;
+#else
+    Q_UNUSED(path)
+    return {{QStringLiteral("valid"), false},
+            {QStringLiteral("error"), QStringLiteral("layout.runtime_unavailable")}};
+#endif
+}
+
+void LayoutViewModel::finishAutoSavePath(quint64 attempt, const QString& saved_path) {
+#ifdef CARET_ENABLE_APP
+    ffi::DocumentRuntime* runtime = document_runtime();
+    ffi::SettingsRuntime* settings = settings_runtime();
+    if (runtime == nullptr || settings == nullptr) {
+        return;
+    }
+    const QByteArray path_utf8 = saved_path.toUtf8();
+    applyAutoSavePreference(ffi::finish_auto_save_path(
+        *runtime, *settings, attempt,
+        rust::Str(path_utf8.constData(), static_cast<std::size_t>(path_utf8.size()))));
+#else
+    Q_UNUSED(attempt)
+    Q_UNUSED(saved_path)
+#endif
+}
+
+#ifdef CARET_ENABLE_APP
+bool LayoutViewModel::runAutoSavePreference(ffi::AutoSavePreferenceIntent intent) {
+    ffi::DocumentRuntime* runtime = document_runtime();
+    ffi::SettingsRuntime* settings = settings_runtime();
+    if (runtime == nullptr || settings == nullptr) {
+        refreshAutoSaveDeadline();
+        if (intent == ffi::AutoSavePreferenceIntent::Enable ||
+            intent == ffi::AutoSavePreferenceIntent::Disable) {
+            emit autoSavePreferenceFailed(runtime == nullptr
+                                              ? QStringLiteral("layout.runtime_unavailable")
+                                              : QStringLiteral("settings.runtime_unavailable"));
+        }
+        return false;
+    }
+    const ffi::AutoSavePreferenceResult result =
+        ffi::auto_save_preference(*runtime, *settings, intent);
+    if (intent == ffi::AutoSavePreferenceIntent::Sync && !result.error.empty()) {
+        refreshAutoSaveDeadline();
+        return false;
+    }
+    return applyAutoSavePreference(result);
+}
+
+bool LayoutViewModel::applyAutoSavePreference(const ffi::AutoSavePreferenceResult& result) {
+    refreshAutoSaveDeadline();
+    if (!result.warning.empty()) {
+        qWarning().noquote() << QStringLiteral("settings.persistence_warning:")
+                             << QString::fromUtf8(result.warning.data(),
+                                                  static_cast<qsizetype>(result.warning.size()));
+    }
+    if (result.changed) {
+        emit autoSavePreferenceChanged();
+    }
+    if (!result.error.empty()) {
+        emit autoSavePreferenceFailed(
+            QString::fromUtf8(result.error.data(), static_cast<qsizetype>(result.error.size())));
+    }
+    return result.needs_path;
+}
+#endif
+
 void LayoutViewModel::setAutoSaveEnabled(bool enabled) {
 #ifdef CARET_ENABLE_APP
     ffi::DocumentRuntime* runtime = nullptr;
@@ -44,6 +155,11 @@ void LayoutViewModel::setAutoSaveEnabled(bool enabled) {
 void LayoutViewModel::refreshAutoSaveDeadline() {
 #ifdef CARET_ENABLE_APP
     ffi::DocumentRuntime* runtime = document_runtime();
+    const bool can_flush = runtime != nullptr && ffi::auto_save_can_flush(*runtime);
+    if (m_auto_save_can_flush != can_flush) {
+        m_auto_save_can_flush = can_flush;
+        emit autoSaveCanFlushChanged();
+    }
     if (runtime == nullptr) {
         m_auto_save_timer.stop();
         return;
@@ -80,6 +196,12 @@ void LayoutViewModel::refreshAutoSaveDeadline() {
 
 void LayoutViewModel::runAutoSaveDeadline() {
 #ifdef CARET_ENABLE_APP
+    if (!m_recovery_update_deadline && m_pending_save_operations > 0 &&
+        !m_pending_save_target.isEmpty() && m_pending_save_target != m_document_path) {
+        // Save As 尚未完成时不消费原路径的 AutoSave 到期项；批次排空后再按安装后的路径重设定时器。
+        m_auto_save_timer.stop();
+        return;
+    }
     ffi::DocumentRuntime* runtime = nullptr;
     if (layout_view_model_support::runtime_error(runtime,
                                                  QStringLiteral("autosave.runtime_unavailable"))) {
@@ -203,35 +325,19 @@ void LayoutViewModel::runAutoSaveDeadline() {
         return;
     }
     const QString path = m_document_path;
-    const QString recovery_id = QString::fromUtf8(
-        snapshot.recovery_id.data(), static_cast<qsizetype>(snapshot.recovery_id.size()));
-    if (m_pending_save_operations == 0) {
-        m_pending_save_digest_by_path.clear();
-    }
-    const QString queued_digest = m_pending_save_digest_by_path.value(path);
-    m_pending_save_digest_by_path.insert(path, content_digest);
-    ++m_pending_file_operations;
-    ++m_pending_save_operations;
-    setDocumentFileBusy(true);
-    emit documentFileChanged();
+    const auto save_batch = queueDocumentWrite();
     auto* watcher =
         new QFutureWatcher<std::shared_ptr<layout_view_model_support::DocumentWriteResult>>(this);
     connect(
         watcher,
         &QFutureWatcher<std::shared_ptr<layout_view_model_support::DocumentWriteResult>>::finished,
         this,
-        [this, watcher, path, session_generation, document_generation, recovery_binding_generation,
-         history_state_id, content_digest, baseline_digest] {
+        [this, watcher, path, session_generation, document_generation, history_state_id,
+         content_digest] {
             const auto result = watcher->result();
             QString error = result->error;
             watcher->deleteLater();
-            --m_pending_file_operations;
-            --m_pending_save_operations;
-            if (m_pending_save_operations == 0) {
-                m_pending_save_target.clear();
-                m_pending_save_digest_by_path.clear();
-            }
-            setDocumentFileBusy(m_pending_file_operations != 0);
+            documentWriteFinished();
             ffi::DocumentRuntime* active_runtime = document_runtime();
             if (!layout_view_model_support::current_session(active_runtime, session_generation)) {
                 emit documentFileActivityFinished(FileAutoSave);
@@ -244,13 +350,12 @@ void LayoutViewModel::runAutoSaveDeadline() {
                     m_conflict_session_generation = session_generation;
                     m_conflict_can_replace = false;
                     emit documentFileChanged();
-                    if (!result->recovery_id.isEmpty()) {
+                    const auto& recovery = result->recovery_binding;
+                    if (!recovery.id.empty()) {
                         const rust::String binding = ffi::set_document_recovery_id(
                             *active_runtime, session_generation, document_generation,
-                            recovery_binding_generation,
-                            layout_view_model_support::to_rust_string(result->recovery_id),
-                            layout_view_model_support::to_rust_string(path),
-                            layout_view_model_support::to_rust_string(baseline_digest));
+                            recovery.generation, recovery.id, recovery.original_path,
+                            recovery.baseline_digest);
                         binding_error = QString::fromUtf8(binding.data(),
                                                           static_cast<qsizetype>(binding.size()));
                     }
@@ -274,19 +379,19 @@ void LayoutViewModel::runAutoSaveDeadline() {
             }
         });
     watcher->setFuture(QtConcurrent::run(
-        &m_document_io_pool, [path, bytes = std::move(bytes), baseline_digest, queued_digest,
-                              recovery_id, recovery_binding_generation, document_generation] {
+        &m_document_io_pool, [path, bytes = std::move(bytes), baseline_digest, save_batch,
+                              recovery = layout_view_model_support::take_recovery_binding(snapshot),
+                              document_generation]() mutable {
             rust::Vec<std::uint8_t> payload;
             payload.reserve(static_cast<std::size_t>(bytes.size()));
             for (const char byte : bytes) {
                 payload.push_back(static_cast<std::uint8_t>(byte));
             }
-            return layout_view_model_support::from_write_result(ffi::write_document_file_checked(
-                layout_view_model_support::to_rust_string(path), std::move(payload),
-                layout_view_model_support::to_rust_string(baseline_digest),
-                layout_view_model_support::to_rust_string(queued_digest),
-                layout_view_model_support::to_rust_string(recovery_id), recovery_binding_generation,
-                document_generation));
+            return layout_view_model_support::from_write_result(
+                ffi::write_document_file_checked_in_batch(
+                    *save_batch->handle, layout_view_model_support::to_rust_string(path),
+                    std::move(payload), layout_view_model_support::to_rust_string(baseline_digest),
+                    std::move(recovery), document_generation));
         }));
 #endif
 }

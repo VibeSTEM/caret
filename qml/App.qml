@@ -39,7 +39,6 @@ Window {
     property url suggestedSaveFileUrl: ""
     property url suggestedRecoveryExportUrl: ""
     property string pendingRecoveryExportId: ""
-    property bool pendingAutoSaveEnable: false
     property bool pendingRecoveryScan: false
     property bool startupWindowReady: false
     property int pendingStartupDialog: App.NoStartupDialog
@@ -54,7 +53,7 @@ Window {
         fileBusy: LayoutViewModel.documentFileBusy
         documentEdited: LayoutViewModel.documentEdited
         mathSourceDraftPending: LayoutViewModel.documentMathSourceDraftPending
-        autoSaveCanFlush: PreferencesViewModel.autoSaveEnabled && LayoutViewModel.documentPath.length > 0
+        autoSaveCanFlush: LayoutViewModel.autoSaveCanFlush
 
         onReadyChanged: {
             if (closeFlow.ready && rootWindow.pendingStartupDialog !== App.NoStartupDialog)
@@ -249,6 +248,9 @@ Window {
 
     FileDialog {
         id: saveDialog
+        // 文件路径回传给打开此对话框的命令。
+        property bool forAutoSave: false
+
         objectName: "saveDocumentDialog"
         title: qsTr("Save document as")
         fileMode: FileDialog.SaveFile
@@ -256,14 +258,19 @@ Window {
         defaultSuffix: "cdoc"
         selectedFile: rootWindow.suggestedSaveFileUrl
         acceptLabel: qsTr("Save")
+        onVisibleChanged: {
+            if (!visible && rootWindow.pendingStartupDialog !== App.NoStartupDialog)
+                Qt.callLater(rootWindow.showPendingStartupDialog);
+        }
         onAccepted: {
             closeFlow.acceptPath();
-            rootWindow.handleSaveRequest(LayoutViewModel.saveDocument(DocumentPathAdapter.localFilePath(selectedFile)));
+            const path = DocumentPathAdapter.localFilePath(selectedFile);
+            rootWindow.handleSaveRequest(forAutoSave ? LayoutViewModel.saveAutoSavePath(path) : LayoutViewModel.saveDocument(path));
         }
         onRejected: {
             closeFlow.rejectPath();
-            if (rootWindow.pendingAutoSaveEnable)
-                rootWindow.cancelAutoSaveEnable();
+            if (forAutoSave)
+                LayoutViewModel.cancelAutoSavePath();
         }
     }
 
@@ -346,6 +353,19 @@ Window {
     Connections {
         target: LayoutViewModel
 
+        function onDocumentFileChanged() {
+            if (!LayoutViewModel.documentFileBusy && rootWindow.pendingStartupDialog !== App.NoStartupDialog)
+                Qt.callLater(rootWindow.showPendingStartupDialog);
+        }
+
+        function onAutoSavePreferenceChanged() {
+            PreferencesViewModel.refresh();
+        }
+
+        function onAutoSavePreferenceFailed(error) {
+            documentOperationError.showError(error);
+        }
+
         function onDocumentFileActivityFinished(operation) {
             closeFlow.fileActivitySuperseded(operation);
         }
@@ -364,8 +384,6 @@ Window {
                 recoveryDialog.close();
                 rootWindow.requestStartupAutoSavePath();
             } else if (!succeeded) {
-                if (operation === LayoutViewModel.FileSave && rootWindow.pendingAutoSaveEnable)
-                    rootWindow.cancelAutoSaveEnable();
                 if (!handled) {
                     if (conflict && closeFlow.canShowSaveConflict) {
                         saveConflictDialog.recoveryWriteFailed = recoveryWriteFailed;
@@ -375,11 +393,6 @@ Window {
                         documentOperationError.showError(error.length > 0 ? error : recoveryError);
                     }
                 }
-            } else if (operation === LayoutViewModel.FileOpen || operation === LayoutViewModel.FileSave) {
-                if (rootWindow.pendingAutoSaveEnable && operation === LayoutViewModel.FileSave && LayoutViewModel.documentPath.length > 0)
-                    rootWindow.commitAutoSaveEnable();
-                else if (PreferencesViewModel.autoSaveEnabled && LayoutViewModel.documentPath.length > 0)
-                    LayoutViewModel.setAutoSaveEnabled(true);
             }
             closeFlow.advanceWhenIdle();
         }
@@ -400,7 +413,7 @@ Window {
     Shortcut {
         sequences: [StandardKey.SaveAs]
         enabled: closeFlow.ready
-        onActivated: rootWindow.requestSaveAs()
+        onActivated: rootWindow.requestSaveAs(false)
     }
 
     Shortcut {
@@ -431,43 +444,20 @@ Window {
 
     function handleSaveRequest(result: var) {
         if (result.needsSaveAs) {
-            requestSaveAs();
+            requestSaveAs(false);
         } else if (!result.valid) {
             closeFlow.saveRequestRejected();
-            if (pendingAutoSaveEnable)
-                cancelAutoSaveEnable();
             documentOperationError.showError(result.error);
         }
     }
 
     function requestAutoSave(enabled) {
-        if (!closeFlow.ready)
-            return;
-        if (!enabled) {
-            pendingAutoSaveEnable = false;
-            if (!PreferencesViewModel.setAutoSaveEnabled(false)) {
-                documentOperationError.showError(PreferencesViewModel.error);
-            } else {
-                LayoutViewModel.setAutoSaveEnabled(false);
-            }
-            return;
-        }
-        if (LayoutViewModel.documentPath.length > 0) {
-            if (PreferencesViewModel.setAutoSaveEnabled(true))
-                LayoutViewModel.setAutoSaveEnabled(true);
-            else {
-                LayoutViewModel.setAutoSaveEnabled(false);
-                documentOperationError.showError(PreferencesViewModel.error);
-            }
-            return;
-        }
-        pendingAutoSaveEnable = true;
-        requestSaveAs();
+        if (closeFlow.ready && !saveDialog.visible && LayoutViewModel.requestAutoSave(enabled))
+            requestSaveAs(true);
     }
 
     function requestStartupAutoSavePath() {
-        if (PreferencesViewModel.autoSaveEnabled)
-            queueStartupDialog(App.ChooseStartupSavePath);
+        queueStartupDialog(App.ChooseStartupSavePath);
     }
 
     function queueStartupDialog(dialog) {
@@ -476,7 +466,7 @@ Window {
     }
 
     function showPendingStartupDialog() {
-        if (pendingStartupDialog === App.NoStartupDialog || !startupWindowReady || !closeFlow.ready)
+        if (pendingStartupDialog === App.NoStartupDialog || !startupWindowReady || !closeFlow.ready || saveDialog.visible || LayoutViewModel.documentFileBusy)
             return;
         const dialog = pendingStartupDialog;
         pendingStartupDialog = App.NoStartupDialog;
@@ -484,43 +474,29 @@ Window {
             recoveryDialog.open();
             return;
         }
-        if (!PreferencesViewModel.autoSaveEnabled || LayoutViewModel.documentPath.length > 0 || pendingAutoSaveEnable)
+        if (LayoutViewModel.requestStartupAutoSave())
+            requestSaveAs(true);
+    }
+
+    function requestSaveAs(forAutoSave: bool) {
+        if (saveDialog.visible)
             return;
-        pendingAutoSaveEnable = true;
-        requestSaveAs();
-    }
-
-    function commitAutoSaveEnable() {
-        pendingAutoSaveEnable = false;
-        if (PreferencesViewModel.setAutoSaveEnabled(true))
-            LayoutViewModel.setAutoSaveEnabled(true);
-        else {
-            LayoutViewModel.setAutoSaveEnabled(false);
-            documentOperationError.showError(PreferencesViewModel.error);
-        }
-    }
-
-    function cancelAutoSaveEnable() {
-        pendingAutoSaveEnable = false;
-        LayoutViewModel.setAutoSaveEnabled(false);
-        if (PreferencesViewModel.autoSaveEnabled && !PreferencesViewModel.setAutoSaveEnabled(false))
-            documentOperationError.showError(PreferencesViewModel.error);
-    }
-
-    function requestSaveAs() {
         closeFlow.choosePath();
         suggestedSaveFileUrl = LayoutViewModel.documentPath.length > 0 ? DocumentPathAdapter.localFileUrl(LayoutViewModel.documentPath) : DocumentPathAdapter.defaultSaveFileUrl();
         if (suggestedSaveFileUrl.toString().length === 0) {
             closeFlow.rejectPath();
-            if (pendingAutoSaveEnable)
-                cancelAutoSaveEnable();
+            if (forAutoSave)
+                LayoutViewModel.cancelAutoSavePath();
             documentOperationError.showError("document.folder_unavailable");
             return;
         }
+        saveDialog.forAutoSave = forAutoSave;
         saveDialog.open();
     }
 
     function requestSaveCopy() {
+        if (saveDialog.visible)
+            return;
         closeFlow.choosePath();
         suggestedSaveFileUrl = DocumentPathAdapter.defaultSaveFileUrl();
         if (suggestedSaveFileUrl.toString().length === 0) {
@@ -528,6 +504,7 @@ Window {
             documentOperationError.showError("document.folder_unavailable");
             return;
         }
+        saveDialog.forAutoSave = false;
         saveDialog.open();
     }
 

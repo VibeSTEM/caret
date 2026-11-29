@@ -14,6 +14,7 @@ class ShellDocumentCloseTest final : public ShellTestBase {
     void savingEditedDocumentBeforeClosePersistsChanges();
     void unnamedDocumentSaveAsContinuesCloseAndCancelCanRetry();
     void autoSaveFlushCompletesBeforeClosing();
+    void closeDuringRecoveryScanUsesAutoSaveFlush();
     void autoSaveFailureReopensCloseConfirmation();
     void saveConflictKeepsWindowAndRecoveryCopy();
     void recoveryWriteFailureReopensCloseConfirmation();

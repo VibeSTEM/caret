@@ -6,7 +6,6 @@
 #pragma once
 
 #include <QByteArray>
-#include <QHash>
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
@@ -23,8 +22,19 @@
 
 namespace caret {
 
+#ifdef CARET_ENABLE_APP
+namespace ffi {
+enum class AutoSavePreferenceIntent : std::uint8_t;
+struct AutoSavePreferenceResult;
+} // namespace ffi
+#endif
+
 namespace layout_snapshot {
 struct ParsedLayoutSnapshot;
+}
+
+namespace layout_view_model_support {
+struct DocumentWriteBatch;
 }
 
 struct DocumentOpenTicketOwner;
@@ -70,6 +80,7 @@ class LayoutViewModel final : public QObject {
     Q_PROPERTY(bool documentMathSourceDraftPending READ documentMathSourceDraftPending NOTIFY
                    documentFileChanged)
     Q_PROPERTY(bool documentFileBusy READ documentFileBusy NOTIFY documentFileChanged)
+    Q_PROPERTY(bool autoSaveCanFlush READ autoSaveCanFlush NOTIFY autoSaveCanFlushChanged)
     Q_PROPERTY(bool documentOpening READ documentOpening NOTIFY documentFileChanged)
     Q_PROPERTY(QString documentSaveStatus READ documentSaveStatus NOTIFY documentFileChanged)
     Q_PROPERTY(bool saveConflictCanReplace READ saveConflictCanReplace NOTIFY documentFileChanged)
@@ -132,6 +143,7 @@ class LayoutViewModel final : public QObject {
         return m_document_math_source_draft_pending;
     }
     [[nodiscard]] bool documentFileBusy() const { return m_document_file_busy; }
+    [[nodiscard]] bool autoSaveCanFlush() const { return m_auto_save_can_flush; }
     [[nodiscard]] bool documentOpening() const { return m_document_opening; }
     [[nodiscard]] QString documentSaveStatus() const {
         if (m_pending_save_operations != 0) {
@@ -205,8 +217,16 @@ class LayoutViewModel final : public QObject {
     Q_INVOKABLE QVariantMap saveDocument(const QString& path = QString{});
     /// 将内部文档/恢复/设置错误码映射为当前语言的安全用户文案。
     Q_INVOKABLE QString documentOperationMessage(const QString& error) const;
-    /// 提交当前窗口文档的 AutoSave 运行开关。
-    Q_INVOKABLE void setAutoSaveEnabled(bool enabled);
+    /// 提交用户开关意图；返回 true 时宿主需要打开 AutoSave 路径选择。
+    Q_INVOKABLE bool requestAutoSave(bool enabled);
+    /// 在启动窗口可显示对话框时处理保存的偏好；返回是否需要选择路径。
+    Q_INVOKABLE bool requestStartupAutoSave();
+    /// 仅放弃尚未确认的 AutoSave 路径选择。
+    Q_INVOKABLE void cancelAutoSavePath();
+    /// 消费 AutoSave 对话框选择，将该次写入结果交给 Rust 决定偏好。
+    Q_INVOKABLE QVariantMap saveAutoSavePath(const QString& path);
+    /// 单独配置文档运行开关，供脱离设置服务的测试使用。
+    void setAutoSaveEnabled(bool enabled);
     /// 用户确认后备份外部版本并覆盖冲突文件。
     Q_INVOKABLE QVariantMap replaceExternalVersion();
     /// 只请求当前可见页的 glyph 栅格；图像像素以 QByteArray 二进制返回。
@@ -242,6 +262,14 @@ class LayoutViewModel final : public QObject {
     void reportFileOperation(FileOperation operation, bool succeeded, const QString& error,
                              bool conflict = false, bool recovery_write_failed = false,
                              const QString& recovery_error = {});
+    QVariantMap saveDocument(const QString& requested_path, quint64 auto_save_attempt);
+    void finishAutoSavePath(quint64 attempt, const QString& saved_path);
+#ifdef CARET_ENABLE_APP
+    bool runAutoSavePreference(ffi::AutoSavePreferenceIntent intent);
+    bool applyAutoSavePreference(const ffi::AutoSavePreferenceResult& result);
+    std::shared_ptr<layout_view_model_support::DocumentWriteBatch> queueDocumentWrite();
+    void documentWriteFinished();
+#endif
     void refreshAutoSaveDeadline();
     void runAutoSaveDeadline();
 
@@ -250,6 +278,10 @@ class LayoutViewModel final : public QObject {
     void interactionChanged();
     void caretGeometryChanged();
     void documentFileChanged();
+    void autoSaveCanFlushChanged();
+    /// 已持久化的新偏好可供设置投影重新读取。
+    void autoSavePreferenceChanged();
+    void autoSavePreferenceFailed(const QString& error);
     void documentFileOperationFinished(bool succeeded, const QString& error, bool conflict,
                                        bool recovery_write_failed, const QString& recovery_error,
                                        FileOperation operation);
@@ -290,10 +322,11 @@ class LayoutViewModel final : public QObject {
     bool m_can_redo = false;
     bool m_document_file_busy = false;
     bool m_document_opening = false;
+    bool m_auto_save_can_flush = false;
     int m_pending_file_operations = 0;
     int m_pending_save_operations = 0;
     QString m_pending_save_target;
-    QHash<QString, QString> m_pending_save_digest_by_path;
+    std::shared_ptr<layout_view_model_support::DocumentWriteBatch> m_pending_save_batch;
     QTimer m_auto_save_timer;
     qulonglong m_auto_save_session_generation = 0;
     qulonglong m_auto_save_deadline_generation = 0;

@@ -148,9 +148,7 @@ QVariantMap LayoutViewModel::beginPreparedDocumentInstall(PreparedDocumentSource
             }
             installCaretGeometry(caret_document.object().toVariantMap());
             refreshDocumentFileStatus();
-            if (restoring_recovery) {
-                refreshAutoSaveDeadline();
-            }
+            runAutoSavePreference(ffi::AutoSavePreferenceIntent::Sync);
             reportFileOperation(operation, true, QString{});
         });
     watcher->setFuture(QtConcurrent::run(&m_document_io_pool, [source, source_id,
@@ -221,6 +219,37 @@ QVariantMap LayoutViewModel::openDocument(const QString& path) {
 }
 
 QVariantMap LayoutViewModel::saveDocument(const QString& requested_path) {
+    return saveDocument(requested_path, 0);
+}
+
+#ifdef CARET_ENABLE_APP
+std::shared_ptr<layout_view_model_support::DocumentWriteBatch>
+LayoutViewModel::queueDocumentWrite() {
+    if (m_pending_save_batch == nullptr) {
+        m_pending_save_batch = std::make_shared<layout_view_model_support::DocumentWriteBatch>();
+    }
+    ++m_pending_file_operations;
+    ++m_pending_save_operations;
+    setDocumentFileBusy(true);
+    emit documentFileChanged();
+    return m_pending_save_batch;
+}
+
+void LayoutViewModel::documentWriteFinished() {
+    --m_pending_file_operations;
+    --m_pending_save_operations;
+    if (m_pending_save_operations == 0) {
+        m_pending_save_target.clear();
+        m_pending_save_batch.reset();
+        refreshAutoSaveDeadline();
+    }
+    setDocumentFileBusy(m_pending_file_operations != 0);
+    emit documentFileChanged();
+}
+#endif
+
+QVariantMap LayoutViewModel::saveDocument(const QString& requested_path,
+                                          quint64 auto_save_attempt) {
 #ifdef CARET_ENABLE_APP
     ffi::DocumentRuntime* runtime = nullptr;
     if (auto error = layout_view_model_support::runtime_error(
@@ -263,85 +292,78 @@ QVariantMap LayoutViewModel::saveDocument(const QString& requested_path) {
     }
     const quint64 session_generation = snapshot.session_generation;
     const quint64 document_generation = snapshot.document_generation;
-    const quint64 recovery_binding_generation = snapshot.recovery_binding_generation;
     const quint64 history_state_id = snapshot.history_state_id;
     const QString content_digest = QString::fromUtf8(
         snapshot.content_digest.data(), static_cast<qsizetype>(snapshot.content_digest.size()));
-    const QString baseline_digest = QString::fromUtf8(
-        snapshot.baseline_digest.data(), static_cast<qsizetype>(snapshot.baseline_digest.size()));
-    const QString recovery_id = QString::fromUtf8(
-        snapshot.recovery_id.data(), static_cast<qsizetype>(snapshot.recovery_id.size()));
     const bool saving_current_path = path == m_document_path;
-    if (m_pending_save_operations == 0) {
-        m_pending_save_digest_by_path.clear();
-    }
-    const QString queued_digest =
-        saving_current_path ? m_pending_save_digest_by_path.value(path) : QString{};
-    if (saving_current_path) {
-        m_pending_save_digest_by_path.insert(path, content_digest);
-    }
-
-    ++m_pending_file_operations;
-    ++m_pending_save_operations;
+    const bool explicit_target = !requested_path.isEmpty();
+    const bool checked_target =
+        saving_current_path || (!explicit_target && path == m_pending_save_target);
+    // 未绑定的目标只有在批次内成功写入后才有可校验的基线。
+    const QString baseline_digest =
+        saving_current_path
+            ? QString::fromUtf8(snapshot.baseline_digest.data(),
+                                static_cast<qsizetype>(snapshot.baseline_digest.size()))
+            : QString{};
     m_pending_save_target = path;
-    setDocumentFileBusy(true);
-    emit documentFileChanged();
+    const auto save_batch = queueDocumentWrite();
     auto* watcher =
-        new QFutureWatcher<std::shared_ptr<layout_view_model_support::DocumentWriteResult>>(this);
+        new QFutureWatcher<std::shared_ptr<layout_view_model_support::DocumentWriteResult>>();
+    watcher->setParent(this);
     connect(
         watcher,
         &QFutureWatcher<std::shared_ptr<layout_view_model_support::DocumentWriteResult>>::finished,
         this,
         [this, watcher, path, session_generation, document_generation, history_state_id,
-         recovery_binding_generation, content_digest, saving_current_path, baseline_digest,
-         queued_digest, recovery_id] {
+         content_digest, auto_save_attempt] {
             const auto result = watcher->result();
             QString error = result->error;
             watcher->deleteLater();
-            --m_pending_file_operations;
-            --m_pending_save_operations;
-            if (m_pending_save_operations == 0) {
-                m_pending_save_target.clear();
-                m_pending_save_digest_by_path.clear();
-            }
-            setDocumentFileBusy(m_pending_file_operations != 0);
-            emit documentFileChanged();
+            documentWriteFinished();
             if (!layout_view_model_support::current_session(document_runtime(),
                                                             session_generation)) {
                 emit documentSaveFinished(false);
                 emit documentFileActivityFinished(FileSave);
                 return;
             }
+            const auto finish_failed_path = [this, auto_save_attempt] {
+                if (auto_save_attempt != 0) {
+                    finishAutoSavePath(auto_save_attempt, {});
+                }
+            };
             if (result->conflict) {
                 QString binding_error;
-                if (!result->recovery_id.isEmpty()) {
+                const auto& recovery = result->recovery_binding;
+                if (!recovery.id.empty()) {
                     const rust::String binding = ffi::set_document_recovery_id(
                         *document_runtime(), session_generation, document_generation,
-                        recovery_binding_generation,
-                        layout_view_model_support::to_rust_string(result->recovery_id),
-                        layout_view_model_support::to_rust_string(path),
-                        layout_view_model_support::to_rust_string(baseline_digest));
+                        recovery.generation, recovery.id, recovery.original_path,
+                        recovery.baseline_digest);
                     binding_error =
                         QString::fromUtf8(binding.data(), static_cast<qsizetype>(binding.size()));
                 }
                 m_conflict_path = path;
                 m_conflict_session_generation = session_generation;
-                m_conflict_can_replace = result->replace_allowed && binding_error.isEmpty();
+                m_conflict_can_replace =
+                    path == m_document_path && result->replace_allowed && binding_error.isEmpty();
                 emit documentFileChanged();
                 refreshDocumentFileStatus();
                 refreshAutoSaveDeadline();
+                finish_failed_path();
                 emit documentSaveFinished(false);
                 reportFileOperation(FileSave, false, {}, true, !error.isEmpty(),
                                     error.isEmpty() ? binding_error : error);
                 return;
             }
             if (!error.isEmpty()) {
+                finish_failed_path();
                 emit documentSaveFinished(false);
                 reportFileOperation(FileSave, false, error);
                 return;
             }
             ffi::DocumentRuntime* active_runtime = document_runtime();
             if (active_runtime == nullptr) {
+                finish_failed_path();
                 emit documentSaveFinished(false);
                 reportFileOperation(FileSave, false, QStringLiteral("layout.runtime_unavailable"));
                 return;
@@ -352,35 +374,42 @@ QVariantMap LayoutViewModel::saveDocument(const QString& requested_path) {
                 layout_view_model_support::to_rust_string(content_digest));
             const QByteArray status_bytes = layout_view_model_support::response_bytes(status);
             if (status_bytes.startsWith("error:")) {
+                finish_failed_path();
                 emit documentSaveFinished(false);
                 reportFileOperation(FileSave, false, QString::fromUtf8(status_bytes.sliced(6)));
                 return;
             }
             clearSaveConflict();
             refreshDocumentFileStatus();
+            if (auto_save_attempt != 0) {
+                finishAutoSavePath(auto_save_attempt, path);
+            } else {
+                runAutoSavePreference(ffi::AutoSavePreferenceIntent::Sync);
+            }
             emit documentSaveFinished(true);
             reportFileOperation(FileSave, true, QString{});
         });
-    watcher->setFuture(
-        QtConcurrent::run(&m_document_io_pool, [path, bytes = std::move(bytes), baseline_digest,
-                                                queued_digest, saving_current_path, recovery_id,
-                                                recovery_binding_generation, document_generation] {
+    watcher->setFuture(QtConcurrent::run(
+        &m_document_io_pool,
+        [path, bytes = std::move(bytes), baseline_digest, checked_target, save_batch,
+         recovery = layout_view_model_support::take_recovery_binding(snapshot),
+         document_generation]() mutable {
             rust::Vec<std::uint8_t> payload;
             payload.reserve(static_cast<std::size_t>(bytes.size()));
             for (const char byte : bytes) {
                 payload.push_back(static_cast<std::uint8_t>(byte));
             }
-            if (saving_current_path) {
+            if (checked_target) {
                 return layout_view_model_support::from_write_result(
-                    ffi::write_document_file_checked(
-                        layout_view_model_support::to_rust_string(path), std::move(payload),
+                    ffi::write_document_file_checked_in_batch(
+                        *save_batch->handle, layout_view_model_support::to_rust_string(path),
+                        std::move(payload),
                         layout_view_model_support::to_rust_string(baseline_digest),
-                        layout_view_model_support::to_rust_string(queued_digest),
-                        layout_view_model_support::to_rust_string(recovery_id),
-                        recovery_binding_generation, document_generation));
+                        std::move(recovery), document_generation));
             }
-            const rust::String error = ffi::write_document_file(
-                layout_view_model_support::to_rust_string(path), std::move(payload));
+            const rust::String error = ffi::write_document_file_in_batch(
+                *save_batch->handle, layout_view_model_support::to_rust_string(path),
+                std::move(payload));
             auto result = std::make_shared<layout_view_model_support::DocumentWriteResult>();
             result->error = QString::fromUtf8(error.data(), static_cast<qsizetype>(error.size()));
             return result;
@@ -388,6 +417,7 @@ QVariantMap LayoutViewModel::saveDocument(const QString& requested_path) {
     return {{QStringLiteral("valid"), true}, {QStringLiteral("pending"), true}};
 #else
     Q_UNUSED(requested_path)
+    Q_UNUSED(auto_save_attempt)
     return {{QStringLiteral("valid"), false},
             {QStringLiteral("error"), QStringLiteral("layout.runtime_unavailable")}};
 #endif
@@ -503,19 +533,15 @@ QVariantMap LayoutViewModel::replaceExternalVersion() {
     const quint64 session_generation = snapshot.session_generation;
     const quint64 document_generation = snapshot.document_generation;
     const quint64 history_state_id = snapshot.history_state_id;
-    ++m_pending_file_operations;
-    ++m_pending_save_operations;
-    setDocumentFileBusy(true);
-    emit documentFileChanged();
-    auto* watcher = new QFutureWatcher<QString>(this);
+    const auto save_batch = queueDocumentWrite();
+    auto* watcher = new QFutureWatcher<QString>();
+    watcher->setParent(this);
     connect(
         watcher, &QFutureWatcher<QString>::finished, this,
         [this, watcher, path, digest, session_generation, document_generation, history_state_id] {
             const QString error = watcher->result();
             watcher->deleteLater();
-            --m_pending_file_operations;
-            --m_pending_save_operations;
-            setDocumentFileBusy(m_pending_file_operations != 0);
+            documentWriteFinished();
             if (!layout_view_model_support::current_session(document_runtime(),
                                                             session_generation)) {
                 emit documentSaveFinished(false);
@@ -548,16 +574,18 @@ QVariantMap LayoutViewModel::replaceExternalVersion() {
             emit documentSaveFinished(true);
             reportFileOperation(FileSave, true, QString{});
         });
-    watcher->setFuture(QtConcurrent::run(&m_document_io_pool, [path, bytes = std::move(bytes)] {
-        rust::Vec<std::uint8_t> payload;
-        payload.reserve(static_cast<std::size_t>(bytes.size()));
-        for (const char byte : bytes) {
-            payload.push_back(static_cast<std::uint8_t>(byte));
-        }
-        const rust::String result = ffi::write_document_file_replace_external(
-            layout_view_model_support::to_rust_string(path), std::move(payload));
-        return QString::fromUtf8(result.data(), static_cast<qsizetype>(result.size()));
-    }));
+    watcher->setFuture(
+        QtConcurrent::run(&m_document_io_pool, [save_batch, path, bytes = std::move(bytes)] {
+            rust::Vec<std::uint8_t> payload;
+            payload.reserve(static_cast<std::size_t>(bytes.size()));
+            for (const char byte : bytes) {
+                payload.push_back(static_cast<std::uint8_t>(byte));
+            }
+            const rust::String result = ffi::write_document_file_replace_external(
+                *save_batch->handle, layout_view_model_support::to_rust_string(path),
+                std::move(payload));
+            return QString::fromUtf8(result.data(), static_cast<qsizetype>(result.size()));
+        }));
     return {{QStringLiteral("valid"), true}, {QStringLiteral("pending"), true}};
 #else
     return {{QStringLiteral("valid"), false},

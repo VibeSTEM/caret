@@ -6,6 +6,10 @@
 use crate::autosave::{AutoSaveDeadline, AutoSavePolicy};
 use std::time::Duration;
 
+mod auto_save_preference;
+use auto_save_preference::AutoSavePathRequest;
+pub use auto_save_preference::{AutoSavePreferenceIntent, AutoSavePreferenceOutcome};
+
 /// 需要由宿主单次唤醒的文档生命周期任务。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum DocumentLifecycleDeadline {
@@ -51,6 +55,8 @@ pub struct DocumentLifecycleService {
     auto_save: AutoSavePolicy,
     recovery_update: AutoSavePolicy,
     math_source_draft_pending: bool,
+    auto_save_path: Option<AutoSavePathRequest>,
+    auto_save_path_generation: u64,
 }
 
 impl DocumentLifecycleService {
@@ -60,20 +66,20 @@ impl DocumentLifecycleService {
             auto_save: AutoSavePolicy::new(session_generation),
             recovery_update: AutoSavePolicy::new(session_generation),
             math_source_draft_pending: false,
+            auto_save_path: None,
+            auto_save_path_generation: 0,
         }
     }
 
     /// 文档会话替换时使两个策略的旧唤醒同时失效。
     pub fn set_session(&mut self, session_generation: u64, has_recovery: bool) {
-        self.auto_save.set_session_generation(session_generation);
-        self.recovery_update
-            .set_session_generation(session_generation);
-        self.recovery_update.set_enabled(has_recovery);
+        self.set_session_generation(session_generation, has_recovery);
         self.math_source_draft_pending = false;
     }
 
     /// 文档修订代际回绕时重置异步身份，同时保留当前源码草稿状态。
     pub fn set_session_generation(&mut self, session_generation: u64, has_recovery: bool) {
+        self.auto_save_path = None;
         self.auto_save.set_session_generation(session_generation);
         self.recovery_update
             .set_session_generation(session_generation);

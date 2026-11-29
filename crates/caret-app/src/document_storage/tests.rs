@@ -1,6 +1,6 @@
 //! 验证文档存储、读写失败和原子替换。
 
-use super::{DocumentStorage, DocumentStorageError};
+use super::{DocumentStorage, DocumentStorageError, DocumentWriteBatch};
 use caret_doc::{CdocFile, Document, DocumentError};
 use std::fs;
 use std::path::Path;
@@ -136,7 +136,7 @@ fn checked_snapshot_rejects_external_changes_and_preserves_local_bytes()
 }
 
 #[test]
-fn queued_snapshot_accepts_the_previous_serialized_app_write()
+fn batch_snapshot_accepts_the_previous_successful_app_write()
 -> Result<(), Box<dyn std::error::Error>> {
     let root = std::env::temp_dir().join(format!(
         "caret-document-storage-queued-{}",
@@ -151,16 +151,108 @@ fn queued_snapshot_accepts_the_previous_serialized_app_write()
     let queued = CdocFile::new(queued_document)?.to_bytes()?;
     let local = CdocFile::new(Document::blank())?.to_bytes()?;
     let baseline = crate::document_session::content_digest(&initial);
-    let queued_digest = crate::document_session::content_digest(&queued);
+    let batch = DocumentWriteBatch::default();
 
-    fs::write(&path, queued)?;
-    DocumentStorage.save_snapshot_if_unchanged_or_queued(
-        &path,
-        &local,
-        &baseline,
-        Some(&queued_digest),
-    )?;
+    fs::write(&path, &initial)?;
+    DocumentStorage.save_snapshot_in_batch(&batch, &path, &queued, &baseline)?;
+    DocumentStorage.save_snapshot_in_batch(&batch, &path, &local, &baseline)?;
     assert_eq!(fs::read(&path)?, local);
+    fs::remove_dir_all(root)?;
+    Ok(())
+}
+
+#[test]
+fn save_batch_uses_last_success_after_an_intermediate_write_fails()
+-> Result<(), Box<dyn std::error::Error>> {
+    let root = std::env::temp_dir().join(format!(
+        "caret-document-storage-batch-failure-{}",
+        std::process::id()
+    ));
+    let _ = fs::remove_dir_all(&root);
+    fs::create_dir_all(&root)?;
+    let path = root.join("document.cdoc");
+    let initial = CdocFile::new(Document::blank())?.to_bytes()?;
+    let mut b_document = Document::blank();
+    b_document.global_settings.default_language = Some("en".to_owned());
+    let b = CdocFile::new(b_document)?.to_bytes()?;
+    let mut d_document = Document::blank();
+    d_document.global_settings.default_language = Some("zh-Hans".to_owned());
+    let d = CdocFile::new(d_document)?.to_bytes()?;
+    let batch = DocumentWriteBatch::default();
+    let baseline = crate::document_session::content_digest(&initial);
+
+    fs::write(&path, &initial)?;
+    DocumentStorage.save_snapshot_in_batch(&batch, &path, &b, &baseline)?;
+    let failed = DocumentStorage.save_snapshot_in_batch(&batch, &path, b"invalid", &baseline);
+    assert!(matches!(
+        failed,
+        Err(DocumentStorageError::Document(DocumentError::InvalidJson(
+            _
+        )))
+    ));
+    DocumentStorage.save_snapshot_in_batch(&batch, &path, &d, &baseline)?;
+    assert_eq!(fs::read(&path)?, d);
+    fs::remove_dir_all(root)?;
+    Ok(())
+}
+
+#[test]
+fn save_batch_rejects_external_reversion_to_the_opened_baseline()
+-> Result<(), Box<dyn std::error::Error>> {
+    let root = std::env::temp_dir().join(format!(
+        "caret-document-storage-batch-external-reversion-{}",
+        std::process::id()
+    ));
+    let _ = fs::remove_dir_all(&root);
+    fs::create_dir_all(&root)?;
+    let path = root.join("document.cdoc");
+    let initial = CdocFile::new(Document::blank())?.to_bytes()?;
+    let mut b_document = Document::blank();
+    b_document.global_settings.default_language = Some("en".to_owned());
+    let b = CdocFile::new(b_document)?.to_bytes()?;
+    let mut d_document = Document::blank();
+    d_document.global_settings.default_language = Some("zh-Hans".to_owned());
+    let d = CdocFile::new(d_document)?.to_bytes()?;
+    let batch = DocumentWriteBatch::default();
+    let baseline = crate::document_session::content_digest(&initial);
+
+    fs::write(&path, &initial)?;
+    DocumentStorage.save_snapshot_in_batch(&batch, &path, &b, &baseline)?;
+    fs::write(&path, &initial)?;
+    let error = match DocumentStorage.save_snapshot_in_batch(&batch, &path, &d, &baseline) {
+        Ok(()) => return Err("external restoration was overwritten".into()),
+        Err(error) => error,
+    };
+    assert!(matches!(error, DocumentStorageError::ExternalConflict));
+    assert_eq!(fs::read(&path)?, initial);
+    fs::remove_dir_all(root)?;
+    Ok(())
+}
+
+#[test]
+fn implicit_save_can_follow_a_successful_save_as_to_its_in_flight_target()
+-> Result<(), Box<dyn std::error::Error>> {
+    let root = std::env::temp_dir().join(format!(
+        "caret-document-storage-save-as-batch-{}",
+        std::process::id()
+    ));
+    let _ = fs::remove_dir_all(&root);
+    fs::create_dir_all(&root)?;
+    let path = root.join("save-as.cdoc");
+    let existing_target = CdocFile::new(Document::blank())?.to_bytes()?;
+    let mut save_as_document = Document::blank();
+    save_as_document.global_settings.default_language = Some("en".to_owned());
+    let save_as = CdocFile::new(save_as_document)?.to_bytes()?;
+    let mut implicit_document = Document::blank();
+    implicit_document.global_settings.default_language = Some("zh-Hans".to_owned());
+    let implicit = CdocFile::new(implicit_document)?.to_bytes()?;
+    let batch = DocumentWriteBatch::default();
+    let source_baseline = crate::document_session::content_digest(b"different source file");
+
+    fs::write(&path, existing_target)?;
+    DocumentStorage.save_snapshot_unconditionally_in_batch(&batch, &path, &save_as)?;
+    DocumentStorage.save_snapshot_in_batch(&batch, &path, &implicit, &source_baseline)?;
+    assert_eq!(fs::read(&path)?, implicit);
     fs::remove_dir_all(root)?;
     Ok(())
 }

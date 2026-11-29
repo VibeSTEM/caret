@@ -191,6 +191,26 @@ void ShellDocumentAutoSaveTest::
     QVERIFY(!fixture.view_model->documentEdited());
 }
 
+void ShellDocumentAutoSaveTest::unrelatedSaveDoesNotApproveAutoSave() {
+    AppFixture fixture;
+    QString error;
+    QVERIFY2(fixture.initialize(fixture.directory.path(), &error), qPrintable(error));
+    QVERIFY(waitForStartupScan(fixture));
+    QVERIFY(fixture.insert(QStringLiteral("独立的保存操作")));
+    QVERIFY(requestAutoSaveToggle(fixture, true));
+    QObject* dialog = fixture.child(QStringLiteral("saveDocumentDialog"));
+    auto* preferences = preferencesOf(fixture);
+    QVERIFY(dialog != nullptr);
+    QVERIFY(preferences != nullptr);
+    QTRY_VERIFY_WITH_TIMEOUT(dialog->property("visible").toBool(), 10000);
+
+    const QString path = fixture.directory.filePath(QStringLiteral("unrelated-save.cdoc"));
+    QVERIFY(fixture.saveTo(path));
+    QCOMPARE(fixture.view_model->documentPath(), path);
+    QVERIFY(!preferences->autoSaveEnabled());
+    QVERIFY(!persistedAutoSaveEnabled(fixture));
+}
+
 void ShellDocumentAutoSaveTest::cancellingTheUnnamedSaveRequestLeavesAutoSaveOff() {
     AppFixture fixture;
     QString error;
@@ -298,5 +318,37 @@ void ShellDocumentAutoSaveTest::startupWithAutoSaveEnabledRequestsAPathAndCancel
     QVERIFY(fixture.view_model->documentPath().isEmpty());
     QCOMPARE(fixture.view_model->documentEdited(), cancel_close);
     QVERIFY(!persistedAutoSaveEnabled(fixture));
+}
+
+void ShellDocumentAutoSaveTest::startupAutoSaveWaitsForAnOrdinarySaveDialog() {
+    AppFixture fixture;
+    QString error;
+    QVERIFY2(fixture.initialize(fixture.directory.path(), &error), qPrintable(error));
+    QVERIFY(waitForStartupScan(fixture));
+    QTRY_VERIFY(fixture.window->property("startupWindowReady").toBool());
+    QVERIFY(QMetaObject::invokeMethod(fixture.window, "showPendingStartupDialog",
+                                      Qt::DirectConnection));
+    auto* preferences = preferencesOf(fixture);
+    QObject* dialog = fixture.child(QStringLiteral("saveDocumentDialog"));
+    QVERIFY(preferences != nullptr);
+    QVERIFY(dialog != nullptr);
+    QVERIFY(preferences->setAutoSaveEnabled(true));
+
+    QVERIFY(QMetaObject::invokeMethod(fixture.window, "requestSaveAs", Qt::DirectConnection,
+                                      Q_ARG(bool, false)));
+    QTRY_VERIFY(dialog->property("visible").toBool());
+    QVERIFY(QMetaObject::invokeMethod(fixture.window, "requestStartupAutoSavePath",
+                                      Qt::DirectConnection));
+    QVERIFY(QMetaObject::invokeMethod(fixture.window, "showPendingStartupDialog",
+                                      Qt::DirectConnection));
+    QVERIFY(QMetaObject::invokeMethod(dialog, "rejected", Qt::DirectConnection));
+    QVERIFY(QMetaObject::invokeMethod(dialog, "close", Qt::DirectConnection));
+    QVERIFY(persistedAutoSaveEnabled(fixture));
+
+    QTRY_VERIFY(dialog->property("visible").toBool());
+    QVERIFY(QMetaObject::invokeMethod(dialog, "rejected", Qt::DirectConnection));
+    QVERIFY(QMetaObject::invokeMethod(dialog, "close", Qt::DirectConnection));
+    QVERIFY(!persistedAutoSaveEnabled(fixture));
+    QVERIFY(!preferences->autoSaveEnabled());
 }
 #endif

@@ -30,6 +30,8 @@ Item {
 
     AutoScrollText {
         id: aliasContents
+        // Shell 测试按别名和标题角色定位文本项，名称应随角色保持稳定。
+        objectName: "candidateAliasText"
         x: Theme.spacingSmall
         y: 0
         width: Math.max(0, Math.min(root.aliasColumnWidth, parent.width - Theme.spacingSmall * 2))
@@ -43,6 +45,7 @@ Item {
 
     AutoScrollText {
         id: labelContents
+        objectName: "candidateTitleText"
         x: aliasContents.x + aliasContents.width + Theme.spacingMedium
         y: 0
         width: Math.max(0, Math.min(root.labelColumnWidth, parent.width - x - Theme.spacingSmall))
