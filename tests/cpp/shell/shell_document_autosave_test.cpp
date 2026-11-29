@@ -20,6 +20,7 @@
 #include <QUrl>
 #include <QVariantMap>
 #include <QtCore/qnamespace.h>
+#include <QtGui/qtestsupport_gui.h>
 #include <QtTest/qtestcase.h>
 #include <qcontainerfwd.h>
 
@@ -226,18 +227,60 @@ void ShellDocumentAutoSaveTest::cancellingTheUnnamedSaveRequestLeavesAutoSaveOff
     QCOMPARE(fixture.view_model->documentSaveStatus(), QStringLiteral("edited"));
 }
 
+void ShellDocumentAutoSaveTest::startupWithAutoSaveEnabledRequestsAPathAndCancelPersistsOff_data() {
+    QTest::addColumn<bool>("cancel_close");
+    QTest::addColumn<bool>("close_during_scan");
+    QTest::newRow("show-window") << false << false;
+    QTest::newRow("cancel-close-before-exposure") << true << false;
+    QTest::newRow("cancel-close-during-recovery-scan") << true << true;
+}
+
 void ShellDocumentAutoSaveTest::startupWithAutoSaveEnabledRequestsAPathAndCancelPersistsOff() {
+    QFETCH(bool, cancel_close);
+    QFETCH(bool, close_during_scan);
     AppFixture fixture;
     if (!fixture.directory.isValid() || !writeStartupSettings(fixture)) {
         QFAIL("temporary settings file is unavailable");
         return;
     }
     QString error;
-    if (!fixture.initialize(fixture.directory.path(), &error)) {
+    if (!fixture.initialize(fixture.directory.path(), &error, false)) {
         QFAIL(qPrintable(error));
         return;
     }
-    QVERIFY(waitForStartupScan(fixture));
+    if (!close_during_scan) {
+        QVERIFY(waitForStartupScan(fixture));
+    }
+    QVERIFY(!fixture.window->isVisible());
+    QObject* save_dialog = fixture.child(QStringLiteral("saveDocumentDialog"));
+    if (save_dialog == nullptr) {
+        QFAIL("save dialog is unavailable");
+        return;
+    }
+    QVERIFY(!save_dialog->property("visible").toBool());
+    if (cancel_close) {
+        QVERIFY(fixture.insert(QStringLiteral("keep this edit")));
+    }
+
+    fixture.window->show();
+    if (cancel_close) {
+        QVERIFY(!fixture.window->isExposed());
+        if (close_during_scan) {
+            QVERIFY(fixture.view_model->documentFileBusy());
+        }
+        fixture.window->close();
+    }
+    QVERIFY(QTest::qWaitForWindowExposed(fixture.window));
+    if (cancel_close) {
+        QObject* confirmation = fixture.child(QStringLiteral("closeDocumentConfirmation"));
+        if (confirmation == nullptr) {
+            QFAIL("close confirmation is unavailable");
+            return;
+        }
+        QTRY_VERIFY(confirmation->property("visible").toBool());
+        QVERIFY(!save_dialog->property("visible").toBool());
+        QVERIFY(fixture.click(QStringLiteral("closeCancelButton")));
+    }
     auto* preferences = preferencesOf(fixture);
     QVERIFY(preferences != nullptr);
     QVERIFY(preferences->autoSaveEnabled());
@@ -246,8 +289,6 @@ void ShellDocumentAutoSaveTest::startupWithAutoSaveEnabledRequestsAPathAndCancel
     QVERIFY(auto_save_switch->property("checked").toBool());
     QVERIFY(fixture.view_model->documentPath().isEmpty());
 
-    QObject* save_dialog = fixture.child(QStringLiteral("saveDocumentDialog"));
-    QVERIFY(save_dialog != nullptr);
     QTRY_VERIFY_WITH_TIMEOUT(save_dialog->property("visible").toBool(), 10000);
     QVERIFY(QMetaObject::invokeMethod(save_dialog, "rejected", Qt::DirectConnection));
     QVERIFY(QMetaObject::invokeMethod(save_dialog, "close", Qt::DirectConnection));
@@ -255,7 +296,7 @@ void ShellDocumentAutoSaveTest::startupWithAutoSaveEnabledRequestsAPathAndCancel
     QTRY_VERIFY_WITH_TIMEOUT(!preferences->autoSaveEnabled(), 10000);
     QVERIFY(!auto_save_switch->property("checked").toBool());
     QVERIFY(fixture.view_model->documentPath().isEmpty());
-    QVERIFY(!fixture.view_model->documentEdited());
+    QCOMPARE(fixture.view_model->documentEdited(), cancel_close);
     QVERIFY(!persistedAutoSaveEnabled(fixture));
 }
 #endif

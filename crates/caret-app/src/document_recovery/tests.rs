@@ -518,6 +518,7 @@ fn recovery_coordinator_serializes_binding_revision_and_rejects_expired_updates(
 }
 
 #[test]
+#[cfg_attr(miri, ignore = "Miri 不支持文档会话初始化使用的系统字体 FFI")]
 fn recovery_completion_rejects_replaced_session_and_accepts_failed_rebind()
 -> Result<(), Box<dyn std::error::Error>> {
     let coordinator = DocumentRecoveryCoordinator;
@@ -576,6 +577,7 @@ fn recovery_completion_rejects_replaced_session_and_accepts_failed_rebind()
 }
 
 #[test]
+#[cfg_attr(miri, ignore = "Miri 不支持文档会话初始化使用的系统字体 FFI")]
 fn checked_conflict_save_creates_then_reuses_the_session_recovery_item()
 -> Result<(), Box<dyn std::error::Error>> {
     let (root, _cleanup) = recovery_fixture()?;
