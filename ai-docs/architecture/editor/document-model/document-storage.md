@@ -1,6 +1,6 @@
 # `.cdoc` 存储格式
 
-更新日期：2026-11-22。本文是原生文件信封、兼容和原子写入语义的权威定义。持久化节点结构见[文档树与结构](document-structure.md)；文档范围和任务状态见[架构总览](../../README.md)与[任务索引](../../../task-index.md)。
+更新日期：2026-11-29。本文是原生文件信封、兼容和原子写入语义的权威定义。持久化节点结构见[文档树与结构](document-structure.md)。文档范围和任务状态见[架构总览](../../README.md)与[任务索引](../../../task-index.md)。
 
 `requiredFeatures` 使用稳定的 `caret.` 命名空间。下表定义各能力的语义与声明规则；已发布的能力 ID 语义不可变。
 
@@ -80,11 +80,24 @@ Page 与 Inline 自定义环境分别使用 scope 专属的必需能力标识；
 - `version` 是正整数。只有不兼容变化才加一：删字段、改语义、增加旧程序无法跳过的枚举。新增可选字段不加版本。
 - 版本更高：拒绝打开，提示更新程序，不猜测内容。
 - 已发布的较低版本：在内存里逐级迁移，保存时写成当前版本。未发布的早期开发格式不承诺迁移；043 的临时 inline、字符串 `TextContent` 与带持久 TeX/sourceMap 的双表示 MathTree 属于已知废弃格式，按上一节拒绝打开，不转换也不进入不透明预览。
-- 每个主题快照另有主题格式版本；仅对已知旧版本且有完整迁移器的快照执行迁移。未知未来主题版本或缺失迁移器进入只读安全预览，不猜测解释。迁移在临时副本上完成并验证所有引用，成功后才替换当前内存快照；失败保留原文档和快照。
+- 每个主题快照另有主题格式版本。已知版本校验快照字段。未知版本或缺失迁移器进入只读安全预览，保留快照中的未知字段。仅对已有完整迁移器的快照执行迁移，在临时副本上校验所有引用，成功后才替换内存快照。
 - `requiredFeatures` 是可选的顶层字符串数组，缺省为空。编码器始终声明 `caret.paragraph.content-flow.v1`、`caret.paragraph.layout-settings` 与 `caret.text.default-font-size`，其他已知能力按文档内容推导；当前程序不认识其中任一项时不得宣称文档已被正确打开：若能可靠定位未知数据，则进入标注清晰的只读安全预览，未知内容原样保留并占位；若未知能力可能改变解析边界且无法可靠定位，则拒绝预览。安全预览禁用保存和会遗漏不透明内容的复制/导出。能力标识及其语义的唯一登记表由本文维护；节点语义见[文档树与结构](document-structure.md)和[环境模型](document-environments.md)。
 - 已知信封与文档结构严格按当前 schema 解码；遇到未知字段即报格式错误，不提供同版本向前兼容，也不通过 `extra` 或 `flatten` 保留。`MathTree.schemaVersion` 与当前版本不匹配（含更高版本）同样按格式错误拒绝，不做向前兼容，不进入 Opaque 或只读安全预览。未知节点类型（无法解释的 `type`、`kind`、`scope` 等结构变体）仍按文档结构契约作为 Opaque 原样保留；版本与节点检查只沿当前已知结构路径进行，Opaque 载荷内部不递归解释。未知必需能力仍按本节规则进入只读安全预览。早期开发格式不构成兼容承诺。
 - 媒体放在 `media` 数组里，用 id 引用，内容是 base64。单个媒体超过 32 MiB 就拒绝插入。更大的外链不在第一版里。
 
 保存先写同目录临时文件，fsync，再替换原文件。中途失败时原来的文件还在。畸形 JSON 返回错误，不 panic。
+
+当前直接属性按载体校验。属性映射中的键名也属于当前 schema。
+
+| 载体 | 当前值域 | 消费方 |
+| --- | --- | --- |
+| `Run.props` | `underline: true` 或省略。读入 `false` 时删除该键 | 正文与公式文本的装饰和编辑 |
+| `Paragraph.props` | 可省略的 `outlineLevel`，取 1 到 9 的整数 | 结构索引与大纲 |
+| `Paragraph.markStyle` | 空对象或省略 | 空行的排版度量 |
+| `InlineEnvironment.props` | Bold、Italic 用布尔 `enabled`，Font 用字符串 `fontFamily`，Alignment 用 `left`、`center`、`right` | 格式继承和对齐 |
+| `BlockEnvironment.props` | Custom 支持不超过 128 字符的非空 `displayName`，禁止控制字符。Section、Alignment 使用空对象 | 结构索引和块布局 |
+| `PageSection.props` | `paperSize` 取 `a4` 或 `a3`，`orientation` 取 `portrait` 或 `landscape`，`marginsPt` 的四个方向均为点值 | 页面几何 |
+| `MathNode.attributes` | 每个 kind 各有固定键和值域，操作数须符合[数学节点结构](../math.md) | 公式布局、编辑和能力推导 |
+| `ExplicitBreak.kind` | 缺省、空字符串或 `page` | 分页 |
 
 每个发布过的版本留一份夹具：读、写、再读必须相等；更高版本必须报错。本文的版本迁移契约适用于已发布格式；未稳定发布的早期开发分支不构成兼容承诺。

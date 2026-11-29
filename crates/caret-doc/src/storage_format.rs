@@ -3,7 +3,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // 署名：Yuki Lu
 
-use crate::model::{Block, Document, MathNodeKind, Media, ModelError};
+use crate::model::{Block, Document, MathNodeKind, Media, ModelError, deserialize_empty_extra};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 mod math_capabilities;
@@ -65,7 +65,7 @@ pub struct CdocFile {
     #[serde(default)]
     pub media: Vec<Media>,
     pub document: Document,
-    #[serde(flatten)]
+    #[serde(flatten, deserialize_with = "deserialize_empty_extra")]
     pub extra: BTreeMap<String, Value>,
 }
 
@@ -97,6 +97,11 @@ impl CdocFile {
     }
 
     pub fn validate(&self) -> Result<(), DocumentError> {
+        if let Some(field) = self.extra.keys().next() {
+            return Err(DocumentError::InvalidDocument(format!(
+                "unsupported field in current schema: {field}"
+            )));
+        }
         if self.format != "caret" {
             return Err(DocumentError::InvalidFormat(self.format.clone()));
         }
@@ -184,8 +189,6 @@ struct CdocFileRaw<'a> {
     required_features: &'a [String],
     media: &'a [Media],
     document: &'a Document,
-    #[serde(flatten)]
-    extra: &'a BTreeMap<String, Value>,
 }
 
 impl<'a> From<&'a CdocFile> for CdocFileRaw<'a> {
@@ -196,7 +199,6 @@ impl<'a> From<&'a CdocFile> for CdocFileRaw<'a> {
             required_features: &file.required_features,
             media: &file.media,
             document: &file.document,
-            extra: &file.extra,
         }
     }
 }
@@ -341,18 +343,19 @@ pub fn open(bytes: &[u8]) -> Result<OpenedDocument, DocumentError> {
     if file.format != "caret" {
         return Err(DocumentError::InvalidFormat(file.format));
     }
-    let missing_inline_template_feature = file
-        .document
-        .required_features()
+    let required_features = file.document.required_features();
+    let declares_inline_templates = features
         .iter()
-        .any(|feature| feature == "caret.env.inline-text-templates.v1")
-        && !features
-            .iter()
-            .any(|feature| feature == "caret.env.inline-text-templates.v1");
-    let can_validate_template_schema = !features
+        .any(|feature| feature == "caret.env.inline-text-templates.v1");
+    let uses_inline_templates = required_features
         .iter()
-        .any(|feature| !KNOWN_FEATURES.contains(&feature.as_str()))
-        && !missing_inline_template_feature
+        .any(|feature| feature == "caret.env.inline-text-templates.v1");
+    let has_unknown_features = features
+        .iter()
+        .any(|feature| !KNOWN_FEATURES.contains(&feature.as_str()));
+    // 当前主题明确声明了模板能力时，其他未知能力只影响可编辑性。
+    let can_validate_template_schema = (declares_inline_templates
+        || (!uses_inline_templates && !has_unknown_features))
         && file
             .document
             .global_settings
@@ -374,7 +377,7 @@ pub fn open(bytes: &[u8]) -> Result<OpenedDocument, DocumentError> {
         .iter()
         .map(String::as_str)
         .collect::<std::collections::HashSet<_>>();
-    for feature in file.document.required_features() {
+    for feature in required_features {
         if requires_explicit_feature_declaration(&feature)
             && !declared_features.contains(feature.as_str())
         {
@@ -467,7 +470,7 @@ fn inspect_block_math_encoding(block: &Value) -> Result<(), DocumentError> {
             if object.get("scope").and_then(Value::as_str) == Some("block")
                 && matches!(
                     object.get("kind").and_then(Value::as_str),
-                    Some("section" | "custom")
+                    Some("section" | "custom" | "alignment")
                 ) =>
         {
             if let Some(children) = object.get("children").and_then(Value::as_array) {
@@ -559,9 +562,8 @@ fn inspect_math_flow_encoding_with_parent(
             };
             match object.get("type").and_then(Value::as_str) {
                 Some("math") => {
-                    // raw 扫描保留自己的宽松边界（与解码器不同）：跳过 raw 无法解释的节点，
-                    // 避免把不透明子树里的 vendor 字段当成已退役字段。不要替换为解码器判定。
-                    let Some(kind) = MathNodeKind::supported_for_raw_scan(object, parent) else {
+                    // 未知 kind 或未知节点保持不透明，退役字段扫描不递归进入其中。
+                    let Some(kind) = MathNodeKind::supported_from_storage(object, parent) else {
                         continue;
                     };
                     if object.contains_key("sourceRange") {
@@ -601,9 +603,8 @@ fn inspect_math_content_encoding(value: &Value) -> Result<(), DocumentError> {
     };
     match object.get("type").and_then(Value::as_str) {
         Some("math") => {
-            // raw 扫描保留自己的宽松边界（与解码器不同）：跳过 raw 无法解释的节点，
-            // 避免把不透明子树里的 vendor 字段当成已退役字段。不要替换为解码器判定。
-            let Some(kind) = MathNodeKind::supported_for_raw_scan(object, None) else {
+            // 未知 kind 或未知节点保持不透明，退役字段扫描不递归进入其中。
+            let Some(kind) = MathNodeKind::supported_from_storage(object, None) else {
                 return Ok(());
             };
             if object.contains_key("sourceRange") {
@@ -716,6 +717,11 @@ fn validate_feature_list(features: &[String]) -> Result<(), DocumentError> {
 fn validate_media(media: &[Media]) -> Result<(), DocumentError> {
     let mut ids = std::collections::BTreeSet::new();
     for item in media {
+        if let Some(field) = item.extra.keys().next() {
+            return Err(DocumentError::InvalidDocument(format!(
+                "Media has unknown field: {field}"
+            )));
+        }
         if item.id.is_empty() || !ids.insert(&item.id) {
             return Err(DocumentError::InvalidMedia(format!(
                 "empty or duplicate media id {:?}",

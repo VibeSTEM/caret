@@ -1887,6 +1887,13 @@ fn expect_loss(fragment: &MathFragment, path: &str, reason: MathLossReason) {
     assert_eq!(loss.reason(), &reason);
 }
 
+fn expect_validation(fragment: &MathFragment) {
+    assert!(matches!(
+        fragment.to_tex(),
+        Err(MathFragmentError::Validation(_))
+    ));
+}
+
 fn tree_fragment(tree: MathTree) -> MathFragment {
     MathFragment::from_math(MathInputKind::Equation, ParsedMath::Tree(tree))
         .unwrap_or_else(|error| panic!("tree model should be consistent: {error}"))
@@ -2119,11 +2126,8 @@ fn math_fragment_rejects_softbreak_metadata() {
         .push(MathContent::SoftBreak(caret_doc::SoftBreak {
             extra: BTreeMap::from([("future".to_owned(), Value::Null)]),
         }));
-    expect_loss(
-        &tree_fragment(model),
-        "root.content[1]",
-        MathLossReason::ExtraField,
-    );
+    // 未知字段在模型验证阶段拒绝，不再等到 TeX 投影时报告可表示性损失。
+    expect_validation(&tree_fragment(model));
 
     let mut model = tree(r"\textbf{\textit{ab}}");
     match model.root.content.first_mut() {
@@ -2135,11 +2139,7 @@ fn math_fragment_rejects_softbreak_metadata() {
         },
         other => panic!("expected environment, got {other:?}"),
     }
-    expect_loss(
-        &tree_fragment(model),
-        "root.content[0].environmentChild[0]",
-        MathLossReason::ExtraField,
-    );
+    expect_validation(&tree_fragment(model));
 }
 
 #[test]
@@ -2354,14 +2354,14 @@ fn math_fragment_accepts_empty_fragments() {
 }
 
 #[test]
-fn math_fragment_rejects_extra_metadata_with_model_paths() {
+fn known_math_extra_metadata_fails_model_validation() {
     let mut model = tree(r"\frac{x}{y}");
     model.extra.insert("future".to_owned(), Value::Null);
-    expect_loss(&tree_fragment(model), "root", MathLossReason::ExtraField);
+    expect_validation(&tree_fragment(model));
 
     let mut model = tree(r"\frac{x}{y}");
     model.root.extra.insert("future".to_owned(), Value::Null);
-    expect_loss(&tree_fragment(model), "root", MathLossReason::ExtraField);
+    expect_validation(&tree_fragment(model));
 
     let mut model = tree(r"\frac{x}{y}");
     first_math_mut(&mut model.root)
@@ -2371,11 +2371,7 @@ fn math_fragment_rejects_extra_metadata_with_model_paths() {
         .unwrap_or_else(|| panic!("fraction numerator"))
         .extra
         .insert("future".to_owned(), Value::Null);
-    expect_loss(
-        &tree_fragment(model),
-        "root.content[0].operand[0].content[0]",
-        MathLossReason::ExtraField,
-    );
+    expect_validation(&tree_fragment(model));
 }
 
 #[test]
@@ -2387,11 +2383,7 @@ fn math_fragment_rejects_text_metadata() {
         }
         other => panic!("expected text flow, got {other:?}"),
     }
-    expect_loss(
-        &tree_fragment(model),
-        "root.content[0].textRun[0]",
-        MathLossReason::TextRunProperty,
-    );
+    expect_validation(&tree_fragment(model));
 
     let mut model = tree(r"\text{ab}");
     match model.root.content.first_mut() {
@@ -2409,11 +2401,7 @@ fn math_fragment_rejects_text_metadata() {
         Some(MathContent::Text(text)) => text.extra.insert("future".to_owned(), Value::Null),
         other => panic!("expected text flow, got {other:?}"),
     };
-    expect_loss(
-        &tree_fragment(model),
-        "root.content[0]",
-        MathLossReason::ExtraField,
-    );
+    expect_validation(&tree_fragment(model));
 
     let mut model = tree(r"\text{ab}");
     match model.root.content.first_mut() {
@@ -2436,11 +2424,7 @@ fn math_fragment_rejects_unexpressible_environment_metadata() {
         }
         other => panic!("expected environment, got {other:?}"),
     }
-    expect_loss(
-        &tree_fragment(model),
-        "root.content[0]",
-        MathLossReason::ExtraField,
-    );
+    expect_validation(&tree_fragment(model));
 
     let mut model = tree(r"\textbf{ab}");
     match model.root.content.first_mut() {
@@ -2464,13 +2448,7 @@ fn math_fragment_rejects_unexpressible_environment_metadata() {
         }
         other => panic!("expected environment, got {other:?}"),
     }
-    expect_loss(
-        &tree_fragment(model),
-        "root.content[0]",
-        MathLossReason::EnvironmentProperty {
-            key: "unknown".to_owned(),
-        },
-    );
+    expect_validation(&tree_fragment(model));
 
     let mut model = tree(r"\textsf{ab}");
     match model.root.content.first_mut() {
@@ -2520,7 +2498,7 @@ fn math_fragment_rejects_align_metadata() {
         other => panic!("expected align: {other:?}"),
     };
     align.extra.insert("future".to_owned(), Value::Null);
-    expect_loss(&align_fragment(align), "root", MathLossReason::ExtraField);
+    expect_validation(&align_fragment(align));
 
     let mut align = match parse(
         r"\begin{aligned} a &= b \end{aligned}",
@@ -2530,11 +2508,7 @@ fn math_fragment_rejects_align_metadata() {
         other => panic!("expected align: {other:?}"),
     };
     align.rows[0].extra.insert("future".to_owned(), Value::Null);
-    expect_loss(
-        &align_fragment(align),
-        "root.row[0]",
-        MathLossReason::ExtraField,
-    );
+    expect_validation(&align_fragment(align));
 
     let mut align = match parse(
         r"\begin{aligned} a &= b \end{aligned}",
@@ -2546,11 +2520,7 @@ fn math_fragment_rejects_align_metadata() {
     align.rows[0].cells[0]
         .extra
         .insert("future".to_owned(), Value::Null);
-    expect_loss(
-        &align_fragment(align),
-        "root.row[0].cell[0]",
-        MathLossReason::ExtraField,
-    );
+    expect_validation(&align_fragment(align));
 }
 
 #[test]
@@ -2643,11 +2613,15 @@ fn math_fragment_rejects_inconsistent_model_kind() {
 
 #[test]
 fn math_fragment_loss_does_not_mutate_the_model() {
-    let mut model = tree("x");
-    model.extra.insert("future".to_owned(), Value::Null);
+    let mut model = tree(r"\textbf{x}");
+    let Some(MathContent::Environment(environment)) = model.root.content.first_mut() else {
+        panic!("expected a bold environment");
+    };
+    // 模板引用是有效文档状态，但转换到 TeX 会丢失，且转换失败不得修改源模型。
+    environment.definition_id = Some("future/template".to_owned());
     let fragment = tree_fragment(model);
     let before = fragment.clone();
-    assert!(fragment.to_tex().is_err());
+    assert!(matches!(fragment.to_tex(), Err(MathFragmentError::Loss(_))));
     assert_eq!(fragment, before);
 }
 

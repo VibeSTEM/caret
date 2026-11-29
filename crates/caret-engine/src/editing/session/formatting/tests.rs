@@ -59,7 +59,10 @@ fn session_with_template_paragraphs(paragraphs: Vec<Paragraph>) -> Session {
                 serde_json::json!({
                     "baseKind": "font",
                     "props": {"fontFamily": "Old"},
-                    "variants": {"template/variant": {"fontFamily": "Old"}}
+                    "variants": {
+                        "template/variant": {"fontFamily": "Old"},
+                        "font-template/alternate": {"fontFamily": "Old"}
+                    }
                 }),
             ),
         ]),
@@ -1148,15 +1151,21 @@ fn formatting_one_range_keeps_unedited_adjacent_environment_ids() {
 }
 
 #[test]
-fn formatting_does_not_merge_environments_with_unknown_extra_fields() {
+fn formatting_preserves_adjacent_environments_with_distinct_enabled_values() {
     let first_id = NodeId::generate();
     let second_id = NodeId::generate();
-    let extra = BTreeMap::from([("futureHint".to_owned(), serde_json::json!({"keep": true}))]);
     let mut paragraph = Paragraph::empty(NodeId::generate());
     paragraph.inlines = vec![
-        environment(first_id.clone(), "a", extra.clone()),
-        environment(second_id.clone(), "b", extra),
+        environment(first_id.clone(), "a", BTreeMap::new()),
+        environment(second_id.clone(), "b", BTreeMap::new()),
     ];
+    // 两个有效 Bold 节点的显式开关不同，格式化时必须保留这一区别。
+    let ParagraphContent::Environment(second) = &mut paragraph.inlines[1] else {
+        unreachable!();
+    };
+    second
+        .props
+        .insert("enabled".to_owned(), Value::Bool(false));
     let mut session = session_with_paragraphs(vec![paragraph]);
     let start = session.selection.focus.clone();
     let end = Pos {
@@ -1181,7 +1190,8 @@ fn formatting_does_not_merge_environments_with_unknown_extra_fields() {
     };
     assert_eq!(first.id, first_id);
     assert_eq!(second.id, second_id);
-    assert_eq!(first.extra, second.extra);
+    assert_eq!(first.props.get("enabled"), Some(&Value::Bool(true)));
+    assert_eq!(second.props.get("enabled"), Some(&Value::Bool(false)));
 }
 
 #[test]
@@ -1224,12 +1234,7 @@ fn body_inline_format_keeps_rejecting_unknown_text_flow_extensions() {
 
 #[test]
 fn run_property_format_rejects_body_text_flow_extensions_atomically() {
-    let mut paragraph = paragraph("abc");
-    let ParagraphContent::Text(text) = &mut paragraph.inlines[0] else {
-        panic!("expected paragraph text flow");
-    };
-    text.extra
-        .insert("futureRunBoundaries".to_owned(), serde_json::json!([1]));
+    let paragraph = paragraph("abc");
     let mut session = session_with_paragraphs(vec![paragraph]);
     let start = session.selection.focus.clone();
     let end = Pos {
@@ -1238,6 +1243,14 @@ fn run_property_format_rejects_body_text_flow_extensions_atomically() {
         ..start.clone()
     };
     select(&mut session, start, end);
+    let Some(Block::Paragraph(paragraph)) = session.document.body.first_mut() else {
+        panic!("body paragraph is missing");
+    };
+    let Some(ParagraphContent::Text(text)) = paragraph.inlines.first_mut() else {
+        panic!("paragraph text is missing");
+    };
+    text.extra
+        .insert("futureRunBoundaries".to_owned(), serde_json::json!([1]));
     let document = session.document().clone();
     let selection = session.selection.clone();
     let generation = session.document_generation();
@@ -2077,14 +2090,23 @@ fn cross_paragraph_font_depth_failure_does_not_partially_change_earlier_paragrap
 }
 
 #[test]
-fn font_family_updates_do_not_merge_environments_with_unknown_extra_fields() {
-    let extra = BTreeMap::from([("futureHint".to_owned(), serde_json::json!({"keep": true}))]);
+fn font_family_updates_preserve_distinct_template_references() {
+    let mut first = font_environment("a", "Old", BTreeMap::new());
+    let mut second = font_environment("b", "Old", BTreeMap::new());
+    let (
+        ParagraphContent::Environment(first_environment),
+        ParagraphContent::Environment(second_environment),
+    ) = (&mut first, &mut second)
+    else {
+        unreachable!();
+    };
+    first_environment.definition_id = Some("template/variant".to_owned());
+    second_environment.definition_id = Some("font-template/alternate".to_owned());
+    let first_id = first_environment.id.clone();
+    let second_id = second_environment.id.clone();
     let mut paragraph = Paragraph::empty(NodeId::generate());
-    paragraph.inlines = vec![
-        font_environment("a", "Noto Serif", extra.clone()),
-        font_environment("b", "Noto Serif", extra),
-    ];
-    let mut session = session_with_paragraphs(vec![paragraph]);
+    paragraph.inlines = vec![first, second];
+    let mut session = session_with_template_paragraphs(vec![paragraph]);
     let end = Pos {
         offset: 2,
         affinity: Affinity::Upstream,
@@ -2093,7 +2115,7 @@ fn font_family_updates_do_not_merge_environments_with_unknown_extra_fields() {
     let start = session.selection.focus.clone();
     select(&mut session, start, end);
     let effect = session
-        .run(Command::SetInlineFontFamily("Noto Serif".to_owned()))
+        .run(Command::SetInlineFontFamily("Old".to_owned()))
         .unwrap_or_else(|error| panic!("same font application failed: {error}"));
     assert!(!effect.document_changed);
 
@@ -2105,34 +2127,32 @@ fn font_family_updates_do_not_merge_environments_with_unknown_extra_fields() {
         ParagraphContent::Environment(second),
     ] = paragraph.inlines.as_slice()
     else {
-        panic!("unknown extra fields must keep adjacent environments distinct");
+        panic!("distinct template references must keep adjacent environments distinct");
     };
+    assert_eq!(first.id, first_id);
+    assert_eq!(second.id, second_id);
+    assert_eq!(first.definition_id.as_deref(), Some("template/variant"));
     assert_eq!(
-        first.extra.get("futureHint"),
-        Some(&serde_json::json!({"keep": true}))
-    );
-    assert_eq!(
-        second.extra.get("futureHint"),
-        Some(&serde_json::json!({"keep": true}))
+        second.definition_id.as_deref(),
+        Some("font-template/alternate")
     );
 }
 
 #[test]
-fn typing_does_not_merge_runs_with_unknown_extra_fields() {
-    let extra = BTreeMap::from([("futureHint".to_owned(), serde_json::json!({"keep": true}))]);
+fn typing_does_not_merge_runs_with_distinct_format_properties() {
     let mut paragraph = Paragraph::empty(NodeId::generate());
     paragraph.inlines = vec![
         text_flow(Run {
             text: "a".to_owned(),
             language: None,
-            props: BTreeMap::new(),
-            extra: extra.clone(),
+            props: BTreeMap::from([("underline".to_owned(), Value::Bool(true))]),
+            extra: BTreeMap::new(),
         }),
         text_flow(Run {
             text: "b".to_owned(),
             language: None,
             props: BTreeMap::new(),
-            extra,
+            extra: BTreeMap::new(),
         }),
     ];
     let mut session = session_with_paragraphs(vec![paragraph]);
@@ -2150,14 +2170,15 @@ fn typing_does_not_merge_runs_with_unknown_extra_fields() {
         .paragraph_for(&session.selection.focus)
         .unwrap_or_else(|error| panic!("paragraph lookup failed: {error}"));
     let [ParagraphContent::Text(TextFlow { runs, .. })] = paragraph.inlines.as_slice() else {
-        panic!("unknown run fields must keep adjacent runs separate");
+        panic!("different run properties must keep adjacent runs separate");
     };
     let [first, second] = runs.as_slice() else {
         panic!("expected two runs in the text flow");
     };
     assert_eq!(first.text, "a");
     assert_eq!(second.text, "xb");
-    assert_eq!(first.extra, second.extra);
+    assert_eq!(first.props.get("underline"), Some(&Value::Bool(true)));
+    assert!(!second.props.contains_key("underline"));
 }
 
 #[test]
@@ -2216,8 +2237,6 @@ fn text_format_commands_preserve_same_kind_shell_around_inline_math() -> Result<
             BTreeMap::from([("enabled".to_owned(), Value::Bool(false))])
         };
         let shell_id = NodeId::generate();
-        let shell_extra =
-            BTreeMap::from([("futureHint".to_owned(), serde_json::json!({"keep": true}))]);
         let mut paragraph = Paragraph::empty(NodeId::generate());
         paragraph.inlines = vec![ParagraphContent::Environment(InlineEnvironment {
             id: shell_id.clone(),
@@ -2225,7 +2244,7 @@ fn text_format_commands_preserve_same_kind_shell_around_inline_math() -> Result<
             definition_id: None,
             props: old_props.clone(),
             children: vec![run("a"), ParagraphContent::Math(math.clone())],
-            extra: shell_extra.clone(),
+            extra: BTreeMap::new(),
         })];
         let mut session = session_with_paragraphs(vec![paragraph]);
         let anchor = Pos {
@@ -2247,7 +2266,6 @@ fn text_format_commands_preserve_same_kind_shell_around_inline_math() -> Result<
         };
         assert_eq!(shell.id, shell_id);
         assert_eq!(shell.props, old_props);
-        assert_eq!(shell.extra, shell_extra);
         let [
             ParagraphContent::Environment(text),
             ParagraphContent::Math(atom),
@@ -2293,9 +2311,6 @@ fn inner_format_override_unwrap_restores_ancestor_and_definition() -> Result<(),
             return Err(EditError::InvalidPosition);
         };
         environment.definition_id = Some("template/variant".to_owned());
-        environment
-            .extra
-            .insert("futureHint".to_owned(), serde_json::json!({"keep": true}));
         if kind == InlineEnvironmentKind::Font {
             environment.props =
                 BTreeMap::from([("fontFamily".to_owned(), Value::String("Old".to_owned()))]);
@@ -2324,7 +2339,6 @@ fn inner_format_override_unwrap_restores_ancestor_and_definition() -> Result<(),
         assert_eq!(outer.id, outer_before.id);
         assert_eq!(outer.definition_id, outer_before.definition_id);
         assert_eq!(outer.props, outer_before.props);
-        assert_eq!(outer.extra, outer_before.extra);
         let [ParagraphContent::Environment(inner)] = outer.children.as_slice() else {
             return Err(EditError::InvalidPosition);
         };

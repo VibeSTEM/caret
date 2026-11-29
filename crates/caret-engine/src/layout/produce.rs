@@ -2225,7 +2225,7 @@ fn collect_blocks<'a>(
                 container.pop();
             }
             Block::ExplicitBreak(page_break) => {
-                if !page_break.kind.is_empty() && page_break.kind != "page" {
+                if !page_break.is_page() {
                     return Err(DocumentLayoutError::UnknownBreakKind(
                         page_break.kind.clone(),
                     ));

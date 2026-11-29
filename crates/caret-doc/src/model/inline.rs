@@ -14,7 +14,12 @@ use std::collections::BTreeMap;
 pub struct TextFlow {
     #[serde(default)]
     pub runs: Vec<Run>,
-    #[serde(default, flatten)]
+    #[serde(
+        default,
+        flatten,
+        deserialize_with = "super::deserialize_empty_extra",
+        serialize_with = "super::serialize_empty_extra"
+    )]
     pub extra: BTreeMap<String, Value>,
 }
 
@@ -38,6 +43,10 @@ pub type MathContent = FlowContent<MathNode>;
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
 #[serde(rename_all = "camelCase")]
 pub struct SoftBreak {
-    #[serde(flatten)]
+    #[serde(
+        flatten,
+        deserialize_with = "super::deserialize_empty_extra",
+        serialize_with = "super::serialize_empty_extra"
+    )]
     pub extra: BTreeMap<String, Value>,
 }

@@ -44,7 +44,16 @@ fn fixture<T>() -> Vec<FlowContent<T>> {
 
 fn projection<T>(contents: &[FlowContent<T>]) -> Value {
     Value::Array(contents.iter().map(|content| match content {
-        FlowContent::Text(text) => json!({"text": text}),
+        // 在内存中显式映射字段，避免把不透明扩展误作线格式字段。
+        FlowContent::Text(text) => json!({
+            "runs": text.runs.iter().map(|run| json!({
+                "text": run.text,
+                "language": run.language,
+                "props": run.props,
+                "extra": run.extra,
+            })).collect::<Vec<_>>(),
+            "extra": text.extra,
+        }),
         FlowContent::Environment(environment) => json!({"kind": environment.kind, "definition": environment.definition_id, "props": environment.props, "extra": environment.extra, "children": projection(&environment.children)}),
         FlowContent::Math(_) => json!({"atom": true}),
         FlowContent::SoftBreak(value) => json!({"softBreak": value}),

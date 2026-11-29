@@ -47,10 +47,7 @@ pub(super) fn raw_math_capabilities(raw: &Value) -> BTreeSet<&'static str> {
             };
             match object.get("type").and_then(Value::as_str) {
                 Some("math") => {
-                    // raw 能力扫描保留自己的节点边界（与解码器不同）：按首个数学内容宽松推断类别，
-                    // 解码器不能解释的节点不产生语法要求。不要替换为解码器判定。
-                    let Some(kind) = MathNodeKind::supported_for_capability_scan(object, parent)
-                    else {
+                    let Some(kind) = MathNodeKind::supported_from_storage(object, parent) else {
                         return;
                     };
                     let has_attributes = object
@@ -103,28 +100,7 @@ pub(super) fn raw_math_capabilities(raw: &Value) -> BTreeSet<&'static str> {
             return;
         };
         for inline in inlines {
-            let Some(object) = inline.as_object() else {
-                continue;
-            };
-            match object.get("type").and_then(Value::as_str) {
-                Some("inlineMath") => {
-                    add_carrier("inlineMath", required);
-                    if let Some(tree) = object.get("mathTree") {
-                        collect_tree_syntax(tree, required);
-                    }
-                }
-                Some("environment")
-                    if object.get("scope").and_then(Value::as_str) == Some("inline")
-                        && is_known_inline_environment(object) =>
-                {
-                    if let Some(children) = object.get("children").and_then(Value::as_array) {
-                        for child in children {
-                            visit_inline(child, required);
-                        }
-                    }
-                }
-                _ => {}
-            }
+            visit_inline(inline, required);
         }
     }
 
@@ -196,7 +172,7 @@ pub(super) fn raw_math_capabilities(raw: &Value) -> BTreeSet<&'static str> {
                 if object.get("scope").and_then(Value::as_str) == Some("block")
                     && matches!(
                         object.get("kind").and_then(Value::as_str),
-                        Some("section" | "custom")
+                        Some("section" | "custom" | "alignment")
                     ) =>
             {
                 if let Some(title) = object.get("title") {

@@ -339,8 +339,7 @@ fn math_text_command_replaces_root_selection_and_undo_restores_its_tree_focus()
 }
 
 #[test]
-fn math_text_input_preserves_run_boundaries_when_text_flow_has_extensions() -> Result<(), EditError>
-{
+fn math_text_input_preserves_run_boundaries_and_language() -> Result<(), EditError> {
     let mut session = session_with_text("").map_err(test_error)?;
     session.run(Command::InsertInlineMath(r"\frac{x}{\text{ab}}".to_owned()))?;
     move_into_math_text(&mut session)?;
@@ -372,13 +371,11 @@ fn math_text_input_preserves_run_boundaries_when_text_flow_has_extensions() -> R
         },
         caret_doc::Run {
             text: "b".to_owned(),
-            language: None,
+            language: Some("fr".to_owned()),
             props: Default::default(),
             extra: Default::default(),
         },
     ];
-    text.extra
-        .insert("vendorTextFlow".to_owned(), serde_json::json!("keep"));
 
     session.run(Command::InsertText("x".to_owned()))?;
     let inserted = active_math_text_flow(&session)?;
@@ -390,20 +387,14 @@ fn math_text_input_preserves_run_boundaries_when_text_flow_has_extensions() -> R
             .collect::<Vec<_>>(),
         vec!["a", "xb"]
     );
-    assert_eq!(
-        inserted.extra.get("vendorTextFlow"),
-        Some(&serde_json::json!("keep"))
-    );
+    assert_eq!(inserted.runs[1].language.as_deref(), Some("fr"));
 
     session.run(Command::Undo)?;
     let undone = active_math_text_flow(&session)?;
     assert_eq!(undone.runs[0].text, "a");
     assert_eq!(undone.runs[1].text, "b");
     assert_eq!(undone.runs.len(), 2);
-    assert_eq!(
-        undone.extra.get("vendorTextFlow"),
-        Some(&serde_json::json!("keep"))
-    );
+    assert_eq!(undone.runs[1].language.as_deref(), Some("fr"));
     Ok(())
 }
 
@@ -1509,10 +1500,10 @@ fn tree_boundary_delete_removes_one_text_grapheme_and_preserves_text_metadata()
     let Some(MathContent::Text(text)) = equation.math_tree.root.content.get_mut(text_index) else {
         return Err(EditError::InvalidPosition);
     };
-    text.extra.insert(
-        "vendorTextFlow".to_owned(),
-        serde_json::json!({"keep": true}),
-    );
+    text.runs[0].language = Some("fr".to_owned());
+    text.runs[0]
+        .props
+        .insert("underline".to_owned(), serde_json::json!(true));
     let equation_id = equation.id.clone();
     let mut document = Document::blank();
     document.body.push(Block::Equation(equation));
@@ -1569,9 +1560,10 @@ fn tree_boundary_delete_removes_one_text_grapheme_and_preserves_text_metadata()
             .collect::<String>(),
         "bc"
     );
+    assert_eq!(updated_text.runs[0].language.as_deref(), Some("fr"));
     assert_eq!(
-        updated_text.extra["vendorTextFlow"],
-        serde_json::json!({"keep": true})
+        updated_text.runs[0].props.get("underline"),
+        Some(&serde_json::json!(true))
     );
     assert_eq!(
         caret_math::serialize_tree(&updated.math_tree),

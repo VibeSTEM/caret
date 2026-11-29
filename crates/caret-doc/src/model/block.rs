@@ -59,6 +59,17 @@ pub struct BlockEnvironment {
 pub struct ExplicitBreak {
     #[serde(default)]
     pub kind: String,
-    #[serde(flatten)]
+    #[serde(
+        flatten,
+        deserialize_with = "super::deserialize_empty_extra",
+        serialize_with = "super::serialize_empty_extra"
+    )]
     pub extra: BTreeMap<String, Value>,
+}
+
+impl ExplicitBreak {
+    /// 缺省 kind 和显式 page 均表示分页。
+    pub fn is_page(&self) -> bool {
+        self.kind.is_empty() || self.kind == "page"
+    }
 }

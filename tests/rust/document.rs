@@ -49,8 +49,6 @@ fn nested_environment_tree_round_trips() {
         "kind": "section",
         "id": "section-1",
         "definitionId": "outline.section",
-        "props": {"numbering": {"enabled": true}},
-        "futureEnvironmentField": "preserved",
         "title": {
             "id": "title-1",
             "inlines": [{"type": "text", "runs": [{"text": "Heading", "props": {}}]}]
@@ -60,7 +58,7 @@ fn nested_environment_tree_round_trips() {
             "scope": "block",
             "kind": "custom",
             "id": "custom-1",
-            "props": {},
+            "props": {"displayName": "Example"},
             "children": [{
                 "type": "paragraph",
                 "id": "paragraph-1",
@@ -70,7 +68,6 @@ fn nested_environment_tree_round_trips() {
                     "kind": "bold",
                     "id": "bold-1",
                     "props": {"enabled": true},
-                    "futureInlineField": 2,
                     "children": [{"type": "text", "runs": [{"text": "text", "props": {}}]}]
                 }]
             }]
@@ -79,8 +76,7 @@ fn nested_environment_tree_round_trips() {
     source["document"]["globalSettings"]["theme"] = json!({
         "formatVersion": 1,
         "namedStyles": {},
-        "environmentTemplates": {},
-        "futureThemeField": {"preserved": true}
+        "environmentTemplates": {}
     });
     let opened = must(open(source.to_string().as_bytes()));
     let OpenedDocument::Editable(file) = opened else {
@@ -136,42 +132,39 @@ fn unicode_is_preserved_without_normalization() {
 }
 
 #[test]
-fn unknown_optional_fields_survive_open_and_save() {
-    let mut value: Value = must(serde_json::from_str(MINIMAL_FIXTURE));
-    value["optionalExtension"] = json!({"revision": 4});
-    value["document"]["futureDocumentField"] = json!("keep");
-    value["document"]["globalSettings"]["futureSetting"] = json!([1, 2]);
-    value["document"]["body"][0]["futureParagraphField"] = json!(true);
-    value["document"]["body"][0]["inlines"][0]["runs"][0]["futureRunField"] = json!({"x": 1});
-    value["document"]["pageSections"][0]["futurePageField"] = json!("keep");
-    value["media"] = json!([{
+fn unknown_fields_on_known_objects_prevent_opening() {
+    let mut base: Value = must(serde_json::from_str(MINIMAL_FIXTURE));
+    base["media"] = json!([{
         "id": "media-1",
         "mediaType": "image/png",
-        "data": "AQID",
-        "futureMediaField": "keep"
+        "data": "AQID"
     }]);
-
-    let opened = must(open(value.to_string().as_bytes()));
-    let OpenedDocument::Editable(file) = opened else {
-        panic!("document should be editable");
-    };
-    let output: Value = must(serde_json::from_slice(&must(file.to_bytes())));
-    assert_eq!(output["optionalExtension"], json!({"revision": 4}));
-    assert_eq!(output["document"]["futureDocumentField"], "keep");
-    assert_eq!(
-        output["document"]["globalSettings"]["futureSetting"],
-        json!([1, 2])
-    );
-    assert_eq!(output["document"]["body"][0]["futureParagraphField"], true);
-    assert_eq!(
-        output["document"]["body"][0]["inlines"][0]["runs"][0]["futureRunField"],
-        json!({"x": 1})
-    );
-    assert_eq!(
-        output["document"]["pageSections"][0]["futurePageField"],
-        "keep"
-    );
-    assert_eq!(output["media"][0]["futureMediaField"], "keep");
+    assert!(matches!(
+        must(open(base.to_string().as_bytes())),
+        OpenedDocument::Editable(_)
+    ));
+    for pointer in [
+        "",
+        "/document",
+        "/document/globalSettings",
+        "/document/body/0",
+        "/document/body/0/inlines/0/runs/0",
+        "/document/pageSections/0",
+        "/media/0",
+    ] {
+        let mut value = base.clone();
+        value
+            .pointer_mut(pointer)
+            .unwrap_or_else(|| panic!("fixture must contain {pointer}"))["futureField"] =
+            json!({"revision": 4});
+        assert!(
+            matches!(
+                open(value.to_string().as_bytes()),
+                Err(DocumentError::InvalidDocument(_))
+            ),
+            "unexpected field at {pointer} must reject the document"
+        );
+    }
 }
 
 #[test]

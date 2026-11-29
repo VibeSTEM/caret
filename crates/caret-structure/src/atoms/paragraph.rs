@@ -21,19 +21,14 @@ impl<'a> ParagraphAtom<'a> {
     }
 
     pub(crate) fn kind(&self) -> StructureKind {
-        outline_level(self.paragraph).map_or(StructureKind::Paragraph, |level| {
-            StructureKind::Heading { level }
-        })
+        self.paragraph
+            .outline_level()
+            .map_or(StructureKind::Paragraph, |level| StructureKind::Heading {
+                level,
+            })
     }
 
     pub(crate) fn outline_level(&self) -> Option<u8> {
-        outline_level(self.paragraph)
+        self.paragraph.outline_level()
     }
-}
-
-fn outline_level(paragraph: &Paragraph) -> Option<u8> {
-    let level = paragraph.props.get("outlineLevel")?.as_u64()?;
-    u8::try_from(level)
-        .ok()
-        .filter(|level| (1..=9).contains(level))
 }

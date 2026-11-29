@@ -21,6 +21,13 @@ impl Document {
         &self,
         validate_template_semantics: bool,
     ) -> Result<(), ModelError> {
+        reject_unknown_extra("Document", &self.extra)?;
+        reject_unknown_extra("DocumentSettings", &self.global_settings.extra)?;
+        if let Some(theme) = &self.global_settings.theme
+            && theme.format_version == crate::CURRENT_THEME_FORMAT_VERSION
+        {
+            reject_unknown_extra("ThemeSnapshot", &theme.extra)?;
+        }
         if self.page_sections.len() != 1 {
             return Err(ModelError::InvalidDocument(format!(
                 "M0 requires exactly one PageSection, got {}",
@@ -74,6 +81,7 @@ impl Document {
             }
         }
         for section in &self.page_sections {
+            reject_unknown_extra("PageSection", &section.extra)?;
             insert_id(&mut ids, &section.id)?;
             section.geometry().map_err(ModelError::from)?;
         }
@@ -272,6 +280,7 @@ fn validate_unique_language_keys<'a>(
 
 impl ParagraphLayoutStyle {
     fn validate(&self) -> Result<(), ModelError> {
+        reject_unknown_extra("ParagraphLayoutStyle", &self.extra)?;
         validate_line_spacing(&self.line_spacing)?;
         Ok(())
     }
@@ -279,6 +288,7 @@ impl ParagraphLayoutStyle {
 
 impl ParagraphLayoutOverrides {
     fn validate(&self) -> Result<(), ModelError> {
+        reject_unknown_extra("ParagraphLayoutOverrides", &self.extra)?;
         validate_non_align_alignment(self.alignment, "ParagraphLayoutOverrides")?;
         if let Some(spacing) = &self.line_spacing {
             validate_line_spacing(spacing)?;
@@ -298,7 +308,12 @@ fn validate_line_spacing(spacing: &ParagraphLineSpacing) -> Result<(), ModelErro
                 "paragraph line spacing must be positive".to_owned(),
             ));
         }
-        _ => {}
+        ParagraphLineSpacing::Natural { extra }
+        | ParagraphLineSpacing::Multiple { extra, .. }
+        | ParagraphLineSpacing::AtLeast { extra, .. }
+        | ParagraphLineSpacing::Exactly { extra, .. } => {
+            reject_unknown_extra("ParagraphLineSpacing", extra)?;
+        }
     }
     Ok(())
 }
@@ -324,11 +339,18 @@ fn validate_block<'a>(
     match block {
         Block::Paragraph(paragraph) => validate_paragraph(paragraph, depth, ids, node_count),
         Block::Equation(equation) => {
+            reject_unknown_extra("Equation", &equation.extra)?;
             insert_id(ids, &equation.id)?;
             validate_math_tree(&equation.math_tree, ids, node_count)
         }
         Block::Align(align) => validate_align(align, depth, ids, node_count),
         Block::Environment(environment) => {
+            reject_unknown_extra("BlockEnvironment", &environment.extra)?;
+            let allowed = match environment.kind {
+                BlockEnvironmentKind::Custom => &["displayName"][..],
+                BlockEnvironmentKind::Section | BlockEnvironmentKind::Alignment => &[],
+            };
+            validate_registered_props("BlockEnvironment", &environment.props, allowed)?;
             if environment.kind != BlockEnvironmentKind::Alignment {
                 validate_non_align_alignment(environment.alignment, "BlockEnvironment")?;
             }
@@ -366,7 +388,17 @@ fn validate_block<'a>(
             Ok(())
         }
         Block::Table(table) => validate_table(table, depth, table_depth, ids, node_count),
-        Block::ExplicitBreak(_) | Block::Opaque(_) => Ok(()),
+        Block::ExplicitBreak(page_break) => {
+            reject_unknown_extra("ExplicitBreak", &page_break.extra)?;
+            if !page_break.is_page() {
+                return Err(ModelError::InvalidDocument(format!(
+                    "unsupported ExplicitBreak kind: {}",
+                    page_break.kind
+                )));
+            }
+            Ok(())
+        }
+        Block::Opaque(_) => Ok(()),
     }
 }
 
@@ -470,8 +502,10 @@ fn validate_align<'a>(
 ) -> Result<(), ModelError> {
     insert_id(ids, &align.id)?;
     reject_retired_math_fields(&align.extra, &["source"])?;
+    reject_unknown_extra("Align", &align.extra)?;
     for row in &align.rows {
         validate_depth(depth + 1, node_count)?;
+        reject_unknown_extra("MathAlignRow", &row.extra)?;
         insert_id(ids, &row.id)?;
         for cell in &row.cells {
             validate_math_tree(cell, ids, node_count)?;
@@ -508,11 +542,17 @@ fn validate_paragraph<'a>(
 ) -> Result<(), ModelError> {
     validate_depth(depth, node_count)?;
     insert_id(ids, &paragraph.id)?;
+    reject_unknown_extra("Paragraph", &paragraph.extra)?;
     if let Some(language) = &paragraph.language {
         validate_language_tag(language)?;
     }
     if let Some(layout) = &paragraph.layout {
         layout.validate()?;
+    }
+    if !paragraph.mark_style.is_empty() {
+        return Err(ModelError::InvalidDocument(
+            "Paragraph markStyle must be empty".to_owned(),
+        ));
     }
     for property in ["fontFamily", "bold", "italic"] {
         if paragraph.props.contains_key(property) {
@@ -521,6 +561,12 @@ fn validate_paragraph<'a>(
                 property: property.to_owned(),
             });
         }
+    }
+    validate_registered_props("Paragraph", &paragraph.props, &["outlineLevel"])?;
+    if paragraph.props.contains_key("outlineLevel") && paragraph.outline_level().is_none() {
+        return Err(ModelError::InvalidDocument(
+            "Paragraph outlineLevel must be an integer from 1 through 9".to_owned(),
+        ));
     }
     for content in &paragraph.inlines {
         validate_paragraph_content(content, depth + 1, ids, node_count)?;
@@ -544,16 +590,17 @@ fn validate_paragraph_content<'a>(
             Ok(())
         }
         ParagraphContent::Math(math) => {
+            reject_unknown_extra("InlineMath", &math.extra)?;
             insert_id(ids, &math.id)?;
             validate_math_tree(&math.math_tree, ids, node_count)?;
             validate_inline_math_root(&math.math_tree.root)
         }
         ParagraphContent::Environment(environment) => {
+            reject_unknown_extra("InlineEnvironment", &environment.extra)?;
             insert_id(ids, &environment.id)?;
             validate_environment_props(environment.kind, &environment.props)?;
             if environment.kind == InlineEnvironmentKind::Alignment
                 && (environment.definition_id.is_some()
-                    || environment.props.keys().any(|key| key != "alignment")
                     || environment.children.iter().any(contains_inline_alignment))
             {
                 return Err(ModelError::InvalidDocument(
@@ -566,7 +613,8 @@ fn validate_paragraph_content<'a>(
             }
             Ok(())
         }
-        ParagraphContent::SoftBreak(_) | ParagraphContent::Opaque(_) => Ok(()),
+        ParagraphContent::SoftBreak(value) => reject_unknown_extra("SoftBreak", &value.extra),
+        ParagraphContent::Opaque(_) => Ok(()),
     }
 }
 
@@ -585,22 +633,28 @@ fn contains_inline_alignment(content: &ParagraphContent) -> bool {
 
 /// InlineMath 根流中的 TextFlow（包括透明 Row 与根行内环境后）必须提升到 Paragraph。
 /// MathNode 固定操作数中的 TextFlow 属于数学树，仍由通用 MathFlow 校验。
+fn inline_math_root_text_flow_error() -> ModelError {
+    ModelError::InvalidDocument("InlineMath root TextFlow must be promoted to Paragraph".to_owned())
+}
+
+fn is_transparent_inline_math_root_row(kind: MathNodeKind) -> bool {
+    kind == MathNodeKind::Row
+}
+
 fn validate_inline_math_root(flow: &MathFlow) -> Result<(), ModelError> {
-    fn validate_root_content(content: &MathContent) -> Result<(), ModelError> {
+    fn validate_content(content: &MathContent) -> Result<(), ModelError> {
         match content {
-            MathContent::Text(_) => Err(ModelError::InvalidDocument(
-                "InlineMath root TextFlow must be promoted to Paragraph".to_owned(),
-            )),
+            MathContent::Text(_) => Err(inline_math_root_text_flow_error()),
             MathContent::Environment(environment) => {
                 for child in &environment.children {
-                    validate_root_content(child)?;
+                    validate_content(child)?;
                 }
                 Ok(())
             }
-            MathContent::Math(node) if node.kind == MathNodeKind::Row => {
+            MathContent::Math(node) if is_transparent_inline_math_root_row(node.kind) => {
                 for child_flow in &node.children {
                     for child in &child_flow.content {
-                        validate_root_content(child)?;
+                        validate_content(child)?;
                     }
                 }
                 Ok(())
@@ -610,7 +664,60 @@ fn validate_inline_math_root(flow: &MathFlow) -> Result<(), ModelError> {
     }
 
     for content in &flow.content {
-        validate_root_content(content)?;
+        validate_content(content)?;
+    }
+    Ok(())
+}
+
+/// 不透明载体只检查已知透明根节点，不进入未知子树。
+pub(super) fn validate_inline_math_root_value(root: &Value) -> Result<(), ModelError> {
+    fn visit_content(value: &Value) -> Result<(), ModelError> {
+        let Some(object) = value.as_object() else {
+            return Ok(());
+        };
+        match object.get("type").and_then(Value::as_str) {
+            Some("text") => Err(inline_math_root_text_flow_error()),
+            Some("math") => {
+                let kind = object.get("kind").and_then(Value::as_str).and_then(|kind| {
+                    serde_json::from_value::<MathNodeKind>(Value::String(kind.to_owned())).ok()
+                });
+                if kind.is_some_and(is_transparent_inline_math_root_row)
+                    && let Some(flows) = object.get("children").and_then(Value::as_array)
+                {
+                    for flow in flows {
+                        if let Some(content) = flow.get("content").and_then(Value::as_array) {
+                            for child in content {
+                                visit_content(child)?;
+                            }
+                        }
+                    }
+                }
+                Ok(())
+            }
+            Some("environment")
+                if object.get("scope").and_then(Value::as_str) == Some("inline")
+                    && object
+                        .get("kind")
+                        .and_then(Value::as_str)
+                        .and_then(InlineEnvironmentKind::from_storage_name)
+                        .is_some() =>
+            {
+                if let Some(children) = object.get("children").and_then(Value::as_array) {
+                    for child in children {
+                        visit_content(child)?;
+                    }
+                }
+                Ok(())
+            }
+            _ => Ok(()),
+        }
+    }
+
+    let Some(content) = root.get("content").and_then(Value::as_array) else {
+        return Ok(());
+    };
+    for item in content {
+        visit_content(item)?;
     }
     Ok(())
 }
@@ -627,12 +734,13 @@ fn validate_math_tree<'a>(
         )));
     }
     reject_retired_math_fields(&tree.extra, &["source"])?;
+    reject_unknown_extra("MathTree", &tree.extra)?;
     let mut budget = MathValidationBudget::default();
-    add_math_extra_bytes(&tree.extra, &mut budget.payload_bytes)?;
     validate_math_flow(&tree.root, 0, None, ids, node_count, &mut budget)
 }
 
 fn validate_text_flow(text: &TextFlow) -> Result<(), ModelError> {
+    reject_unknown_extra("TextFlow", &text.extra)?;
     for run in &text.runs {
         validate_run(run)?;
     }
@@ -648,6 +756,7 @@ pub(super) fn validate_run(run: &Run) -> Result<(), ModelError> {
     if let Some(language) = &run.language {
         validate_language_tag(language)?;
     }
+    reject_unknown_extra("Run", &run.extra)?;
     for property in ["fontFamily", "bold", "italic"] {
         if run.props.contains_key(property) {
             return Err(ModelError::ForbiddenDirectFormat {
@@ -655,6 +764,25 @@ pub(super) fn validate_run(run: &Run) -> Result<(), ModelError> {
                 property: property.to_owned(),
             });
         }
+    }
+    validate_registered_props("Run", &run.props, &["underline"])?;
+    if run.props.contains_key("underline") && !run.has_underline() {
+        return Err(ModelError::InvalidDocument(
+            "Run underline must be true or absent".to_owned(),
+        ));
+    }
+    Ok(())
+}
+
+fn validate_registered_props(
+    node: &str,
+    props: &BTreeMap<String, Value>,
+    supported: &[&str],
+) -> Result<(), ModelError> {
+    if let Some(property) = props.keys().find(|key| !supported.contains(&key.as_str())) {
+        return Err(ModelError::InvalidDocument(format!(
+            "unsupported {node} property: {property}"
+        )));
     }
     Ok(())
 }
@@ -679,7 +807,7 @@ fn validate_math_flow<'a>(
     budget.node_count = budget.node_count.saturating_add(1);
     budget.payload_bytes = budget.payload_bytes.saturating_add(flow.id.0.len());
     reject_retired_math_fields(&flow.extra, &["sourceRange"])?;
-    add_math_extra_bytes(&flow.extra, &mut budget.payload_bytes)?;
+    reject_unknown_extra("MathFlow", &flow.extra)?;
     validate_depth(depth, node_count)?;
     insert_id(ids, &flow.id)?;
     if budget.node_count > MAX_MATH_TREE_NODES || budget.payload_bytes > MAX_MATH_TREE_PAYLOAD_BYTES
@@ -725,7 +853,6 @@ fn validate_math_content<'a>(
         MathContent::Text(text) => {
             count_math_node(budget)?;
             validate_math_text_flow(text)?;
-            add_math_extra_bytes(&text.extra, &mut budget.payload_bytes)?;
             for run in &text.runs {
                 count_document_node(node_count)?;
                 count_math_node(budget)?;
@@ -733,8 +860,7 @@ fn validate_math_content<'a>(
                     .payload_bytes
                     .saturating_add(run.text.len())
                     .saturating_add(run.language.as_ref().map_or(0, String::len));
-                add_math_extra_bytes(&run.props, &mut budget.payload_bytes)?;
-                add_math_extra_bytes(&run.extra, &mut budget.payload_bytes)?;
+                add_math_property_bytes(&run.props, &mut budget.payload_bytes)?;
             }
             Ok(())
         }
@@ -745,15 +871,15 @@ fn validate_math_content<'a>(
                 ));
             }
             count_math_node(budget)?;
+            reject_retired_math_fields(&environment.extra, &["sourceRange"])?;
+            reject_unknown_extra("InlineEnvironment", &environment.extra)?;
             insert_id(ids, &environment.id)?;
             budget.payload_bytes = budget
                 .payload_bytes
                 .saturating_add(environment.id.0.len())
                 .saturating_add(environment.definition_id.as_ref().map_or(0, String::len));
-            reject_retired_math_fields(&environment.extra, &["sourceRange"])?;
-            add_math_extra_bytes(&environment.extra, &mut budget.payload_bytes)?;
-            add_math_extra_bytes(&environment.props, &mut budget.payload_bytes)?;
             validate_environment_props(environment.kind, &environment.props)?;
+            add_math_property_bytes(&environment.props, &mut budget.payload_bytes)?;
             for child in &environment.children {
                 validate_math_content(child, depth + 1, ids, node_count, budget)?;
             }
@@ -761,8 +887,7 @@ fn validate_math_content<'a>(
         }
         MathContent::SoftBreak(value) => {
             count_math_node(budget)?;
-            add_math_extra_bytes(&value.extra, &mut budget.payload_bytes)?;
-            Ok(())
+            reject_unknown_extra("SoftBreak", &value.extra)
         }
         MathContent::Opaque(_) => count_math_node(budget),
     }
@@ -772,6 +897,12 @@ pub(super) fn validate_environment_props(
     kind: InlineEnvironmentKind,
     props: &BTreeMap<String, Value>,
 ) -> Result<(), ModelError> {
+    let property = match kind {
+        InlineEnvironmentKind::Bold | InlineEnvironmentKind::Italic => "enabled",
+        InlineEnvironmentKind::Font => "fontFamily",
+        InlineEnvironmentKind::Alignment => "alignment",
+    };
+    validate_registered_props("InlineEnvironment", props, &[property])?;
     if kind == InlineEnvironmentKind::Alignment
         && super::inline_environment::inline_alignment_from_props(props).is_none()
     {
@@ -820,7 +951,7 @@ fn validate_math_node<'a>(
             bytes.saturating_add(key.len()).saturating_add(value.len())
         }));
     reject_retired_math_fields(&node.extra, &["sourceRange"])?;
-    add_math_extra_bytes(&node.extra, &mut budget.payload_bytes)?;
+    reject_unknown_extra("MathNode", &node.extra)?;
     if budget.payload_bytes > MAX_MATH_TREE_PAYLOAD_BYTES {
         return Err(ModelError::InvalidDocument(
             "math tree payload exceeds byte limit".to_owned(),
@@ -831,17 +962,10 @@ fn validate_math_node<'a>(
         .children
         .iter()
         .map(|flow| {
-            match flow.content.iter().find_map(|content| match content {
+            super::math::operand_primary_kind(&flow.content, |content| match content {
                 MathContent::Math(node) => Some(node.kind),
                 _ => None,
-            }) {
-                Some(
-                    kind @ (MathNodeKind::Placeholder
-                    | MathNodeKind::Hline
-                    | MathNodeKind::Intertext),
-                ) => kind,
-                _ => MathNodeKind::Row,
-            }
+            })
         })
         .collect::<Vec<_>>();
     if !super::math::math_node_attributes_supported(
@@ -877,6 +1001,19 @@ fn reject_retired_math_fields(
     Ok(())
 }
 
+fn reject_unknown_extra(
+    node: &str,
+    extra: &std::collections::BTreeMap<String, Value>,
+) -> Result<(), ModelError> {
+    if extra.is_empty() {
+        Ok(())
+    } else {
+        Err(ModelError::InvalidDocument(format!(
+            "unknown fields are not permitted on {node}"
+        )))
+    }
+}
+
 fn count_math_node(budget: &mut MathValidationBudget) -> Result<(), ModelError> {
     budget.node_count = budget.node_count.saturating_add(1);
     if budget.node_count > MAX_MATH_TREE_NODES {
@@ -887,59 +1024,16 @@ fn count_math_node(budget: &mut MathValidationBudget) -> Result<(), ModelError> 
     Ok(())
 }
 
-fn add_math_extra_bytes(
-    extra: &std::collections::BTreeMap<String, Value>,
+/// 数学文本的已校验属性仅含字符串和布尔值，按原有键和值的预算计量。
+fn add_math_property_bytes(
+    props: &BTreeMap<String, Value>,
     total: &mut usize,
 ) -> Result<(), ModelError> {
-    *total = total.saturating_add(extra.len());
-    if *total > MAX_MATH_TREE_PAYLOAD_BYTES {
-        return Err(ModelError::InvalidDocument(
-            "math tree payload exceeds byte limit".to_owned(),
-        ));
-    }
-    let mut pending = extra
-        .iter()
-        .map(|(key, value)| {
-            *total = total.saturating_add(key.len());
-            (value, 1usize)
-        })
-        .collect::<Vec<_>>();
-    while let Some((value, depth)) = pending.pop() {
-        if depth > MAX_DOCUMENT_NESTING_DEPTH {
-            return Err(ModelError::NestingLimit);
-        }
-        match value {
-            Value::String(text) => *total = total.saturating_add(text.len()),
-            Value::Array(values) => {
-                *total = total.saturating_add(values.len());
-                if *total > MAX_MATH_TREE_PAYLOAD_BYTES {
-                    return Err(ModelError::InvalidDocument(
-                        "math tree payload exceeds byte limit".to_owned(),
-                    ));
-                }
-                pending.extend(values.iter().map(|value| (value, depth + 1)));
-            }
-            Value::Object(values) => {
-                *total = total.saturating_add(values.len());
-                if *total > MAX_MATH_TREE_PAYLOAD_BYTES {
-                    return Err(ModelError::InvalidDocument(
-                        "math tree payload exceeds byte limit".to_owned(),
-                    ));
-                }
-                for (key, value) in values {
-                    *total = total.saturating_add(key.len());
-                    pending.push((value, depth + 1));
-                }
-            }
-            Value::Null | Value::Bool(_) | Value::Number(_) => {
-                *total = total.saturating_add(1);
-            }
-        }
-        if *total > MAX_MATH_TREE_PAYLOAD_BYTES {
-            return Err(ModelError::InvalidDocument(
-                "math tree payload exceeds byte limit".to_owned(),
-            ));
-        }
+    *total = total.saturating_add(props.len());
+    for (key, value) in props {
+        *total = total
+            .saturating_add(key.len())
+            .saturating_add(value.as_str().map_or(1, str::len));
     }
     if *total > MAX_MATH_TREE_PAYLOAD_BYTES {
         return Err(ModelError::InvalidDocument(

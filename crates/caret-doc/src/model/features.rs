@@ -396,15 +396,8 @@ fn collect_text_flow_features(text: &TextFlow, features: &mut BTreeSet<String>) 
         if run.language.is_some() {
             features.insert("caret.text.language-tags".to_owned());
         }
-        if let Some(value) = run.props.get("underline") {
-            features.insert(
-                if value.is_boolean() {
-                    "caret.text.underline"
-                } else {
-                    "caret.text.underline.extended"
-                }
-                .to_owned(),
-            );
+        if run.has_underline() {
+            features.insert("caret.text.underline".to_owned());
         }
     }
 }

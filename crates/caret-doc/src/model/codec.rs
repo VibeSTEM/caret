@@ -1,4 +1,4 @@
-//! 编解码语义节点并保留未知字段。
+//! 编解码语义节点，拒绝已知结构的未知字段并保留未知节点。
 //
 // SPDX-License-Identifier: Apache-2.0
 // 署名：Yuki Lu
@@ -15,6 +15,7 @@ pub(crate) fn block_from_value(value: Value) -> Result<Block, ModelError> {
     };
     match object.get("type").and_then(Value::as_str) {
         Some("equation") => {
+            reject_known_fields(object, &["type", "id", "mathTree"], "equation")?;
             let mut ids = BTreeSet::new();
             if !valid_node_id(object) || !insert_known_id(object, &mut ids) {
                 return Err(invalid_math_encoding("equation id"));
@@ -27,30 +28,59 @@ pub(crate) fn block_from_value(value: Value) -> Result<Block, ModelError> {
                 MathTreeSupport::Invalid => Err(invalid_math_encoding("equation mathTree")),
             }
         }
-        Some("align") => match supported_align(object) {
-            MathTreeSupport::Known => serde_json::from_value(without_fields(value, &["type"])?)
-                .map(Block::Align)
-                .map_err(|error| ModelError::InvalidDocument(error.to_string())),
-            MathTreeSupport::FutureOpaque => Ok(Block::Opaque(OpaqueNode { raw: value })),
-            MathTreeSupport::Invalid => Err(invalid_math_encoding("align mathTree")),
-        },
-        Some("paragraph") => serde_json::from_value(without_fields(value, &["type"])?)
-            .map(Block::Paragraph)
-            .map_err(|error| ModelError::InvalidDocument(error.to_string())),
+        Some("align") => {
+            reject_known_fields(object, &["type", "id", "rows"], "align")?;
+            match supported_align(object) {
+                MathTreeSupport::Known => serde_json::from_value(without_fields(value, &["type"])?)
+                    .map(Block::Align)
+                    .map_err(|error| ModelError::InvalidDocument(error.to_string())),
+                MathTreeSupport::FutureOpaque => Ok(Block::Opaque(OpaqueNode { raw: value })),
+                MathTreeSupport::Invalid => Err(invalid_math_encoding("align mathTree")),
+            }
+        }
+        Some("paragraph") => {
+            reject_known_fields(
+                object,
+                &[
+                    "type",
+                    "id",
+                    "language",
+                    "layout",
+                    "inlines",
+                    "markStyle",
+                    "props",
+                ],
+                "paragraph",
+            )?;
+            serde_json::from_value(without_fields(value, &["type"])?)
+                .map(Block::Paragraph)
+                .map_err(|error| ModelError::InvalidDocument(error.to_string()))
+        }
         Some("environment") if object.get("scope").and_then(Value::as_str) == Some("block") => {
-            let kind = object.get("kind").and_then(Value::as_str);
-            match kind {
+            match object.get("kind").and_then(Value::as_str) {
                 Some("section") | Some("custom") | Some("alignment") => {
                     parse_block_environment(value)
                 }
-                _ => Ok(Block::Opaque(OpaqueNode { raw: value })),
+                Some(_) => Ok(Block::Opaque(OpaqueNode { raw: value })),
+                None => Err(ModelError::InvalidDocument(
+                    "block environment kind is missing or invalid".to_owned(),
+                )),
             }
         }
+        Some("environment") => validate_environment_scope(object, "inline")
+            .map(|()| Block::Opaque(OpaqueNode { raw: value })),
         Some("table") => parse_table(value),
-        Some("explicitBreak") => serde_json::from_value(without_fields(value, &["type"])?)
-            .map(Block::ExplicitBreak)
-            .map_err(|error| ModelError::InvalidDocument(error.to_string())),
-        _ => Ok(Block::Opaque(OpaqueNode { raw: value })),
+        Some("explicitBreak") => {
+            reject_known_fields(object, &["type", "kind"], "explicitBreak")?;
+            serde_json::from_value(without_fields(value, &["type"])?)
+                .map(Block::ExplicitBreak)
+                .map_err(|error| ModelError::InvalidDocument(error.to_string()))
+        }
+        Some(node_type) if is_known_node_type(node_type) => {
+            Err(wrong_container_type(node_type, "block"))
+        }
+        Some(_) => Ok(Block::Opaque(OpaqueNode { raw: value })),
+        None => Err(missing_node_type()),
     }
 }
 
@@ -62,6 +92,7 @@ pub(crate) fn paragraph_content_from_value(value: Value) -> Result<ParagraphCont
     };
     match object.get("type").and_then(Value::as_str) {
         Some("inlineMath") => {
+            reject_known_fields(object, &["type", "id", "mathTree"], "inlineMath")?;
             let mut ids = BTreeSet::new();
             if !valid_node_id(object) || !insert_known_id(object, &mut ids) {
                 return Err(invalid_math_encoding("inlineMath id"));
@@ -71,6 +102,7 @@ pub(crate) fn paragraph_content_from_value(value: Value) -> Result<ParagraphCont
                     .map(ParagraphContent::Math)
                     .map_err(|error| ModelError::InvalidDocument(error.to_string())),
                 MathTreeSupport::FutureOpaque => {
+                    validate_inline_math_root_before_opaque(object.get("mathTree"))?;
                     Ok(ParagraphContent::Opaque(OpaqueNode { raw: value }))
                 }
                 MathTreeSupport::Invalid => Err(invalid_math_encoding("inlineMath mathTree")),
@@ -79,23 +111,35 @@ pub(crate) fn paragraph_content_from_value(value: Value) -> Result<ParagraphCont
         Some("text") if object.get("runs").is_some() && !object.contains_key("text") => {
             parse_text_flow(value).map(ParagraphContent::Text)
         }
-        Some("text") => Ok(ParagraphContent::Opaque(OpaqueNode { raw: value })),
-        Some("softBreak") => serde_json::from_value(without_fields(value, &["type"])?)
-            .map(ParagraphContent::SoftBreak)
-            .map_err(|error| ModelError::InvalidDocument(error.to_string())),
+        Some("text") => Err(ModelError::InvalidDocument(
+            "text node must contain runs and no legacy text field".to_owned(),
+        )),
+        Some("softBreak") => {
+            reject_known_fields(object, &["type"], "softBreak")?;
+            serde_json::from_value(without_fields(value, &["type"])?)
+                .map(ParagraphContent::SoftBreak)
+                .map_err(|error| ModelError::InvalidDocument(error.to_string()))
+        }
         Some("environment") if object.get("scope").and_then(Value::as_str) == Some("inline") => {
             let kind = object.get("kind").and_then(Value::as_str);
-            if kind
-                .and_then(InlineEnvironmentKind::from_storage_name)
-                .is_some()
-            {
-                parse_inline_environment(value, paragraph_content_from_value)
-                    .map(ParagraphContent::Environment)
-            } else {
-                Ok(ParagraphContent::Opaque(OpaqueNode { raw: value }))
+            match kind {
+                Some(kind) if InlineEnvironmentKind::from_storage_name(kind).is_some() => {
+                    parse_inline_environment(value, paragraph_content_from_value)
+                        .map(ParagraphContent::Environment)
+                }
+                Some(_) => Ok(ParagraphContent::Opaque(OpaqueNode { raw: value })),
+                None => Err(ModelError::InvalidDocument(
+                    "inline environment kind is missing or invalid".to_owned(),
+                )),
             }
         }
-        _ => Ok(ParagraphContent::Opaque(OpaqueNode { raw: value })),
+        Some("environment") => validate_environment_scope(object, "block")
+            .map(|()| ParagraphContent::Opaque(OpaqueNode { raw: value })),
+        Some(node_type) if is_known_node_type(node_type) => {
+            Err(wrong_container_type(node_type, "paragraph content"))
+        }
+        Some(_) => Ok(ParagraphContent::Opaque(OpaqueNode { raw: value })),
+        None => Err(missing_node_type()),
     }
 }
 
@@ -112,23 +156,86 @@ pub(crate) fn math_content_from_value(value: Value) -> Result<MathContent, Model
         Some("text") if object.get("runs").is_some() && !object.contains_key("text") => {
             parse_text_flow(value).map(MathContent::Text)
         }
-        Some("text") => Ok(MathContent::Opaque(OpaqueNode { raw: value })),
-        Some("softBreak") => serde_json::from_value(without_fields(value, &["type"])?)
-            .map(MathContent::SoftBreak)
-            .map_err(|error| ModelError::InvalidDocument(error.to_string())),
+        Some("text") => Err(ModelError::InvalidDocument(
+            "text node must contain runs and no legacy text field".to_owned(),
+        )),
+        Some("softBreak") => {
+            reject_known_fields(object, &["type"], "softBreak")?;
+            serde_json::from_value(without_fields(value, &["type"])?)
+                .map(MathContent::SoftBreak)
+                .map_err(|error| ModelError::InvalidDocument(error.to_string()))
+        }
         Some("environment") if object.get("scope").and_then(Value::as_str) == Some("inline") => {
             let kind = object.get("kind").and_then(Value::as_str);
-            if kind
-                .and_then(InlineEnvironmentKind::from_storage_name)
-                .is_some()
-            {
-                parse_inline_environment(value, math_content_from_value)
-                    .map(MathContent::Environment)
-            } else {
-                Ok(MathContent::Opaque(OpaqueNode { raw: value }))
+            match kind {
+                Some(kind) if InlineEnvironmentKind::from_storage_name(kind).is_some() => {
+                    parse_inline_environment(value, math_content_from_value)
+                        .map(MathContent::Environment)
+                }
+                Some(_) => Ok(MathContent::Opaque(OpaqueNode { raw: value })),
+                None => Err(ModelError::InvalidDocument(
+                    "inline environment kind is missing or invalid".to_owned(),
+                )),
             }
         }
-        _ => Ok(MathContent::Opaque(OpaqueNode { raw: value })),
+        Some("environment") => validate_environment_scope(object, "block")
+            .map(|()| MathContent::Opaque(OpaqueNode { raw: value })),
+        Some(node_type) if is_known_node_type(node_type) => {
+            Err(wrong_container_type(node_type, "math content"))
+        }
+        Some(_) => Ok(MathContent::Opaque(OpaqueNode { raw: value })),
+        None => Err(missing_node_type()),
+    }
+}
+
+fn missing_node_type() -> ModelError {
+    ModelError::InvalidDocument("node type is missing or invalid".to_owned())
+}
+
+fn is_known_node_type(node_type: &str) -> bool {
+    matches!(
+        node_type,
+        "paragraph"
+            | "equation"
+            | "align"
+            | "environment"
+            | "table"
+            | "explicitBreak"
+            | "inlineMath"
+            | "text"
+            | "softBreak"
+            | "math"
+            | "run"
+    )
+}
+
+fn wrong_container_type(node_type: &str, container: &str) -> ModelError {
+    let message = if node_type == "run" {
+        "legacy inline run node".to_owned()
+    } else {
+        format!("known node type {node_type} is invalid in {container}")
+    };
+    ModelError::InvalidDocument(message)
+}
+
+/// `FutureOpaque` 载体不做完整解码，但仍检查已知透明根结构中的 TextFlow。
+fn validate_inline_math_root_before_opaque(tree: Option<&Value>) -> Result<(), ModelError> {
+    let root = tree
+        .and_then(Value::as_object)
+        .and_then(|tree| tree.get("root"))
+        .ok_or_else(|| invalid_math_encoding("inlineMath root"))?;
+    super::validation::validate_inline_math_root_value(root)
+}
+
+fn validate_environment_scope(
+    object: &Map<String, Value>,
+    incompatible_scope: &str,
+) -> Result<(), ModelError> {
+    match object.get("scope").and_then(Value::as_str) {
+        Some(scope) if scope != incompatible_scope => Ok(()),
+        _ => Err(ModelError::InvalidDocument(
+            "environment scope is missing or invalid for this content position".to_owned(),
+        )),
     }
 }
 
@@ -142,9 +249,10 @@ fn parse_text_flow(value: Value) -> Result<TextFlow, ModelError> {
         serde_json::from_value(value)
             .map_err(|error| ModelError::InvalidDocument(error.to_string()))
     })?;
+    reject_unknown_fields(&object, "text flow")?;
     Ok(TextFlow {
         runs,
-        extra: object.into_iter().collect(),
+        extra: BTreeMap::new(),
     })
 }
 
@@ -204,6 +312,9 @@ fn supported_math_tree_with_ids(
     let Some(tree) = value.and_then(Value::as_object) else {
         return MathTreeSupport::Invalid;
     };
+    if !has_only_fields(tree, &["schemaVersion", "root", "source"]) {
+        return MathTreeSupport::Invalid;
+    }
     let Some(version) = tree.get("schemaVersion").and_then(Value::as_u64) else {
         return MathTreeSupport::Invalid;
     };
@@ -289,7 +400,7 @@ fn supported_math_flow(value: &Value, parent: Option<super::MathNodeKind>) -> Ma
     let Some(flow) = value.as_object() else {
         return MathTreeSupport::Invalid;
     };
-    if !valid_node_id(flow) {
+    if !valid_node_id(flow) || !has_only_fields(flow, &["id", "content", "sourceRange"]) {
         return MathTreeSupport::Invalid;
     }
     let Some(content) = flow.get("content").and_then(Value::as_array) else {
@@ -314,13 +425,15 @@ fn supported_math_content_with_parent(
     match content.get("type").and_then(Value::as_str) {
         Some("math") => supported_math_node(value, parent),
         Some("text") => supported_math_text(value),
-        Some("softBreak") => MathTreeSupport::Known,
+        Some("softBreak") if has_only_fields(content, &["type"]) => MathTreeSupport::Known,
+        Some("softBreak") => MathTreeSupport::Invalid,
         Some("environment") => match content.get("scope").and_then(Value::as_str) {
             Some("inline") => supported_inline_environment(value),
             Some("block") => MathTreeSupport::Invalid,
             Some(_) => MathTreeSupport::FutureOpaque,
             None => MathTreeSupport::Invalid,
         },
+        Some(node_type) if is_known_node_type(node_type) => MathTreeSupport::Invalid,
         Some(_) => MathTreeSupport::FutureOpaque,
         None => MathTreeSupport::Invalid,
     }
@@ -330,7 +443,10 @@ fn supported_math_text(value: &Value) -> MathTreeSupport {
     let Some(object) = value.as_object() else {
         return MathTreeSupport::Invalid;
     };
-    if object.contains_key("text") || !matches!(object.get("runs"), Some(Value::Array(_))) {
+    if object.contains_key("text")
+        || !has_only_fields(object, &["type", "runs", "sourceRange", "sourceMap"])
+        || !matches!(object.get("runs"), Some(Value::Array(_)))
+    {
         return MathTreeSupport::Invalid;
     }
     let Ok(value) = without_fields(value.clone(), &["type"]) else {
@@ -360,6 +476,21 @@ fn supported_inline_environment(value: &Value) -> MathTreeSupport {
     let Some(kind) = InlineEnvironmentKind::from_storage_name(kind_name) else {
         return MathTreeSupport::FutureOpaque;
     };
+    if !has_only_fields(
+        object,
+        &[
+            "type",
+            "scope",
+            "kind",
+            "id",
+            "definitionId",
+            "props",
+            "children",
+            "sourceRange",
+        ],
+    ) {
+        return MathTreeSupport::Invalid;
+    }
     if kind == InlineEnvironmentKind::Alignment {
         return MathTreeSupport::Invalid;
     }
@@ -405,6 +536,9 @@ fn supported_align(object: &Map<String, Value>) -> MathTreeSupport {
         let Some(row) = row.as_object() else {
             return result.combine(MathTreeSupport::Invalid);
         };
+        if !has_only_fields(row, &["id", "cells"]) {
+            return result.combine(MathTreeSupport::Invalid);
+        }
         if !valid_node_id(row) || !insert_known_id(row, &mut ids) {
             return result.combine(MathTreeSupport::Invalid);
         }
@@ -431,80 +565,29 @@ fn supported_align(object: &Map<String, Value>) -> MathTreeSupport {
     })
 }
 
-/// raw 扫描历史边界策略。
-///
-/// 类型解码严格校验已知节点；raw 扫描保留较早的输入容忍政策，以免改变
-/// capability/retired-field 扫描的遍历范围。
-#[derive(Clone, Copy)]
-struct MathNodeSupportPolicy {
-    flows: MathFlowKindPolicy,
-}
-
-/// 操作数流 primary kind 的既有推断方式。
-#[derive(Clone, Copy)]
-enum MathFlowKindPolicy {
-    /// 类型解码器：按 typed 校验规则取首个已知数学项，未知项不改变槽位推断。
-    Decoder,
-    /// raw 退役字段扫描：类别无法确定的单元素操作数流按 `Row` 继续检查。
-    RawScan,
-    /// raw 能力扫描：按流中首个数学内容宽松推断，无法确定时按 `Row`。
-    RawCapability,
-}
-
-impl MathNodeSupportPolicy {
-    const DECODER: Self = Self {
-        flows: MathFlowKindPolicy::Decoder,
-    };
-    const RAW_SCAN: Self = Self {
-        flows: MathFlowKindPolicy::RawScan,
-    };
-    const RAW_CAPABILITY: Self = Self {
-        flows: MathFlowKindPolicy::RawCapability,
-    };
-}
-
 impl super::MathNodeKind {
     /// 判定单个原始数学节点是否为类型解码器可解释的形态。
     ///
-    /// 返回值是该节点的类别；`None` 表示当前 schema 的节点字段或结构无效。未知 kind
-    /// 在此调用前由 raw JSON 边界识别为未知节点类型。与 raw 扫描共用属性/结构实现，
-    /// 但保留类型解码器的既有输入边界（见 `MathNodeSupportPolicy`）。
+    /// 返回已知节点的类别；遇到未知 kind 或无效的已知节点时返回 `None`。
+    /// 操作数主类型使用共享的 primary kind 分类规则。
     pub(crate) fn supported_from_storage(
         object: &Map<String, Value>,
         parent: Option<Self>,
     ) -> Option<Self> {
-        Self::supported_with_policy(object, parent, MathNodeSupportPolicy::DECODER)
-    }
-
-    /// 判定单个原始数学节点是否为 raw 退役字段扫描可解释的形态。
-    ///
-    /// 保留旧 raw 检查的既有边界：非字符串 `text` 视为不可解释；类别无法确定的
-    /// 单元素操作数流按 `Row` 处理，以便继续检查节点自身的退役字段。
-    pub(crate) fn supported_for_raw_scan(
-        object: &Map<String, Value>,
-        parent: Option<Self>,
-    ) -> Option<Self> {
-        Self::supported_with_policy(object, parent, MathNodeSupportPolicy::RAW_SCAN)
-    }
-
-    /// 判定单个原始数学节点是否为 raw 能力扫描可解释的形态。
-    ///
-    /// 保留旧能力扫描的既有边界：非字符串 `text` 视为不可解释；操作数类别按流中
-    /// 首个数学内容宽松推断，推断失败时按 `Row` 处理。
-    pub(crate) fn supported_for_capability_scan(
-        object: &Map<String, Value>,
-        parent: Option<Self>,
-    ) -> Option<Self> {
-        Self::supported_with_policy(object, parent, MathNodeSupportPolicy::RAW_CAPABILITY)
-    }
-
-    /// 属性/结构判定的共享实现；输入容忍边界完全由策略决定，三条调用路径各自
-    /// 传入与自己旧实现一致的政策。
-    fn supported_with_policy(
-        object: &Map<String, Value>,
-        parent: Option<Self>,
-        policy: MathNodeSupportPolicy,
-    ) -> Option<Self> {
+        if !has_only_fields(
+            object,
+            &[
+                "type",
+                "id",
+                "kind",
+                "children",
+                "text",
+                "attributes",
+                "sourceRange",
+            ],
+        ) {
+            return None;
+        }
         let kind_name = object.get("kind").and_then(Value::as_str)?;
         let kind: Self = serde_json::from_value(Value::String(kind_name.to_owned())).ok()?;
         let mut attributes = BTreeMap::new();
@@ -518,7 +601,7 @@ impl super::MathNodeKind {
             None => Vec::new(),
             Some(Value::Array(children)) => children
                 .iter()
-                .map(|flow| math_flow_primary_kind(flow, policy.flows))
+                .map(math_flow_primary_kind)
                 .collect::<Option<Vec<_>>>()?,
             Some(_) => return None,
         };
@@ -565,80 +648,17 @@ fn supported_math_node(value: &Value, parent: Option<super::MathNodeKind>) -> Ma
         })
 }
 
-/// 按调用方的既有边界推断操作数流的 primary kind。
-fn math_flow_primary_kind(flow: &Value, policy: MathFlowKindPolicy) -> Option<super::MathNodeKind> {
-    match policy {
-        MathFlowKindPolicy::Decoder => decoder_flow_primary_kind(flow),
-        MathFlowKindPolicy::RawScan => raw_scan_flow_primary_kind(flow),
-        MathFlowKindPolicy::RawCapability => Some(raw_capability_flow_primary_kind(flow)),
-    }
-}
-
-/// 类型解码器：按类型验证器的规则取流中首个已知数学项；未知项按 Opaque 忽略。
-fn decoder_flow_primary_kind(flow: &Value) -> Option<super::MathNodeKind> {
+/// 取流中首个已知数学项；未知项按 Opaque 忽略。
+fn math_flow_primary_kind(flow: &Value) -> Option<super::MathNodeKind> {
     let content = flow.as_object()?.get("content")?.as_array()?;
-    let kind = content.iter().find_map(|item| {
-        if item.get("type").and_then(Value::as_str) != Some("math") {
+    Some(super::operand_primary_kind(content, |item| {
+        let object = item.as_object()?;
+        if object.get("type").and_then(Value::as_str) != Some("math") {
             return None;
         }
-        item.get("kind").and_then(Value::as_str).and_then(|kind| {
-            serde_json::from_value::<super::MathNodeKind>(Value::String(kind.to_owned())).ok()
-        })
-    });
-    Some(match kind {
-        Some(
-            kind @ (super::MathNodeKind::Placeholder
-            | super::MathNodeKind::Hline
-            | super::MathNodeKind::Intertext),
-        ) => kind,
-        _ => super::MathNodeKind::Row,
-    })
-}
-
-/// raw 退役字段扫描：类别无法确定的单元素流按 `Row` 继续检查。
-fn raw_scan_flow_primary_kind(flow: &Value) -> Option<super::MathNodeKind> {
-    let content = flow.as_object()?.get("content")?.as_array()?;
-    if let [item] = content.as_slice()
-        && let Some(item) = item.as_object()
-        && item.get("type").and_then(Value::as_str) == Some("math")
-    {
-        let kind_name = item.get("kind")?.as_str()?;
-        let kind =
-            serde_json::from_value::<super::MathNodeKind>(Value::String(kind_name.to_owned())).ok();
-        return Some(match kind {
-            Some(
-                kind @ (super::MathNodeKind::Placeholder
-                | super::MathNodeKind::Hline
-                | super::MathNodeKind::Intertext),
-            ) => kind,
-            _ => super::MathNodeKind::Row,
-        });
-    }
-    Some(super::MathNodeKind::Row)
-}
-
-/// raw 能力扫描：按流中首个数学内容宽松推断，推断失败时按 `Row`。
-fn raw_capability_flow_primary_kind(flow: &Value) -> super::MathNodeKind {
-    let first_math = flow
-        .get("content")
-        .and_then(Value::as_array)
-        .and_then(|content| {
-            content
-                .iter()
-                .find(|item| item.get("type").and_then(Value::as_str) == Some("math"))
-        });
-    match first_math
-        .and_then(|item| item.get("kind"))
-        .and_then(Value::as_str)
-        .and_then(|name| serde_json::from_value(Value::String(name.to_owned())).ok())
-    {
-        Some(
-            special @ (super::MathNodeKind::Placeholder
-            | super::MathNodeKind::Hline
-            | super::MathNodeKind::Intertext),
-        ) => special,
-        _ => super::MathNodeKind::Row,
-    }
+        let kind = object.get("kind")?.as_str()?;
+        serde_json::from_value::<super::MathNodeKind>(Value::String(kind.to_owned())).ok()
+    }))
 }
 
 fn parse_table(value: Value) -> Result<Block, ModelError> {
@@ -767,19 +787,24 @@ fn parse_block_environment(value: Value) -> Result<Block, ModelError> {
         .map(serde_json::from_value::<Paragraph>)
         .transpose()
         .map_err(|error| ModelError::InvalidDocument(error.to_string()))?;
+    let id = parse_id_field(&mut object)?;
+    let definition_id = take_optional_string(&mut object, "definitionId")?;
+    let props = take_map(&mut object, "props")?;
+    let alignment = object
+        .remove("alignment")
+        .map(serde_json::from_value)
+        .transpose()
+        .map_err(|error| ModelError::InvalidDocument(error.to_string()))?;
+    reject_unknown_fields(&object, "block environment")?;
     let node = BlockEnvironment {
-        id: parse_id_field(&mut object)?,
+        id,
         kind,
-        definition_id: take_optional_string(&mut object, "definitionId")?,
-        props: take_map(&mut object, "props")?,
-        alignment: object
-            .remove("alignment")
-            .map(serde_json::from_value)
-            .transpose()
-            .map_err(|error| ModelError::InvalidDocument(error.to_string()))?,
+        definition_id,
+        props,
+        alignment,
         title,
         children,
-        extra: object.into_iter().collect(),
+        extra: BTreeMap::new(),
     };
     Ok(Block::Environment(node))
 }
@@ -800,15 +825,49 @@ fn parse_inline_environment<T>(
     let kind = InlineEnvironmentKind::from_storage_name(&kind)
         .ok_or_else(|| ModelError::InvalidEnvironmentScope(kind.clone()))?;
     let children = take_nodes(&mut object, "children", parse_child)?;
+    let id = parse_id_field(&mut object)?;
+    let definition_id = take_optional_string(&mut object, "definitionId")?;
+    let props = take_map(&mut object, "props")?;
+    reject_unknown_fields(&object, "inline environment")?;
     let node = InlineEnvironment {
-        id: parse_id_field(&mut object)?,
+        id,
         kind,
-        definition_id: take_optional_string(&mut object, "definitionId")?,
-        props: take_map(&mut object, "props")?,
+        definition_id,
+        props,
         children,
-        extra: object.into_iter().collect(),
+        extra: BTreeMap::new(),
     };
     Ok(node)
+}
+
+fn has_only_fields(object: &Map<String, Value>, fields: &[&str]) -> bool {
+    object.keys().all(|key| fields.contains(&key.as_str()))
+}
+
+fn reject_known_fields(
+    object: &Map<String, Value>,
+    fields: &[&str],
+    node: &str,
+) -> Result<(), ModelError> {
+    if let Some(field) = object
+        .keys()
+        .find(|field| !fields.contains(&field.as_str()))
+    {
+        return Err(ModelError::InvalidDocument(format!(
+            "{node} has unknown field: {field}"
+        )));
+    }
+    Ok(())
+}
+
+fn reject_unknown_fields(object: &Map<String, Value>, node: &str) -> Result<(), ModelError> {
+    if object.is_empty() {
+        return Ok(());
+    }
+    let fields = object.keys().cloned().collect::<Vec<_>>().join(", ");
+    Err(ModelError::InvalidDocument(format!(
+        "{node} has unknown fields: {fields}"
+    )))
 }
 
 fn without_fields(mut value: Value, fields: &[&str]) -> Result<Value, ModelError> {
@@ -902,7 +961,7 @@ pub(crate) fn block_to_value(block: &Block) -> Result<Value, ModelError> {
 
 pub(crate) fn paragraph_content_to_value(content: &ParagraphContent) -> Result<Value, ModelError> {
     match content {
-        ParagraphContent::Text(value) => with_type("text", value),
+        ParagraphContent::Text(value) => text_flow_to_value(value),
         ParagraphContent::Math(value) => with_type("inlineMath", value),
         ParagraphContent::Environment(value) => environment_to_value(
             EnvironmentValue {
@@ -925,7 +984,7 @@ pub(crate) fn paragraph_content_to_value(content: &ParagraphContent) -> Result<V
 
 pub(crate) fn math_content_to_value(content: &MathContent) -> Result<Value, ModelError> {
     match content {
-        MathContent::Text(value) => with_type("text", value),
+        MathContent::Text(value) => text_flow_to_value(value),
         MathContent::Math(value) => with_type("math", value),
         MathContent::Environment(value) => environment_to_value(
             EnvironmentValue {
@@ -944,6 +1003,15 @@ pub(crate) fn math_content_to_value(content: &MathContent) -> Result<Value, Mode
         MathContent::SoftBreak(value) => with_type("softBreak", value),
         MathContent::Opaque(value) => Ok(value.raw.clone()),
     }
+}
+
+fn text_flow_to_value(value: &TextFlow) -> Result<Value, ModelError> {
+    if !value.extra.is_empty() {
+        return Err(ModelError::InvalidDocument(
+            "text flow has unknown fields".to_owned(),
+        ));
+    }
+    with_type("text", value)
 }
 
 fn with_type<T: Serialize>(node_type: &str, value: &T) -> Result<Value, ModelError> {
@@ -994,7 +1062,12 @@ fn environment_to_value<K: EnvironmentKindName, T>(
     environment: EnvironmentValue<'_, K, T>,
     mut serialize_child: impl FnMut(&T) -> Result<Value, ModelError>,
 ) -> Result<Value, ModelError> {
-    let mut object: Map<String, Value> = environment.extra.clone().into_iter().collect();
+    if !environment.extra.is_empty() {
+        return Err(ModelError::InvalidDocument(
+            "environment has unknown fields".to_owned(),
+        ));
+    }
+    let mut object = Map::new();
     object.insert("type".to_owned(), Value::String("environment".to_owned()));
     object.insert(
         "scope".to_owned(),

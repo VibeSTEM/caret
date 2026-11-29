@@ -1063,20 +1063,14 @@ fn deleting_nested_environments_with_identical_paragraph_ranges_is_atomic()
 }
 
 #[test]
-fn failed_structure_deletion_does_not_partially_edit_earlier_paragraphs()
+fn known_softbreak_metadata_is_rejected_before_structure_deletion()
 -> Result<(), Box<dyn std::error::Error>> {
     let before = paragraph_with_text("before");
-    let before_id = before.id.clone();
     let environment = environment(
         BlockEnvironmentKind::Custom,
         vec![Block::Paragraph(paragraph_with_text("inside"))],
     );
-    let environment_id = match &environment {
-        Block::Environment(environment) => environment.id.clone(),
-        _ => unreachable!(),
-    };
     let mut after = paragraph_with_text("after");
-    let after_id = after.id.clone();
     after
         .inlines
         .push(ParagraphContent::SoftBreak(caret_doc::SoftBreak {
@@ -1088,37 +1082,11 @@ fn failed_structure_deletion_does_not_partially_edit_earlier_paragraphs()
         environment,
         Block::Paragraph(after),
     ];
-    let mut session = Session::new(document)?;
-    session.select_block_environments_from_range(
-        Pos {
-            story: StoryId::Body,
-            paragraph_id: before_id,
-            offset: 0,
-            affinity: Affinity::Downstream,
-        },
-        Pos {
-            story: StoryId::Body,
-            paragraph_id: after_id,
-            offset: "after\n".len(),
-            affinity: Affinity::Upstream,
-        },
-        VisualAffinity::Downstream,
-    )?;
-    let selected_generation = session.document_generation();
-    let selected_document = session.document().clone();
-    let selected_selection = session.selection().clone();
-    assert!(
-        session
-            .selected_block_environments()
-            .iter()
-            .any(|id| id == &environment_id)
-    );
-
-    assert!(session.run(Command::Delete(Direction::Backward)).is_err());
-    assert_eq!(session.document(), &selected_document);
-    assert_eq!(session.selection(), &selected_selection);
-    assert_eq!(session.document_generation(), selected_generation);
-    assert!(!session.can_undo());
+    // SoftBreak 上的未知字段已不属于当前模型；拒绝发生在删除命令之前。
+    let before_document = document.clone();
+    assert!(document.validate().is_err());
+    assert!(Session::new(document.clone()).is_err());
+    assert_eq!(document, before_document);
     Ok(())
 }
 
@@ -2455,8 +2423,8 @@ fn incompatible_endpoint_paragraph_styles_keep_structure_deletion_atomic()
     let mut after = paragraph_with_text("xyz");
     // 端点段落样式不一致时沿用纯文本合并的兼容规则。
     after
-        .mark_style
-        .insert("bold".to_owned(), serde_json::Value::Bool(true));
+        .props
+        .insert("outlineLevel".to_owned(), serde_json::json!(2));
     let mut document = Document::blank();
     document.body = vec![
         Block::Paragraph(before.clone()),
@@ -2808,7 +2776,7 @@ fn deleting_selected_math_block_object_keeps_neighbouring_paragraph()
 }
 
 #[test]
-fn failed_math_range_deletion_keeps_document_generation_and_history()
+fn known_softbreak_metadata_is_rejected_before_math_range_deletion()
 -> Result<(), Box<dyn std::error::Error>> {
     let before = paragraph_with_text("before");
     let equation = equation_block();
@@ -2824,28 +2792,11 @@ fn failed_math_range_deletion_keeps_document_generation_and_history()
         equation,
         Block::Paragraph(after.clone()),
     ];
-    let mut session = Session::new(document)?;
-    select_text_endpoints(
-        &mut session,
-        body_position(&before, 0, Affinity::Downstream),
-        body_position(&after, "after\n".len(), Affinity::Upstream),
-    )?;
-    let selected_document = session.document().clone();
-    let selected_selection = session.selection().clone();
-    let selected_generation = session.document_generation();
-    let selected_math = session.selected_atomic_blocks().to_vec();
-
-    assert_eq!(
-        session.run(Command::Delete(Direction::Backward)),
-        Err(EditError::UnsupportedOpaqueContent)
-    );
-
-    assert_eq!(session.document(), &selected_document);
-    assert_eq!(session.selection(), &selected_selection);
-    assert_eq!(session.document_generation(), selected_generation);
-    assert_eq!(session.selected_atomic_blocks(), selected_math.as_slice());
-    assert!(session.has_structure_selection());
-    assert!(!session.can_undo());
+    // 保留公式区间场景，但已知节点的额外字段先被文档模型拒绝。
+    let before_document = document.clone();
+    assert!(document.validate().is_err());
+    assert!(Session::new(document.clone()).is_err());
+    assert_eq!(document, before_document);
     Ok(())
 }
 

@@ -23,11 +23,23 @@ pub struct Paragraph {
     pub mark_style: BTreeMap<String, Value>,
     #[serde(default)]
     pub props: BTreeMap<String, Value>,
-    #[serde(flatten)]
+    #[serde(
+        flatten,
+        deserialize_with = "super::deserialize_empty_extra",
+        serialize_with = "super::serialize_empty_extra"
+    )]
     pub extra: BTreeMap<String, Value>,
 }
 
 impl Paragraph {
+    /// 返回结构索引支持的局部大纲级别。缺省和非法值均没有可用级别。
+    pub fn outline_level(&self) -> Option<u8> {
+        let level = self.props.get("outlineLevel")?.as_u64()?;
+        u8::try_from(level)
+            .ok()
+            .filter(|level| (1..=9).contains(level))
+    }
+
     pub fn empty(id: NodeId) -> Self {
         Self {
             id,
@@ -55,6 +67,11 @@ pub struct ParagraphLayoutOverrides {
     pub keep_with_next: Option<bool>,
     pub keep_lines_together: Option<bool>,
     pub page_break_before: Option<bool>,
-    #[serde(default, flatten)]
+    #[serde(
+        default,
+        flatten,
+        deserialize_with = "super::deserialize_empty_extra",
+        serialize_with = "super::serialize_empty_extra"
+    )]
     pub extra: BTreeMap<String, Value>,
 }

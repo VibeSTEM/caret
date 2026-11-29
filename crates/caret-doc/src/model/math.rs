@@ -23,7 +23,11 @@ pub const MAX_MATH_TREE_PAYLOAD_BYTES: usize = 8 * 1024 * 1024;
 pub struct MathTree {
     pub schema_version: u16,
     pub root: MathFlow,
-    #[serde(flatten)]
+    #[serde(
+        flatten,
+        deserialize_with = "super::deserialize_empty_extra",
+        serialize_with = "super::serialize_empty_extra"
+    )]
     pub extra: BTreeMap<String, Value>,
 }
 
@@ -33,7 +37,11 @@ pub struct MathTree {
 pub struct MathFlow {
     pub id: NodeId,
     pub content: Vec<super::MathContent>,
-    #[serde(flatten)]
+    #[serde(
+        flatten,
+        deserialize_with = "super::deserialize_empty_extra",
+        serialize_with = "super::serialize_empty_extra"
+    )]
     pub extra: BTreeMap<String, Value>,
 }
 
@@ -60,7 +68,11 @@ pub struct MathNode {
     pub attributes: BTreeMap<String, String>,
     #[serde(default)]
     pub children: Vec<MathFlow>,
-    #[serde(flatten)]
+    #[serde(
+        flatten,
+        deserialize_with = "super::deserialize_empty_extra",
+        serialize_with = "super::serialize_empty_extra"
+    )]
     pub extra: BTreeMap<String, Value>,
 }
 
@@ -894,6 +906,19 @@ const TEXT_STYLES: &[&str] = &[
 /// 幻影节点 `phantomKind` 允许的取值。
 const PHANTOM_KINDS: &[&str] = &["phantom", "vphantom", "hphantom"];
 
+/// 无数学节点的操作数按普通 Row 处理，文本和不透明内容不改变槽类型。
+pub(crate) fn operand_primary_kind<T>(
+    content: &[T],
+    node_kind: impl FnMut(&T) -> Option<MathNodeKind>,
+) -> MathNodeKind {
+    match content.iter().find_map(node_kind) {
+        Some(
+            kind @ (MathNodeKind::Placeholder | MathNodeKind::Hline | MathNodeKind::Intertext),
+        ) => kind,
+        _ => MathNodeKind::Row,
+    }
+}
+
 pub(crate) fn math_node_structure_supported(
     parent: Option<MathNodeKind>,
     kind: MathNodeKind,
@@ -965,7 +990,11 @@ fn valid_css_color(value: &str) -> bool {
 pub struct InlineMath {
     pub id: NodeId,
     pub math_tree: MathTree,
-    #[serde(flatten)]
+    #[serde(
+        flatten,
+        deserialize_with = "super::deserialize_empty_extra",
+        serialize_with = "super::serialize_empty_extra"
+    )]
     pub extra: BTreeMap<String, Value>,
 }
 
@@ -975,7 +1004,11 @@ pub struct InlineMath {
 pub struct Equation {
     pub id: NodeId,
     pub math_tree: MathTree,
-    #[serde(flatten)]
+    #[serde(
+        flatten,
+        deserialize_with = "super::deserialize_empty_extra",
+        serialize_with = "super::serialize_empty_extra"
+    )]
     pub extra: BTreeMap<String, Value>,
 }
 
@@ -985,7 +1018,11 @@ pub struct Equation {
 pub struct Align {
     pub id: NodeId,
     pub rows: Vec<MathAlignRow>,
-    #[serde(flatten)]
+    #[serde(
+        flatten,
+        deserialize_with = "super::deserialize_empty_extra",
+        serialize_with = "super::serialize_empty_extra"
+    )]
     pub extra: BTreeMap<String, Value>,
 }
 
@@ -995,6 +1032,10 @@ pub struct Align {
 pub struct MathAlignRow {
     pub id: NodeId,
     pub cells: Vec<MathTree>,
-    #[serde(flatten)]
+    #[serde(
+        flatten,
+        deserialize_with = "super::deserialize_empty_extra",
+        serialize_with = "super::serialize_empty_extra"
+    )]
     pub extra: BTreeMap<String, Value>,
 }
