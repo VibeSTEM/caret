@@ -142,5 +142,6 @@
 | 108 | 质量清理 | [保存替换、拖选与历史的质量整改](task/108-brooks-health-fixes.md) | P1 | 083、099、106 | M | done |
 | 109 | 质量清理 | [恢复准备、拖选安装与撤销回归](task/109-recovery-selection-history.md) | P1 | 085、108 | M | done |
 | 110 | 质量清理 | [已知节点 ID 与保存恢复边界](task/110-known-node-ids-and-save-recovery.md) | P1 | 085、099、109 | M | done |
+| 111 | 质量清理 | [恢复扫描、文档校验与关窗流程整改](task/111-health-recovery-validation-close.md) | P1 | 085、094、099、110 | M | done |
 
 分类描述任务主题；里程碑和实施边界写在对应任务中。任务拆分、状态变更及执行记录以各任务文档为准。

@@ -99,7 +99,8 @@ void LayoutViewModel::runAutoSaveDeadline() {
         const QString error =
             QString::fromUtf8(snapshot.error.data(), static_cast<qsizetype>(snapshot.error.size()));
         qWarning().noquote() << QStringLiteral("autosave.deadline_failed:") << error;
-        emit documentFileOperationFinished(false, error);
+        reportFileOperation(m_recovery_update_deadline ? RecoveryUpdate : FileAutoSave, false,
+                            error);
         refreshAutoSaveDeadline();
         return;
     }
@@ -151,7 +152,7 @@ void LayoutViewModel::runAutoSaveDeadline() {
                 if (!layout_view_model_support::current_session(active_runtime,
                                                                 session_generation)) {
                     refreshAutoSaveDeadline();
-                    emit documentFileActivityFinished();
+                    emit documentFileActivityFinished(RecoveryUpdate);
                     return;
                 }
                 const rust::String completion = ffi::recovery_update_write_finished_with_binding(
@@ -163,14 +164,14 @@ void LayoutViewModel::runAutoSaveDeadline() {
                 refreshAutoSaveDeadline();
                 if (worker_result.superseded ||
                     completion_bytes.startsWith("error:document.stale_recovery_completion")) {
-                    emit documentFileActivityFinished();
+                    emit documentFileActivityFinished(RecoveryUpdate);
                     return;
                 }
                 if (!error.isEmpty()) {
                     qWarning().noquote() << QStringLiteral("recovery.update_failed:") << error;
-                    emit documentFileOperationFinished(false, error);
+                    reportFileOperation(RecoveryUpdate, false, error);
                 } else {
-                    emit documentFileOperationFinished(true, QString{});
+                    reportFileOperation(RecoveryUpdate, true, QString{});
                 }
             });
         watcher->setFuture(QtConcurrent::run(
@@ -198,7 +199,7 @@ void LayoutViewModel::runAutoSaveDeadline() {
             layout_view_model_support::to_rust_string(m_document_path),
             layout_view_model_support::to_rust_string(content_digest), false);
         refreshAutoSaveDeadline();
-        emit documentFileOperationFinished(false, QStringLiteral("autosave.path_required"));
+        reportFileOperation(FileAutoSave, false, QStringLiteral("autosave.path_required"));
         return;
     }
     const QString path = m_document_path;
@@ -233,7 +234,7 @@ void LayoutViewModel::runAutoSaveDeadline() {
             setDocumentFileBusy(m_pending_file_operations != 0);
             ffi::DocumentRuntime* active_runtime = document_runtime();
             if (!layout_view_model_support::current_session(active_runtime, session_generation)) {
-                emit documentFileActivityFinished();
+                emit documentFileActivityFinished(FileAutoSave);
                 return;
             }
             QString binding_error;
@@ -263,13 +264,13 @@ void LayoutViewModel::runAutoSaveDeadline() {
             refreshDocumentFileStatus();
             refreshAutoSaveDeadline();
             if (result->conflict) {
-                emit documentFileOperationFinished(false, {}, true, !error.isEmpty(),
-                                                   error.isEmpty() ? binding_error : error);
+                reportFileOperation(FileAutoSave, false, {}, true, !error.isEmpty(),
+                                    error.isEmpty() ? binding_error : error);
             } else if (!error.isEmpty()) {
                 qWarning().noquote() << QStringLiteral("autosave.write_failed:") << error;
-                emit documentFileOperationFinished(false, error);
+                reportFileOperation(FileAutoSave, false, error);
             } else {
-                emit documentFileOperationFinished(true, QString{});
+                reportFileOperation(FileAutoSave, true, QString{});
             }
         });
     watcher->setFuture(QtConcurrent::run(

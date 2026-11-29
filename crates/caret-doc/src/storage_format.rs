@@ -5,7 +5,7 @@
 
 use crate::model::{Block, Document, MathNodeKind, Media, ModelError, deserialize_empty_extra};
 use serde::{Deserialize, Serialize};
-use serde_json::Value;
+use serde_json::{Map, Value};
 mod math_capabilities;
 use math_capabilities::{missing_math_capability, validate_raw_math_feature_declarations};
 use std::collections::BTreeMap;
@@ -413,94 +413,138 @@ pub fn open(bytes: &[u8]) -> Result<OpenedDocument, DocumentError> {
 }
 
 fn validate_current_math_encoding(raw: &Value) -> Result<(), DocumentError> {
-    let Some(document) = raw.get("document").and_then(Value::as_object) else {
-        return Ok(());
-    };
-    if let Some(body) = document.get("body").and_then(Value::as_array) {
-        for block in body {
-            inspect_block_math_encoding(block)?;
-        }
-    }
-    Ok(())
-}
-
-fn inspect_block_math_encoding(block: &Value) -> Result<(), DocumentError> {
-    let Some(object) = block.as_object() else {
-        return Ok(());
-    };
-    match object.get("type").and_then(Value::as_str) {
-        Some("equation") => inspect_math_tree_encoding(object.get("mathTree")),
-        Some("align") => {
-            // 与 equation/inlineMath 一致：先按单元格检查 schema 版本与编码，再报退役字段。
-            if let Some(rows) = object.get("rows").and_then(Value::as_array) {
-                for cell in rows
-                    .iter()
-                    .filter_map(|row| row.get("cells").and_then(Value::as_array))
-                    .flatten()
-                {
+    visit_known_document_nodes(raw, |event| match event {
+        KnownDocumentNode::MathCarrier { carrier, raw } => match carrier {
+            MathCarrierKind::Equation | MathCarrierKind::InlineMath => {
+                inspect_math_tree_encoding(raw.get("mathTree"))
+            }
+            MathCarrierKind::Align => {
+                // 先按单元格检查 schema 版本与编码，再报退役 source 字段，保持原错误顺序。
+                for cell in raw_cells(raw) {
                     inspect_math_tree_encoding(Some(cell))?;
                 }
+                if raw.contains_key("source") {
+                    return Err(retired_math_field("align.source"));
+                }
+                Ok(())
             }
-            if object.contains_key("source") {
-                return Err(retired_math_field("align.source"));
-            }
-            Ok(())
-        }
-        Some("paragraph") => inspect_paragraph_items(object.get("inlines")),
-        Some("table") => {
-            if let Some(rows) = object.get("rows").and_then(Value::as_array) {
-                for cell in rows
-                    .iter()
-                    .filter_map(|row| row.get("cells").and_then(Value::as_array))
-                    .flatten()
-                {
-                    if let Some(blocks) = cell.get("blocks").and_then(Value::as_array) {
-                        for child in blocks {
-                            inspect_block_math_encoding(child)?;
+        },
+        KnownDocumentNode::ParagraphText(raw) => reject_legacy_text_node(raw),
+        KnownDocumentNode::LegacyInlineRun => Err(retired_math_field("legacy inline run node")),
+    })
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum MathCarrierKind {
+    Equation,
+    Align,
+    InlineMath,
+}
+
+pub(super) enum KnownDocumentNode<'a> {
+    MathCarrier {
+        carrier: MathCarrierKind,
+        raw: &'a Map<String, Value>,
+    },
+    ParagraphText(&'a Map<String, Value>),
+    LegacyInlineRun,
+}
+
+fn raw_cells(object: &Map<String, Value>) -> impl Iterator<Item = &Value> {
+    object
+        .get("rows")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(|row| row.get("cells").and_then(Value::as_array))
+        .flatten()
+}
+
+/// 沿文档中的已知容器导航并只发出已知节点事件；未知节点及其后代是边界。
+/// 子节点顺序保持存储顺序，块环境按正文后标题遍历，与退役字段校验原顺序一致。
+pub(super) fn visit_known_document_nodes<E>(
+    raw: &Value,
+    mut visit: impl FnMut(KnownDocumentNode<'_>) -> Result<(), E>,
+) -> Result<(), E> {
+    fn visit_blocks<'a, E>(
+        blocks: &'a [Value],
+        visit: &mut impl FnMut(KnownDocumentNode<'a>) -> Result<(), E>,
+    ) -> Result<(), E> {
+        for block in blocks {
+            let Some(object) = block.as_object() else {
+                continue;
+            };
+            match object.get("type").and_then(Value::as_str) {
+                Some("equation") => visit(KnownDocumentNode::MathCarrier {
+                    carrier: MathCarrierKind::Equation,
+                    raw: object,
+                })?,
+                Some("align") => visit(KnownDocumentNode::MathCarrier {
+                    carrier: MathCarrierKind::Align,
+                    raw: object,
+                })?,
+                Some("paragraph") => {
+                    visit_inlines(object.get("inlines").and_then(Value::as_array), visit)?
+                }
+                Some("table") => {
+                    for cell in raw_cells(object) {
+                        if let Some(children) = cell.get("blocks").and_then(Value::as_array) {
+                            visit_blocks(children, visit)?;
                         }
                     }
                 }
-            }
-            Ok(())
-        }
-        Some("environment")
-            if object.get("scope").and_then(Value::as_str) == Some("block")
-                && matches!(
-                    object.get("kind").and_then(Value::as_str),
-                    Some("section" | "custom" | "alignment")
-                ) =>
-        {
-            if let Some(children) = object.get("children").and_then(Value::as_array) {
-                for child in children {
-                    inspect_block_math_encoding(child)?;
+                Some("environment")
+                    if matches!(
+                        crate::model::known_environment_kind(object),
+                        Some(crate::model::KnownEnvironmentKind::Block(_))
+                    ) =>
+                {
+                    if let Some(children) = object.get("children").and_then(Value::as_array) {
+                        visit_blocks(children, visit)?;
+                    }
+                    if let Some(title) = object.get("title") {
+                        visit_inlines(title.get("inlines").and_then(Value::as_array), visit)?;
+                    }
                 }
+                _ => {}
             }
-            if let Some(title) = object.get("title") {
-                inspect_paragraph_items(title.get("inlines"))?;
-            }
-            Ok(())
         }
-        _ => Ok(()),
+        Ok(())
     }
-}
 
-fn inspect_paragraph_items(items: Option<&Value>) -> Result<(), DocumentError> {
-    let Some(items) = items.and_then(Value::as_array) else {
-        return Ok(());
-    };
-    for item in items {
-        let Some(object) = item.as_object() else {
-            continue;
+    fn visit_inlines<'a, E>(
+        inlines: Option<&'a Vec<Value>>,
+        visit: &mut impl FnMut(KnownDocumentNode<'a>) -> Result<(), E>,
+    ) -> Result<(), E> {
+        let Some(inlines) = inlines else {
+            return Ok(());
         };
-        match object.get("type").and_then(Value::as_str) {
-            Some("inlineMath") => inspect_math_tree_encoding(object.get("mathTree"))?,
-            Some("text") => reject_legacy_text_node(object)?,
-            Some("run") => return Err(retired_math_field("legacy inline run node")),
-            Some("environment") if is_known_inline_environment(object) => {
-                inspect_paragraph_items(object.get("children"))?;
+        for inline in inlines {
+            let Some(object) = inline.as_object() else {
+                continue;
+            };
+            match object.get("type").and_then(Value::as_str) {
+                Some("inlineMath") => visit(KnownDocumentNode::MathCarrier {
+                    carrier: MathCarrierKind::InlineMath,
+                    raw: object,
+                })?,
+                Some("text") => visit(KnownDocumentNode::ParagraphText(object))?,
+                Some("run") => visit(KnownDocumentNode::LegacyInlineRun)?,
+                Some("environment") if is_known_inline_environment(object) => {
+                    visit_inlines(object.get("children").and_then(Value::as_array), visit)?;
+                }
+                _ => {}
             }
-            _ => {}
         }
+        Ok(())
+    }
+
+    if let Some(body) = raw
+        .get("document")
+        .and_then(|document| document.get("body"))
+        .and_then(Value::as_array)
+    {
+        visit_blocks(body, &mut visit)?;
     }
     Ok(())
 }
@@ -635,12 +679,10 @@ fn inspect_math_content_encoding(value: &Value) -> Result<(), DocumentError> {
 }
 
 pub(super) fn is_known_inline_environment(object: &serde_json::Map<String, Value>) -> bool {
-    object.get("scope").and_then(Value::as_str) == Some("inline")
-        && object
-            .get("kind")
-            .and_then(Value::as_str)
-            .and_then(crate::model::InlineEnvironmentKind::from_storage_name)
-            .is_some()
+    matches!(
+        crate::model::known_environment_kind(object),
+        Some(crate::model::KnownEnvironmentKind::Inline(_))
+    )
 }
 
 fn inspect_text_flow_encoding(

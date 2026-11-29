@@ -3,10 +3,14 @@
 // SPDX-License-Identifier: Apache-2.0
 // 署名：Yuki Lu
 
-use super::{DocumentError, is_known_inline_environment};
+use super::{
+    DocumentError, KnownDocumentNode, MathCarrierKind, is_known_inline_environment, raw_cells,
+    visit_known_document_nodes,
+};
 use crate::{Document, MathNodeKind};
 use serde_json::Value;
 use std::collections::{BTreeSet, HashSet};
+use std::convert::Infallible;
 
 /// 缺失必需数学能力时的统一格式错误；raw 扫描与类型路径共用同一文案。
 pub(super) fn missing_math_capability(feature: &str) -> DocumentError {
@@ -20,22 +24,6 @@ pub(super) fn missing_math_capability(feature: &str) -> DocumentError {
 /// `open` 已由 `validate_current_math_encoding` 拒绝不匹配的 `MathTree.schemaVersion`，
 /// 所以这里沿已知结构遍历到的树都是当前版本，不再按版本过滤。
 pub(super) fn raw_math_capabilities(raw: &Value) -> BTreeSet<&'static str> {
-    fn add_carrier(kind: &'static str, required: &mut BTreeSet<&'static str>) {
-        required.insert(Document::MATH_FEATURE_CONTENT_FLOW_V2);
-        match kind {
-            "inlineMath" => {
-                required.insert(Document::MATH_FEATURE_INLINE);
-            }
-            "equation" => {
-                required.insert(Document::MATH_FEATURE_EQUATION);
-            }
-            "align" => {
-                required.insert(Document::MATH_FEATURE_ALIGN);
-            }
-            _ => {}
-        }
-    }
-
     fn collect_tree_syntax(tree: &Value, required: &mut BTreeSet<&'static str>) {
         fn visit_content(
             content: &Value,
@@ -63,10 +51,7 @@ pub(super) fn raw_math_capabilities(raw: &Value) -> BTreeSet<&'static str> {
                         }
                     }
                 }
-                Some("environment")
-                    if object.get("scope").and_then(Value::as_str) == Some("inline")
-                        && is_known_inline_environment(object) =>
-                {
+                Some("environment") if is_known_inline_environment(object) => {
                     if let Some(children) = object.get("children").and_then(Value::as_array) {
                         for child in children {
                             visit_content(child, None, required);
@@ -95,109 +80,31 @@ pub(super) fn raw_math_capabilities(raw: &Value) -> BTreeSet<&'static str> {
         }
     }
 
-    fn visit_paragraph(paragraph: &Value, required: &mut BTreeSet<&'static str>) {
-        let Some(inlines) = paragraph.get("inlines").and_then(Value::as_array) else {
-            return;
-        };
-        for inline in inlines {
-            visit_inline(inline, required);
-        }
-    }
-
-    fn visit_inline(inline: &Value, required: &mut BTreeSet<&'static str>) {
-        let Some(object) = inline.as_object() else {
-            return;
-        };
-        match object.get("type").and_then(Value::as_str) {
-            Some("inlineMath") => {
-                add_carrier("inlineMath", required);
-                if let Some(tree) = object.get("mathTree") {
-                    collect_tree_syntax(tree, required);
-                }
-            }
-            Some("environment")
-                if object.get("scope").and_then(Value::as_str) == Some("inline")
-                    && is_known_inline_environment(object) =>
-            {
-                if let Some(children) = object.get("children").and_then(Value::as_array) {
-                    for child in children {
-                        visit_inline(child, required);
-                    }
-                }
-            }
-            _ => {}
-        }
-    }
-
-    fn visit_block(block: &Value, required: &mut BTreeSet<&'static str>) {
-        let Some(object) = block.as_object() else {
-            return;
-        };
-        match object.get("type").and_then(Value::as_str) {
-            Some("paragraph") => visit_paragraph(block, required),
-            Some("equation") => {
-                add_carrier("equation", required);
-                if let Some(tree) = object.get("mathTree") {
-                    collect_tree_syntax(tree, required);
-                }
-            }
-            Some("align") => {
-                add_carrier("align", required);
-                if let Some(rows) = object.get("rows").and_then(Value::as_array) {
-                    for cell in rows
-                        .iter()
-                        .filter_map(|row| row.get("cells").and_then(Value::as_array))
-                        .flatten()
-                    {
-                        collect_tree_syntax(cell, required);
-                    }
-                }
-            }
-            Some("table") => {
-                if let Some(rows) = object.get("rows").and_then(Value::as_array) {
-                    for cell in rows
-                        .iter()
-                        .filter_map(|row| row.get("cells").and_then(Value::as_array))
-                        .flatten()
-                    {
-                        if let Some(blocks) = cell.get("blocks").and_then(Value::as_array) {
-                            for child in blocks {
-                                visit_block(child, required);
-                            }
-                        }
-                    }
-                }
-            }
-            Some("environment")
-                if object.get("scope").and_then(Value::as_str) == Some("block")
-                    && matches!(
-                        object.get("kind").and_then(Value::as_str),
-                        Some("section" | "custom" | "alignment")
-                    ) =>
-            {
-                if let Some(title) = object.get("title") {
-                    visit_paragraph(title, required);
-                }
-                if let Some(children) = object.get("children").and_then(Value::as_array) {
-                    for child in children {
-                        visit_block(child, required);
-                    }
-                }
-            }
-            _ => {}
-        }
-    }
-
     let mut required = BTreeSet::new();
-    if let Some(body) = raw
-        .get("document")
-        .and_then(|document| document.get("body"))
-        .and_then(Value::as_array)
-    {
-        for block in body {
-            visit_block(block, &mut required);
+    let _: Result<(), Infallible> = visit_known_document_nodes(raw, |event| {
+        let KnownDocumentNode::MathCarrier { carrier, raw } = event else {
+            return Ok(());
+        };
+        required.insert(Document::MATH_FEATURE_CONTENT_FLOW_V2);
+        required.insert(match carrier {
+            MathCarrierKind::Equation => Document::MATH_FEATURE_EQUATION,
+            MathCarrierKind::InlineMath => Document::MATH_FEATURE_INLINE,
+            MathCarrierKind::Align => Document::MATH_FEATURE_ALIGN,
+        });
+        match carrier {
+            MathCarrierKind::Equation | MathCarrierKind::InlineMath => {
+                if let Some(tree) = raw.get("mathTree") {
+                    collect_tree_syntax(tree, &mut required);
+                }
+            }
+            MathCarrierKind::Align => {
+                for cell in raw_cells(raw) {
+                    collect_tree_syntax(cell, &mut required);
+                }
+            }
         }
-    }
+        Ok(())
+    });
     required
 }
 

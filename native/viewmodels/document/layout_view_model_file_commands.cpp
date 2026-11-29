@@ -78,6 +78,7 @@ QVariantMap LayoutViewModel::beginPreparedDocumentInstall(PreparedDocumentSource
     connect(
         watcher, &QFutureWatcher<DocumentOpenTaskResult>::finished, this,
         [this, watcher, restoring_recovery] {
+            const auto operation = restoring_recovery ? RecoveryRestore : FileOpen;
             const DocumentOpenTaskResult result = watcher->result();
             watcher->deleteLater();
             if (restoring_recovery) {
@@ -95,21 +96,19 @@ QVariantMap LayoutViewModel::beginPreparedDocumentInstall(PreparedDocumentSource
                 }
             };
             if (!result.error.isEmpty()) {
-                emit documentFileOperationFinished(false, result.error);
+                reportFileOperation(operation, false, result.error);
                 refresh_recovery_after_failure();
                 return;
             }
             if (result.snapshot == nullptr) {
-                emit documentFileOperationFinished(false,
-                                                   QStringLiteral("layout.invalid_snapshot"));
+                reportFileOperation(operation, false, QStringLiteral("layout.invalid_snapshot"));
                 refresh_recovery_after_failure();
                 return;
             }
 
             ffi::DocumentRuntime* active_runtime = document_runtime();
             if (active_runtime == nullptr) {
-                emit documentFileOperationFinished(false,
-                                                   QStringLiteral("layout.runtime_unavailable"));
+                reportFileOperation(operation, false, QStringLiteral("layout.runtime_unavailable"));
                 refresh_recovery_after_failure();
                 return;
             }
@@ -121,7 +120,7 @@ QVariantMap LayoutViewModel::beginPreparedDocumentInstall(PreparedDocumentSource
                 // Rust 使用 error: 标记失败响应；打开和恢复向 UI 暴露相同的错误文本。
                 const QByteArray error_bytes =
                     install_bytes.startsWith("error:") ? install_bytes.sliced(6) : install_bytes;
-                emit documentFileOperationFinished(false, QString::fromUtf8(error_bytes));
+                reportFileOperation(operation, false, QString::fromUtf8(error_bytes));
                 refresh_recovery_after_failure();
                 return;
             }
@@ -129,7 +128,7 @@ QVariantMap LayoutViewModel::beginPreparedDocumentInstall(PreparedDocumentSource
                 result.ticket_owner->armed = false;
             }
             if (!installSnapshot(std::move(*result.snapshot))) {
-                emit documentFileOperationFinished(false, m_error);
+                reportFileOperation(operation, false, m_error);
                 return;
             }
             if (!restoring_recovery) {
@@ -143,8 +142,8 @@ QVariantMap LayoutViewModel::beginPreparedDocumentInstall(PreparedDocumentSource
             const QJsonDocument caret_document =
                 QJsonDocument::fromJson(caret_bytes, &caret_parse_error);
             if (caret_parse_error.error != QJsonParseError::NoError || !caret_document.isObject()) {
-                emit documentFileOperationFinished(false,
-                                                   QStringLiteral("layout.invalid_caret_geometry"));
+                reportFileOperation(operation, false,
+                                    QStringLiteral("layout.invalid_caret_geometry"));
                 return;
             }
             installCaretGeometry(caret_document.object().toVariantMap());
@@ -152,7 +151,7 @@ QVariantMap LayoutViewModel::beginPreparedDocumentInstall(PreparedDocumentSource
             if (restoring_recovery) {
                 refreshAutoSaveDeadline();
             }
-            emit documentFileOperationFinished(true, QString{});
+            reportFileOperation(operation, true, QString{});
         });
     watcher->setFuture(QtConcurrent::run(&m_document_io_pool, [source, source_id,
                                                                expected_session_generation,
@@ -237,7 +236,7 @@ QVariantMap LayoutViewModel::saveDocument(const QString& requested_path) {
     if (m_document_math_source_draft_pending) {
         const QString error = QStringLiteral("document.save_incomplete_math_source_draft");
         emit documentSaveFinished(false);
-        emit documentFileOperationFinished(false, error);
+        reportFileOperation(FileSave, false, error);
         return {{QStringLiteral("valid"), false}, {QStringLiteral("error"), error}};
     }
     const QString path =
@@ -254,7 +253,7 @@ QVariantMap LayoutViewModel::saveDocument(const QString& requested_path) {
         const QString error =
             QString::fromUtf8(snapshot.error.data(), static_cast<qsizetype>(snapshot.error.size()));
         emit documentSaveFinished(false);
-        emit documentFileOperationFinished(false, error);
+        reportFileOperation(FileSave, false, error);
         return {{QStringLiteral("valid"), false}, {QStringLiteral("error"), error}};
     }
     QByteArray bytes;
@@ -310,7 +309,7 @@ QVariantMap LayoutViewModel::saveDocument(const QString& requested_path) {
             if (!layout_view_model_support::current_session(document_runtime(),
                                                             session_generation)) {
                 emit documentSaveFinished(false);
-                emit documentFileActivityFinished();
+                emit documentFileActivityFinished(FileSave);
                 return;
             }
             if (result->conflict) {
@@ -332,20 +331,19 @@ QVariantMap LayoutViewModel::saveDocument(const QString& requested_path) {
                 refreshDocumentFileStatus();
                 refreshAutoSaveDeadline();
                 emit documentSaveFinished(false);
-                emit documentFileOperationFinished(false, {}, true, !error.isEmpty(),
-                                                   error.isEmpty() ? binding_error : error);
+                reportFileOperation(FileSave, false, {}, true, !error.isEmpty(),
+                                    error.isEmpty() ? binding_error : error);
                 return;
             }
             if (!error.isEmpty()) {
                 emit documentSaveFinished(false);
-                emit documentFileOperationFinished(false, error);
+                reportFileOperation(FileSave, false, error);
                 return;
             }
             ffi::DocumentRuntime* active_runtime = document_runtime();
             if (active_runtime == nullptr) {
                 emit documentSaveFinished(false);
-                emit documentFileOperationFinished(false,
-                                                   QStringLiteral("layout.runtime_unavailable"));
+                reportFileOperation(FileSave, false, QStringLiteral("layout.runtime_unavailable"));
                 return;
             }
             const rust::String status = ffi::mark_document_saved_json(
@@ -355,14 +353,13 @@ QVariantMap LayoutViewModel::saveDocument(const QString& requested_path) {
             const QByteArray status_bytes = layout_view_model_support::response_bytes(status);
             if (status_bytes.startsWith("error:")) {
                 emit documentSaveFinished(false);
-                emit documentFileOperationFinished(false,
-                                                   QString::fromUtf8(status_bytes.sliced(6)));
+                reportFileOperation(FileSave, false, QString::fromUtf8(status_bytes.sliced(6)));
                 return;
             }
             clearSaveConflict();
             refreshDocumentFileStatus();
             emit documentSaveFinished(true);
-            emit documentFileOperationFinished(true, QString{});
+            reportFileOperation(FileSave, true, QString{});
         });
     watcher->setFuture(
         QtConcurrent::run(&m_document_io_pool, [path, bytes = std::move(bytes), baseline_digest,
@@ -467,6 +464,14 @@ void LayoutViewModel::setDocumentFileBusy(bool busy) {
     emit documentFileChanged();
 }
 
+void LayoutViewModel::reportFileOperation(FileOperation operation, bool succeeded,
+                                          const QString& error, bool conflict,
+                                          bool recovery_write_failed,
+                                          const QString& recovery_error) {
+    emit documentFileOperationFinished(succeeded, error, conflict, recovery_write_failed,
+                                       recovery_error, operation);
+}
+
 QVariantMap LayoutViewModel::replaceExternalVersion() {
 #ifdef CARET_ENABLE_APP
     ffi::DocumentRuntime* runtime = nullptr;
@@ -514,19 +519,18 @@ QVariantMap LayoutViewModel::replaceExternalVersion() {
             if (!layout_view_model_support::current_session(document_runtime(),
                                                             session_generation)) {
                 emit documentSaveFinished(false);
-                emit documentFileActivityFinished();
+                emit documentFileActivityFinished(FileSave);
                 return;
             }
             if (!error.isEmpty()) {
                 emit documentSaveFinished(false);
-                emit documentFileOperationFinished(false, error);
+                reportFileOperation(FileSave, false, error);
                 return;
             }
             ffi::DocumentRuntime* active_runtime = document_runtime();
             if (active_runtime == nullptr) {
                 emit documentSaveFinished(false);
-                emit documentFileOperationFinished(false,
-                                                   QStringLiteral("layout.runtime_unavailable"));
+                reportFileOperation(FileSave, false, QStringLiteral("layout.runtime_unavailable"));
                 return;
             }
             const rust::String status = ffi::mark_document_saved_json(
@@ -536,14 +540,13 @@ QVariantMap LayoutViewModel::replaceExternalVersion() {
             const QByteArray status_bytes = layout_view_model_support::response_bytes(status);
             if (status_bytes.startsWith("error:")) {
                 emit documentSaveFinished(false);
-                emit documentFileOperationFinished(false,
-                                                   QString::fromUtf8(status_bytes.sliced(6)));
+                reportFileOperation(FileSave, false, QString::fromUtf8(status_bytes.sliced(6)));
                 return;
             }
             clearSaveConflict();
             refreshDocumentFileStatus();
             emit documentSaveFinished(true);
-            emit documentFileOperationFinished(true, QString{});
+            reportFileOperation(FileSave, true, QString{});
         });
     watcher->setFuture(QtConcurrent::run(&m_document_io_pool, [path, bytes = std::move(bytes)] {
         rust::Vec<std::uint8_t> payload;

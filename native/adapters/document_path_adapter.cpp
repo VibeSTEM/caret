@@ -14,6 +14,17 @@
 #include <qstringliteral.h>
 
 namespace caret {
+namespace {
+
+QString prepare_save_directory(const QString& documents_directory) {
+    if (documents_directory.isEmpty()) {
+        return {};
+    }
+    const QString directory = QDir(documents_directory).filePath(QStringLiteral("caret"));
+    return QDir().mkpath(directory) ? directory : QString{};
+}
+
+} // namespace
 
 DocumentPathAdapter::DocumentPathAdapter(QObject* parent) : QObject(parent) {}
 
@@ -23,11 +34,8 @@ QUrl DocumentPathAdapter::defaultSaveFileUrl() const {
 }
 
 QUrl DocumentPathAdapter::defaultSaveFileUrlIn(const QString& documents_directory) const {
-    if (documents_directory.isEmpty()) {
-        return {};
-    }
-    const QString directory = QDir(documents_directory).filePath(QStringLiteral("caret"));
-    if (!QDir().mkpath(directory)) {
+    const QString directory = prepare_save_directory(documents_directory);
+    if (directory.isEmpty()) {
         return {};
     }
     const QDir save_directory(directory);
@@ -39,6 +47,23 @@ QUrl DocumentPathAdapter::defaultSaveFileUrlIn(const QString& documents_director
             save_directory.filePath(base_name + u'-' + QString::number(index) + u'.' + suffix);
     }
     return QUrl::fromLocalFile(candidate);
+}
+
+QUrl DocumentPathAdapter::recoveryExportFileUrl(const QString& original_path) const {
+    const QString documents = QStandardPaths::writableLocation(QStandardPaths::DocumentsLocation);
+    return recoveryExportFileUrlIn(documents, QFileInfo(original_path));
+}
+
+QUrl DocumentPathAdapter::recoveryExportFileUrlIn(const QString& documents_directory,
+                                                  const QFileInfo& original_file) const {
+    const QString directory = prepare_save_directory(documents_directory);
+    if (directory.isEmpty()) {
+        return {};
+    }
+    const QString original_name = original_file.fileName();
+    const QString backup_name = original_name.isEmpty() ? QStringLiteral("Caret.backup")
+                                                        : original_name + QStringLiteral(".backup");
+    return QUrl::fromLocalFile(QDir(directory).filePath(backup_name));
 }
 
 QUrl DocumentPathAdapter::localFileUrl(const QString& path) const {

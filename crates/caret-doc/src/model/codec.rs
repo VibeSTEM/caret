@@ -57,11 +57,14 @@ pub(crate) fn block_from_value(value: Value) -> Result<Block, ModelError> {
                 .map_err(|error| ModelError::InvalidDocument(error.to_string()))
         }
         Some("environment") if object.get("scope").and_then(Value::as_str) == Some("block") => {
-            match object.get("kind").and_then(Value::as_str) {
-                Some("section") | Some("custom") | Some("alignment") => {
-                    parse_block_environment(value)
+            match known_environment_kind(object) {
+                Some(KnownEnvironmentKind::Block(_)) => parse_block_environment(value),
+                Some(KnownEnvironmentKind::Inline(_)) => {
+                    Ok(Block::Opaque(OpaqueNode { raw: value }))
                 }
-                Some(_) => Ok(Block::Opaque(OpaqueNode { raw: value })),
+                None if object.get("kind").and_then(Value::as_str).is_some() => {
+                    Ok(Block::Opaque(OpaqueNode { raw: value }))
+                }
                 None => Err(ModelError::InvalidDocument(
                     "block environment kind is missing or invalid".to_owned(),
                 )),
@@ -121,13 +124,17 @@ pub(crate) fn paragraph_content_from_value(value: Value) -> Result<ParagraphCont
                 .map_err(|error| ModelError::InvalidDocument(error.to_string()))
         }
         Some("environment") if object.get("scope").and_then(Value::as_str) == Some("inline") => {
-            let kind = object.get("kind").and_then(Value::as_str);
-            match kind {
-                Some(kind) if InlineEnvironmentKind::from_storage_name(kind).is_some() => {
+            match known_environment_kind(object) {
+                Some(KnownEnvironmentKind::Inline(_)) => {
                     parse_inline_environment(value, paragraph_content_from_value)
                         .map(ParagraphContent::Environment)
                 }
-                Some(_) => Ok(ParagraphContent::Opaque(OpaqueNode { raw: value })),
+                Some(KnownEnvironmentKind::Block(_)) => {
+                    Ok(ParagraphContent::Opaque(OpaqueNode { raw: value }))
+                }
+                None if object.get("kind").and_then(Value::as_str).is_some() => {
+                    Ok(ParagraphContent::Opaque(OpaqueNode { raw: value }))
+                }
                 None => Err(ModelError::InvalidDocument(
                     "inline environment kind is missing or invalid".to_owned(),
                 )),
@@ -166,13 +173,17 @@ pub(crate) fn math_content_from_value(value: Value) -> Result<MathContent, Model
                 .map_err(|error| ModelError::InvalidDocument(error.to_string()))
         }
         Some("environment") if object.get("scope").and_then(Value::as_str) == Some("inline") => {
-            let kind = object.get("kind").and_then(Value::as_str);
-            match kind {
-                Some(kind) if InlineEnvironmentKind::from_storage_name(kind).is_some() => {
+            match known_environment_kind(object) {
+                Some(KnownEnvironmentKind::Inline(_)) => {
                     parse_inline_environment(value, math_content_from_value)
                         .map(MathContent::Environment)
                 }
-                Some(_) => Ok(MathContent::Opaque(OpaqueNode { raw: value })),
+                Some(KnownEnvironmentKind::Block(_)) => {
+                    Ok(MathContent::Opaque(OpaqueNode { raw: value }))
+                }
+                None if object.get("kind").and_then(Value::as_str).is_some() => {
+                    Ok(MathContent::Opaque(OpaqueNode { raw: value }))
+                }
                 None => Err(ModelError::InvalidDocument(
                     "inline environment kind is missing or invalid".to_owned(),
                 )),
@@ -823,17 +834,17 @@ fn parse_block_environment(value: Value) -> Result<Block, ModelError> {
     let mut object = value.as_object().cloned().ok_or_else(|| {
         ModelError::InvalidDocument("environment node must be an object".to_owned())
     })?;
-    let kind = object
-        .remove("kind")
-        .and_then(|value| value.as_str().map(str::to_owned))
-        .ok_or_else(|| ModelError::InvalidDocument("environment kind is missing".to_owned()))?;
+    let kind = known_environment_kind(&object);
+    object.remove("kind");
     object.remove("type");
     object.remove("scope");
-    let kind = match kind.as_str() {
-        "section" => BlockEnvironmentKind::Section,
-        "custom" => BlockEnvironmentKind::Custom,
-        "alignment" => BlockEnvironmentKind::Alignment,
-        _ => return Err(ModelError::InvalidEnvironmentScope(kind)),
+    let kind = match kind {
+        Some(KnownEnvironmentKind::Block(kind)) => kind,
+        _ => {
+            return Err(ModelError::InvalidDocument(
+                "environment kind is missing or invalid".to_owned(),
+            ));
+        }
     };
     let children = take_nodes(&mut object, "children", block_from_value)?;
     let title = object

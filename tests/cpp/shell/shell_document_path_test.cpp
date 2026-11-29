@@ -44,3 +44,27 @@ void ShellDocumentPathTest::documentPathAdapterConvertsLocalPaths() {
     QVERIFY(
         adapter.localFilePath(QUrl(QStringLiteral("https://example.invalid/file.cdoc"))).isEmpty());
 }
+
+void ShellDocumentPathTest::documentPathAdapterSuggestsRecoveryExportPaths() {
+    QTemporaryDir documents;
+    QVERIFY(documents.isValid());
+    caret::DocumentPathAdapter adapter;
+
+    const QFileInfo original_file(QStringLiteral("/work/project\\draft.cdoc"));
+    const QUrl suggested = adapter.recoveryExportFileUrlIn(documents.path(), original_file);
+    QVERIFY(suggested.isLocalFile());
+    const QFileInfo suggested_info(suggested.toLocalFile());
+    QCOMPARE(suggested_info.path(),
+             QDir(QDir(documents.path()).filePath(QStringLiteral("caret"))).absolutePath());
+#ifdef Q_OS_WIN
+    QCOMPARE(suggested_info.fileName(), QStringLiteral("draft.cdoc.backup"));
+#else
+    QCOMPARE(suggested_info.fileName(), QStringLiteral("project\\draft.cdoc.backup"));
+#endif
+    QCOMPARE(suggested_info.suffix(), QStringLiteral("backup"));
+
+    const QUrl fallback = adapter.recoveryExportFileUrlIn(documents.path(), QFileInfo{});
+    QVERIFY(fallback.isLocalFile());
+    QCOMPARE(QFileInfo(fallback.toLocalFile()).fileName(), QStringLiteral("Caret.backup"));
+    QVERIFY(!adapter.recoveryExportFileUrlIn(QString{}, original_file).isValid());
+}

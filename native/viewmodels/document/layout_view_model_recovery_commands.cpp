@@ -40,14 +40,14 @@ QVariantMap LayoutViewModel::refreshRecoveryEntries() {
         setDocumentFileBusy(m_pending_file_operations != 0);
         if (response.startsWith(QStringLiteral("error:"))) {
             emit documentFileChanged();
-            emit documentFileOperationFinished(false, response.sliced(6));
+            reportFileOperation(RecoveryScan, false, response.sliced(6));
             return;
         }
         QJsonParseError parse_error;
         const QJsonDocument document = QJsonDocument::fromJson(response.toUtf8(), &parse_error);
         if (parse_error.error != QJsonParseError::NoError || !document.isArray()) {
             emit documentFileChanged();
-            emit documentFileOperationFinished(false, QStringLiteral("recovery.invalid_entries"));
+            reportFileOperation(RecoveryScan, false, QStringLiteral("recovery.invalid_entries"));
             return;
         }
         m_recovery_entries.clear();
@@ -57,7 +57,7 @@ QVariantMap LayoutViewModel::refreshRecoveryEntries() {
             }
         }
         emit documentFileChanged();
-        emit documentFileOperationFinished(true, QString{});
+        reportFileOperation(RecoveryScan, true, QString{});
     });
     watcher->setFuture(QtConcurrent::run(&m_document_io_pool, [] {
         const rust::String response = ffi::recovery_entries_json();
@@ -116,7 +116,7 @@ QVariantMap LayoutViewModel::exportRecovery(const QString& id, const QString& pa
         --m_pending_file_operations;
         setDocumentFileBusy(m_pending_file_operations != 0);
         emit documentFileChanged();
-        emit documentFileOperationFinished(error.isEmpty(), error);
+        reportFileOperation(RecoveryExport, error.isEmpty(), error);
     });
     watcher->setFuture(QtConcurrent::run(&m_document_io_pool, [id, path] {
         const rust::String response =

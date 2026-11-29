@@ -16,6 +16,7 @@
 #include <QTimer>
 #include <QVariantList>
 #include <QVariantMap>
+#include <QtCore/qtypes.h>
 #include <QtQml/qqmlregistration.h>
 #include <cstdint>
 #include <memory>
@@ -79,6 +80,17 @@ class LayoutViewModel final : public QObject {
     Q_PROPERTY(QVariantMap caretGeometry READ caretGeometry NOTIFY caretGeometryChanged)
 
   public:
+    enum FileOperation : quint8 {
+        FileOpen,
+        FileSave,
+        FileAutoSave,
+        RecoveryScan,
+        RecoveryRestore,
+        RecoveryExport,
+        RecoveryUpdate,
+    };
+    Q_ENUM(FileOperation)
+
     explicit LayoutViewModel(QObject* parent = nullptr);
 
     [[nodiscard]] const QVariantList& pageSizesPt() const { return m_page_sizes_pt; }
@@ -227,6 +239,9 @@ class LayoutViewModel final : public QObject {
     void refreshDocumentFileStatus();
     void clearSaveConflict();
     void setDocumentFileBusy(bool busy);
+    void reportFileOperation(FileOperation operation, bool succeeded, const QString& error,
+                             bool conflict = false, bool recovery_write_failed = false,
+                             const QString& recovery_error = {});
     void refreshAutoSaveDeadline();
     void runAutoSaveDeadline();
 
@@ -235,13 +250,13 @@ class LayoutViewModel final : public QObject {
     void interactionChanged();
     void caretGeometryChanged();
     void documentFileChanged();
-    void documentFileOperationFinished(bool succeeded, const QString& error, bool conflict = false,
-                                       bool recovery_write_failed = false,
-                                       const QString& recovery_error = {});
-    /// 保存命令完成；与恢复副本等其他文件活动区分，供窗口关闭事务校验。
+    void documentFileOperationFinished(bool succeeded, const QString& error, bool conflict,
+                                       bool recovery_write_failed, const QString& recovery_error,
+                                       FileOperation operation);
+    /// 保存命令完成，在报告文件操作结果前通知 Qt 观察者。
     void documentSaveFinished(bool succeeded);
     /// 异步文件活动结束但不产生用户操作结果时，通知等待中的窗口关闭流程。
-    void documentFileActivityFinished();
+    void documentFileActivityFinished(FileOperation operation);
 
   private:
     QVariantList m_page_sizes_pt;

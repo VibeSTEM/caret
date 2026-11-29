@@ -89,9 +89,7 @@ void ShellDocumentCloseTest::cancellingEditedDocumentCloseKeepsChanges() {
         qobject_cast<QQuickWindow*>(fixture.child(QStringLiteral("closeDocumentConfirmation")));
     QVERIFY(confirmation != nullptr);
     QTRY_VERIFY(confirmation->isVisible());
-    const int confirming_state = fixture.window->property("closeFlowState").toInt();
     fixture.window->close();
-    QCOMPARE(fixture.window->property("closeFlowState").toInt(), confirming_state);
     QVERIFY(confirmation->isVisible());
     QObject* save = fixture.child(QStringLiteral("closeSaveButton"));
     QObject* discard = fixture.child(QStringLiteral("closeDiscardButton"));
@@ -106,7 +104,6 @@ void ShellDocumentCloseTest::cancellingEditedDocumentCloseKeepsChanges() {
     QVERIFY(discard->property("x").toReal() < cancel->property("x").toReal());
     QVERIFY(fixture.click(QStringLiteral("closeCancelButton")));
     QTRY_VERIFY(!confirmation->isVisible());
-    QCOMPARE(fixture.window->property("closeFlowState").toInt(), 0);
     QVERIFY(fixture.window->isVisible());
     QVERIFY(fixture.view_model->documentEdited());
     QCOMPARE(fixture.view_model->documentSaveStatus(), QStringLiteral("edited"));
@@ -228,7 +225,6 @@ void ShellDocumentCloseTest::unnamedDocumentSaveAsContinuesCloseAndCancelCanRetr
     QObject* cancel_dialog = cancel_fixture.child(QStringLiteral("saveDocumentDialog"));
     QVERIFY(cancel_dialog != nullptr);
     QTRY_VERIFY(cancel_dialog->property("visible").toBool());
-    const int choosing_path_state = cancel_fixture.window->property("closeFlowState").toInt();
     QSignalSpy recovery_operations(cancel_fixture.view_model,
                                    &caret::LayoutViewModel::documentFileOperationFinished);
     const auto recovery_request = cancel_fixture.view_model->refreshRecoveryEntries();
@@ -236,18 +232,15 @@ void ShellDocumentCloseTest::unnamedDocumentSaveAsContinuesCloseAndCancelCanRetr
     QTRY_COMPARE_WITH_TIMEOUT(recovery_operations.size(), 1, 10000);
     QVERIFY(recovery_operations.takeFirst().at(0).toBool());
     QVERIFY(cancel_dialog->property("visible").toBool());
-    QCOMPARE(cancel_fixture.window->property("closeFlowState").toInt(), choosing_path_state);
     QObject* auto_save_switch = cancel_fixture.child(QStringLiteral("autoSaveSwitch"));
     QVERIFY(auto_save_switch != nullptr);
     QVERIFY(!auto_save_switch->property("enabled").toBool());
     QVERIFY(auto_save_switch->setProperty("checked", true));
     QVERIFY(QMetaObject::invokeMethod(auto_save_switch, "toggled", Qt::DirectConnection));
     QVERIFY(cancel_dialog->property("visible").toBool());
-    QCOMPARE(cancel_fixture.window->property("closeFlowState").toInt(), choosing_path_state);
     QVERIFY(QMetaObject::invokeMethod(cancel_dialog, "rejected", Qt::DirectConnection));
     QVERIFY(QMetaObject::invokeMethod(cancel_dialog, "close", Qt::DirectConnection));
     QTRY_VERIFY(!cancel_dialog->property("visible").toBool());
-    QCOMPARE(cancel_fixture.window->property("closeFlowState").toInt(), 0);
     cancel_fixture.window->close();
     QObject* confirmation = cancel_fixture.child(QStringLiteral("closeDocumentConfirmation"));
     QVERIFY(confirmation != nullptr);
@@ -510,69 +503,62 @@ void ShellDocumentCloseTest::closeRequestDuringFailedSaveDoesNotReopenConfirmati
              QStringLiteral("preserve on failed save"));
 }
 
-// 直接投递文件活动信号，隔离验证 QML 对关闭流程与后台操作的关联规则。
+// 保存成功时启动另一项文件活动，由真实 worker 交错回报结果。
 void ShellDocumentCloseTest::unrelatedFileFailuresDoNotCorruptCloseSaveState() {
-    {
-        AppFixture fixture;
-        QString error;
-        if (!fixture.directory.isValid() || !fixture.initialize(fixture.directory.path(), &error)) {
-            QFAIL(qPrintable(error.isEmpty() ? QStringLiteral("temporary directory is unavailable")
-                                             : error));
-            return;
-        }
-        QTRY_VERIFY_WITH_TIMEOUT(!fixture.window->property("pendingRecoveryScan").toBool(), 10000);
-        QVERIFY(fixture.window->setProperty("closeFlowState", 7)); // 自动保存刷新中
-        QVERIFY(QMetaObject::invokeMethod(
-            fixture.view_model, "documentFileOperationFinished", Qt::DirectConnection,
-            Q_ARG(bool, false), Q_ARG(QString, QStringLiteral("recovery.io_error: background")),
-            Q_ARG(bool, false), Q_ARG(bool, false), Q_ARG(QString, QString{})));
-        QCOMPARE(fixture.window->property("closeFlowState").toInt(), 7); // 自动保存刷新中
-        QObject* confirmation = fixture.child(QStringLiteral("closeDocumentConfirmation"));
-        QVERIFY(confirmation == nullptr || !confirmation->property("visible").toBool());
+    AppFixture fixture;
+    QString error;
+    if (!fixture.directory.isValid() || !fixture.initialize(fixture.directory.path(), &error)) {
+        QFAIL(qPrintable(error.isEmpty() ? QStringLiteral("temporary directory is unavailable")
+                                         : error));
+        return;
     }
+    QVERIFY(waitForStartupScan(fixture));
+    const QString path =
+        fixture.directory.filePath(QStringLiteral("close-with-recovery-export.cdoc"));
+    QVERIFY(fixture.saveTo(path));
+    QVERIFY(fixture.insert(QStringLiteral("saved despite failed export")));
 
-    {
-        AppFixture fixture;
-        QString error;
-        if (!fixture.directory.isValid() || !fixture.initialize(fixture.directory.path(), &error)) {
-            QFAIL(qPrintable(error.isEmpty() ? QStringLiteral("temporary directory is unavailable")
-                                             : error));
-            return;
-        }
-        QTRY_VERIFY_WITH_TIMEOUT(!fixture.window->property("pendingRecoveryScan").toBool(), 10000);
-        QVERIFY(fixture.window->setProperty("closeFlowState", 3)); // 关闭流程保存中
-        QVERIFY(QMetaObject::invokeMethod(fixture.view_model, "documentSaveFinished",
-                                          Qt::DirectConnection, Q_ARG(bool, true)));
-        QCOMPARE(fixture.window->property("closeFlowState").toInt(),
-                 4); // 保存成功，等待文件活动结束
-        QVERIFY(QMetaObject::invokeMethod(
-            fixture.view_model, "documentFileOperationFinished", Qt::DirectConnection,
-            Q_ARG(bool, false), Q_ARG(QString, QStringLiteral("recovery.io_error: background")),
-            Q_ARG(bool, false), Q_ARG(bool, false), Q_ARG(QString, QString{})));
-        QCOMPARE(fixture.window->property("closeFlowState").toInt(), 0); // 就绪
-        QVERIFY(fixture.window->isVisible());
-    }
+    QSignalSpy operations(fixture.view_model,
+                          &caret::LayoutViewModel::documentFileOperationFinished);
+    QVERIFY(operations.isValid());
+    bool export_started = false;
+    bool waited_for_export = false;
+    QObject observer;
+    QObject::connect(fixture.view_model, &caret::LayoutViewModel::documentSaveFinished, &observer,
+                     [&](bool succeeded) {
+                         if (succeeded) {
+                             const auto request = fixture.view_model->exportRecovery(
+                                 QStringLiteral("a"),
+                                 fixture.directory.filePath(QStringLiteral("export.backup")));
+                             export_started = request.value(QStringLiteral("pending")).toBool();
+                         }
+                     });
+    QObject::connect(fixture.view_model, &caret::LayoutViewModel::documentFileOperationFinished,
+                     &observer,
+                     [&](bool succeeded, const QString&, bool, bool, const QString&,
+                         caret::LayoutViewModel::FileOperation operation) {
+                         if (operation == caret::LayoutViewModel::FileSave && succeeded) {
+                             waited_for_export = fixture.window->isVisible() &&
+                                                 fixture.view_model->documentFileBusy();
+                         }
+                     });
 
-    {
-        AppFixture fixture;
-        QString error;
-        if (!fixture.directory.isValid() || !fixture.initialize(fixture.directory.path(), &error)) {
-            QFAIL(qPrintable(error.isEmpty() ? QStringLiteral("temporary directory is unavailable")
-                                             : error));
-            return;
-        }
-        QTRY_VERIFY_WITH_TIMEOUT(!fixture.window->property("pendingRecoveryScan").toBool(), 10000);
-        QVERIFY(fixture.window->setProperty("closeFlowState", 1)); // 等待正在进行的文件操作
-        QVERIFY(QMetaObject::invokeMethod(
-            fixture.view_model, "documentFileOperationFinished", Qt::DirectConnection,
-            Q_ARG(bool, false), Q_ARG(QString, QStringLiteral("document.conflict: changed")),
-            Q_ARG(bool, true), Q_ARG(bool, false), Q_ARG(QString, QString{})));
-        QCOMPARE(fixture.window->property("closeFlowState").toInt(), 0); // 不保留关闭承诺
-        QObject* conflict = fixture.child(QStringLiteral("saveConflictDialog"));
-        QVERIFY(conflict != nullptr);
-        QVERIFY(conflict->property("visible").toBool());
-        QVERIFY(fixture.window->isVisible());
-    }
+    fixture.window->close();
+    QObject* confirmation = fixture.child(QStringLiteral("closeDocumentConfirmation"));
+    QVERIFY(confirmation != nullptr);
+    QTRY_VERIFY(confirmation->property("visible").toBool());
+    QVERIFY(fixture.click(QStringLiteral("closeSaveButton")));
+
+    QTRY_COMPARE_WITH_TIMEOUT(operations.size(), 2, 10000);
+    QVERIFY(export_started);
+    QVERIFY(waited_for_export);
+    QVERIFY(operations.at(0).at(0).toBool());
+    QVERIFY(!operations.at(1).at(0).toBool());
+    QVERIFY(!operations.at(1).at(1).toString().isEmpty());
+    QTRY_VERIFY_WITH_TIMEOUT(!fixture.window->isVisible(), 10000);
+    QVERIFY(!fixture.view_model->documentEdited());
+    QVERIFY(documentContains(path, "saved despite failed export"));
+    QVERIFY(!QFile::exists(fixture.directory.filePath(QStringLiteral("export.backup"))));
 }
 
 // 关闭时的 AutoSave flush 在写入期间又有新编辑：旧结果不得直接关窗，必须重新确认。
