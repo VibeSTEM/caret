@@ -1,7 +1,213 @@
 //! 文档生命周期策略组合的回归测试。
 
-use super::{DocumentLifecycleDeadline, DocumentLifecycleService};
+use super::{
+    AutoSavePreferenceIntent::{CancelPath, Disable, Enable, Startup, Sync},
+    AutoSavePreferenceOutcome::{Changed, ChoosePath, Unchanged},
+    DocumentLifecycleDeadline, DocumentLifecycleService,
+};
+use crate::document_session::DocumentSessionService;
+use crate::settings::SettingsRuntime;
+use std::path::Path;
 use std::time::Duration;
+
+#[test]
+fn only_the_current_path_save_can_enable_autosave() -> Result<(), String> {
+    let path = std::env::temp_dir().join(format!(
+        "caret-autosave-attempt-{}.json",
+        std::process::id()
+    ));
+    let _ = std::fs::remove_file(&path);
+    let mut settings = SettingsRuntime::open(path.clone());
+    let mut session = DocumentSessionService::new_blank()?;
+    let mut lifecycle = DocumentLifecycleService::new(session.session_generation());
+    assert_eq!(
+        lifecycle.auto_save_preference(&session, &mut settings, Enable, Duration::ZERO)?,
+        ChoosePath
+    );
+    assert_eq!(
+        lifecycle.auto_save_preference(&session, &mut settings, Enable, Duration::ZERO)?,
+        Unchanged
+    );
+    let first = lifecycle
+        .begin_auto_save_path()
+        .ok_or("missing first path attempt")?;
+    assert!(lifecycle.begin_auto_save_path().is_none());
+    assert_eq!(
+        lifecycle.auto_save_preference(&session, &mut settings, Disable, Duration::ZERO)?,
+        Unchanged
+    );
+    assert_eq!(
+        lifecycle.auto_save_preference(&session, &mut settings, Enable, Duration::ZERO)?,
+        ChoosePath
+    );
+    let current = lifecycle
+        .begin_auto_save_path()
+        .ok_or("missing current path attempt")?;
+
+    let target = Path::new("selected.cdoc");
+    assert!(session.mark_saved(
+        session.session_generation(),
+        session.document_generation(),
+        session.history_state_id(),
+        target,
+        "digest"
+    ));
+    assert_eq!(
+        lifecycle.finish_auto_save_path(
+            &session,
+            &mut settings,
+            first,
+            Some(target),
+            Duration::ZERO
+        )?,
+        Unchanged
+    );
+    assert_eq!(
+        lifecycle.auto_save_preference(&session, &mut settings, Sync, Duration::ZERO)?,
+        Unchanged
+    );
+    assert!(!lifecycle.auto_save_can_flush(&session));
+    assert!(!settings.snapshot()?.preferences.auto_save_enabled);
+    assert_eq!(
+        lifecycle.finish_auto_save_path(
+            &session,
+            &mut settings,
+            current,
+            Some(target),
+            Duration::ZERO
+        )?,
+        Changed
+    );
+    assert!(lifecycle.auto_save_can_flush(&session));
+    assert!(
+        SettingsRuntime::open(path.clone())
+            .snapshot()?
+            .preferences
+            .auto_save_enabled
+    );
+    std::fs::remove_file(path).map_err(|error| error.to_string())
+}
+
+#[test]
+fn cancelling_or_failing_startup_path_writes_the_disabled_preference() -> Result<(), String> {
+    let path = std::env::temp_dir().join(format!(
+        "caret-autosave-startup-{}.json",
+        std::process::id()
+    ));
+    let _ = std::fs::remove_file(&path);
+    let mut settings = SettingsRuntime::open(path.clone());
+    let session = DocumentSessionService::new_blank()?;
+    let mut lifecycle = DocumentLifecycleService::new(session.session_generation());
+    for cancel in [true, false] {
+        settings.set_auto_save_enabled(true)?;
+        assert_eq!(
+            lifecycle.auto_save_preference(&session, &mut settings, Startup, Duration::ZERO)?,
+            ChoosePath
+        );
+        let outcome = if cancel {
+            lifecycle.auto_save_preference(&session, &mut settings, CancelPath, Duration::ZERO)?
+        } else {
+            let attempt = lifecycle
+                .begin_auto_save_path()
+                .ok_or("missing startup path attempt")?;
+            lifecycle.finish_auto_save_path(
+                &session,
+                &mut settings,
+                attempt,
+                None,
+                Duration::ZERO,
+            )?
+        };
+        assert_eq!(outcome, Changed);
+        assert!(
+            !SettingsRuntime::open(path.clone())
+                .snapshot()?
+                .preferences
+                .auto_save_enabled
+        );
+        assert!(!lifecycle.auto_save_can_flush(&session));
+    }
+    std::fs::remove_file(path).map_err(|error| error.to_string())
+}
+
+#[test]
+fn failed_preference_commit_leaves_the_saved_document_bound_and_unscheduled() -> Result<(), String>
+{
+    let target = Path::new("kept.cdoc");
+    let mut session = DocumentSessionService::new_blank()?;
+    let mut settings = SettingsRuntime::open(std::env::temp_dir());
+    let mut lifecycle = DocumentLifecycleService::new(session.session_generation());
+    assert_eq!(
+        lifecycle.auto_save_preference(&session, &mut settings, Enable, Duration::ZERO)?,
+        ChoosePath
+    );
+    let attempt = lifecycle
+        .begin_auto_save_path()
+        .ok_or("missing path attempt")?;
+    assert!(session.mark_saved(
+        session.session_generation(),
+        session.document_generation(),
+        session.history_state_id(),
+        target,
+        "digest"
+    ));
+    assert!(
+        lifecycle
+            .finish_auto_save_path(
+                &session,
+                &mut settings,
+                attempt,
+                Some(target),
+                Duration::ZERO
+            )
+            .is_err()
+    );
+    assert_eq!(session.path(), Some(target));
+    assert!(!settings.snapshot()?.preferences.auto_save_enabled);
+    assert!(!lifecycle.auto_save_can_flush(&session));
+    lifecycle.edited(1, false, Duration::ZERO);
+    assert_eq!(lifecycle.next_deadline(Duration::ZERO), None);
+    Ok(())
+}
+
+#[test]
+fn session_replacement_invalidates_the_outstanding_path_attempt() -> Result<(), String> {
+    let mut session = DocumentSessionService::new_blank()?;
+    let mut settings = SettingsRuntime::open(std::env::temp_dir());
+    let mut lifecycle = DocumentLifecycleService::new(session.session_generation());
+    assert_eq!(
+        lifecycle.auto_save_preference(&session, &mut settings, Enable, Duration::ZERO)?,
+        ChoosePath
+    );
+    let attempt = lifecycle
+        .begin_auto_save_path()
+        .ok_or("missing save attempt")?;
+    let generation = session
+        .advance_session_generation()
+        .ok_or("missing new session generation")?;
+    lifecycle.set_session(generation, false);
+    let target = Path::new("new-session.cdoc");
+    assert!(session.mark_saved(
+        generation,
+        session.document_generation(),
+        session.history_state_id(),
+        target,
+        "digest"
+    ));
+    assert_eq!(
+        lifecycle.finish_auto_save_path(
+            &session,
+            &mut settings,
+            attempt,
+            Some(target),
+            Duration::ZERO,
+        )?,
+        Unchanged
+    );
+    assert!(!settings.snapshot()?.preferences.auto_save_enabled);
+    assert!(!lifecycle.auto_save_can_flush(&session));
+    Ok(())
+}
 
 #[test]
 fn autosave_wins_when_both_deadlines_match() {

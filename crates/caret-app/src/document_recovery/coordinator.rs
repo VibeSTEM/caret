@@ -256,6 +256,7 @@ impl DocumentRecoveryCoordinator {
     pub fn replace_external(
         &self,
         document_storage: &crate::document_storage::DocumentStorage,
+        batch: &crate::document_storage::DocumentWriteBatch,
         recovery_storage: Option<&DocumentRecoveryStorage>,
         target: &Path,
         bytes: &[u8],
@@ -273,7 +274,7 @@ impl DocumentRecoveryCoordinator {
             )
             .map_err(|error| format!("document.external_backup_failed: {error}"))?;
         document_storage
-            .save_snapshot(target, bytes)
+            .save_snapshot_unconditionally_in_batch(batch, target, bytes)
             .map_err(|error| error.to_string())
     }
 
@@ -286,12 +287,13 @@ impl DocumentRecoveryCoordinator {
     ) -> CheckedRecoverySaveOutcome {
         let baseline =
             (!request.baseline_digest.is_empty()).then(|| request.baseline_digest.to_owned());
-        match document_storage.save_snapshot_if_unchanged_or_queued(
+        let save_result = document_storage.save_snapshot_in_batch(
+            request.batch,
             request.target,
             request.bytes,
             request.baseline_digest,
-            request.queued_digest,
-        ) {
+        );
+        match save_result {
             Ok(()) => CheckedRecoverySaveOutcome {
                 conflict: false,
                 replace_allowed: false,
@@ -319,8 +321,8 @@ impl DocumentRecoveryCoordinator {
                                     &gate,
                                     id,
                                     RecoverySnapshotIdentity::new(
-                                        request.target,
-                                        baseline.as_deref(),
+                                        request.recovery_original_path,
+                                        request.recovery_baseline_digest,
                                         request.binding_generation,
                                         request.document_revision,
                                     ),
@@ -727,7 +729,9 @@ pub struct CheckedRecoverySave<'a> {
     pub target: &'a Path,
     pub bytes: &'a [u8],
     pub baseline_digest: &'a str,
-    pub queued_digest: Option<&'a str>,
+    pub recovery_original_path: &'a Path,
+    pub recovery_baseline_digest: Option<&'a str>,
+    pub batch: &'a crate::document_storage::DocumentWriteBatch,
     pub recovery_id: Option<&'a str>,
     pub binding_generation: u64,
     pub document_revision: u64,

@@ -8,9 +8,10 @@ use crate::document::{
     document_status_json, drag_hit_map_json, input_method_event_json, insert_soft_break_json,
     insert_text_json, install_prepared_document, interaction_state_json, layout_snapshot_json,
     mark_document_saved_json, move_to_visual_line_edge_json, move_vertical_caret_json,
-    move_visual_caret_json, new_blank_document_runtime, paste_text_json, place_caret_at_page_json,
-    prepare_document_file, prepare_recovery_document, rasterize_page_glyphs, selected_text_json,
-    set_document_auto_save_enabled, set_selection_json, split_paragraph_json, write_document_file,
+    move_visual_caret_json, new_blank_document_runtime, new_document_write_batch, paste_text_json,
+    place_caret_at_page_json, prepare_document_file, prepare_recovery_document,
+    rasterize_page_glyphs, selected_text_json, set_document_auto_save_enabled, set_selection_json,
+    split_paragraph_json, write_document_file_in_batch,
 };
 
 use crate::generated::bridge::GlyphRasterRequest;
@@ -369,10 +370,11 @@ fn ffi_late_auto_save_keeps_recovery_until_the_current_revision_is_saved() -> st
     let path = root.join("document.cdoc");
     let path_text = path.to_string_lossy().into_owned();
     let mut runtime = new_blank_document_runtime();
+    let batch = new_document_write_batch();
 
     let initial = document_save_snapshot(&mut runtime);
     assert!(initial.error.is_empty(), "{}", initial.error);
-    assert!(write_document_file(path_text.clone(), initial.bytes).is_empty());
+    assert!(write_document_file_in_batch(&batch, path_text.clone(), initial.bytes).is_empty());
     assert!(
         !mark_document_saved_json(
             &mut runtime,
@@ -421,7 +423,9 @@ fn ffi_late_auto_save_keeps_recovery_until_the_current_revision_is_saved() -> st
     assert!(captured.error.is_empty(), "{}", captured.error);
     assert!(!captured.stale_deadline);
     assert_eq!(captured.recovery_id, id);
-    assert!(write_document_file(path_text.clone(), captured.bytes.clone()).is_empty());
+    assert!(
+        write_document_file_in_batch(&batch, path_text.clone(), captured.bytes.clone()).is_empty()
+    );
 
     assert!(!insert_text_json(&mut runtime, " revision two".to_owned()).starts_with("error:"));
     let stale_result = auto_save_write_finished(
@@ -458,7 +462,9 @@ fn ffi_late_auto_save_keeps_recovery_until_the_current_revision_is_saved() -> st
         current.document_generation,
         captured.document_generation + 1
     );
-    assert!(write_document_file(path_text.clone(), current.bytes.clone()).is_empty());
+    assert!(
+        write_document_file_in_batch(&batch, path_text.clone(), current.bytes.clone()).is_empty()
+    );
     let saved = auto_save_write_finished(
         &mut runtime,
         current.session_generation,
@@ -523,6 +529,7 @@ fn ffi_document_file_round_trip_preserves_edits_and_only_marks_written_revisions
     std::fs::create_dir_all(&root)?;
     let path = root.join("edited.cdoc");
     let path = path.to_string_lossy().into_owned();
+    let batch = new_document_write_batch();
 
     let mut first_runtime = new_blank_document_runtime();
     assert!(!layout_snapshot_json(&mut first_runtime).starts_with("error:"));
@@ -531,9 +538,10 @@ fn ffi_document_file_round_trip_preserves_edits_and_only_marks_written_revisions
     assert!(captured.error.is_empty());
     assert_eq!(captured.document_generation, 1);
     assert!(!insert_text_json(&mut first_runtime, " later".to_owned()).starts_with("error:"));
-    assert!(write_document_file(path.clone(), captured.bytes.clone()).is_empty());
+    assert!(write_document_file_in_batch(&batch, path.clone(), captured.bytes.clone()).is_empty());
     assert!(
-        write_document_file(path.clone(), b"invalid".to_vec()).starts_with("cdoc.invalid_json:")
+        write_document_file_in_batch(&batch, path.clone(), b"invalid".to_vec())
+            .starts_with("cdoc.invalid_json:")
     );
 
     let mut reopened_runtime = new_blank_document_runtime();

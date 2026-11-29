@@ -5,9 +5,11 @@
 
 use crate::storage::atomic_file::{self, AtomicFileError};
 use caret_doc::{CdocFile, DocumentError, OpenedDocument, open};
+use std::collections::HashMap;
 use std::fmt::{Display, Formatter};
 use std::fs;
 use std::path::Path;
+use std::sync::Mutex;
 
 /// 文档文件访问失败。解码/校验错误与本地 I/O 错误分开报告。
 #[derive(Debug)]
@@ -18,6 +20,7 @@ pub enum DocumentStorageError {
     MissingFileName,
     ExternalConflict,
     ExternalTargetUnavailable(std::io::ErrorKind),
+    SaveBatchUnavailable,
 }
 
 impl Display for DocumentStorageError {
@@ -31,6 +34,7 @@ impl Display for DocumentStorageError {
             Self::ExternalTargetUnavailable(kind) => {
                 write!(formatter, "document.external_target_unavailable: {kind:?}")
             }
+            Self::SaveBatchUnavailable => write!(formatter, "document.save_batch_unavailable"),
         }
     }
 }
@@ -46,6 +50,13 @@ impl From<DocumentError> for DocumentStorageError {
 /// 以显式路径打开或保存 `.cdoc`，不发现平台目录、不依赖 Qt。
 #[derive(Debug, Clone, Copy, Default)]
 pub struct DocumentStorage;
+
+/// 按目标记录一个串行保存批次中最近一次成功写入的摘要。
+/// 状态由 worker 持有的 FFI 批次句柄管理其生命周期。
+#[derive(Debug, Default)]
+pub struct DocumentWriteBatch {
+    successful_digests: Mutex<HashMap<std::path::PathBuf, String>>,
+}
 
 impl DocumentStorage {
     /// 在后台读取文件字节；文档解析和会话替换由应用层在 Rust 中完成。
@@ -88,30 +99,55 @@ impl DocumentStorage {
         bytes: &[u8],
         expected_digest: &str,
     ) -> Result<(), DocumentStorageError> {
-        self.save_snapshot_if_unchanged_or_queued(path, bytes, expected_digest, None)
+        self.save_snapshot_in_batch(&DocumentWriteBatch::default(), path, bytes, expected_digest)
     }
 
-    /// 允许串行保存队列中前一份本应用快照作为当前文件基线。
-    pub fn save_snapshot_if_unchanged_or_queued(
+    /// 首次写入按打开时摘要校验；后续只接受本批次对该路径的最近一次成功写入。
+    pub fn save_snapshot_in_batch(
         &self,
+        batch: &DocumentWriteBatch,
         path: &Path,
         bytes: &[u8],
         expected_digest: &str,
-        queued_digest: Option<&str>,
     ) -> Result<(), DocumentStorageError> {
-        let current = fs::read(path).map_err(|error| match error.kind() {
-            std::io::ErrorKind::NotFound => {
-                DocumentStorageError::ExternalTargetUnavailable(error.kind())
-            }
-            _ => DocumentStorageError::ExternalTargetUnavailable(error.kind()),
-        })?;
+        let mut successful_digests = batch
+            .successful_digests
+            .lock()
+            .map_err(|_| DocumentStorageError::SaveBatchUnavailable)?;
+        let current = fs::read(path)
+            .map_err(|error| DocumentStorageError::ExternalTargetUnavailable(error.kind()))?;
         let current_digest = crate::document_session::content_digest(&current);
-        if current_digest != expected_digest
-            && queued_digest.is_none_or(|queued| current_digest != queued)
-        {
+        let accepted_digest = successful_digests
+            .get(path)
+            .map_or(expected_digest, String::as_str);
+        if current_digest != accepted_digest {
             return Err(DocumentStorageError::ExternalConflict);
         }
-        self.save_snapshot(path, bytes)
+        self.save_snapshot(path, bytes)?;
+        successful_digests.insert(
+            path.to_path_buf(),
+            crate::document_session::content_digest(bytes),
+        );
+        Ok(())
+    }
+
+    /// 保留显式 Save As 覆盖语义，并记录成功结果供本批次后续保存使用。
+    pub fn save_snapshot_unconditionally_in_batch(
+        &self,
+        batch: &DocumentWriteBatch,
+        path: &Path,
+        bytes: &[u8],
+    ) -> Result<(), DocumentStorageError> {
+        let mut successful_digests = batch
+            .successful_digests
+            .lock()
+            .map_err(|_| DocumentStorageError::SaveBatchUnavailable)?;
+        self.save_snapshot(path, bytes)?;
+        successful_digests.insert(
+            path.to_path_buf(),
+            crate::document_session::content_digest(bytes),
+        );
+        Ok(())
     }
 }
 

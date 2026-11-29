@@ -151,13 +151,15 @@ void ShellLoadTest::autoScrollTextMovesOnlyWhenActiveAndOverflowing() {
     QVERIFY2(probe != nullptr, qPrintable(component.errorString()));
     QQuickItem* candidate_row = probe->findChild<QQuickItem*>(QStringLiteral("candidateRow"));
     QVERIFY(candidate_row != nullptr);
+    const QStringList text_roles{QStringLiteral("candidateAliasText"),
+                                 QStringLiteral("candidateTitleText")};
     QList<QQuickItem*> scroll_texts;
-    for (QQuickItem* item : candidate_row->findChildren<QQuickItem*>()) {
-        if (item->property("scrollActive").isValid()) {
-            scroll_texts.push_back(item);
-        }
+    for (const QString& role : text_roles) {
+        QQuickItem* text = candidate_row->findChild<QQuickItem*>(role);
+        QVERIFY2(text != nullptr,
+                 qPrintable(QStringLiteral("Missing candidate text role: %1").arg(role)));
+        scroll_texts.push_back(text);
     }
-    QCOMPARE(scroll_texts.size(), 2);
     for (QQuickItem* text : scroll_texts) {
         QTRY_VERIFY(text->property("overflowDistance").toReal() > 0);
         QVERIFY(!text->property("shouldScroll").toBool());

@@ -130,6 +130,11 @@ impl DocumentSessionService {
             || self.has_uncommitted_math_source_draft()
     }
 
+    /// 返回最近一次打开或成功保存时绑定的路径。
+    pub fn path(&self) -> Option<&Path> {
+        self.path.as_deref()
+    }
+
     /// 指示当前会话是否含有尚未提交的数学源码草稿。
     pub fn has_uncommitted_math_source_draft(&self) -> bool {
         self.view.has_uncommitted_math_source_draft()

@@ -622,7 +622,9 @@ fn checked_conflict_save_creates_then_reuses_the_session_recovery_item()
             target: &target,
             bytes: b"first local snapshot",
             baseline_digest: &baseline,
-            queued_digest: None,
+            recovery_original_path: &target,
+            recovery_baseline_digest: Some(&baseline),
+            batch: &crate::document_storage::DocumentWriteBatch::default(),
             recovery_id: None,
             binding_generation: 0,
             document_revision: 0,
@@ -658,14 +660,25 @@ fn checked_conflict_save_creates_then_reuses_the_session_recovery_item()
     assert!(lease.is_some());
     assert!(gate.is_some());
 
+    let save_as_target = root.join("save-as.cdoc");
+    let save_as_snapshot = caret_doc::CdocFile::new(caret_doc::Document::blank())?.to_bytes()?;
+    let batch = crate::document_storage::DocumentWriteBatch::default();
+    document_storage.save_snapshot_unconditionally_in_batch(
+        &batch,
+        &save_as_target,
+        &save_as_snapshot,
+    )?;
+    fs::write(&save_as_target, b"external Save As target edit")?;
     let second = coordinator.save_checked(
         &document_storage,
         Some(&recovery_storage),
         CheckedRecoverySave {
-            target: &target,
+            target: &save_as_target,
             bytes: b"newer local snapshot",
             baseline_digest: &baseline,
-            queued_digest: None,
+            recovery_original_path: &target,
+            recovery_baseline_digest: Some(&baseline),
+            batch: &batch,
             recovery_id: Some(&id),
             binding_generation,
             document_revision: 1,
@@ -675,9 +688,10 @@ fn checked_conflict_save_creates_then_reuses_the_session_recovery_item()
     assert!(!second.recovery_created);
     assert_eq!(second.recovery_id.as_deref(), Some(id.as_str()));
     assert!(second.error.is_none());
-    assert_eq!(fs::read(&target)?, b"external edit");
+    assert_eq!(fs::read(&save_as_target)?, b"external Save As target edit");
     drop(lease);
-    let (_, payload) = recovery_storage.load(&id)?;
+    let (envelope, payload) = recovery_storage.load(&id)?;
+    assert_eq!(envelope.original_path, target.to_string_lossy());
     assert_eq!(payload, b"newer local snapshot");
     coordinator.forget_gate(&id);
     Ok(())

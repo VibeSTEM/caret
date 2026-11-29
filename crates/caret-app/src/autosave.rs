@@ -44,6 +44,11 @@ impl AutoSavePolicy {
         }
     }
 
+    /// 返回当前会话是否启用 AutoSave。
+    pub const fn is_enabled(&self) -> bool {
+        self.enabled
+    }
+
     /// 切换开关；关闭时使所有已发出的 deadline 失效。
     pub fn set_enabled(&mut self, enabled: bool) -> bool {
         let changed = self.enabled != enabled;

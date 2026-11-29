@@ -7,7 +7,7 @@ use crate::generated::bridge;
 
 /// Settings 组合服务及其宿主注入的持久化路径。
 pub struct SettingsRuntime {
-    runtime: caret_app::settings::SettingsRuntime,
+    pub(crate) runtime: caret_app::settings::SettingsRuntime,
 }
 
 /// 成功时是 JSON。失败时以 `error:` 开头，调用方不要把它当成快照。

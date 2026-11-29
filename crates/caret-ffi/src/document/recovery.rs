@@ -4,7 +4,8 @@
 // 署名：Yuki Lu
 
 use super::{
-    DocumentRuntime, PreparedDocument, bridge, next_prepared_document_ticket, prepared_documents,
+    DocumentRuntime, DocumentWriteBatch, PreparedDocument, bridge, next_prepared_document_ticket,
+    prepared_documents,
 };
 use caret_app::document_recovery::DocumentRecoveryCoordinator;
 use caret_app::document_recovery::RecoverySaveCompletion;
@@ -296,16 +297,23 @@ pub(crate) fn prepare_recovery_document(
     }
 }
 
-pub(crate) fn write_document_file_checked(
+/// 在 Rust 持有的串行批次中条件保存，仅在成功后推进基线。
+pub(crate) fn write_document_file_checked_in_batch(
+    batch: &DocumentWriteBatch,
     path: String,
     bytes: Vec<u8>,
     baseline_digest: String,
-    queued_digest: String,
-    recovery_id: String,
-    binding_generation: u64,
+    mut recovery_binding: bridge::DocumentSaveRecoveryBinding,
     document_generation: u64,
 ) -> bridge::DocumentWriteResult {
     let target = Path::new(&path);
+    let recovery_original_path = if recovery_binding.original_path.is_empty() {
+        target
+    } else {
+        Path::new(&recovery_binding.original_path)
+    };
+    let recovery_baseline_digest = (!recovery_binding.baseline_digest.is_empty())
+        .then_some(recovery_binding.baseline_digest.as_str());
     let recovery_storage = configured_recovery_storage().ok();
     let outcome = RECOVERY_COORDINATOR.save_checked(
         &DocumentStorage,
@@ -314,19 +322,39 @@ pub(crate) fn write_document_file_checked(
             target,
             bytes: &bytes,
             baseline_digest: &baseline_digest,
-            queued_digest: (!queued_digest.is_empty()).then_some(queued_digest.as_str()),
-            recovery_id: (!recovery_id.is_empty()).then_some(recovery_id.as_str()),
-            binding_generation,
+            recovery_original_path,
+            recovery_baseline_digest,
+            batch: &batch.storage,
+            recovery_id: (!recovery_binding.id.is_empty()).then_some(recovery_binding.id.as_str()),
+            binding_generation: recovery_binding.generation,
             document_revision: document_generation,
         },
     );
+    let recovery_id = outcome.recovery_id.unwrap_or_default();
+    if outcome.recovery_created && !recovery_id.is_empty() {
+        recovery_binding.original_path = path;
+        recovery_binding.baseline_digest = baseline_digest;
+    }
+    recovery_binding.id = recovery_id;
     bridge::DocumentWriteResult {
         conflict: outcome.conflict,
         replace_allowed: outcome.replace_allowed,
-        recovery_id: outcome.recovery_id.unwrap_or_default(),
+        recovery_binding,
         recovery_created: outcome.recovery_created,
         error: outcome.error.unwrap_or_default(),
     }
+}
+
+/// 显式 Save As 仍可覆盖目标；成功后把本次实际内容登记为批次基线。
+pub(crate) fn write_document_file_in_batch(
+    batch: &DocumentWriteBatch,
+    path: String,
+    bytes: Vec<u8>,
+) -> String {
+    DocumentStorage
+        .save_snapshot_unconditionally_in_batch(&batch.storage, Path::new(&path), &bytes)
+        .err()
+        .map_or_else(String::new, |error| error.to_string())
 }
 
 /// 只释放尚未绑定的新租约，不删除可供恢复的条目。
@@ -366,7 +394,7 @@ pub(crate) fn set_document_recovery_id(
             expected_binding_generation,
             id,
             Path::new(&original_path),
-            baseline_digest,
+            baseline_digest.clone(),
             runtime.monotonic_origin.elapsed(),
         )
         .map_or_else(
@@ -382,11 +410,21 @@ pub(crate) fn set_document_recovery_id(
 }
 
 /// 用户确认替换冲突版本前，先把当前外部原始字节存入恢复区再原子写回。
-pub(crate) fn write_document_file_replace_external(path: String, bytes: Vec<u8>) -> String {
+pub(crate) fn write_document_file_replace_external(
+    batch: &DocumentWriteBatch,
+    path: String,
+    bytes: Vec<u8>,
+) -> String {
     let target = Path::new(&path);
     let storage = configured_recovery_storage().ok();
     RECOVERY_COORDINATOR
-        .replace_external(&DocumentStorage, storage.as_ref(), target, &bytes)
+        .replace_external(
+            &DocumentStorage,
+            &batch.storage,
+            storage.as_ref(),
+            target,
+            &bytes,
+        )
         .err()
         .unwrap_or_default()
 }
@@ -429,16 +467,17 @@ pub(crate) fn mark_document_saved_json(
 #[cfg(test)]
 mod tests {
     use super::{
-        RECOVERY_COORDINATOR, cancel_pending_recovery_lease, configure_document_recovery,
+        RECOVERY_COORDINATOR, bridge, cancel_pending_recovery_lease, configure_document_recovery,
         configured_recovery_storage, discard_document_recovery, discard_recovery, export_recovery,
         mark_document_saved_json, prepare_recovery_document, recovery_entries_json,
         set_document_recovery_id, update_recovery_document, update_recovery_document_for_snapshot,
-        write_document_file_checked, write_document_file_replace_external,
+        write_document_file_checked_in_batch, write_document_file_replace_external,
     };
     use crate::document::{
         auto_save_deadline_json, document_revision_changed, document_save_snapshot,
-        insert_text_json, new_blank_document_runtime, recovery_update_deadline_fired,
-        recovery_update_write_finished, recovery_update_write_finished_with_binding,
+        insert_text_json, new_blank_document_runtime, new_document_write_batch,
+        recovery_update_deadline_fired, recovery_update_write_finished,
+        recovery_update_write_finished_with_binding,
     };
     use caret_app::document_recovery::{DocumentRecoveryStorage, RecoveryKind};
     use std::path::Path;
@@ -495,8 +534,10 @@ mod tests {
         let mut runtime = new_blank_document_runtime();
         let snapshot = document_save_snapshot(&mut runtime);
         assert!(snapshot.error.is_empty());
+        let batch = new_document_write_batch();
         assert!(
             write_document_file_replace_external(
+                &batch,
                 document_path.to_string_lossy().into_owned(),
                 snapshot.bytes.clone(),
             )
@@ -1298,13 +1339,18 @@ mod tests {
         let before_conflict_write = std::fs::read(&conflict_envelope_path).unwrap_or_default();
         assert!(std::fs::write(&conflict_path, b"external replacement").is_ok());
         document_revision_changed(&mut conflict_runtime, u64::MAX - 1, 0, true);
-        let rejected_conflict = write_document_file_checked(
+        let conflict_batch = new_document_write_batch();
+        let rejected_conflict = write_document_file_checked_in_batch(
+            &conflict_batch,
             conflict_path.to_string_lossy().into_owned(),
             b"stale document snapshot".to_vec(),
-            baseline_digest,
-            String::new(),
-            conflict_id.clone(),
-            u64::MAX,
+            baseline_digest.clone(),
+            bridge::DocumentSaveRecoveryBinding {
+                id: conflict_id.clone(),
+                original_path: conflict_path.to_string_lossy().into_owned(),
+                baseline_digest,
+                generation: u64::MAX,
+            },
             0,
         );
         assert!(!rejected_conflict.error.is_empty());

@@ -294,6 +294,49 @@ void ShellDocumentCloseTest::autoSaveFlushCompletesBeforeClosing() {
     QVERIFY(hidden_after_flush);
 }
 
+void ShellDocumentCloseTest::closeDuringRecoveryScanUsesAutoSaveFlush() {
+    AppFixture fixture;
+    QString error;
+    if (!fixture.directory.isValid() || !fixture.initialize(fixture.directory.path(), &error)) {
+        QFAIL(qPrintable(error.isEmpty() ? QStringLiteral("temporary directory is unavailable")
+                                         : error));
+        return;
+    }
+    QVERIFY(waitForStartupScan(fixture));
+    const QString path = fixture.directory.filePath(QStringLiteral("scan-close-flush.cdoc"));
+    QVERIFY(fixture.saveTo(path));
+    auto* preferences = fixture.engine->singletonInstance<caret::PreferencesViewModel*>(
+        "Caret.ViewModels", "PreferencesViewModel");
+    QVERIFY(preferences != nullptr);
+    QVERIFY(preferences->setAutoSaveEnabled(true));
+    fixture.view_model->setAutoSaveEnabled(true);
+    QVERIFY(fixture.insert(QStringLiteral("saved during recovery scan")));
+
+    QSignalSpy operations(fixture.view_model,
+                          &caret::LayoutViewModel::documentFileOperationFinished);
+    QVERIFY(operations.isValid());
+    const auto scan = fixture.view_model->refreshRecoveryEntries();
+    QVERIFY(scan.value(QStringLiteral("valid")).toBool());
+    QVERIFY(scan.value(QStringLiteral("pending")).toBool());
+    QVERIFY(fixture.view_model->documentFileBusy());
+    fixture.window->close();
+
+    QTRY_COMPARE_WITH_TIMEOUT(operations.size(), 2, 10000);
+    const auto scan_result = operations.takeFirst();
+    QVERIFY2(scan_result.at(0).toBool(), qPrintable(scan_result.at(1).toString()));
+    QCOMPARE(scan_result.at(5).value<caret::LayoutViewModel::FileOperation>(),
+             caret::LayoutViewModel::RecoveryScan);
+    const auto save_result = operations.takeFirst();
+    QVERIFY2(save_result.at(0).toBool(), qPrintable(save_result.at(1).toString()));
+    QCOMPARE(save_result.at(5).value<caret::LayoutViewModel::FileOperation>(),
+             caret::LayoutViewModel::FileSave);
+    QTRY_VERIFY_WITH_TIMEOUT(!fixture.window->isVisible(), 10000);
+    QVERIFY(!fixture.view_model->documentEdited());
+    QVERIFY(documentContains(path, "saved during recovery scan"));
+    QObject* confirmation = fixture.child(QStringLiteral("closeDocumentConfirmation"));
+    QVERIFY(confirmation == nullptr || !confirmation->property("visible").toBool());
+}
+
 void ShellDocumentCloseTest::autoSaveFailureReopensCloseConfirmation() {
     AppFixture fixture;
     QString error;

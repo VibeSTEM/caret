@@ -7,9 +7,86 @@ use super::{
     DocumentRuntime, bridge, clear_recovery_after_saved, document_save_snapshot,
     document_status_json, empty_save_snapshot, stale_deadline_snapshot,
 };
-use caret_app::document_lifecycle::DocumentLifecycleDeadline;
+use crate::settings::SettingsRuntime;
+use caret_app::document_lifecycle::{
+    AutoSavePreferenceIntent, AutoSavePreferenceOutcome, DocumentLifecycleDeadline,
+};
 use caret_app::document_session::DocumentSessionService;
 use std::path::Path;
+
+pub(crate) fn auto_save_preference(
+    runtime: &mut DocumentRuntime,
+    settings: &mut SettingsRuntime,
+    intent: bridge::AutoSavePreferenceIntent,
+) -> bridge::AutoSavePreferenceResult {
+    let outcome = (|| {
+        let session = runtime.runtime.as_ref().map_err(Clone::clone)?;
+        let intent = match intent {
+            bridge::AutoSavePreferenceIntent::Enable => AutoSavePreferenceIntent::Enable,
+            bridge::AutoSavePreferenceIntent::Disable => AutoSavePreferenceIntent::Disable,
+            bridge::AutoSavePreferenceIntent::Startup => AutoSavePreferenceIntent::Startup,
+            bridge::AutoSavePreferenceIntent::Sync => AutoSavePreferenceIntent::Sync,
+            bridge::AutoSavePreferenceIntent::CancelPath => AutoSavePreferenceIntent::CancelPath,
+            _ => return Err("autosave.invalid_preference_intent".to_owned()),
+        };
+        runtime.lifecycle.auto_save_preference(
+            session,
+            &mut settings.runtime,
+            intent,
+            runtime.monotonic_origin.elapsed(),
+        )
+    })();
+    preference_result(settings, outcome)
+}
+
+pub(crate) fn begin_auto_save_path(runtime: &mut DocumentRuntime) -> u64 {
+    runtime.lifecycle.begin_auto_save_path().unwrap_or(0)
+}
+
+pub(crate) fn finish_auto_save_path(
+    runtime: &mut DocumentRuntime,
+    settings: &mut SettingsRuntime,
+    attempt: u64,
+    path: &str,
+) -> bridge::AutoSavePreferenceResult {
+    let outcome = (|| {
+        let session = runtime.runtime.as_ref().map_err(Clone::clone)?;
+        runtime.lifecycle.finish_auto_save_path(
+            session,
+            &mut settings.runtime,
+            attempt,
+            (!path.is_empty()).then(|| Path::new(path)),
+            runtime.monotonic_origin.elapsed(),
+        )
+    })();
+    preference_result(settings, outcome)
+}
+
+pub(crate) fn auto_save_can_flush(runtime: &DocumentRuntime) -> bool {
+    runtime
+        .runtime
+        .as_ref()
+        .is_ok_and(|session| runtime.lifecycle.auto_save_can_flush(session))
+}
+
+fn preference_result(
+    settings: &SettingsRuntime,
+    result: Result<AutoSavePreferenceOutcome, String>,
+) -> bridge::AutoSavePreferenceResult {
+    use AutoSavePreferenceOutcome::{Changed, ChoosePath};
+    let changed = result == Ok(Changed);
+    let warning = if changed {
+        settings.runtime.persistence_warning().unwrap_or_default()
+    } else {
+        ""
+    };
+    bridge::AutoSavePreferenceResult {
+        needs_path: result == Ok(ChoosePath),
+        changed,
+        error: result.err().unwrap_or_default(),
+        warning: warning.to_owned(),
+    }
+}
 
 pub(crate) fn set_document_auto_save_enabled(runtime: &mut DocumentRuntime, enabled: bool) {
     let dirty_revision = runtime

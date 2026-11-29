@@ -37,7 +37,7 @@ fn install_crash_handler(log_dir: &str) -> Result<String, String> {
 #[allow(unsafe_code, clippy::all)]
 mod generated {
     use crate::document::{
-        DocumentRuntime, auto_save_deadline_fired, auto_save_deadline_json,
+        DocumentRuntime, DocumentWriteBatch, auto_save_deadline_fired, auto_save_deadline_json,
         auto_save_write_finished, cancel_pending_recovery_lease, cancel_prepared_document,
         clear_selection_json, clipboard_copy_json, clipboard_paste_json, command_line_command_json,
         configure_document_recovery, current_caret_json, delete_backward_json,
@@ -48,12 +48,16 @@ mod generated {
         install_prepared_document, interaction_state_json, layout_snapshot_json,
         mark_document_saved_json, move_structure_json, move_to_visual_line_edge_json,
         move_vertical_caret_json, move_visual_caret_json, new_blank_document_runtime,
-        paste_text_json, place_caret_at_page_json, prepare_document_file,
+        new_document_write_batch, paste_text_json, place_caret_at_page_json, prepare_document_file,
         prepare_recovery_document, rasterize_page_glyphs, recovery_entries_json,
         recovery_update_deadline_fired, recovery_update_write_finished_with_binding, redo_json,
         selected_text_json, set_document_auto_save_enabled, set_document_recovery_id,
         set_selection_json, split_paragraph_json, undo_json, update_recovery_document_for_snapshot,
-        write_document_file, write_document_file_checked, write_document_file_replace_external,
+        write_document_file_checked_in_batch, write_document_file_in_batch,
+        write_document_file_replace_external,
+    };
+    use crate::document::{
+        auto_save_can_flush, auto_save_preference, begin_auto_save_path, finish_auto_save_path,
     };
     use crate::settings::{
         SettingsRuntime, builtin_theme_catalog, new_settings_runtime, set_auto_save_enabled,
@@ -165,10 +169,17 @@ mod generated {
             error: String,
         }
 
+        struct DocumentSaveRecoveryBinding {
+            id: String,
+            original_path: String,
+            baseline_digest: String,
+            generation: u64,
+        }
+
         struct DocumentWriteResult {
             conflict: bool,
             replace_allowed: bool,
-            recovery_id: String,
+            recovery_binding: DocumentSaveRecoveryBinding,
             recovery_created: bool,
             error: String,
         }
@@ -212,8 +223,25 @@ mod generated {
             minimum_window_height: u32,
         }
 
+        #[repr(u8)]
+        enum AutoSavePreferenceIntent {
+            Enable,
+            Disable,
+            Startup,
+            Sync,
+            CancelPath,
+        }
+
+        struct AutoSavePreferenceResult {
+            needs_path: bool,
+            changed: bool,
+            error: String,
+            warning: String,
+        }
+
         extern "Rust" {
             type DocumentRuntime;
+            type DocumentWriteBatch;
             type SettingsRuntime;
 
             fn version() -> String;
@@ -226,6 +254,8 @@ mod generated {
             fn builtin_theme_catalog() -> String;
             /// Rust 分配运行时；C++ 通过 rust::Box 持有并负责析构，句柄有效期随 Box。
             fn new_blank_document_runtime() -> Box<DocumentRuntime>;
+            /// 创建由保存 worker 共享持有的 Rust 保存批次。
+            fn new_document_write_batch() -> Box<DocumentWriteBatch>;
             /// 后台解析文档、构建 Session 并完成首次布局；返回临时 ticket。
             fn prepare_document_file(
                 path: String,
@@ -236,18 +266,21 @@ mod generated {
             fn cancel_prepared_document(ticket: u64);
             /// 在 GUI 线程安装候选文档；打开期间文档若被修改则拒绝替换。
             fn install_prepared_document(runtime: &mut DocumentRuntime, ticket: u64) -> String;
-            /// 后台线程原子写入已验证快照；路径 I/O 由 Rust 应用服务完成。
-            fn write_document_file(path: String, bytes: Vec<u8>) -> String;
-            /// 校验文件打开时的摘要；外部冲突会先保存本地恢复 envelope。
-            fn write_document_file_checked(
+            /// 使用当前批次最近一次成功写入推进条件保存基线。
+            fn write_document_file_checked_in_batch(
+                batch: &DocumentWriteBatch,
                 path: String,
                 bytes: Vec<u8>,
                 baseline_digest: String,
-                queued_digest: String,
-                recovery_id: String,
-                binding_generation: u64,
+                recovery_binding: DocumentSaveRecoveryBinding,
                 document_generation: u64,
             ) -> DocumentWriteResult;
+            /// 执行显式 Save As 覆盖并记录成功快照，供同批后续保存校验。
+            fn write_document_file_in_batch(
+                batch: &DocumentWriteBatch,
+                path: String,
+                bytes: Vec<u8>,
+            ) -> String;
             /// 释放未领取的新恢复租约，保留恢复条目。
             fn cancel_pending_recovery_lease(id: String);
             /// 将冲突恢复项绑定至仍然活动的文档会话。
@@ -260,8 +293,12 @@ mod generated {
                 original_path: String,
                 baseline_digest: String,
             ) -> String;
-            /// 用户确认替换前备份外部原始字节，并原子写入本地快照。
-            fn write_document_file_replace_external(path: String, bytes: Vec<u8>) -> String;
+            /// 用户确认替换前备份外部原始字节，并登记成功写入的批次基线。
+            fn write_document_file_replace_external(
+                batch: &DocumentWriteBatch,
+                path: String,
+                bytes: Vec<u8>,
+            ) -> String;
             /// 配置由 Qt 提供的本机应用数据目录。
             fn configure_document_recovery(root: String) -> String;
             /// 列出启动恢复提示所需的本地文档元数据。
@@ -310,6 +347,20 @@ mod generated {
             fn document_session_generation(runtime: &DocumentRuntime) -> u64;
             /// 设置当前会话 AutoSave 运行状态；持久化由 Preferences 服务负责。
             fn set_document_auto_save_enabled(runtime: &mut DocumentRuntime, enabled: bool);
+            fn auto_save_preference(
+                runtime: &mut DocumentRuntime,
+                settings: &mut SettingsRuntime,
+                intent: AutoSavePreferenceIntent,
+            ) -> AutoSavePreferenceResult;
+            fn begin_auto_save_path(runtime: &mut DocumentRuntime) -> u64;
+            /// `path` 为空表示选定的保存失败；过期标记无操作。
+            fn finish_auto_save_path(
+                runtime: &mut DocumentRuntime,
+                settings: &mut SettingsRuntime,
+                attempt: u64,
+                path: &str,
+            ) -> AutoSavePreferenceResult;
+            fn auto_save_can_flush(runtime: &DocumentRuntime) -> bool;
             /// 返回 Rust 决定的单次 deadline；空字符串表示没有待办触发。
             fn auto_save_deadline_json(runtime: &DocumentRuntime) -> String;
             /// 校验 timer generation 后捕获自动保存快照。

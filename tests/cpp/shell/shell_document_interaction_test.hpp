@@ -59,5 +59,6 @@ class ShellDocumentInteractionTest final : public ShellTestBase {
     void documentInputDeltaKeepsUntouchedPagesAndParagraphs();
     void invalidDocumentFileStatusPreservesThePublishedProjection();
     void interactionResponseErrorsRefreshAutoSaveDeadline();
+    void autoSaveDefersAcrossAnInFlightSaveAs();
 #endif
 };

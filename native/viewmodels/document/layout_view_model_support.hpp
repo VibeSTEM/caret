@@ -33,16 +33,20 @@ struct DocumentOpenTicketOwner final {
 
 namespace layout_view_model_support {
 
+/// 保存批次在 GUI 回调和串行 worker 之间共享，最后一个任务释放时 Rust 状态随之销毁。
+struct DocumentWriteBatch final {
+    rust::Box<ffi::DocumentWriteBatch> handle = ffi::new_document_write_batch();
+};
+
 struct DocumentWriteResult final {
     bool conflict = false;
     bool replace_allowed = false;
     bool recovery_created = false;
-    rust::String pending_recovery_id;
-    QString recovery_id;
+    ffi::DocumentSaveRecoveryBinding recovery_binding{};
     QString error;
     ~DocumentWriteResult() noexcept {
-        if (recovery_created && !pending_recovery_id.empty()) {
-            ffi::cancel_pending_recovery_lease(std::move(pending_recovery_id));
+        if (recovery_created && !recovery_binding.id.empty()) {
+            ffi::cancel_pending_recovery_lease(std::move(recovery_binding.id));
         }
     }
 };
@@ -52,12 +56,15 @@ inline std::shared_ptr<DocumentWriteResult> from_write_result(ffi::DocumentWrite
     value->conflict = result.conflict;
     value->replace_allowed = result.replace_allowed;
     value->recovery_created = result.recovery_created;
-    value->recovery_id = QString::fromUtf8(result.recovery_id.data(),
-                                           static_cast<qsizetype>(result.recovery_id.size()));
-    value->pending_recovery_id = std::move(result.recovery_id);
+    value->recovery_binding = std::move(result.recovery_binding);
     value->error =
         QString::fromUtf8(result.error.data(), static_cast<qsizetype>(result.error.size()));
     return value;
+}
+
+inline ffi::DocumentSaveRecoveryBinding take_recovery_binding(ffi::DocumentSaveSnapshot& snapshot) {
+    return {std::move(snapshot.recovery_id), std::move(snapshot.recovery_original_path),
+            std::move(snapshot.recovery_baseline_digest), snapshot.recovery_binding_generation};
 }
 
 inline bool current_session(ffi::DocumentRuntime* runtime, quint64 generation) {
