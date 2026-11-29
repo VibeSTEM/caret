@@ -13,7 +13,10 @@ use caret_app::document_storage::DocumentStorage;
 use std::path::Path;
 use std::sync::{Mutex, OnceLock};
 
-const RECOVERY_COORDINATOR: DocumentRecoveryCoordinator = DocumentRecoveryCoordinator;
+pub(super) const RECOVERY_COORDINATOR: DocumentRecoveryCoordinator = DocumentRecoveryCoordinator;
+
+#[cfg(test)]
+pub(crate) static RECOVERY_TEST_CONFIGURATION: Mutex<()> = Mutex::new(());
 
 #[cfg(test)]
 fn existing_recovery_update_gate(id: &str) -> Result<std::sync::Arc<RecoveryUpdateGate>, String> {
@@ -21,15 +24,8 @@ fn existing_recovery_update_gate(id: &str) -> Result<std::sync::Arc<RecoveryUpda
 }
 
 /// 只在恢复文件已成功删除后解除注册；在途任务仍持有原 gate。
-pub(super) fn forget_recovery_gate(id: &str) {
+fn forget_recovery_gate(id: &str) {
     RECOVERY_COORDINATOR.forget_gate(id);
-}
-
-pub(super) fn recovery_gate_for_runtime(
-    id: &str,
-    binding_generation: u64,
-) -> Result<std::sync::Arc<RecoveryUpdateGate>, String> {
-    RECOVERY_COORDINATOR.gate(id, binding_generation)
 }
 
 pub(super) fn mark_recovery_rebind_pending(runtime: &DocumentRuntime, document_generation: u64) {
@@ -332,75 +328,33 @@ pub(crate) fn prepare_recovery_document(
             .as_ref()
             .cloned()
             .ok_or_else(|| "recovery.storage_unavailable".to_owned())?;
-        let (envelope, payload, source_lease) = storage
-            .load_for_restore(&id)
-            .map_err(|error| error.to_string())?;
-        let next_generation = expected_session_generation
-            .checked_add(1)
-            .ok_or_else(|| "document.session_generation_exhausted".to_owned())?;
-        let (session_recovery_id, recovery_lease) = storage
-            .fork_for_session(&envelope, &payload)
-            .map_err(|error| error.to_string())?;
-        let prepared_session = DocumentSessionService::prepare_recovery(
-            &payload,
-            session_recovery_id.clone(),
-            envelope.original_path.clone(),
-            envelope.baseline_digest.clone(),
-            next_generation,
-        );
-        let (session, snapshot_json) = match prepared_session {
-            Ok(prepared) => prepared,
-            Err(error) => {
-                if storage.remove_leased(&recovery_lease).is_ok() {
-                    forget_recovery_gate(recovery_lease.id());
-                }
-                return Err(error);
-            }
-        };
-        let binding_generation = match storage.bind_session(
-            &session_recovery_id,
-            Path::new(&envelope.original_path),
-            envelope.baseline_digest.clone(),
-            session.document_generation(),
-        ) {
-            Ok(generation) => generation,
-            Err(error) => {
-                if storage.remove_leased(&recovery_lease).is_ok() {
-                    forget_recovery_gate(recovery_lease.id());
-                }
-                return Err(error.to_string());
-            }
-        };
-        let update_gate = recovery_gate_for_runtime(&session_recovery_id, binding_generation)?;
+        let prepared =
+            RECOVERY_COORDINATOR.prepare_recovery(&storage, &id, expected_session_generation)?;
         let ticket = next_prepared_document_ticket();
         if ticket == 0 {
-            if storage.remove_leased(&recovery_lease).is_ok() {
-                forget_recovery_gate(recovery_lease.id());
-            }
+            let _ = RECOVERY_COORDINATOR.remove_leased_entry(&storage, &prepared.session_lease);
             return Err("document.open_ticket_exhausted".to_owned());
         }
         let mut documents = match prepared_documents().lock() {
             Ok(documents) => documents,
             Err(_) => {
-                if storage.remove_leased(&recovery_lease).is_ok() {
-                    forget_recovery_gate(recovery_lease.id());
-                }
+                let _ = RECOVERY_COORDINATOR.remove_leased_entry(&storage, &prepared.session_lease);
                 return Err("document.open_registry_unavailable".to_owned());
             }
         };
         documents.insert(
             ticket,
             PreparedDocument {
-                session,
+                session: prepared.session,
                 expected_session_generation,
                 expected_document_generation,
-                recovery_source: Some((id.clone(), source_lease)),
-                recovery_lease: Some(recovery_lease),
-                recovery_binding_generation: binding_generation,
-                recovery_update_gate: Some(update_gate),
+                recovery_source: Some(prepared.source_lease),
+                recovery_lease: Some(prepared.session_lease),
+                recovery_binding_generation: prepared.binding_generation,
+                recovery_update_gate: Some(prepared.update_gate),
             },
         );
-        Ok((ticket, snapshot_json))
+        Ok((ticket, prepared.snapshot_json))
     })();
     match result {
         Ok((ticket, snapshot_json)) => bridge::DocumentOpenResult {
@@ -603,6 +557,9 @@ mod tests {
 
     #[test]
     fn recovery_file_commands_preserve_external_bytes_and_clear_saved_session_backups() {
+        let _configuration = super::RECOVERY_TEST_CONFIGURATION
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         static NEXT_TEST_DIRECTORY: AtomicU64 = AtomicU64::new(1);
         let root = std::env::temp_dir().join(format!(
             "caret-ffi-recovery-flow-{}-{}",
@@ -674,7 +631,7 @@ mod tests {
         let Ok(recovery_id) = recovery_result else {
             return;
         };
-        assert!(super::recovery_gate_for_runtime(&recovery_id, 0).is_ok());
+        assert!(RECOVERY_COORDINATOR.gate(&recovery_id, 0).is_ok());
         assert!(
             update_recovery_document(
                 recovery_id.clone(),

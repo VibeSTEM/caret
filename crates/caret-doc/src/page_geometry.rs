@@ -178,6 +178,13 @@ pub fn points_to_millimeters(points: f64) -> f64 {
 
 impl PageSection {
     pub fn geometry(&self) -> Result<PageGeometry, PageGeometryError> {
+        if let Some(key) = self
+            .props
+            .keys()
+            .find(|key| !matches!(key.as_str(), "paperSize" | "orientation" | "marginsPt"))
+        {
+            return Err(PageGeometryError::InvalidPropertyType(key.clone()));
+        }
         let paper_size = read_string_prop(&self.props, "paperSize")?
             .map(PaperSize::parse)
             .transpose()?
@@ -203,7 +210,7 @@ impl PageSection {
 
     pub fn set_geometry(&mut self, geometry: PageGeometry) -> Result<(), PageGeometryError> {
         geometry.validate()?;
-        let margins_value = margins_to_value(geometry.margins, self.props.get("marginsPt"))?;
+        let margins_value = margins_to_value(geometry.margins)?;
         self.props.insert(
             "paperSize".to_owned(),
             Value::String(geometry.paper_size.as_str().to_owned()),
@@ -234,6 +241,9 @@ fn read_string_prop<'a>(
 
 fn parse_margins(value: &Value) -> Result<PageMargins, PageGeometryError> {
     let values = value.as_object().ok_or(PageGeometryError::InvalidMargins)?;
+    if values.len() != 4 {
+        return Err(PageGeometryError::InvalidMargins);
+    }
     let read = |key: &str| {
         values
             .get(key)
@@ -248,19 +258,13 @@ fn parse_margins(value: &Value) -> Result<PageMargins, PageGeometryError> {
     })
 }
 
-fn margins_to_value(
-    margins: PageMargins,
-    previous: Option<&Value>,
-) -> Result<Map<String, Value>, PageGeometryError> {
+fn margins_to_value(margins: PageMargins) -> Result<Map<String, Value>, PageGeometryError> {
     let number = |value: f64| {
         Number::from_f64(value)
             .map(Value::Number)
             .ok_or(PageGeometryError::InvalidMargins)
     };
-    let mut values = previous
-        .and_then(Value::as_object)
-        .cloned()
-        .unwrap_or_default();
+    let mut values = Map::new();
     values.insert("top".to_owned(), number(margins.top)?);
     values.insert("right".to_owned(), number(margins.right)?);
     values.insert("bottom".to_owned(), number(margins.bottom)?);

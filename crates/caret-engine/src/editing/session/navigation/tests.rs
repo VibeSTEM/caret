@@ -905,7 +905,15 @@ fn empty_inline_host_identity_survives_three_sibling_navigation_and_history() {
                     InlineEnvironmentKind::Font,
                 ][index],
                 definition_id: None,
-                props: BTreeMap::from([("enabled".to_owned(), serde_json::Value::Bool(true))]),
+                props: match index {
+                    0 | 1 => {
+                        BTreeMap::from([("enabled".to_owned(), serde_json::Value::Bool(true))])
+                    }
+                    _ => BTreeMap::from([(
+                        "fontFamily".to_owned(),
+                        serde_json::Value::String("Noto Serif".to_owned()),
+                    )]),
+                },
                 children: Vec::new(),
                 extra: BTreeMap::new(),
             })

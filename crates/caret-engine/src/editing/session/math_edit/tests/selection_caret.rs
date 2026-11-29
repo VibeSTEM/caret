@@ -2657,8 +2657,7 @@ fn align_row_break_navigation_keeps_nonempty_row_start_backspace_as_noop()
 }
 
 #[test]
-fn deleting_a_node_with_unmappable_metadata_keeps_document_and_math_focus() -> Result<(), EditError>
-{
+fn session_rejects_unregistered_math_node_metadata() -> Result<(), EditError> {
     let mut math_tree = parsed_inline_tree("a+b");
     math_node_mut(&mut math_tree.root, 0)
         .extra
@@ -2671,29 +2670,10 @@ fn deleting_a_node_with_unmappable_metadata_keeps_document_and_math_focus() -> R
     }));
     let mut document = Document::blank();
     document.body = vec![Block::Paragraph(paragraph)];
-    let mut session = Session::new(document).map_err(test_error)?;
-    session.run(Command::MoveCaret(Direction::Forward))?;
-    enter_source_edit(&mut session, Direction::Backward)?;
-
-    let mut committed_document = session.document().clone();
-    for _ in 0..8 {
-        let generation_before = session.document_generation();
-        session.run(Command::Delete(Direction::Backward))?;
-        if session.has_uncommitted_math_source_draft() {
-            assert_eq!(session.document(), &committed_document);
-            assert_eq!(session.document_generation(), generation_before);
-            break;
-        }
-        committed_document = session.document().clone();
-    }
-    assert_eq!(session.math_edit().and_then(MathEdit::source), Some(""));
-    let document_before = session.document().clone();
     assert!(matches!(
-        session.run(Command::Delete(Direction::Backward)),
-        Err(EditError::InvalidMath(_))
+        Session::new(document),
+        Err(EditError::InvalidDocument(_))
     ));
-    assert_eq!(session.document(), &document_before);
-    assert!(session.has_uncommitted_math_source_draft());
     Ok(())
 }
 
@@ -2701,7 +2681,7 @@ fn deleting_a_node_with_unmappable_metadata_keeps_document_and_math_focus() -> R
 fn align_projection_is_regenerated_and_keeps_focus_through_edit_undo_and_redo()
 -> Result<(), Box<dyn std::error::Error>> {
     let source = "% before\n\\begin {aligned}a&b\\end{aligned} % after\n";
-    let caret_math::ProjectedMath::Align(mut align) =
+    let caret_math::ProjectedMath::Align(align) =
         caret_math::parse_projection(source, caret_math::MathInputKind::Align)?
             .into_parts()
             .0
@@ -2709,9 +2689,6 @@ fn align_projection_is_regenerated_and_keeps_focus_through_edit_undo_and_redo()
         panic!("Align input should parse to an Align tree");
     };
     let untouched_cell_id = align.rows[0].cells[1].root.id.clone();
-    align.rows[0].cells[1]
-        .extra
-        .insert("futureCellValue".to_owned(), serde_json::json!("preserve"));
     let canonical_source = caret_math::serialize_align(&align);
 
     let mut document = Document::blank();
@@ -2741,10 +2718,6 @@ fn align_projection_is_regenerated_and_keeps_focus_through_edit_undo_and_redo()
         Some(edited_source.as_str())
     );
     assert_eq!(edited_align.rows[0].cells[1].root.id, untouched_cell_id);
-    assert_eq!(
-        edited_align.rows[0].cells[1].extra["futureCellValue"],
-        "preserve"
-    );
 
     session.run(Command::Undo)?;
     assert_eq!(session.math_edit().map(source_text), Some("a & b"));
@@ -3162,8 +3135,8 @@ fn undo_and_redo_restore_align_cursor_in_unicode_content_coordinates()
 }
 
 #[test]
-fn inline_math_navigation_ignores_text_flow_extension_fields()
--> Result<(), Box<dyn std::error::Error>> {
+fn inline_math_navigation_preserves_run_language_metadata() -> Result<(), Box<dyn std::error::Error>>
+{
     let caret_math::ParsedMath::Tree(math_tree) =
         caret_math::parse("x", caret_math::MathInputKind::Inline)?
     else {
@@ -3171,16 +3144,14 @@ fn inline_math_navigation_ignores_text_flow_extension_fields()
     };
     let mut paragraph = Paragraph::empty(NodeId::generate());
     let text = |value: &str| {
-        let mut extra = std::collections::BTreeMap::new();
-        extra.insert("futureTextFlowField".to_owned(), serde_json::json!(true));
         ParagraphContent::Text(caret_doc::TextFlow {
             runs: vec![Run {
                 text: value.to_owned(),
-                language: None,
+                language: Some("fr".to_owned()),
                 props: Default::default(),
                 extra: Default::default(),
             }],
-            extra,
+            extra: Default::default(),
         })
     };
     paragraph.inlines = vec![

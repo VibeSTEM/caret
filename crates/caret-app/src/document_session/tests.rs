@@ -43,13 +43,25 @@ fn failed_open_preserves_the_active_session_and_save_snapshot() -> Result<(), St
     let original_status: Value =
         serde_json::from_str(&service.status_json()).map_err(|error| error.to_string())?;
 
-    let result = service.open_bytes(b"not json", std::path::Path::new("bad.cdoc"), 1, 0);
-
-    assert!(result.is_err());
-    assert_eq!(service.save_snapshot()?, original_snapshot);
-    let current_status: Value =
-        serde_json::from_str(&service.status_json()).map_err(|error| error.to_string())?;
-    assert_eq!(current_status, original_status);
+    let mut unknown_field: Value =
+        serde_json::from_slice(&original_snapshot.bytes).map_err(|error| error.to_string())?;
+    unknown_field["document"]["body"][0]["vendorParagraph"] = json!(true);
+    for (bytes, expected_error) in [
+        (b"not json".to_vec(), "cdoc.invalid_json:"),
+        (
+            serde_json::to_vec(&unknown_field).map_err(|error| error.to_string())?,
+            "cdoc.invalid_document:",
+        ),
+    ] {
+        let Err(error) = service.open_bytes(&bytes, std::path::Path::new("bad.cdoc"), 1, 0) else {
+            panic!("invalid input must not install a document");
+        };
+        assert!(error.starts_with(expected_error), "{error}");
+        assert_eq!(service.save_snapshot()?, original_snapshot);
+        let current_status: Value =
+            serde_json::from_str(&service.status_json()).map_err(|error| error.to_string())?;
+        assert_eq!(current_status, original_status);
+    }
     Ok(())
 }
 
@@ -137,39 +149,36 @@ fn math_carriers_open_save_and_reopen_through_document_session_and_disk() -> Res
     let blank = service.save_snapshot()?;
     let mut value: Value =
         serde_json::from_slice(&blank.bytes).map_err(|error| error.to_string())?;
-    value["futureEnvelopeData"] = json!({"retained": true});
     value["document"]["body"] = json!([
         {
-            "type": "paragraph", "id": "paragraph", "vendorParagraph": "kept",
+            "type": "paragraph", "id": "paragraph",
             "inlines": [{"type": "inlineMath", "id": "inline-math", "mathTree": {
                 "schemaVersion": 3,
-                "vendorTree": "inline-tree-kept",
                 "root": {"id": "inline-root", "content": [
                     {"type": "environment", "scope": "inline", "id": "inline-environment",
-                     "kind": "bold", "vendorEnvironment": "kept", "children": [
+                     "kind": "bold", "children": [
                         {"type": "math", "id": "inline-x", "kind": "symbol", "text": "x"}
                     ]}
                 ]}
             }}]
         },
         {
-            "type": "equation", "id": "equation", "vendorEquation": {"kept": true}, "mathTree": {
+            "type": "equation", "id": "equation", "mathTree": {
                 "schemaVersion": 3,
-                "vendorEquationTree": "kept",
                 "root": {"id": "equation-root", "content": [
-                    {"type": "text", "vendorText": "kept", "runs": [
-                        {"text": "f", "language": "en", "props": {"underline": true}, "vendorRun": "kept"}
+                    {"type": "text", "runs": [
+                        {"text": "f", "language": "en", "props": {"underline": true}}
                     ]},
-                    {"type": "math", "id": "equation-y", "kind": "symbol", "text": "y", "vendorNode": "kept"}
+                    {"type": "math", "id": "equation-y", "kind": "symbol", "text": "y"}
                 ]}
             }
         },
         {
-            "type": "align", "id": "align", "vendorAlign": "kept", "rows": [{
-                "id": "align-row", "vendorRow": "kept", "cells": [{"schemaVersion": 3, "vendorCellTree": "kept", "root": {
+            "type": "align", "id": "align", "rows": [{
+                "id": "align-row", "cells": [{"schemaVersion": 3, "root": {
                     "id": "align-cell-root", "content": [
                         {"type": "text", "runs": [{"text": "g", "props": {"underline": true}}]},
-                        {"type": "math", "id": "align-z", "kind": "symbol", "text": "z", "vendorAlignNode": "kept"}
+                        {"type": "math", "id": "align-z", "kind": "symbol", "text": "z"}
                     ]
                 }}]
             }, {"id": "align-row-2", "cells": [{"schemaVersion": 3, "root": {
@@ -239,17 +248,6 @@ fn math_carriers_open_save_and_reopen_through_document_session_and_disk() -> Res
         serde_json::to_value(disk_file.document()).map_err(|error| error.to_string())?["body"],
         expected_body
     );
-    let saved_envelope: Value = serde_json::from_slice(
-        &crate::document_storage::DocumentStorage
-            .read_file_bytes(&path)
-            .map_err(|error| error.to_string())?,
-    )
-    .map_err(|error| error.to_string())?;
-    assert_eq!(
-        saved_envelope["futureEnvelopeData"],
-        json!({"retained": true})
-    );
-
     let reopened_bytes = crate::document_storage::DocumentStorage
         .read_file_bytes(&path)
         .map_err(|error| error.to_string())?;
@@ -270,18 +268,10 @@ fn math_carriers_open_save_and_reopen_through_document_session_and_disk() -> Res
         reopened_document["body"][1]["mathTree"]["root"]["content"][0]["runs"][0]["props"]["underline"],
         true
     );
-    assert_eq!(
-        reopened_document["body"][1]["vendorEquation"],
-        json!({"kept": true})
-    );
     assert_eq!(reopened_document["body"][2]["rows"][1]["id"], "align-row-2");
     assert_eq!(
         reopened_document["body"][2]["rows"][0]["cells"][0]["root"]["id"],
         "align-cell-root"
-    );
-    assert_eq!(
-        reopened_document["body"][2]["rows"][0]["cells"][0]["vendorCellTree"],
-        "kept"
     );
     std::fs::remove_dir_all(root).map_err(|error| error.to_string())?;
     Ok(())
@@ -695,24 +685,23 @@ fn delayed_save_completion_from_replaced_session_is_ignored() -> Result<(), Stri
 }
 
 #[test]
-fn editing_and_saving_preserves_unknown_optional_envelope_fields() -> Result<(), String> {
-    let mut file =
-        CdocFile::new(caret_doc::Document::blank()).map_err(|error| error.to_string())?;
-    file.extra
-        .insert("futureEnvelopeData".to_owned(), json!({"retained": true}));
-    let bytes = file.to_bytes().map_err(|error| error.to_string())?;
+fn unknown_envelope_fields_do_not_replace_the_edited_session() -> Result<(), String> {
     let mut service = DocumentSessionService::new_blank()?;
-    service.open_bytes(&bytes, std::path::Path::new("future.cdoc"), 1, 0)?;
     service.view_mut().insert_text_json("edited".to_owned())?;
+    let before = service.save_snapshot()?;
+    let mut envelope: Value =
+        serde_json::from_slice(&before.bytes).map_err(|error| error.to_string())?;
+    envelope["futureEnvelopeData"] = json!({"unknown": true});
 
-    let snapshot = service.save_snapshot()?;
-    let saved: serde_json::Value =
-        serde_json::from_slice(&snapshot.bytes).map_err(|error| error.to_string())?;
-    assert_eq!(saved["futureEnvelopeData"]["retained"], true);
-    assert_eq!(
-        saved["document"]["body"][0]["inlines"][0]["runs"][0]["text"],
-        "edited"
+    let result = service.open_bytes(
+        envelope.to_string().as_bytes(),
+        std::path::Path::new("future.cdoc"),
+        before.session_generation,
+        before.document_generation,
     );
+    assert!(matches!(result, Err(error) if error.starts_with("cdoc.invalid_document:")));
+    assert_eq!(service.save_snapshot()?, before);
+    assert!(service.is_dirty());
     Ok(())
 }
 
@@ -738,8 +727,7 @@ fn edit_save_reopen_preserves_style_maps_named_styles_and_media() -> Result<(), 
     envelope["media"] = json!([{
         "id": "asset-1",
         "mediaType": "image/png",
-        "data": "AQID",
-        "vendorMetadata": {"keep": true}
+        "data": "AQID"
     }]);
     let bytes = serde_json::to_vec(&envelope).map_err(|error| error.to_string())?;
 
@@ -770,7 +758,6 @@ fn edit_save_reopen_preserves_style_maps_named_styles_and_media() -> Result<(), 
         "Caret Test"
     );
     assert_eq!(saved["media"][0]["data"], "AQID");
-    assert_eq!(saved["media"][0]["vendorMetadata"]["keep"], true);
     assert_eq!(
         saved["document"]["body"][0]["inlines"][0]["runs"][0]["text"],
         "edited"

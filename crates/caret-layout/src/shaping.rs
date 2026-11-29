@@ -59,10 +59,7 @@ impl ShapingStyle {
 
 /// 返回 Run 声明的下划线样式；正文与数学 TextFlow 使用同一属性解释。
 pub fn run_has_underline(run: &caret_doc::Run) -> bool {
-    run.props
-        .get("underline")
-        .and_then(serde_json::Value::as_bool)
-        .unwrap_or(false)
+    run.has_underline()
 }
 
 #[derive(Debug)]

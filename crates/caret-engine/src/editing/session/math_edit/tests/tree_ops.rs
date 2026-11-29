@@ -775,7 +775,7 @@ fn math_text_run_property_splits_range_and_undoes_without_reparsing_source() -> 
 }
 
 #[test]
-fn math_text_run_property_preserves_text_flow_extensions_and_undoes() -> Result<(), EditError> {
+fn math_text_run_property_preserves_language_and_undoes() -> Result<(), EditError> {
     let mut session = session_with_text("").map_err(test_error)?;
     session.run(Command::InsertInlineMath(
         r"\frac{x}{\text{abcd}}".to_owned(),
@@ -799,16 +799,15 @@ fn math_text_run_property_preserves_text_flow_extensions_and_undoes() -> Result<
         find_inline_math_mut(&mut paragraph.inlines, &math_id).ok_or(EditError::InvalidPosition)?;
     let text =
         first_math_text_flow_mut(&mut math.math_tree.root).ok_or(EditError::InvalidPosition)?;
-    text.extra.insert(
-        "futureTextFlowField".to_owned(),
-        serde_json::json!("preserved"),
-    );
+    text.runs[0].language = Some("fr".to_owned());
 
     session.run(Command::ToggleRunUnderline)?;
     let formatted = active_math_text_flow(&session)?;
-    assert_eq!(
-        formatted.extra.get("futureTextFlowField"),
-        Some(&serde_json::json!("preserved"))
+    assert!(
+        formatted
+            .runs
+            .iter()
+            .all(|run| run.language.as_deref() == Some("fr"))
     );
     assert!(formatted.runs.iter().any(|run| {
         run.text == "bc" && run.props.get("underline") == Some(&serde_json::Value::Bool(true))
@@ -824,18 +823,22 @@ fn math_text_run_property_preserves_text_flow_extensions_and_undoes() -> Result<
             .collect::<String>(),
         "abcd"
     );
-    assert_eq!(
-        undone.extra.get("futureTextFlowField"),
-        Some(&serde_json::json!("preserved"))
+    assert!(
+        undone
+            .runs
+            .iter()
+            .all(|run| run.language.as_deref() == Some("fr"))
     );
     session.run(Command::Redo)?;
     let redone = active_math_text_flow(&session)?;
     assert!(redone.runs.iter().any(|run| {
         run.text == "bc" && run.props.get("underline") == Some(&serde_json::Value::Bool(true))
     }));
-    assert_eq!(
-        redone.extra.get("futureTextFlowField"),
-        Some(&serde_json::json!("preserved"))
+    assert!(
+        redone
+            .runs
+            .iter()
+            .all(|run| run.language.as_deref() == Some("fr"))
     );
     Ok(())
 }
@@ -1269,7 +1272,7 @@ fn empty_fixed_math_operand_backspace_exits_or_removes_structure() -> Result<(),
 }
 
 #[test]
-fn empty_math_operand_backspace_preserves_opaque_metadata_atomically() -> Result<(), EditError> {
+fn empty_math_operand_backspace_keeps_opaque_content_and_moves_focus() -> Result<(), EditError> {
     for annotation in 0..3 {
         let Block::Equation(mut equation) = display_math_block(false, r"\frac{}{}")? else {
             return Err(EditError::InvalidPosition);
@@ -1278,25 +1281,17 @@ fn empty_math_operand_backspace_preserves_opaque_metadata_atomically() -> Result
         let Some(MathContent::Math(node)) = equation.math_tree.root.content.first_mut() else {
             return Err(EditError::InvalidPosition);
         };
-        if annotation == 1 {
-            node.children
-                .get_mut(1)
-                .ok_or(EditError::InvalidPosition)?
-                .extra
-                .insert("vendorOperand".to_owned(), serde_json::json!("preserve"));
-        } else if annotation == 0 {
-            node.extra
-                .insert("vendorNode".to_owned(), serde_json::json!("preserve"));
-        } else {
-            let denominator = node.children.get_mut(1).ok_or(EditError::InvalidPosition)?;
-            let Some(MathContent::Math(placeholder)) = denominator.content.first_mut() else {
-                return Err(EditError::InvalidPosition);
-            };
-            placeholder.extra.insert(
-                "vendorPlaceholder".to_owned(),
-                serde_json::json!("preserve"),
-            );
-        }
+        let opaque = || {
+            MathContent::Opaque(caret_doc::OpaqueNode {
+                raw: serde_json::json!({"vendor": annotation}),
+            })
+        };
+        let operand = if annotation == 0 { 0 } else { 1 };
+        node.children
+            .get_mut(operand)
+            .ok_or(EditError::InvalidPosition)?
+            .content
+            .push(opaque());
 
         let mut document = Document::blank();
         document.body.push(Block::Equation(equation));
@@ -1335,13 +1330,12 @@ fn empty_math_operand_backspace_preserves_opaque_metadata_atomically() -> Result
         let undo_before = session.can_undo();
         let redo_before = session.can_redo();
 
-        assert!(matches!(
-            session.run(Command::Delete(Direction::Backward)),
-            Err(EditError::UnsupportedOpaqueContent)
-        ));
+        let deletion = session.run(Command::Delete(Direction::Backward))?;
+        assert!(!deletion.document_changed);
+        assert!(deletion.selection_changed);
         assert_eq!(session.document(), &document_before);
         assert_eq!(session.selection(), &selection_before);
-        assert_eq!(session.math_edit(), edit_before.as_ref());
+        assert_ne!(session.math_edit(), edit_before.as_ref());
         assert_eq!(session.current_math_edit_revision(), revision_before);
         assert_eq!(session.document_generation(), generation_before);
         assert_eq!(session.history_state_id(), history_before);
@@ -2083,25 +2077,6 @@ fn math_text_formatting_rejects_unsafe_model_metadata_splits_atomically() -> Res
         assert_eq!(session.selection(), &selection_before);
     }
 
-    let mut full_selection = session_with_text("").map_err(test_error)?;
-    insert_equation_text(&mut full_selection, r"\text{abc}")?;
-    move_into_math_text(&mut full_selection)?;
-    mutate_active_math_text_flow(&mut full_selection, |text| {
-        text.extra
-            .insert("futureFlowValue".to_owned(), serde_json::json!(1));
-        text.runs[0]
-            .extra
-            .insert("futureRunValue".to_owned(), serde_json::json!(2));
-        Ok(())
-    })?;
-    full_selection.run(Command::SetMathTextSelection {
-        anchor: 0,
-        focus: 3,
-    })?;
-    full_selection.run(Command::ToggleInlineFormat(InlineEnvironmentKind::Bold))?;
-    let selected = active_math_text_flow(&full_selection)?;
-    assert_eq!(selected.extra["futureFlowValue"], 1);
-    assert_eq!(selected.runs[0].extra["futureRunValue"], 2);
     Ok(())
 }
 
@@ -3515,22 +3490,9 @@ fn backspace_removes_empty_construct_in_align_cell_and_history_restores_it()
         "\\begin{aligned}x& % before\n \\sqrt{} % after\n\\end{aligned}",
         caret_math::MathInputKind::Align,
     )?;
-    let (caret_math::ProjectedMath::Align(mut align), projection) = parsed.into_parts() else {
+    let (caret_math::ProjectedMath::Align(align), projection) = parsed.into_parts() else {
         return Err("Align source should produce an Align tree".into());
     };
-    align
-        .extra
-        .insert("vendorAlign".to_owned(), serde_json::json!({"kept": true}));
-    align.rows[0]
-        .extra
-        .insert("vendorRow".to_owned(), serde_json::json!("kept"));
-    align.rows[0].cells[1]
-        .extra
-        .insert("vendorCell".to_owned(), serde_json::json!("kept"));
-    align.rows[0].cells[1]
-        .root
-        .extra
-        .insert("vendorFlow".to_owned(), serde_json::json!("kept"));
     let block_id = align.id.clone();
     let first_cell_id = align.rows[0].cells[0].root.id.clone();
     let second_cell_id = align.rows[0].cells[1].root.id.clone();
@@ -3588,16 +3550,6 @@ fn backspace_removes_empty_construct_in_align_cell_and_history_restores_it()
     let deleted_align = first_align(&session)?;
     assert_eq!(deleted_align.rows[0].cells[0].root.id, first_cell_id);
     assert_eq!(deleted_align.rows[0].cells[1].root.id, second_cell_id);
-    assert_eq!(
-        deleted_align.extra["vendorAlign"],
-        serde_json::json!({"kept": true})
-    );
-    assert_eq!(deleted_align.rows[0].extra["vendorRow"], "kept");
-    assert_eq!(deleted_align.rows[0].cells[1].extra["vendorCell"], "kept");
-    assert_eq!(
-        deleted_align.rows[0].cells[1].root.extra["vendorFlow"],
-        "kept"
-    );
     assert!(!caret_math::serialize_tree(&deleted_align.rows[0].cells[1]).contains(r"\sqrt"));
     let after_delete = session
         .math_edit()
@@ -3612,16 +3564,6 @@ fn backspace_removes_empty_construct_in_align_cell_and_history_restores_it()
     let restored_align = first_align(&session)?;
     assert_eq!(restored_align.rows[0].cells[0].root.id, first_cell_id);
     assert_eq!(restored_align.rows[0].cells[1].root.id, second_cell_id);
-    assert_eq!(
-        restored_align.extra["vendorAlign"],
-        serde_json::json!({"kept": true})
-    );
-    assert_eq!(restored_align.rows[0].extra["vendorRow"], "kept");
-    assert_eq!(restored_align.rows[0].cells[1].extra["vendorCell"], "kept");
-    assert_eq!(
-        restored_align.rows[0].cells[1].root.extra["vendorFlow"],
-        "kept"
-    );
     assert!(caret_math::serialize_tree(&restored_align.rows[0].cells[1]).contains(r"\sqrt"));
     assert_eq!(
         session.math_edit().map(source_text),
@@ -3633,16 +3575,6 @@ fn backspace_removes_empty_construct_in_align_cell_and_history_restores_it()
     let redone_align = first_align(&session)?;
     assert_eq!(redone_align.rows[0].cells[0].root.id, first_cell_id);
     assert_eq!(redone_align.rows[0].cells[1].root.id, second_cell_id);
-    assert_eq!(
-        redone_align.extra["vendorAlign"],
-        serde_json::json!({"kept": true})
-    );
-    assert_eq!(redone_align.rows[0].extra["vendorRow"], "kept");
-    assert_eq!(redone_align.rows[0].cells[1].extra["vendorCell"], "kept");
-    assert_eq!(
-        redone_align.rows[0].cells[1].root.extra["vendorFlow"],
-        "kept"
-    );
     assert!(!caret_math::serialize_tree(&redone_align.rows[0].cells[1]).contains(r"\sqrt"));
     let after_redo = session
         .math_edit()

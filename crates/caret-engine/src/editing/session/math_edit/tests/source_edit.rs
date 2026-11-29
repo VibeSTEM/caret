@@ -337,24 +337,6 @@ fn math_text_run_property_rejects_partial_unknown_run_metadata_atomically() -> R
     assert_eq!(session.math_edit(), before_edit.as_ref());
     assert_eq!(session.document_generation(), before_generation);
 
-    session.run(Command::SetMathTextSelection {
-        anchor: 0,
-        focus: 4,
-    })?;
-    session.run(Command::ToggleRunUnderline)?;
-    let run = active_math_text_flow(&session)?
-        .runs
-        .first()
-        .ok_or(EditError::InvalidPosition)?;
-    assert_eq!(run.text, "abcd");
-    assert_eq!(
-        run.extra.get("futureRunField"),
-        Some(&serde_json::json!("opaque"))
-    );
-    assert_eq!(
-        run.props.get("underline"),
-        Some(&serde_json::Value::Bool(true))
-    );
     Ok(())
 }
 
@@ -1387,8 +1369,7 @@ fn enter_in_align_textflow_rejects_without_using_source_offsets()
 }
 
 #[test]
-fn text_island_edits_preserve_run_properties_and_keep_opaque_run_fields()
--> Result<(), Box<dyn std::error::Error>> {
+fn text_island_edits_preserve_run_properties() -> Result<(), Box<dyn std::error::Error>> {
     let mut session = session_with_text("")?;
     session.run(Command::InsertInlineMath(
         r"\frac{x}{\text{abc}}".to_owned(),
@@ -1448,30 +1429,6 @@ fn text_island_edits_preserve_run_properties_and_keep_opaque_run_fields()
         None
     );
 
-    let paragraph = match session.document.body.first_mut() {
-        Some(Block::Paragraph(paragraph)) => paragraph,
-        _ => return Err(EditError::InvalidPosition.into()),
-    };
-    let math =
-        find_inline_math_mut(&mut paragraph.inlines, &math_id).ok_or(EditError::InvalidPosition)?;
-    let text =
-        first_math_text_flow_mut(&mut math.math_tree.root).ok_or(EditError::InvalidPosition)?;
-    let opaque = text.runs.last_mut().ok_or(EditError::InvalidPosition)?;
-    opaque
-        .extra
-        .insert("vendorRun".to_owned(), serde_json::Value::Bool(true));
-    session.run(Command::InsertText("Y".to_owned()))?;
-    let text = active_math_text_flow(&session)?;
-    assert_eq!(
-        text.runs
-            .iter()
-            .map(|run| run.text.as_str())
-            .collect::<String>(),
-        "abcYY"
-    );
-    assert!(text.runs.iter().any(|run| {
-        run.text == "Y" && run.extra.get("vendorRun") == Some(&serde_json::Value::Bool(true))
-    }));
     Ok(())
 }
 
@@ -2170,19 +2127,13 @@ fn deleting_the_last_align_cell_content_preserves_the_trailing_row_through_histo
 -> Result<(), Box<dyn std::error::Error>> {
     let source = "\\begin{aligned}a\\\\ % before\n \\sqrt{} % after\n\\end{aligned}";
     let parsed = caret_math::parse_projection(source, caret_math::MathInputKind::Align)?;
-    let (caret_math::ProjectedMath::Align(mut align), projection) = parsed.into_parts() else {
+    let (caret_math::ProjectedMath::Align(align), projection) = parsed.into_parts() else {
         return Err("Align source should produce an Align tree".into());
     };
     assert_eq!(align.rows.len(), 2);
     let block_id = align.id.clone();
     let row_id = align.rows[1].id.clone();
     let cell_id = align.rows[1].cells[0].root.id.clone();
-    align.rows[1]
-        .extra
-        .insert("vendorRow".to_owned(), serde_json::json!("keep row"));
-    align.rows[1].cells[0]
-        .extra
-        .insert("vendorCell".to_owned(), serde_json::json!("keep cell"));
     let edit_range = projection.edit_range();
     let cell_range = projection
         .align()
@@ -2218,9 +2169,7 @@ fn deleting_the_last_align_cell_content_preserves_the_trailing_row_through_histo
     let deleted = first_align(&session)?;
     assert_eq!(deleted.rows.len(), 2);
     assert_eq!(deleted.rows[1].id, row_id);
-    assert_eq!(deleted.rows[1].extra["vendorRow"], "keep row");
     assert_eq!(deleted.rows[1].cells[0].root.id, cell_id);
-    assert_eq!(deleted.rows[1].cells[0].extra["vendorCell"], "keep cell");
     assert!(!caret_math::serialize_tree(&deleted.rows[1].cells[0]).contains(r"\sqrt"));
 
     session.run(Command::Undo)?;

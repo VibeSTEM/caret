@@ -11,6 +11,38 @@ use std::sync::OnceLock;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
 
+/// 非空映射包含已知结构上未登记的字段，应返回格式错误。
+pub(crate) fn deserialize_empty_extra<'de, D>(
+    deserializer: D,
+) -> Result<BTreeMap<String, Value>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    let extra = BTreeMap::<String, Value>::deserialize(deserializer)?;
+    if let Some(field) = extra.keys().next() {
+        return Err(serde::de::Error::custom(format!(
+            "unsupported field in current schema: {field}"
+        )));
+    }
+    Ok(extra)
+}
+
+/// 公开的扩展映射字段仅为兼容既有 Rust 构造器保留，非空时禁止写回。
+pub(crate) fn serialize_empty_extra<S>(
+    extra: &BTreeMap<String, Value>,
+    serializer: S,
+) -> Result<S::Ok, S::Error>
+where
+    S: serde::Serializer,
+{
+    if let Some(field) = extra.keys().next() {
+        return Err(serde::ser::Error::custom(format!(
+            "unsupported field in current schema: {field}"
+        )));
+    }
+    extra.serialize(serializer)
+}
+
 mod block;
 mod codec;
 mod features;
@@ -32,6 +64,7 @@ pub use inline_environment::{
     InlineEnvironment, InlineEnvironmentKind, InlineEnvironmentTemplateError,
     InlineEnvironmentTemplates, InlineTextStyle,
 };
+pub(crate) use math::operand_primary_kind;
 pub use math::{
     Align, DEFAULT_MATH_MATRIX_STYLE, Equation, InlineMath, MATH_ACCENTS,
     MATH_ALIGNED_MATRIX_STYLE, MATH_ATOM_CLASSES, MATH_DELIMITER_SIZES, MATH_DELIMITER_VALUES,
@@ -135,7 +168,11 @@ pub struct Document {
     #[serde(default)]
     pub body: Vec<Block>,
     pub page_sections: Vec<PageSection>,
-    #[serde(flatten)]
+    #[serde(
+        flatten,
+        deserialize_with = "deserialize_empty_extra",
+        serialize_with = "serialize_empty_extra"
+    )]
     pub extra: BTreeMap<String, Value>,
 }
 
@@ -175,7 +212,11 @@ pub struct DocumentSettings {
     pub default_styles: BTreeMap<String, Value>,
     pub format_overrides: BTreeMap<String, Value>,
     pub theme: Option<ThemeSnapshot>,
-    #[serde(flatten)]
+    #[serde(
+        flatten,
+        deserialize_with = "deserialize_empty_extra",
+        serialize_with = "serialize_empty_extra"
+    )]
     pub extra: BTreeMap<String, Value>,
 }
 
@@ -313,22 +354,42 @@ impl DocumentSettings {
 )]
 pub enum ParagraphLineSpacing {
     Natural {
-        #[serde(default, flatten)]
+        #[serde(
+            default,
+            flatten,
+            deserialize_with = "deserialize_empty_extra",
+            serialize_with = "serialize_empty_extra"
+        )]
         extra: BTreeMap<String, Value>,
     },
     Multiple {
         percent: u16,
-        #[serde(default, flatten)]
+        #[serde(
+            default,
+            flatten,
+            deserialize_with = "deserialize_empty_extra",
+            serialize_with = "serialize_empty_extra"
+        )]
         extra: BTreeMap<String, Value>,
     },
     AtLeast {
         min_centipoints: u32,
-        #[serde(default, flatten)]
+        #[serde(
+            default,
+            flatten,
+            deserialize_with = "deserialize_empty_extra",
+            serialize_with = "serialize_empty_extra"
+        )]
         extra: BTreeMap<String, Value>,
     },
     Exactly {
         centipoints: u32,
-        #[serde(default, flatten)]
+        #[serde(
+            default,
+            flatten,
+            deserialize_with = "deserialize_empty_extra",
+            serialize_with = "serialize_empty_extra"
+        )]
         extra: BTreeMap<String, Value>,
     },
 }
@@ -344,7 +405,12 @@ pub struct ParagraphLayoutStyle {
     pub keep_with_next: bool,
     pub keep_lines_together: bool,
     pub page_break_before: bool,
-    #[serde(default, flatten)]
+    #[serde(
+        default,
+        flatten,
+        deserialize_with = "deserialize_empty_extra",
+        serialize_with = "serialize_empty_extra"
+    )]
     pub extra: BTreeMap<String, Value>,
 }
 
@@ -409,6 +475,7 @@ pub struct ThemeSnapshot {
     /// 按行内格式 kind 选择该主题默认模板；值引用 `environment_templates` 的键。
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub default_inline_environment_templates: BTreeMap<String, Value>,
+    /// 文档按主题版本校验字段，未知版本的字段随安全预览保留。
     #[serde(flatten)]
     pub extra: BTreeMap<String, Value>,
 }
@@ -419,7 +486,11 @@ pub struct PageSection {
     pub id: NodeId,
     #[serde(default)]
     pub props: BTreeMap<String, Value>,
-    #[serde(flatten)]
+    #[serde(
+        flatten,
+        deserialize_with = "deserialize_empty_extra",
+        serialize_with = "serialize_empty_extra"
+    )]
     pub extra: BTreeMap<String, Value>,
 }
 
@@ -444,7 +515,11 @@ pub struct Media {
     pub id: String,
     pub media_type: String,
     pub data: String,
-    #[serde(flatten)]
+    #[serde(
+        flatten,
+        deserialize_with = "deserialize_empty_extra",
+        serialize_with = "serialize_empty_extra"
+    )]
     pub extra: BTreeMap<String, Value>,
 }
 

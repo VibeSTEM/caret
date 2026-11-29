@@ -8,7 +8,7 @@ use super::InlineAdapter;
 use caret_doc::Run;
 use serde_json::Value;
 
-/// 可作为 Inline 候选的 Run 属性。属性键只在此表登记，投影和编辑逻辑按表驱动。
+/// 可作为行内编辑候选的 Run 属性及其投影规则。
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct RunPropertyEnvironment {
     pub(crate) key: &'static str,
@@ -56,12 +56,13 @@ pub(crate) fn set_run_property_value(
     descriptor: RunPropertyEnvironment,
     enabled: Option<bool>,
 ) -> Result<(), crate::editing::EditError> {
-    if let Some(enabled) = enabled {
-        let Some(value) = descriptor.value_for_state.map(|to_value| to_value(enabled)) else {
+    if enabled == Some(true) {
+        let Some(value) = descriptor.value_for_state.map(|to_value| to_value(true)) else {
             return Err(crate::editing::EditError::UnsupportedInlineFormat);
         };
         run.props.insert(descriptor.key.to_owned(), value);
     } else {
+        // 关闭下划线用缺省表示，保证公式文本编辑生成可保存的 Run。
         run.props.remove(descriptor.key);
     }
     Ok(())

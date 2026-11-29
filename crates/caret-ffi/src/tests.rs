@@ -1,14 +1,15 @@
 //! FFI 版本、主题、布局与栅格返回契约的行为测试。
 
 use crate::document::{
-    auto_save_deadline_fired, auto_save_deadline_json, auto_save_write_finished,
-    clear_selection_json, clipboard_copy_json, clipboard_paste_json, current_caret_json,
-    delete_backward_json, document_hit_test_json, document_save_snapshot, document_status_json,
-    drag_hit_map_json, input_method_event_json, insert_soft_break_json, insert_text_json,
-    install_prepared_document, interaction_state_json, layout_snapshot_json,
+    RECOVERY_TEST_CONFIGURATION, auto_save_deadline_fired, auto_save_deadline_json,
+    auto_save_write_finished, cancel_prepared_document, clear_selection_json, clipboard_copy_json,
+    clipboard_paste_json, configure_document_recovery, current_caret_json, delete_backward_json,
+    document_hit_test_json, document_save_snapshot, document_session_generation,
+    document_status_json, drag_hit_map_json, input_method_event_json, insert_soft_break_json,
+    insert_text_json, install_prepared_document, interaction_state_json, layout_snapshot_json,
     mark_document_saved_json, move_to_visual_line_edge_json, move_vertical_caret_json,
     move_visual_caret_json, new_blank_document_runtime, paste_text_json, place_caret_at_page_json,
-    prepare_document_file, rasterize_page_glyphs, selected_text_json,
+    prepare_document_file, prepare_recovery_document, rasterize_page_glyphs, selected_text_json,
     set_document_auto_save_enabled, set_selection_json, split_paragraph_json, write_document_file,
 };
 
@@ -452,5 +453,125 @@ fn ffi_document_file_round_trip_preserves_edits_and_only_marks_written_revisions
     assert_eq!(exhausted.ticket, 0);
 
     let _ = std::fs::remove_dir_all(root);
+    Ok(())
+}
+
+#[test]
+fn ffi_recovery_ticket_cancel_stale_and_install_preserve_source_and_session_lifecycle()
+-> Result<(), Box<dyn std::error::Error>> {
+    let _configuration = RECOVERY_TEST_CONFIGURATION
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let root = std::env::temp_dir().join(format!(
+        "caret-ffi-recovery-ticket-{}-{}",
+        std::process::id(),
+        SystemTime::now().duration_since(UNIX_EPOCH)?.as_nanos()
+    ));
+    std::fs::create_dir_all(&root)?;
+    let _cleanup = core::mem::DropGuard::new(root.clone(), |path| {
+        let _ = std::fs::remove_dir_all(path);
+    });
+    assert!(configure_document_recovery(root.to_string_lossy().into_owned()).is_empty());
+    let storage = caret_app::document_recovery::DocumentRecoveryStorage::new(root.join("recovery"));
+
+    let mut source_runtime = new_blank_document_runtime();
+    assert!(
+        !insert_text_json(&mut source_runtime, "recovered body".to_owned()).starts_with("error:")
+    );
+    let source_snapshot = document_save_snapshot(&mut source_runtime);
+    assert!(source_snapshot.error.is_empty());
+    let source_id = storage.store(
+        caret_app::document_recovery::RecoveryKind::LocalDocument,
+        &root.join("original.cdoc"),
+        Some(source_snapshot.content_digest.clone()),
+        &source_snapshot.bytes,
+    )?;
+
+    let mut runtime = new_blank_document_runtime();
+    assert!(!insert_text_json(&mut runtime, "active draft".to_owned()).starts_with("error:"));
+    let initial_status =
+        serde_json::from_str::<serde_json::Value>(&document_status_json(&mut runtime))?;
+    assert_eq!(initial_status["dirty"], true);
+    assert_eq!(initial_status["fileName"], "Untitled");
+    let session_generation = document_session_generation(&runtime);
+    let document_generation = document_save_snapshot(&mut runtime).document_generation;
+
+    // 准备只产生 ticket 和候选 fork，不替换当前的 dirty 会话。
+    let cancelled =
+        prepare_recovery_document(source_id.clone(), session_generation, document_generation);
+    assert!(cancelled.error.is_empty(), "{}", cancelled.error);
+    assert_eq!(document_session_generation(&runtime), session_generation);
+    assert_eq!(
+        serde_json::from_str::<serde_json::Value>(&document_status_json(&mut runtime))?,
+        initial_status
+    );
+    assert!(matches!(
+        storage.load(&source_id),
+        Err(caret_app::document_recovery::RecoveryError::Busy)
+    ));
+    cancel_prepared_document(cancelled.ticket);
+    assert_eq!(storage.list_entries()?.len(), 1);
+    assert_eq!(storage.load(&source_id)?.1, source_snapshot.bytes);
+    assert_eq!(
+        document_save_snapshot(&mut runtime).document_generation,
+        document_generation
+    );
+
+    // 准备后编辑会话使票据过期。失败只回滚候选条目，来源仍可再次恢复。
+    let stale =
+        prepare_recovery_document(source_id.clone(), session_generation, document_generation);
+    assert!(stale.error.is_empty(), "{}", stale.error);
+    assert!(!insert_text_json(&mut runtime, " after prepare".to_owned()).starts_with("error:"));
+    let edited = document_save_snapshot(&mut runtime);
+    assert_eq!(
+        install_prepared_document(&mut runtime, stale.ticket),
+        "error:document.open_stale_session"
+    );
+    assert_eq!(storage.list_entries()?.len(), 1);
+    assert_eq!(storage.load(&source_id)?.1, source_snapshot.bytes);
+    let retained = document_save_snapshot(&mut runtime);
+    assert_eq!(retained.session_generation, edited.session_generation);
+    assert_eq!(retained.document_generation, edited.document_generation);
+    assert_eq!(retained.bytes, edited.bytes);
+
+    // 安装后删除来源，未命名的未保存会话接管候选条目租约。
+    let session_generation = document_session_generation(&runtime);
+    let document_generation = document_save_snapshot(&mut runtime).document_generation;
+    let prepared =
+        prepare_recovery_document(source_id.clone(), session_generation, document_generation);
+    assert!(prepared.error.is_empty(), "{}", prepared.error);
+    assert!(!prepared.snapshot_json.is_empty());
+    assert!(install_prepared_document(&mut runtime, prepared.ticket).is_empty());
+    assert!(
+        !storage
+            .list_entries()?
+            .iter()
+            .any(|entry| entry.id == source_id)
+    );
+    assert!(matches!(
+        storage.load(&source_id),
+        Err(caret_app::document_recovery::RecoveryError::Io(error))
+            if error.kind() == std::io::ErrorKind::NotFound
+    ));
+
+    let status = serde_json::from_str::<serde_json::Value>(&document_status_json(&mut runtime))?;
+    assert_eq!(
+        status["sessionGeneration"],
+        (session_generation + 1).to_string()
+    );
+    assert_eq!(status["dirty"], true);
+    assert_eq!(status["fileName"], "Untitled");
+    assert_eq!(status["path"], "");
+    let session_recovery_id = status["recoveryId"]
+        .as_str()
+        .filter(|id| !id.is_empty())
+        .ok_or("installed recovery session must retain its recovery id")?;
+    assert!(matches!(
+        storage.load(session_recovery_id),
+        Err(caret_app::document_recovery::RecoveryError::Busy)
+    ));
+    let layout = layout_snapshot_json(&mut runtime);
+    assert!(layout.contains("recovered body"));
+    assert!(!layout.contains("active draft"));
     Ok(())
 }

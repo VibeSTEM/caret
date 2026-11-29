@@ -952,7 +952,7 @@ mod tests {
             mutate(&mut envelope);
             let error = expect_decode_error(&envelope);
             assert!(
-                error.to_string().contains("unknown fields"),
+                matches!(error, ModelError::InvalidDocument(_)),
                 "unexpected error for unknown node field: {error}"
             );
         }
@@ -969,13 +969,13 @@ mod tests {
                 .contains("opaque block")
         );
 
-        // 旧式/未知文本载体保留为 Opaque paragraph content。
+        // 旧式文本载体使用已知节点类型，属于已知结构错误。
         let mut envelope = valid_blocks_envelope();
         envelope["blocks"][0]["inlines"] = json!([{"type": "text", "text": "legacy"}]);
         assert!(
             expect_decode_error(&envelope)
                 .to_string()
-                .contains("opaque paragraph content")
+                .contains("legacy text field")
         );
 
         // 未知数学节点类别使整个行内数学载体保留为 Opaque。

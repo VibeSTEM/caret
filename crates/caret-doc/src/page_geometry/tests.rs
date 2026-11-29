@@ -77,11 +77,16 @@ fn invalid_margins_are_rejected_without_mutating_page_section() {
 }
 
 #[test]
-fn geometry_round_trips_and_preserves_unknown_properties() {
+fn geometry_rejects_unknown_page_and_margin_properties() {
     let mut section = PageSection::default_with_id(NodeId::generate());
     section
         .props
-        .insert("custom".to_owned(), Value::String("keep".to_owned()));
+        .insert("custom".to_owned(), Value::String("unknown".to_owned()));
+    assert_eq!(
+        section.geometry(),
+        Err(PageGeometryError::InvalidPropertyType("custom".to_owned()))
+    );
+    section.props.remove("custom");
     section.props.insert(
         "marginsPt".to_owned(),
         serde_json::json!({
@@ -89,29 +94,10 @@ fn geometry_round_trips_and_preserves_unknown_properties() {
             "right": 72.0,
             "bottom": 72.0,
             "left": 72.0,
-            "futureMarginOption": "preserve"
+            "futureMarginOption": "unknown"
         }),
     );
-    let geometry = PageGeometry {
-        paper_size: PaperSize::A3,
-        orientation: Orientation::Landscape,
-        margins: PageMargins {
-            top: 12.345_678,
-            right: 24.0,
-            bottom: 36.0,
-            left: 48.0,
-        },
-    };
-    assert!(section.set_geometry(geometry).is_ok());
-    assert_eq!(section.geometry(), Ok(geometry));
-    assert_eq!(
-        section.props.get("custom"),
-        Some(&Value::String("keep".to_owned()))
-    );
-    assert_eq!(
-        section.props["marginsPt"]["futureMarginOption"],
-        Value::String("preserve".to_owned())
-    );
+    assert_eq!(section.geometry(), Err(PageGeometryError::InvalidMargins));
 }
 
 #[test]

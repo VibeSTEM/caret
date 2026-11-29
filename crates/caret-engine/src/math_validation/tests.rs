@@ -96,11 +96,8 @@ fn edit_projection_is_regenerated_from_the_persistent_tree() {
     if let Some(run) = text.runs.first_mut() {
         run.props
             .insert("underline".to_owned(), serde_json::json!(true));
-        run.extra
-            .insert("vendorRun".to_owned(), serde_json::json!("kept"));
     }
-    let before = serde_json::to_value(&tree)
-        .unwrap_or_else(|error| panic!("math tree should serialize: {error}"));
+    let before = tree.clone();
 
     let (source_map, projected) = project_tree_for_edit(&tree, MathInputKind::Inline)
         .unwrap_or_else(|error| panic!("matching noncanonical source should project: {error}"));
@@ -111,10 +108,7 @@ fn edit_projection_is_regenerated_from_the_persistent_tree() {
         caret_math::serialize_tree(&projected),
         caret_math::serialize_tree(&tree)
     );
-    assert_eq!(
-        serde_json::to_value(&projected).ok(),
-        serde_json::to_value(&tree).ok()
-    );
+    assert_eq!(projected, tree);
     let projected_text = projected
         .root
         .content
@@ -144,21 +138,10 @@ fn edit_projection_is_regenerated_from_the_persistent_tree() {
         projected_text.runs[0].props["underline"],
         serde_json::json!(true)
     );
-    assert_eq!(
-        projected_text.runs[0].extra["vendorRun"],
-        serde_json::json!("kept")
-    );
-    assert_eq!(
-        before,
-        serde_json::to_value(&tree)
-            .unwrap_or_else(|error| panic!("math tree should serialize: {error}"))
-    );
+    assert_eq!(tree, before);
     let history_tree = tree_for_history_projection(&tree, &canonical, MathInputKind::Inline)
         .unwrap_or_else(|| panic!("canonical history source should validate the sidecar"));
-    assert_eq!(
-        serde_json::to_value(&history_tree).ok(),
-        serde_json::to_value(&tree).ok()
-    );
+    assert_eq!(history_tree, tree);
     assert!(matches!(
         history_tree.root.content.first(),
         Some(MathContent::Math(node)) if node.children.get(1).is_some_and(|flow| matches!(flow.content.first(), Some(MathContent::Text(_))))
@@ -232,8 +215,7 @@ fn history_projection_rejects_a_missing_empty_math_anchor_in_a_text_flow() {
     text.runs[0]
         .extra
         .insert("vendorRun".to_owned(), serde_json::json!("kept"));
-    let persistent_before = serde_json::to_value(&tree)
-        .unwrap_or_else(|error| panic!("math tree should serialize: {error}"));
+    let persistent_before = tree.clone();
 
     for source in [r"\text{$$abcd}", r"\text{ab$$cd}", r"\text{abcd$$}"] {
         assert!(
@@ -241,7 +223,7 @@ fn history_projection_rejects_a_missing_empty_math_anchor_in_a_text_flow() {
             "source anchor must not map to a tree without a matching placeholder: {source}"
         );
     }
-    assert_eq!(serde_json::to_value(&tree).ok(), Some(persistent_before));
+    assert_eq!(tree, persistent_before);
     let Some(MathContent::Text(unchanged)) = tree.root.content.first() else {
         panic!("projection failure must leave the persisted text flow intact");
     };
@@ -578,23 +560,8 @@ fn source_history_rejects_stale_escaped_text_tree_without_changing_it() {
 }
 
 #[test]
-fn formula_text_environment_semantics_match_source_and_keep_extensions() {
+fn formula_text_environment_semantics_match_source() {
     let mut tree = parse_inline(r"\frac{\text{\textbf{x}}}{1}");
-    {
-        let Some(MathContent::Math(fraction)) = tree.root.content.first_mut() else {
-            panic!("formula should start with a fraction");
-        };
-        let Some(MathContent::Environment(environment)) = fraction
-            .children
-            .first_mut()
-            .and_then(|flow| flow.content.first_mut())
-        else {
-            panic!("fraction numerator should contain a text format environment");
-        };
-        environment
-            .props
-            .insert("vendorProperty".to_owned(), serde_json::json!("kept"));
-    }
     assert_eq!(validate_tree(&tree, MathInputKind::Inline, "text"), Ok(()));
     {
         let Some(MathContent::Math(fraction)) = tree.root.content.first_mut() else {

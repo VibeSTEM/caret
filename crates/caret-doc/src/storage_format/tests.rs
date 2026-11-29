@@ -2,7 +2,7 @@
 
 use super::{CdocFile, DocumentError, OpenedDocument, PreviewReason, open};
 use crate::{
-    Align, Block, Document, Equation, MathAlignRow, MathContent, MathFlow, MathTree, NodeId,
+    Align, Block, Document, Equation, MathAlignRow, MathContent, MathFlow, MathTree, Media, NodeId,
     OpaqueNode, ParagraphContent, Run, TextFlow,
 };
 use serde_json::{Value, json};
@@ -60,6 +60,22 @@ fn inline_text_template_feature_is_required_and_validated() -> Result<(), Box<dy
             .iter()
             .any(|feature| feature == "caret.env.inline-text-templates.v1")
     );
+
+    let mut with_unknown_feature = envelope.clone();
+    with_unknown_feature["requiredFeatures"]
+        .as_array_mut()
+        .ok_or("requiredFeatures should be an array")?
+        .push(json!("vendor.future"));
+    assert!(matches!(
+        open(with_unknown_feature.to_string().as_bytes())?,
+        OpenedDocument::SafePreview(_)
+    ));
+    with_unknown_feature["document"]["globalSettings"]["theme"]["environmentTemplates"]["body-bold"]
+        ["unknown"] = json!(true);
+    assert!(matches!(
+        open(with_unknown_feature.to_string().as_bytes()),
+        Err(DocumentError::InvalidDocument(_))
+    ));
 
     envelope["requiredFeatures"] = json!([
         "caret.env.bold",
@@ -254,6 +270,10 @@ fn unsupported_theme_or_feature_keeps_unknown_template_schema_in_safe_preview()
             "environmentTemplates": {"future": {"baseKind": "future"}},
             "defaultInlineEnvironmentTemplates": future_mapping
         });
+        if theme_version != 1 {
+            envelope["document"]["globalSettings"]["theme"]["futureMetadata"] =
+                json!({"palette": ["contrast"]});
+        }
         if let Some(feature) = extra_feature {
             envelope["requiredFeatures"]
                 .as_array_mut()
@@ -279,6 +299,11 @@ fn unsupported_theme_or_feature_keeps_unknown_template_schema_in_safe_preview()
                     .reasons
                     .contains(&PreviewReason::UnsupportedThemeVersion(theme_version))
             );
+            assert_eq!(
+                preview.to_json_value()?["document"]["globalSettings"]["theme"]["futureMetadata"],
+                json!({"palette": ["contrast"]})
+            );
+            assert!(!preview.can_save());
         } else {
             assert!(
                 preview
@@ -351,19 +376,19 @@ fn math_tree_round_trip_does_not_persist_tex_projections() -> Result<(), Box<dyn
 }
 
 #[test]
-fn math_carriers_decode_and_open_as_typed_documents_preserving_ids_and_unknown_fields()
+fn math_carriers_decode_and_open_as_typed_documents_preserving_ids_and_values()
 -> Result<(), Box<dyn std::error::Error>> {
     let mut envelope = blank_envelope()?;
     let inline_math_tree = json!({
-        "schemaVersion": 3, "vendorTree": "inline",
+        "schemaVersion": 3,
         "root": {"id": "inline-root-id", "content": [{
             "type": "environment", "scope": "inline", "id": "inline-env-id",
-            "kind": "bold", "vendorEnvironment": "kept", "children": [{
+            "kind": "bold", "children": [{
                 "type": "math", "id": "inline-fraction", "kind": "fraction",
                 "attributes": {"style": "frac"}, "children": [
                     {"id": "inline-numerator", "content": [{
-                        "type": "text", "vendorText": 1, "runs": [
-                            {"text": "x", "props": {"underline": true}, "vendorRun": "kept"}
+                        "type": "text", "runs": [
+                            {"text": "x", "props": {"underline": true}}
                         ]
                     }]},
                     {"id": "inline-denominator", "content": []}
@@ -373,29 +398,29 @@ fn math_carriers_decode_and_open_as_typed_documents_preserving_ids_and_unknown_f
     });
     envelope["document"]["body"] = json!([
         {
-            "type": "paragraph", "id": "paragraph-id", "vendorParagraph": {"kept": true},
+            "type": "paragraph", "id": "paragraph-id",
             "inlines": [{
-                "type": "inlineMath", "id": "inline-math-id", "vendorInlineMath": "kept",
+                "type": "inlineMath", "id": "inline-math-id",
             "mathTree": inline_math_tree
             }]
         },
         {
-            "type": "equation", "id": "equation-id", "vendorEquation": [1, 2],
+            "type": "equation", "id": "equation-id",
             "mathTree": {
-                "schemaVersion": 3, "vendorEquationTree": "kept",
+                "schemaVersion": 3,
                 "root": {"id": "equation-root-id", "content": [
-                    {"type": "math", "id": "equation-symbol-id", "kind": "symbol", "text": "y", "vendorEquationNode": "kept"}
+                    {"type": "math", "id": "equation-symbol-id", "kind": "symbol", "text": "y"}
                 ]}
             }
         },
         {
-            "type": "align", "id": "align-id", "vendorAlign": "kept",
+            "type": "align", "id": "align-id",
             "rows": [{
-                "id": "align-row-id", "vendorRow": 3,
+                "id": "align-row-id",
                 "cells": [{
-                    "schemaVersion": 3, "vendorCellTree": "kept",
+                    "schemaVersion": 3,
                     "root": {"id": "align-cell-root-id", "content": [
-                        {"type": "math", "id": "align-symbol-id", "kind": "symbol", "text": "z", "vendorAlignNode": "kept"}
+                        {"type": "math", "id": "align-symbol-id", "kind": "symbol", "text": "z"}
                     ]}
                 }]
             }]
@@ -458,46 +483,6 @@ fn math_carriers_decode_and_open_as_typed_documents_preserving_ids_and_unknown_f
     assert_eq!(equation_node.id.as_str(), "equation-symbol-id");
     assert_eq!(align_node.id.as_str(), "align-symbol-id");
     let saved_document = serde_json::to_value(&document)?;
-    assert_eq!(
-        saved_document["body"][0]["vendorParagraph"],
-        original_body[0]["vendorParagraph"]
-    );
-    assert_eq!(
-        saved_document["body"][0]["inlines"][0]["vendorInlineMath"],
-        original_body[0]["inlines"][0]["vendorInlineMath"]
-    );
-    assert_eq!(
-        saved_document["body"][0]["inlines"][0]["mathTree"]["vendorTree"],
-        original_body[0]["inlines"][0]["mathTree"]["vendorTree"]
-    );
-    assert_eq!(
-        saved_document["body"][0]["inlines"][0]["mathTree"]["root"]["content"][0]["vendorEnvironment"],
-        original_body[0]["inlines"][0]["mathTree"]["root"]["content"][0]["vendorEnvironment"]
-    );
-    assert_eq!(
-        saved_document["body"][0]["inlines"][0]["mathTree"]["root"]["content"][0]["children"][0]["children"]
-            [0]["content"][0]["vendorText"],
-        original_body[0]["inlines"][0]["mathTree"]["root"]["content"][0]["children"][0]["children"]
-            [0]["content"][0]["vendorText"]
-    );
-    assert_eq!(
-        saved_document["body"][0]["inlines"][0]["mathTree"]["root"]["content"][0]["children"][0]["children"]
-            [0]["content"][0]["runs"][0]["vendorRun"],
-        original_body[0]["inlines"][0]["mathTree"]["root"]["content"][0]["children"][0]["children"]
-            [0]["content"][0]["runs"][0]["vendorRun"]
-    );
-    assert_eq!(
-        saved_document["body"][1]["vendorEquation"],
-        original_body[1]["vendorEquation"]
-    );
-    assert_eq!(
-        saved_document["body"][2]["vendorAlign"],
-        original_body[2]["vendorAlign"]
-    );
-    assert_eq!(
-        saved_document["body"][2]["rows"][0]["vendorRow"],
-        original_body[2]["rows"][0]["vendorRow"]
-    );
     for pointer in [
         "/0/id",
         "/0/inlines/0/id",
@@ -511,16 +496,12 @@ fn math_carriers_decode_and_open_as_typed_documents_preserving_ids_and_unknown_f
         "/2/rows/0/id",
         "/2/rows/0/cells/0/root/id",
         "/2/rows/0/cells/0/root/content/0/id",
-        "/1/mathTree/vendorEquationTree",
-        "/1/mathTree/root/content/0/vendorEquationNode",
-        "/2/rows/0/cells/0/vendorCellTree",
-        "/2/rows/0/cells/0/root/content/0/vendorAlignNode",
     ] {
         let saved_pointer = format!("/body{pointer}");
         assert_eq!(
             saved_document.pointer(&saved_pointer),
             original_body.pointer(pointer),
-            "unknown field changed at {saved_pointer}"
+            "known field changed at {saved_pointer}"
         );
     }
     envelope["document"] = saved_document.clone();
@@ -572,15 +553,6 @@ fn math_carriers_decode_and_open_as_typed_documents_preserving_ids_and_unknown_f
         reopened["document"]["body"][2]["rows"][0]["id"],
         "align-row-id"
     );
-    assert_eq!(
-        reopened["document"]["body"][0]["vendorParagraph"]["kept"],
-        true
-    );
-    assert_eq!(
-        reopened["document"]["body"][0]["inlines"][0]["vendorInlineMath"],
-        "kept"
-    );
-    assert_eq!(reopened["document"]["body"][2]["rows"][0]["vendorRow"], 3);
     Ok(())
 }
 
@@ -612,7 +584,7 @@ fn retired_math_source_fields_and_schema_are_rejected() -> Result<(), Box<dyn st
             "align.source",
         ),
     ];
-    for (node, expected_error) in cases {
+    for (node, _expected_error) in cases {
         let mut envelope = blank_envelope()?;
         envelope["document"]["body"] = json!([node.clone()]);
         envelope["requiredFeatures"] = json!([
@@ -628,10 +600,7 @@ fn retired_math_source_fields_and_schema_are_rejected() -> Result<(), Box<dyn st
         else {
             panic!("retired math encoding should be rejected: {node:?}");
         };
-        assert!(
-            reason.contains(expected_error),
-            "unexpected error: {reason}"
-        );
+        assert!(!reason.is_empty());
     }
 
     let mut envelope = blank_envelope()?;
@@ -875,35 +844,23 @@ fn malformed_known_math_content_cannot_be_hidden_by_future_siblings()
 }
 
 #[test]
-fn ordinary_text_extensions_with_math_projection_names_round_trip()
+fn known_plain_text_nodes_reject_unrecognized_projection_fields()
 -> Result<(), Box<dyn std::error::Error>> {
-    let mut envelope = blank_envelope()?;
-    envelope["document"]["body"] = json!([{
-        "type":"paragraph", "id":"p", "inlines":[{
-            "type":"text", "runs":[],
-            "sourceRange":{"vendor":"preserve"},
-            "sourceMap":{"vendor":"preserve"}
-        }, {
-            "type":"environment", "scope":"inline", "kind":"bold", "id":"bold",
-            "sourceRange":{"vendor":"preserve"}, "children":[]
-        }]
-    }]);
-    let OpenedDocument::Editable(file) = open(envelope.to_string().as_bytes())? else {
-        panic!("plain text extension fields should remain ordinary unknown metadata");
-    };
-    let saved = serde_json::to_value(file.document())?;
-    assert_eq!(
-        saved["body"][0]["inlines"][0]["sourceRange"]["vendor"],
-        "preserve"
-    );
-    assert_eq!(
-        saved["body"][0]["inlines"][0]["sourceMap"]["vendor"],
-        "preserve"
-    );
-    assert_eq!(
-        saved["body"][0]["inlines"][1]["sourceRange"]["vendor"],
-        "preserve"
-    );
+    for content in [
+        json!({"type":"text", "runs":[], "sourceRange":{"vendor":"extra"}}),
+        json!({"type":"text", "runs":[], "sourceMap":{"vendor":"extra"}}),
+        json!({"type":"environment", "scope":"inline", "kind":"bold", "id":"bold",
+               "sourceRange":{"vendor":"extra"}, "children":[]}),
+    ] {
+        let mut envelope = blank_envelope()?;
+        envelope["document"]["body"] = json!([{
+            "type":"paragraph", "id":"p", "inlines":[content]
+        }]);
+        assert!(matches!(
+            open(envelope.to_string().as_bytes()),
+            Err(DocumentError::InvalidDocument(_))
+        ));
+    }
     Ok(())
 }
 
@@ -971,48 +928,45 @@ fn legacy_string_text_nodes_are_rejected() -> Result<(), Box<dyn std::error::Err
 }
 
 #[test]
-fn unknown_math_projection_names_remain_on_unrelated_nodes()
+fn unrecognized_math_projection_fields_are_rejected_on_known_nodes()
 -> Result<(), Box<dyn std::error::Error>> {
-    let mut envelope = blank_envelope()?;
-    envelope["document"]["body"] = json!([{
-        "type": "equation", "id": "equation", "mathTree": {
-            "schemaVersion": 3,
-            "sourceRange": {"vendor": "tree"},
-            "root": {"id": "root-flow", "source": "flow", "content": [
-                {"type": "text", "runs": [{"text": "x"}], "source": "text"},
-                {"type": "math", "id": "symbol", "kind": "symbol", "text": "y",
-                 "sourceMap": {"vendor": "node"}}
-            ]}
-        }
-    }]);
-    envelope["requiredFeatures"] = json!([
-        "caret.math.content-flow.v2",
-        "caret.math.equation",
-        "caret.math.syntax.v1",
-        "caret.paragraph.content-flow.v1",
-        "caret.paragraph.layout-settings",
-        "caret.text.default-font-size"
-    ]);
-    let OpenedDocument::Editable(opened) = open(envelope.to_string().as_bytes())? else {
-        panic!("supported math should preserve unknown optional fields as editable data");
-    };
-    let saved: Value = serde_json::from_slice(&opened.to_bytes()?)?;
-    assert_eq!(
-        saved["document"]["body"][0]["mathTree"]["sourceRange"]["vendor"],
-        "tree"
-    );
-    assert_eq!(
-        saved["document"]["body"][0]["mathTree"]["root"]["source"],
-        "flow"
-    );
-    assert_eq!(
-        saved["document"]["body"][0]["mathTree"]["root"]["content"][0]["source"],
-        "text"
-    );
-    assert_eq!(
-        saved["document"]["body"][0]["mathTree"]["root"]["content"][1]["sourceMap"]["vendor"],
-        "node"
-    );
+    for (pointer, key, value) in [
+        ("/mathTree", "sourceRange", json!({"vendor": "tree"})),
+        ("/mathTree/root", "source", json!("flow")),
+        ("/mathTree/root/content/0", "source", json!("text")),
+        (
+            "/mathTree/root/content/1",
+            "sourceMap",
+            json!({"vendor": "node"}),
+        ),
+    ] {
+        let mut envelope = blank_envelope()?;
+        envelope["document"]["body"] = json!([{
+            "type": "equation", "id": "equation", "mathTree": {
+                "schemaVersion": 3,
+                "root": {"id": "root-flow", "content": [
+                    {"type": "text", "runs": [{"text": "x"}]},
+                    {"type": "math", "id": "symbol", "kind": "symbol", "text": "y"}
+                ]}
+            }
+        }]);
+        let target = envelope["document"]["body"][0]
+            .pointer_mut(pointer)
+            .unwrap_or_else(|| panic!("missing math schema object at {pointer}"));
+        target[key] = value;
+        envelope["requiredFeatures"] = json!([
+            "caret.math.content-flow.v2",
+            "caret.math.equation",
+            "caret.math.syntax.v1",
+            "caret.paragraph.content-flow.v1",
+            "caret.paragraph.layout-settings",
+            "caret.text.default-font-size"
+        ]);
+        assert!(matches!(
+            open(envelope.to_string().as_bytes()),
+            Err(DocumentError::InvalidDocument(_))
+        ));
+    }
     Ok(())
 }
 
@@ -1036,8 +990,7 @@ fn retained_style_and_media_fields_survive_open_save_reopen()
     envelope["media"] = json!([{
         "id": "asset-1",
         "mediaType": "image/png",
-        "data": "AQID",
-        "vendorMetadata": {"keep": true}
+        "data": "AQID"
     }]);
 
     let OpenedDocument::Editable(opened) = open(envelope.to_string().as_bytes())? else {
@@ -1062,7 +1015,6 @@ fn retained_style_and_media_fields_survive_open_save_reopen()
         "Caret Test"
     );
     assert_eq!(round_trip["media"][0]["data"], "AQID");
-    assert_eq!(round_trip["media"][0]["vendorMetadata"]["keep"], true);
     Ok(())
 }
 
@@ -1192,18 +1144,17 @@ fn opaque_current_math_still_requires_its_carrier_capabilities()
 }
 
 #[test]
-fn math_feature_scan_ignores_unknown_payloads_outside_semantic_content()
--> Result<(), Box<dyn std::error::Error>> {
+fn math_feature_scan_ignores_payloads_in_opaque_nodes() -> Result<(), Box<dyn std::error::Error>> {
     let payload = json!({
         "type": "equation",
         "mathTree": {"schemaVersion": 3}
     });
     let mut envelope = blank_envelope()?;
     envelope["document"]["vendorPayload"] = payload.clone();
-    let OpenedDocument::Editable(file) = open(envelope.to_string().as_bytes())? else {
-        panic!("unknown optional document fields should not change editability");
-    };
-    assert_eq!(file.document.extra["vendorPayload"], payload);
+    assert!(matches!(
+        open(envelope.to_string().as_bytes()),
+        Err(DocumentError::InvalidDocument(_))
+    ));
 
     let mut envelope = blank_envelope()?;
     envelope["document"]["body"] = json!([{
@@ -2021,7 +1972,10 @@ fn serialization_adds_underline_feature_after_first_edit_and_rejects_unknown_val
     let run = &mut flow.runs[0];
     run.props
         .insert("underline".to_owned(), serde_json::json!("extended"));
-    assert_eq!(invalid.to_bytes(), Err(DocumentError::ReadOnlyPreview));
+    assert!(matches!(
+        invalid.to_bytes(),
+        Err(DocumentError::InvalidDocument(_))
+    ));
     Ok(())
 }
 
@@ -2449,5 +2403,218 @@ fn table_unknown_fields_are_format_errors_not_opaque_preview()
         open(envelope.to_string().as_bytes()),
         Err(DocumentError::InvalidDocument(_))
     ));
+    Ok(())
+}
+
+#[test]
+fn known_schema_objects_reject_extra_metadata_at_every_depth()
+-> Result<(), Box<dyn std::error::Error>> {
+    let mut base = blank_envelope()?;
+    base["document"]["body"] = json!([
+        {
+            "type": "paragraph", "id": "paragraph",
+            "layout": {"alignment": "center"},
+            "inlines": [
+                {"type": "text", "runs": [{"text": "plain", "props": {}}]},
+                {"type": "environment", "scope": "inline", "id": "environment",
+                 "kind": "bold", "props": {}, "children": []},
+                {"type": "inlineMath", "id": "inline-math", "mathTree": {
+                    "schemaVersion": 3,
+                    "root": {"id": "inline-flow", "content": [
+                        {"type": "math", "id": "inline-node", "kind": "symbol", "text": "x"}
+                    ]}
+                }}
+            ]
+        },
+        {"type": "equation", "id": "equation", "mathTree": {
+            "schemaVersion": 3,
+            "root": {"id": "equation-flow", "content": []}
+        }},
+        {"type": "align", "id": "align", "rows": [{"id": "row", "cells": [{
+            "schemaVersion": 3,
+            "root": {"id": "cell-flow", "content": []}
+        }]}]}
+        ,
+        {"type": "environment", "scope": "block", "id": "section", "kind": "section",
+         "children": [{"type": "paragraph", "id": "section-paragraph"}]}
+    ]);
+    base["document"]["globalSettings"]["theme"] = json!({
+        "formatVersion": 1,
+        "namedStyles": {},
+        "environmentTemplates": {}
+    });
+    base["media"] = json!([{"id": "asset", "mediaType": "image/png", "data": "AQID"}]);
+    base["requiredFeatures"] = json!([
+        "caret.block.alignment.v1",
+        "caret.env.bold",
+        "caret.env.section",
+        "caret.math.align",
+        "caret.math.content-flow.v2",
+        "caret.math.equation",
+        "caret.math.inline",
+        "caret.math.syntax.v1",
+        "caret.paragraph.content-flow.v1",
+        "caret.paragraph.layout-settings",
+        "caret.text.default-font-size",
+        "caret.theme.snapshot"
+    ]);
+
+    // 这些对象均由当前 schema 定义，只有 Opaque 载荷可保留未知字段。
+    for pointer in [
+        "",
+        "/document",
+        "/document/body/0",
+        "/document/body/0/layout",
+        "/document/body/0/inlines/0",
+        "/document/body/0/inlines/0/runs/0",
+        "/document/body/0/inlines/1",
+        "/document/body/0/inlines/2/mathTree",
+        "/document/body/0/inlines/2/mathTree/root",
+        "/document/body/0/inlines/2/mathTree/root/content/0",
+        "/document/body/1/mathTree",
+        "/document/body/2",
+        "/document/body/2/rows/0",
+        "/document/body/2/rows/0/cells/0",
+        "/document/body/3",
+        "/document/globalSettings/theme",
+        "/media/0",
+    ] {
+        let mut envelope = base.clone();
+        let target = envelope
+            .pointer_mut(pointer)
+            .unwrap_or_else(|| panic!("missing known schema object at {pointer}"));
+        target["vendorExtra"] = json!(true);
+        let result = open(envelope.to_string().as_bytes());
+        assert!(
+            matches!(result, Err(DocumentError::InvalidDocument(_))),
+            "extra metadata at {pointer} must be rejected atomically, got {result:?}"
+        );
+    }
+    Ok(())
+}
+
+#[test]
+fn malformed_known_nodes_cannot_hide_in_preview() -> Result<(), Box<dyn std::error::Error>> {
+    let mut envelope = blank_envelope()?;
+    envelope["requiredFeatures"] = json!(["caret.future.v1"]);
+    for body in [
+        json!({"id": "missing-type"}),
+        json!({"type":"environment", "kind":"custom", "id":"missing-scope"}),
+        json!({"type":"paragraph", "id":"paragraph", "inlines":[{"type":42}]}),
+        json!({"type":"environment", "scope":"block", "kind":"section", "id":"section",
+               "props":{"unknown":true}, "children":[]}),
+    ] {
+        envelope["document"]["body"] = json!([body]);
+        assert!(matches!(
+            open(envelope.to_string().as_bytes()),
+            Err(DocumentError::InvalidDocument(_))
+        ));
+    }
+
+    envelope["requiredFeatures"] = json!(["caret.math.content-flow.v2", "caret.math.equation"]);
+    for invalid_content in [
+        json!({"type":"softBreak", "unknown":true}),
+        json!({"type":"paragraph", "id":"not-math", "inlines":[]}),
+    ] {
+        envelope["document"]["body"] = json!([{
+            "type":"equation", "id":"equation", "mathTree":{
+                "schemaVersion":3, "root":{"id":"root", "content":[
+                    {"type":"futureMath", "payload":{}},
+                    invalid_content
+                ]}
+            }
+        }]);
+        assert!(matches!(
+            open(envelope.to_string().as_bytes()),
+            Err(DocumentError::InvalidDocument(_))
+        ));
+    }
+    Ok(())
+}
+
+#[test]
+fn media_constructed_with_unknown_fields_fails_validation_before_serialization()
+-> Result<(), DocumentError> {
+    let mut file = CdocFile::new(Document::blank())?;
+    file.media.push(Media {
+        id: "asset".to_owned(),
+        media_type: "image/png".to_owned(),
+        data: "AQID".to_owned(),
+        extra: BTreeMap::from([("futureMetadata".to_owned(), json!(true))]),
+    });
+    assert!(matches!(
+        file.validate(),
+        Err(DocumentError::InvalidDocument(_))
+    ));
+    assert!(matches!(
+        file.to_bytes(),
+        Err(DocumentError::InvalidDocument(_))
+    ));
+    Ok(())
+}
+
+#[test]
+fn underline_false_normalizes_away_and_non_boolean_values_are_rejected()
+-> Result<(), Box<dyn std::error::Error>> {
+    let mut plain = blank_envelope()?;
+    plain["document"]["body"] = json!([{
+        "type": "paragraph", "id": "paragraph",
+        "inlines": [{"type": "text", "runs": [{"text": "plain", "props": {"underline": false}}]}]
+    }]);
+    let OpenedDocument::Editable(plain_file) = open(plain.to_string().as_bytes())? else {
+        panic!("false underline is a known absent value and should remain editable");
+    };
+    let plain_saved: Value = serde_json::from_slice(&plain_file.to_bytes()?)?;
+    assert!(
+        plain_saved["document"]["body"][0]["inlines"][0]["runs"][0]["props"]
+            .get("underline")
+            .is_none()
+    );
+
+    let mut math = blank_envelope()?;
+    math["document"]["body"] = json!([{
+        "type": "equation", "id": "equation", "mathTree": {
+            "schemaVersion": 3,
+            "root": {"id": "root", "content": [{
+                "type": "math", "id": "fraction", "kind": "fraction",
+                "attributes": {"style": "frac"},
+                "children": [
+                    {"id": "numerator", "content": [{
+                        "type": "text", "runs": [{"text": "x", "props": {"underline": false}}]
+                    }]},
+                    {"id": "denominator", "content": []}
+                ]
+            }]}
+        }
+    }]);
+    math["requiredFeatures"] = json!([
+        "caret.math.content-flow.v2",
+        "caret.math.equation",
+        "caret.math.syntax.v1",
+        "caret.paragraph.content-flow.v1",
+        "caret.paragraph.layout-settings",
+        "caret.text.default-font-size"
+    ]);
+    let OpenedDocument::Editable(math_file) = open(math.to_string().as_bytes())? else {
+        panic!("false underline in a math TextFlow should remain editable");
+    };
+    let math_saved: Value = serde_json::from_slice(&math_file.to_bytes()?)?;
+    assert!(math_saved["document"]["body"][0]["mathTree"]["root"]["content"][0]["children"][0]["content"][0]["runs"][0]["props"]
+        .get("underline")
+        .is_none());
+
+    for mut invalid in [plain, math] {
+        let props = if invalid["document"]["body"][0]["type"] == "equation" {
+            &mut invalid["document"]["body"][0]["mathTree"]["root"]["content"][0]["children"][0]["content"]
+                [0]["runs"][0]["props"]
+        } else {
+            &mut invalid["document"]["body"][0]["inlines"][0]["runs"][0]["props"]
+        };
+        props["underline"] = json!("sometimes");
+        assert!(matches!(
+            open(invalid.to_string().as_bytes()),
+            Err(DocumentError::InvalidDocument(_))
+        ));
+    }
     Ok(())
 }

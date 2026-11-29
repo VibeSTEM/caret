@@ -86,47 +86,39 @@ fn grapheme_delete_crosses_run_and_environment_boundaries() {
 }
 
 #[test]
-fn text_flow_extension_fields_allow_mapping_but_block_lossy_edits() {
-    let mut paragraph = Paragraph::empty(NodeId::generate());
-    let ParagraphContent::Text(mut flow) = run("abc") else {
-        unreachable!();
-    };
-    flow.extra.insert(
-        "futureTextFlowField".to_owned(),
-        serde_json::json!({"version": 2}),
-    );
-    paragraph.inlines = vec![ParagraphContent::Text(flow)];
-    let paragraph_id = paragraph.id.clone();
-    let mut document = Document::blank();
-    document.body = vec![Block::Paragraph(paragraph)];
-    let mut session = Session::new(document)
-        .unwrap_or_else(|error| panic!("extension fields are valid document data: {error}"));
+fn session_rejects_unknown_fields_on_editable_dtos() {
+    let extra = BTreeMap::from([("future".to_owned(), serde_json::json!(true))]);
+    let with_unknown_run = text_flow(Run {
+        text: "abc".to_owned(),
+        language: None,
+        props: Default::default(),
+        extra: extra.clone(),
+    });
+    let with_unknown_flow = ParagraphContent::Text(TextFlow {
+        runs: vec![],
+        extra: extra.clone(),
+    });
+    let with_unknown_break = ParagraphContent::SoftBreak(caret_doc::SoftBreak {
+        extra: extra.clone(),
+    });
 
-    session
-        .run(Command::MoveCaret(Direction::Forward))
-        .unwrap_or_else(|error| panic!("position mapping should ignore extension data: {error}"));
-    assert_eq!(session.selection().focus.offset, 1);
-
-    let before_document = session.document().clone();
-    let before_selection = session.selection().clone();
-    assert_eq!(
-        session.run(Command::InsertText("x".to_owned())),
-        Err(EditError::UnsupportedOpaqueContent)
-    );
-    assert_eq!(session.document(), &before_document);
-    assert_eq!(session.selection(), &before_selection);
-    assert_eq!(session.document_generation(), 0);
-
-    let Block::Paragraph(restored) = &session.document().body[0] else {
-        panic!("document should retain the paragraph");
-    };
-    assert_eq!(
-        TextMap::new(restored)
-            .unwrap_or_else(|error| panic!("mapping remains available: {error}"))
-            .text,
-        "abc"
-    );
-    assert_eq!(restored.id, paragraph_id);
+    for (inlines, paragraph_extra, node) in [
+        (vec![with_unknown_run], BTreeMap::new(), "Run"),
+        (vec![with_unknown_flow], BTreeMap::new(), "TextFlow"),
+        (vec![with_unknown_break], BTreeMap::new(), "SoftBreak"),
+        (vec![run("abc")], extra, "Paragraph"),
+    ] {
+        let mut document = Document::blank();
+        let Block::Paragraph(paragraph) = &mut document.body[0] else {
+            unreachable!();
+        };
+        paragraph.inlines = inlines;
+        paragraph.extra = paragraph_extra;
+        assert!(matches!(
+            Session::new(document),
+            Err(EditError::InvalidDocument(reason)) if reason.contains(node)
+        ));
+    }
 }
 
 #[test]
@@ -309,27 +301,13 @@ fn multiline_paste_replaces_a_reversed_cross_paragraph_selection() -> Result<(),
 }
 
 #[test]
-fn multiline_paste_rejects_unsafe_run_split_without_mutation() {
-    let mut session = session_with(vec![text_flow(Run {
-        text: "ab".to_owned(),
-        language: None,
-        props: Default::default(),
-        extra: std::collections::BTreeMap::from([("opaque".to_owned(), serde_json::json!(true))]),
-    })]);
-    let position = Pos {
-        story: StoryId::Body,
-        paragraph_id: session.selection.focus.paragraph_id.clone(),
-        offset: 1,
-        affinity: Affinity::Downstream,
-    };
-    assert!(
-        session
-            .run(Command::SetSelection(Some(Selection {
-                anchor: position.clone(),
-                focus: position,
-            })))
-            .is_ok()
-    );
+fn multiline_paste_rejects_opaque_content_without_mutation() {
+    let mut session = session_with(vec![
+        run("ab"),
+        ParagraphContent::Opaque(caret_doc::OpaqueNode {
+            raw: serde_json::json!({"type": "futureInline", "payload": true}),
+        }),
+    ]);
     let document = session.document().clone();
     let selection = session.selection.clone();
 
@@ -687,48 +665,6 @@ fn cross_environment_selection_rejects_delete_and_replacement_atomically() -> Re
 }
 
 #[test]
-fn paragraph_range_merge_rejects_unknown_fields_without_mutation() -> Result<(), EditError> {
-    let mut document = Document::blank();
-    let Block::Paragraph(first) = &mut document.body[0] else {
-        unreachable!();
-    };
-    first.inlines = vec![run("left")];
-    first
-        .extra
-        .insert("futureParagraphField".to_owned(), serde_json::json!(true));
-    let first_id = first.id.clone();
-    let mut second = Paragraph::empty(NodeId::generate());
-    second.inlines = vec![run("right")];
-    let second_id = second.id.clone();
-    document.body.push(Block::Paragraph(second));
-    let mut session = Session::new(document)?;
-    session.run(Command::SetSelection(Some(Selection {
-        anchor: Pos {
-            story: StoryId::Body,
-            paragraph_id: first_id,
-            offset: 2,
-            affinity: Affinity::Downstream,
-        },
-        focus: Pos {
-            story: StoryId::Body,
-            paragraph_id: second_id,
-            offset: 2,
-            affinity: Affinity::Upstream,
-        },
-    })))?;
-    let before_document = session.document().clone();
-    let before_selection = session.selection().clone();
-    assert_eq!(
-        session.run(Command::Delete(Direction::Backward)),
-        Err(EditError::UnsupportedOpaqueContent)
-    );
-    assert_eq!(session.document(), &before_document);
-    assert_eq!(session.selection(), &before_selection);
-    assert_eq!(session.document_generation(), 0);
-    Ok(())
-}
-
-#[test]
 fn environment_end_affinity_has_a_visible_transition() {
     let mut session = session_with(vec![
         run("A"),
@@ -1010,25 +946,18 @@ fn reversed_selection_replacement_uses_the_ordered_text_range() {
 
 #[test]
 fn replacement_across_runs_preserves_partial_run_metadata() {
-    let mut first = Run {
+    let first = Run {
         text: "ab".to_owned(),
         language: Some("en".to_owned()),
-        props: Default::default(),
+        props: BTreeMap::from([("underline".to_owned(), serde_json::json!(true))]),
         extra: Default::default(),
     };
-    first
-        .extra
-        .insert("vendorFirst".to_owned(), serde_json::json!({"keep": true}));
-    let mut selected = Run {
+    let selected = Run {
         text: "CD".to_owned(),
         language: Some("fr".to_owned()),
-        props: Default::default(),
+        props: BTreeMap::from([("underline".to_owned(), serde_json::json!(true))]),
         extra: Default::default(),
     };
-    selected.extra.insert(
-        "vendorSelected".to_owned(),
-        serde_json::json!({"keep": true}),
-    );
     let mut session = session_with(vec![ParagraphContent::Text(TextFlow {
         runs: vec![
             first,
@@ -1073,16 +1002,10 @@ fn replacement_across_runs_preserves_partial_run_metadata() {
     assert_eq!(paragraph_text(paragraph), "aXxy");
     assert_eq!(flow.runs[0].text, "a");
     assert_eq!(flow.runs[0].language.as_deref(), Some("en"));
-    assert_eq!(
-        flow.runs[0].extra.get("vendorFirst"),
-        Some(&serde_json::json!({"keep": true}))
-    );
+    assert!(flow.runs[0].has_underline());
     assert_eq!(flow.runs[1].text, "");
     assert_eq!(flow.runs[1].language.as_deref(), Some("fr"));
-    assert_eq!(
-        flow.runs[1].extra.get("vendorSelected"),
-        Some(&serde_json::json!({"keep": true}))
-    );
+    assert!(flow.runs[1].has_underline());
     assert_eq!(flow.runs[2].text, "Xxy");
     assert_eq!(flow.runs[2].language.as_deref(), Some("de"));
 }
@@ -1612,16 +1535,13 @@ fn paragraph_merge_snaps_caret_when_text_joins_into_a_grapheme() {
 }
 
 #[test]
-fn text_edits_preserve_unknown_run_fields() {
-    let mut text_run = Run {
+fn text_edits_preserve_run_language_and_underline() {
+    let text_run = Run {
         text: "ab".to_owned(),
-        language: None,
-        props: Default::default(),
+        language: Some("en".to_owned()),
+        props: BTreeMap::from([("underline".to_owned(), serde_json::json!(true))]),
         extra: Default::default(),
     };
-    text_run
-        .extra
-        .insert("futureHint".to_owned(), serde_json::json!({"keep": true}));
     let mut session = session_with(vec![text_flow(text_run)]);
     let paragraph_id = session.selection.focus.paragraph_id.clone();
     let caret = Pos {
@@ -1651,10 +1571,8 @@ fn text_edits_preserve_unknown_run_fields() {
         .first()
         .unwrap_or_else(|| panic!("edited TextFlow should retain its Run"));
     assert_eq!(text_run.text, "aXb");
-    assert_eq!(
-        text_run.extra.get("futureHint"),
-        Some(&serde_json::json!({"keep": true}))
-    );
+    assert_eq!(text_run.language.as_deref(), Some("en"));
+    assert!(text_run.has_underline());
 }
 
 #[test]
@@ -1717,47 +1635,6 @@ fn opposite_edge_affinity_inserts_default_run_properties() {
             .collect();
         assert_eq!(visible, expected_text);
     }
-}
-
-#[test]
-fn split_refuses_unknown_paragraph_fields_without_changing_session() {
-    let mut document = Document::blank();
-    let Block::Paragraph(paragraph) = &mut document.body[0] else {
-        unreachable!();
-    };
-    paragraph.inlines = vec![run("ab")];
-    paragraph.extra.insert(
-        "futureParagraphData".to_owned(),
-        serde_json::json!("preserve"),
-    );
-    let mut session = match Session::new(document) {
-        Ok(session) => session,
-        Err(error) => panic!("invalid test document: {error}"),
-    };
-    let paragraph_id = session.selection.focus.paragraph_id.clone();
-    let caret = Pos {
-        story: StoryId::Body,
-        paragraph_id,
-        offset: 1,
-        affinity: Affinity::Downstream,
-    };
-    assert!(
-        session
-            .run(Command::SetSelection(Some(Selection {
-                anchor: caret.clone(),
-                focus: caret,
-            })))
-            .is_ok()
-    );
-    let before_document = session.document.clone();
-    let before_selection = session.selection.clone();
-
-    assert_eq!(
-        session.run(Command::InsertParagraphBreak),
-        Err(EditError::UnsupportedOpaqueContent)
-    );
-    assert_eq!(session.document, before_document);
-    assert_eq!(session.selection, before_selection);
 }
 
 #[test]
@@ -2211,61 +2088,6 @@ fn ime_failure_restores_preedit_and_rejects_other_composition_ids() -> Result<()
         session.run(Command::CancelComposition { id: 21 }),
         Err(EditError::InvalidCompositionId)
     );
-    Ok(())
-}
-
-#[test]
-fn soft_break_refuses_to_split_unknown_run_fields_or_delete_unknown_break_fields()
--> Result<(), EditError> {
-    let mut unknown_run = match run("ab") {
-        ParagraphContent::Text(flow) => flow.runs[0].clone(),
-        _ => unreachable!(),
-    };
-    unknown_run
-        .extra
-        .insert("future".to_owned(), serde_json::json!(true));
-    let mut session = session_with(vec![text_flow(unknown_run)]);
-    let caret = Pos {
-        offset: 1,
-        ..session.selection().focus.clone()
-    };
-    session.run(Command::SetSelection(Some(Selection {
-        anchor: caret.clone(),
-        focus: caret,
-    })))?;
-    let before = session.document().clone();
-    assert_eq!(
-        session.run(Command::InsertSoftBreak),
-        Err(EditError::UnsupportedOpaqueContent)
-    );
-    assert_eq!(session.document(), &before);
-
-    let mut soft_break = caret_doc::SoftBreak::default();
-    soft_break
-        .extra
-        .insert("future".to_owned(), serde_json::json!({"mode": 1}));
-    let mut session = session_with(vec![
-        run("a"),
-        ParagraphContent::SoftBreak(soft_break),
-        run("b"),
-    ]);
-    let anchor = Pos {
-        offset: 1,
-        ..session.selection().focus.clone()
-    };
-    let focus = Pos {
-        offset: 2,
-        ..anchor.clone()
-    };
-    session.run(Command::SetSelection(Some(Selection { anchor, focus })))?;
-    let before = session.document().clone();
-    let selection = session.selection().clone();
-    assert_eq!(
-        session.run(Command::Delete(Direction::Forward)),
-        Err(EditError::UnsupportedOpaqueContent)
-    );
-    assert_eq!(session.document(), &before);
-    assert_eq!(session.selection(), &selection);
     Ok(())
 }
 
@@ -2780,7 +2602,7 @@ fn table_cell_paragraphs_share_the_paragraph_index_and_cell_story() {
         .unwrap_or_else(|| panic!("cell paragraph must be mutable through its container"));
     paragraph
         .props
-        .insert("tableEdited".to_owned(), serde_json::json!(true));
+        .insert("outlineLevel".to_owned(), serde_json::json!(2));
     document
         .validate()
         .unwrap_or_else(|error| panic!("cell edit must keep the document valid: {error}"));

@@ -1,9 +1,9 @@
 # 085 — 已知节点严格字段与消费者校验
 
-- 状态：ready
+- 状态：done
 - 依赖：093
 - 优先级：P1
-- 创建 / 更新：2026-11-10 / 2026-11-17
+- 创建 / 更新：2026-11-10 / 2026-11-29
 
 ## 目标与背景
 
@@ -30,7 +30,7 @@
 
 ## 前置条件与待决策
 
-- 不再有待决策项。既定契约已同步到 `.cdoc` 权威文档；先前未知可选字段往返保留规则不再适用。实现仍需按本任务的字段矩阵和调用方审计逐步删除已知 DTO 的未知字段载体。
+- 既定契约已同步到 `.cdoc` 权威文档。已知 DTO 的 `extra` 仅作为兼容 Rust 构造器的空映射，遇到非空值即拒绝。
 - 确认 `.cdoc` 是否已有发布/外部生成消费者；枚举 MathTree、主题版本和能力 ID 的独立兼容责任。
 - 进入共享 validator 与消费者改造前，逐项核对 025 的格式值域、032 的未知 kind SafePreview 边界、084 的容器及数学空槽形状；这些语义未稳定的部分不得提前实现。
 
@@ -49,36 +49,40 @@
 
 ## 验收标准
 
-- [ ] 已知结构上的未知字段在 `.cdoc` 权威文档、模型结构和测试中一致地报错；未知节点类型仍保留为 Opaque，未知必需能力仍按只读安全预览处理。
-- [ ] 当前 schema 已知数学节点缺字段、参数个数错误、槽位类型错误或属性值非法时返回稳定错误；未来未知 kind 不被误当成已知格式损坏，也不被错误地编辑。
-- [ ] 数学槽主类型判定仅一份权威实现，codec、validator、feature 推导与能力检查一致。
-- [ ] 每个允许的 `props` 键具有类型和值域；Paragraph、Run、环境、MathNode、markStyle 与 ExplicitBreak 的校验和布局/编辑能力一致。
-- [ ] `Run.props.underline` 只接受 `true` 或缺省；`false` 读入即规范化删除，非布尔值拒绝；局部编辑和保存符合该规则。
-- [ ] `crates/caret-doc/src/storage_format/tests.rs` 中 `math_carriers_decode_and_open_as_typed_documents_preserving_ids_and_unknown_fields` 已改为断言已知节点上的 vendor 未知字段拒绝打开，并逐层覆盖节点、运行和 MathTree 结构。
-- [ ] DTO/额外字段变化完成所有公开 API 和跨 crate 调用方审计；所有调用方编译通过，破坏性迁移已明确。
-- [ ] `.cdoc` 主版本、MathTree schema、theme formatVersion 和 requiredFeatures 各自保持清楚语义；无错误的单版本替代。
-- [ ] 错误文件打开不部分编辑或覆盖源文件；SafePreview、存储往返和失败原子性测试通过。
-- [ ] 架构文档只保留最终契约，验证与独立评审按仓库标准通过。
+- [x] 已知结构上的未知字段在 `.cdoc` 权威文档、模型结构和测试中一致报错。未知节点和未知必需能力继续按契约进入只读安全预览。
+- [x] 当前 schema 已知数学节点缺字段、参数个数错误、槽位类型错误或属性值非法时返回格式错误。未知 kind 保留为 Opaque。
+- [x] 数学槽主类型判定由 codec、validator、feature 推导与能力检查共用。
+- [x] 每个允许的 `props` 键具有类型和值域。Paragraph、Run、环境、MathNode、markStyle 与 ExplicitBreak 的校验和布局、编辑能力一致。
+- [x] `Run.props.underline` 只接受 `true` 或缺省，读入 `false` 时删除该键，非布尔值拒绝。局部编辑和保存符合该规则。
+- [x] `storage_format/tests.rs` 中的数学载体用例逐层覆盖节点、Run 和 MathTree 上未知字段的拒绝行为。
+- [x] 已审计仓库内公开构造及跨 crate 调用方并完成 workspace 编译。早期文件及调用方的迁移方式有记录。
+- [x] `.cdoc` 主版本、MathTree schema、theme formatVersion 和 requiredFeatures 各自保持独立语义。
+- [x] 错误文件打开失败时保留当前会话，写入校验失败时保留原文件。SafePreview 与存储往返测试已通过。
+- [x] 架构文档同步当前契约，验证和独立评审均已通过。
 
 ## 验证计划与结果
 
 | 日期 | 环境 / 命令 | 预期 | 实际结果 |
 | --- | --- | --- | --- |
-| — | `caret-doc` schema/codec/features 测试（含 `math_carriers_decode_and_open_as_typed_documents_preserving_ids_and_unknown_fields` 反转断言） | 所有入口对字段和数学结构作同一判断 | 未执行 |
-| — | `caret-app` / `caret-engine` 打开、布局与保存测试 | 格式错误拒绝，未知数据按明示策略处理 | 未执行 |
-| — | 外部 DTO 构造调用方编译检查 | 无遗漏 source/API 消费者 | 未执行 |
-| — | `cargo format --check`、`cargo lint --check`、相关 crate 测试 | 验证与跨层消费者一致 | 未执行 |
-| — | Terra/medium 与 Sol/medium 独立评审 | 兼容边界与 validator 共享规则正确 | 未执行 |
+| 2026-11-29 | macOS arm64，`cargo test -p caret-doc --locked` | 文件、DTO 与数学槽位遵循同一字段契约 | 130 项通过，覆盖未知字段、未来主题、Opaque、数学能力和下划线归一化。 |
+| 2026-11-29 | macOS arm64，`cargo test -p caret-tests --test document --locked` | 验证公开打开和保存入口 | 21 项通过。 |
+| 2026-11-29 | macOS arm64，`cargo test --workspace --locked` | 编译所有仓库内 DTO 调用方，验证布局、编辑、保存以及 native 消费者 | Rust harness 2,206 项通过。1 项受控崩溃子进程入口由上层测试调用。CTest 20 项通过。 |
+| 2026-11-29 | macOS arm64，`cargo format --check`、`cargo lint --check` | 格式和全量 lint | 均通过。 |
+| 2026-11-29 | macOS arm64，`cargo coverage`、`cargo coverage native` | Rust 和 native 产品覆盖率门禁 | 均通过。Rust 函数 86.20%、行 89.32%。Native 函数 91.59%、行 86.94%，LLVM 报告 4 个函数的数据不匹配。 |
+| 2026-11-29 | Terra/medium 与 Sol/medium 独立评审 | 兼容边界与 validator 共享规则正确 | 相对 `3dd3e93c` 的完整差异已复核，发现的问题已修复，终审无阻断项。 |
 
 ## 风险与回退
 
-拒绝已知结构上的未知字段并删除相应扩展载体会改变早期实现的往返行为，并可能破坏外部 Rust 构造调用方；该格式策略已经确定，实施时仍须审计调用方并报告稳定格式错误。未知节点 Opaque 与未知必需能力预览边界不变，不做部分加载或静默降级。
+早期 `.cdoc` 文件或 Rust 调用方若给已知结构提供扩展字段，须将数据迁移到已登记字段才能通过校验。检查回退时同时覆盖已知结构、未知节点、未知必需能力和独立版本的主题预览。
 
 ## 决策与工作记录
 
 - 2026-11-17：Issue #140 同步已定决策：已知结构拒绝未知字段，仅未知节点类型保留为 Opaque；不向前兼容、不写旧格式兼容代码。`underline: false` 读入即规范化删除。先更新 `.cdoc` 权威契约，再实施 schema 收敛。
 - 2026-11-17：为落实 ready 状态，依赖缩为已完成的 093；兼容契约与 schema 盘点可立即开始。025、032、084 的未定格式语义作为共享 validator 和消费者改造阶段的 gates，未核对完成前不得实现对应规则。
+- 2026-11-29：任务 021 记录 `.cdoc` v1 未发布，仓库内的夹具和构造调用方按当前格式验证。文档信封、MathTree 和主题仍分别使用版本 1、3、1。保留公开 Rust 构造器的 `extra` 字段，已知结构只接受空映射。未来主题版本的未知字段随只读快照保留。命名样式和未启用模板沿用快照字典，启用的行内模板继续按已登记属性校验。
+- 2026-11-29：Terra 分别复核存储行为和 schema 边界，发现未来主题元数据会过早被拒绝、直接 Rust 构造的部分节点可延迟到写入才报错。已修复并补充主题快照、对齐行、行距和媒体用例。
+- 2026-11-29：Sol 终审发现错放的已知节点、含未知子树的 InlineMath 根流和显式声明的行内模板可绕过校验。为三条路径补充回归，修复后的完整差异通过复核。
 
 ## 完成摘要
 
-未完成。
+已知结构的字段和属性在打开、编辑、布局和保存入口统一校验。数学操作数共享槽类型判定。下划线关闭在读入与编辑时使用缺省表示。未知节点与未知必需能力按契约进入只读预览，未来主题快照按独立版本保留。

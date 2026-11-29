@@ -960,84 +960,39 @@ fn math_insertion_candidates_are_disabled_for_selection_and_math_mode() {
 }
 
 #[test]
-fn inline_math_candidate_is_disabled_when_atomic_insertion_would_reject_metadata() {
-    for metadata_kind in ["flow", "run"] {
-        let mut document = Document::blank();
-        let Some(Block::Paragraph(paragraph)) = document.body.first_mut() else {
-            panic!("blank document should start with a paragraph");
-        };
-        let mut run = Run {
-            text: "abc".to_owned(),
-            language: None,
-            props: BTreeMap::new(),
-            extra: BTreeMap::new(),
-        };
-        if metadata_kind == "run" {
-            run.extra
-                .insert("futureRunValue".to_owned(), serde_json::json!(1));
-        }
-        let mut flow = match text_flow(run) {
-            ParagraphContent::Text(flow) => flow,
-            _ => unreachable!(),
-        };
-        if metadata_kind == "flow" {
-            flow.extra
-                .insert("futureRunBoundaries".to_owned(), serde_json::json!([1]));
-        }
-        paragraph.inlines = vec![ParagraphContent::Text(flow)];
-        let mut session = Session::new(document)
-            .unwrap_or_else(|error| panic!("metadata fixture rejected: {error}"));
-        let caret = Pos {
-            offset: 1,
-            ..session.selection().focus.clone()
-        };
-        session
-            .run(Command::SetSelection(Some(Selection {
-                anchor: caret.clone(),
-                focus: caret,
-            })))
-            .unwrap_or_else(|error| panic!("caret setup failed: {error}"));
-        session
-            .run(Command::BeginCommandLine)
-            .unwrap_or_else(|error| panic!("command line did not start: {error}"));
-        session
-            .run(Command::TypeCommandLine("math".to_owned()))
-            .unwrap_or_else(|error| panic!("math query failed: {error}"));
+fn inline_math_candidate_is_disabled_in_a_paragraph_with_opaque_content() -> Result<(), EditError> {
+    let mut document = Document::blank();
+    let Some(Block::Paragraph(paragraph)) = document.body.first_mut() else {
+        panic!("blank document should start with a paragraph");
+    };
+    paragraph
+        .inlines
+        .push(ParagraphContent::Opaque(caret_doc::OpaqueNode {
+            raw: serde_json::json!({"type":"futureInline", "payload": 1}),
+        }));
+    let mut session = Session::new(document.clone())?;
+    let selection = session.selection().clone();
 
-        let candidate = session
-            .command_line_candidates()
-            .into_iter()
-            .find(|candidate| candidate.alias == "\\math")
-            .unwrap_or_else(|| panic!("math candidate should remain discoverable"));
-        assert!(
-            !candidate.available,
-            "{metadata_kind} metadata blocks insertion"
-        );
-        let document_before = session.document().clone();
-        let selection_before = session.selection().clone();
-        let generation_before = session.document_generation();
-        let edit_before = session.math_edit().cloned();
-        session
-            .run(Command::AcceptCommandLine)
-            .unwrap_or_else(|error| panic!("disabled candidate should be a no-op: {error}"));
-        assert_eq!(session.document(), &document_before);
-        assert_eq!(session.selection(), &selection_before);
-        assert_eq!(session.document_generation(), generation_before);
-        assert_eq!(session.math_edit(), edit_before.as_ref());
-        assert!(session.command_line().is_some());
-
-        session
-            .run(Command::CancelCommandLine)
-            .unwrap_or_else(|error| panic!("command line should close: {error}"));
-        assert!(matches!(
-            session.run(Command::InsertInlineMath(String::new())),
-            Err(EditError::UnsupportedOpaqueContent)
-        ));
-        assert_eq!(session.document(), &document_before);
-        assert_eq!(session.selection(), &selection_before);
-        assert_eq!(session.document_generation(), generation_before);
-        assert_eq!(session.math_edit(), edit_before.as_ref());
-    }
+    session.run(Command::BeginCommandLine)?;
+    session.run(Command::TypeCommandLine("math".to_owned()))?;
+    let candidate = session
+        .command_line_candidates()
+        .into_iter()
+        .find(|candidate| candidate.alias == "\\math")
+        .unwrap_or_else(|| panic!("math candidate should remain discoverable"));
+    assert!(!candidate.available);
+    session.run(Command::AcceptCommandLine)?;
+    assert!(session.command_line().is_some());
+    session.run(Command::CancelCommandLine)?;
+    assert!(matches!(
+        session.run(Command::InsertInlineMath(String::new())),
+        Err(EditError::UnsupportedOpaqueContent)
+    ));
+    assert_eq!(session.document(), &document);
+    assert_eq!(session.selection(), &selection);
+    assert_eq!(session.document_generation(), 0);
+    assert!(session.math_edit().is_none());
+    Ok(())
 }
 
 #[test]
@@ -1099,51 +1054,44 @@ fn inline_math_candidate_remains_available_in_section_titles() {
 }
 
 #[test]
-fn display_math_candidates_are_disabled_when_paragraph_split_is_unsafe() {
+fn display_math_candidates_are_disabled_in_section_titles() -> Result<(), EditError> {
     for (query, command_id) in [("equation", "insert.equation"), ("align", "insert.align")] {
         let mut document = Document::blank();
-        let Some(Block::Paragraph(paragraph)) = document.body.first_mut() else {
-            panic!("blank document should start with a paragraph");
-        };
-        paragraph.inlines = vec![text_flow(Run {
-            text: "keep".to_owned(),
-            language: None,
+        let environment_id = NodeId::generate();
+        document.body = vec![Block::Environment(BlockEnvironment {
+            id: environment_id.clone(),
+            kind: BlockEnvironmentKind::Section,
+            definition_id: None,
             props: BTreeMap::new(),
+            alignment: None,
+            title: Some(paragraph_with("Heading")),
+            children: vec![],
             extra: BTreeMap::new(),
         })];
-        paragraph.extra.insert(
-            "futureParagraphField".to_owned(),
-            serde_json::json!({"v": 1}),
+        let mut session = Session::new(document.clone())?;
+        let selection = session.selection().clone();
+        assert_eq!(
+            selection.focus.story,
+            StoryId::EnvironmentTitle(environment_id)
         );
-        let mut session = Session::new(document).unwrap_or_else(|error| {
-            panic!("document with unknown optional data should open: {error}")
-        });
-        session
-            .run(Command::BeginCommandLine)
-            .unwrap_or_else(|error| panic!("command line did not start: {error}"));
-        session
-            .run(Command::TypeCommandLine(query.to_owned()))
-            .unwrap_or_else(|error| panic!("command query failed: {error}"));
+        session.run(Command::BeginCommandLine)?;
+        session.run(Command::TypeCommandLine(query.to_owned()))?;
 
-        let candidates = session.command_line_candidates();
         assert!(
-            candidates
+            session
+                .command_line_candidates()
                 .iter()
-                .any(|candidate| candidate.command_id == command_id && !candidate.available),
-            "{command_id} must be visible but unavailable when insertion would reject the paragraph"
+                .any(|candidate| { candidate.command_id == command_id && !candidate.available })
         );
-        let generation = session.document_generation();
-        let focus = session.selection().focus.clone();
-        session
-            .run(Command::AcceptCommandLine)
-            .unwrap_or_else(|error| panic!("unavailable command should be ignored: {error}"));
+        session.run(Command::AcceptCommandLine)?;
 
         assert!(session.command_line().is_some());
         assert!(session.math_edit().is_none());
-        assert_eq!(session.document_generation(), generation);
-        assert_eq!(session.selection().focus, focus);
-        assert_eq!(paragraph_text(&session, 0), "keep");
+        assert_eq!(session.document_generation(), 0);
+        assert_eq!(session.selection(), &selection);
+        assert_eq!(session.document(), &document);
     }
+    Ok(())
 }
 
 #[test]
@@ -3313,10 +3261,10 @@ fn backspace_in_the_first_cell_checks_content_in_other_cells() -> Result<(), Edi
 fn backspace_preserves_a_table_with_persisted_nontext_content() -> Result<(), EditError> {
     let mut formatted = Paragraph::empty(NodeId::generate());
     formatted.language = Some("en".to_owned());
-    let mut extended = Paragraph::empty(NodeId::generate());
-    extended
-        .extra
-        .insert("custom".to_owned(), serde_json::json!(true));
+    let mut outline = Paragraph::empty(NodeId::generate());
+    outline
+        .props
+        .insert("outlineLevel".to_owned(), serde_json::json!(2));
     let page_break = Block::ExplicitBreak(caret_doc::ExplicitBreak {
         kind: "page".to_owned(),
         extra: Default::default(),
@@ -3325,7 +3273,7 @@ fn backspace_preserves_a_table_with_persisted_nontext_content() -> Result<(), Ed
     aligned_cell.alignment = Some(caret_doc::BlockAlignment::Right);
     for protected_cell in [
         cell_with(vec![Block::Paragraph(formatted)]),
-        cell_with(vec![Block::Paragraph(extended)]),
+        cell_with(vec![Block::Paragraph(outline)]),
         cell_with(vec![page_break]),
         aligned_cell,
     ] {
@@ -3597,9 +3545,6 @@ fn equivalent_text_flow_shapes_keep_grapheme_navigation_and_edit_semantics_after
         .insert("underline".to_owned(), serde_json::json!(true));
     let mut language_empty = run("");
     language_empty.language = Some("fr".to_owned());
-    language_empty
-        .extra
-        .insert("vendorTag".to_owned(), serde_json::json!("keep"));
     let wrapped = InlineEnvironment {
         id: NodeId::generate(),
         kind: InlineEnvironmentKind::Bold,
@@ -4454,8 +4399,11 @@ fn table_cell_inline_math_can_enter_math_edit() {
             "root": {"id":"math-root","content": []}
         }}
     ]});
-    let paragraph: Paragraph = serde_json::from_value(inline)
-        .unwrap_or_else(|error| panic!("inline math paragraph must parse: {error}"));
+    let Block::Paragraph(paragraph) = serde_json::from_value(inline)
+        .unwrap_or_else(|error| panic!("inline math paragraph must parse: {error}"))
+    else {
+        panic!("inline math node must decode as a paragraph");
+    };
     let (document, ..) = table_only_document(vec![Block::Paragraph(paragraph.clone())]);
     let mut session = Session::new(document)
         .unwrap_or_else(|error| panic!("cell inline math document must open: {error}"));

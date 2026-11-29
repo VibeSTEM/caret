@@ -257,6 +257,109 @@ struct BodyFragmentContext<'a> {
     composition_revision: Option<u64>,
 }
 
+/// 根据快照中相邻视觉停靠点，判断数学端点向屏幕右侧延伸时的逻辑方向。
+fn math_right_moves_forward(
+    endpoint: &Endpoint,
+    snapshot: &DocumentLayoutSnapshot,
+) -> Result<bool, String> {
+    let same_line = |left: &PageCaretGeometry, right: &PageCaretGeometry| {
+        (left.y0_pt - right.y0_pt).abs() < 0.5 && (left.y1_pt - right.y1_pt).abs() < 0.5
+    };
+    let direction_from_neighbors =
+        |current_x: f64,
+         current_caret: &PageCaretGeometry,
+         neighbors: &[(f64, bool, PageCaretGeometry)]| {
+            let right = neighbors
+                .iter()
+                .filter(|(x, _, caret)| *x > current_x + 0.01 && same_line(current_caret, caret))
+                .min_by(|left, right| left.0.total_cmp(&right.0));
+            if let Some((_, forward, _)) = right {
+                return *forward;
+            }
+            neighbors
+                .iter()
+                .filter(|(x, _, caret)| *x < current_x - 0.01 && same_line(current_caret, caret))
+                .max_by(|left, right| left.0.total_cmp(&right.0))
+                .is_none_or(|(_, forward, _)| !forward)
+        };
+    match endpoint {
+        Endpoint::Math(math) => {
+            let stops = snapshot.math_text_drag_stops(math.page_index);
+            let current = stops
+                .iter()
+                .filter(|stop| {
+                    stop.target == math.target
+                        && stop.token == math.token
+                        && stop.order_utf8 == math.order_utf8
+                })
+                .min_by(|left, right| {
+                    let distance = |stop: &PageMathTextDragStop| {
+                        (stop.caret.x_pt - math.x_pt).hypot(stop.caret.y0_pt - math.y_pt)
+                    };
+                    distance(left).total_cmp(&distance(right))
+                })
+                .ok_or_else(|| "selection.stale_math_hit".to_owned())?;
+            let neighbors = stops
+                .iter()
+                .filter(|stop| stop.target == math.target && stop.token == math.token)
+                .map(|stop| {
+                    (
+                        stop.caret.x_pt,
+                        stop.order_utf8 > current.order_utf8,
+                        stop.caret,
+                    )
+                })
+                .collect::<Vec<_>>();
+            Ok(direction_from_neighbors(
+                current.caret.x_pt,
+                &current.caret,
+                &neighbors,
+            ))
+        }
+        Endpoint::MathTree(tree) => {
+            let current_caret = snapshot
+                .math_tree_caret_geometry(&tree.target, &tree.position)
+                .ok_or_else(|| "selection.stale_math_hit".to_owned())?;
+            let neighbors = snapshot
+                .math_tree_drag_stops(tree.page_index)
+                .into_iter()
+                .filter(|stop| {
+                    stop.target == tree.target
+                        && stop.position.host == tree.position.host
+                        && stop.position.path == tree.position.path
+                })
+                .map(|stop| {
+                    (
+                        stop.caret.x_pt,
+                        stop.position.offset > tree.position.offset,
+                        stop.caret,
+                    )
+                })
+                .collect::<Vec<_>>();
+            Ok(direction_from_neighbors(
+                current_caret.x_pt,
+                &current_caret,
+                &neighbors,
+            ))
+        }
+        Endpoint::Body(_) | Endpoint::BlockEdge(_) => Ok(true),
+    }
+}
+
+/// 成功安装选区后清除纵向导航记忆，并按分支原有映射处理预编辑取消。
+fn complete_selection_submission(
+    runtime: &mut DocumentViewRuntime,
+    composition_changed: bool,
+    on_composition_cancel: impl FnOnce(&mut DocumentViewRuntime) -> Result<String, String>,
+) -> Result<String, String> {
+    runtime.preferred_visual_x_pt = None;
+    if composition_changed {
+        on_composition_cancel(runtime)
+    } else {
+        runtime.interaction_state_json()
+    }
+}
+
 /// 按端点载体验证布局并提交正文、块边界和数学结构选区。
 fn install_selection_endpoints(
     runtime: &mut DocumentViewRuntime,
@@ -269,96 +372,6 @@ fn install_selection_endpoints(
         (&anchor, &focus),
         (Endpoint::Math(_), Endpoint::MathTree(_))
     );
-    let math_right_moves_forward =
-        |endpoint: &Endpoint, snapshot: &DocumentLayoutSnapshot| -> Result<bool, String> {
-            let same_line = |left: &PageCaretGeometry, right: &PageCaretGeometry| {
-                (left.y0_pt - right.y0_pt).abs() < 0.5 && (left.y1_pt - right.y1_pt).abs() < 0.5
-            };
-            let direction_from_neighbors =
-                |current_x: f64,
-                 current_caret: &PageCaretGeometry,
-                 neighbors: &[(f64, bool, PageCaretGeometry)]| {
-                    let right = neighbors
-                        .iter()
-                        .filter(|(x, _, caret)| {
-                            *x > current_x + 0.01 && same_line(current_caret, caret)
-                        })
-                        .min_by(|left, right| left.0.total_cmp(&right.0));
-                    if let Some((_, forward, _)) = right {
-                        return *forward;
-                    }
-                    neighbors
-                        .iter()
-                        .filter(|(x, _, caret)| {
-                            *x < current_x - 0.01 && same_line(current_caret, caret)
-                        })
-                        .max_by(|left, right| left.0.total_cmp(&right.0))
-                        .is_none_or(|(_, forward, _)| !forward)
-                };
-            match endpoint {
-                Endpoint::Math(math) => {
-                    let stops = snapshot.math_text_drag_stops(math.page_index);
-                    let current = stops
-                        .iter()
-                        .filter(|stop| {
-                            stop.target == math.target
-                                && stop.token == math.token
-                                && stop.order_utf8 == math.order_utf8
-                        })
-                        .min_by(|left, right| {
-                            let distance = |stop: &PageMathTextDragStop| {
-                                (stop.caret.x_pt - math.x_pt).hypot(stop.caret.y0_pt - math.y_pt)
-                            };
-                            distance(left).total_cmp(&distance(right))
-                        })
-                        .ok_or_else(|| "selection.stale_math_hit".to_owned())?;
-                    let neighbors = stops
-                        .iter()
-                        .filter(|stop| stop.target == math.target && stop.token == math.token)
-                        .map(|stop| {
-                            (
-                                stop.caret.x_pt,
-                                stop.order_utf8 > current.order_utf8,
-                                stop.caret,
-                            )
-                        })
-                        .collect::<Vec<_>>();
-                    Ok(direction_from_neighbors(
-                        current.caret.x_pt,
-                        &current.caret,
-                        &neighbors,
-                    ))
-                }
-                Endpoint::MathTree(tree) => {
-                    let current_caret = snapshot
-                        .math_tree_caret_geometry(&tree.target, &tree.position)
-                        .ok_or_else(|| "selection.stale_math_hit".to_owned())?;
-                    let neighbors = snapshot
-                        .math_tree_drag_stops(tree.page_index)
-                        .into_iter()
-                        .filter(|stop| {
-                            stop.target == tree.target
-                                && stop.position.host == tree.position.host
-                                && stop.position.path == tree.position.path
-                        })
-                        .map(|stop| {
-                            (
-                                stop.caret.x_pt,
-                                stop.position.offset > tree.position.offset,
-                                stop.caret,
-                            )
-                        })
-                        .collect::<Vec<_>>();
-                    Ok(direction_from_neighbors(
-                        current_caret.x_pt,
-                        &current_caret,
-                        &neighbors,
-                    ))
-                }
-                Endpoint::Body(_) => Ok(true),
-                Endpoint::BlockEdge(_) => Ok(true),
-            }
-        };
     let with_math_forward = |endpoint, forward| match endpoint {
         caret_engine::DocumentRangeEndpoint::InlineMathText {
             paragraph_id,
@@ -452,8 +465,7 @@ fn install_selection_endpoints(
                 visual_affinity(&focus),
             )
             .map_err(|error| format!("selection.block_edge: {error}"))?;
-        runtime.preferred_visual_x_pt = None;
-        if effect.composition_changed {
+        return complete_selection_submission(runtime, effect.composition_changed, |runtime| {
             let anchor_stop = match &anchor {
                 Endpoint::BlockEdge(edge) => {
                     committed_block_edge_drag_stop(&snapshot, edge, &runtime.session)
@@ -464,9 +476,8 @@ fn install_selection_endpoints(
                 _ => None,
             };
             runtime.clear_composition_state();
-            return runtime.layout_snapshot_json_after_pointer_composition_cancel(anchor_stop);
-        }
-        return runtime.interaction_state_json();
+            runtime.layout_snapshot_json_after_pointer_composition_cancel(anchor_stop)
+        });
     }
     match (anchor, focus) {
         (Endpoint::Body(anchor), Endpoint::Body(focus)) => {
@@ -490,14 +501,13 @@ fn install_selection_endpoints(
                     focus.visual_affinity,
                 )
                 .map_err(|error| format!("selection.set: {error}"))?;
-            runtime.preferred_visual_x_pt = None;
-            if effect.composition_changed {
+            complete_selection_submission(runtime, effect.composition_changed, |runtime| {
                 runtime.clear_composition_state();
                 let snapshot = runtime.base_snapshot()?;
                 let anchor_stop =
                     committed_body_drag_stop(snapshot, &anchor.position, anchor.visual_affinity);
-                return runtime.layout_snapshot_json_after_pointer_composition_cancel(anchor_stop);
-            }
+                runtime.layout_snapshot_json_after_pointer_composition_cancel(anchor_stop)
+            })
         }
         (Endpoint::Body(body), Endpoint::Math(math))
         | (Endpoint::Math(math), Endpoint::Body(body)) => {
@@ -555,16 +565,15 @@ fn install_selection_endpoints(
                     },
                 )
                 .map_err(|error| format!("selection.inline_math_text: {error}"))?;
-            runtime.preferred_visual_x_pt = None;
-            if effect.composition_changed {
+            complete_selection_submission(runtime, effect.composition_changed, |runtime| {
                 let anchor_stop = if body_is_anchor {
                     committed_body_drag_stop(&snapshot, &body.position, body.visual_affinity)
                 } else {
                     math.committed_anchor_json(&snapshot)
                 };
                 runtime.clear_composition_state();
-                return runtime.layout_snapshot_json_after_pointer_composition_cancel(anchor_stop);
-            }
+                runtime.layout_snapshot_json_after_pointer_composition_cancel(anchor_stop)
+            })
         }
         (Endpoint::Math(math), Endpoint::MathTree(tree))
         | (Endpoint::MathTree(tree), Endpoint::Math(math)) => {
@@ -680,11 +689,10 @@ fn install_selection_endpoints(
                     },
                 )
                 .map_err(|error| format!("selection.inline_math_mixed: {error}"))?;
-            runtime.preferred_visual_x_pt = None;
-            if effect.composition_changed {
+            complete_selection_submission(runtime, effect.composition_changed, |runtime| {
                 runtime.clear_composition_state();
-                return runtime.layout_snapshot_json_after_pointer_composition_cancel(anchor_stop);
-            }
+                runtime.layout_snapshot_json_after_pointer_composition_cancel(anchor_stop)
+            })
         }
         (Endpoint::Math(anchor), Endpoint::Math(focus)) => {
             if anchor.document_generation != focus.document_generation
@@ -755,12 +763,14 @@ fn install_selection_endpoints(
                         focus.visual_affinity,
                     )
                     .map_err(|error| format!("selection.inline_math_mixed: {error}"))?;
-                runtime.preferred_visual_x_pt = None;
-                if effect.composition_changed {
-                    runtime.clear_composition_state();
-                    return runtime.layout_snapshot_json_after_composition_cancel();
-                }
-                return runtime.interaction_state_json();
+                return complete_selection_submission(
+                    runtime,
+                    effect.composition_changed,
+                    |runtime| {
+                        runtime.clear_composition_state();
+                        runtime.layout_snapshot_json_after_composition_cancel()
+                    },
+                );
             }
             if anchor.domain_id != focus.domain_id {
                 return Err("selection.invalid_math_range".to_owned());
@@ -844,11 +854,10 @@ fn install_selection_endpoints(
                     anchor_hit.font_generation,
                 )
                 .map_err(|error| format!("selection.math_text: {error}"))?;
-            runtime.preferred_visual_x_pt = None;
-            if effect.composition_changed {
+            complete_selection_submission(runtime, effect.composition_changed, |runtime| {
                 runtime.clear_composition_state();
-                return runtime.layout_snapshot_json_after_composition_cancel();
-            }
+                runtime.layout_snapshot_json_after_composition_cancel()
+            })
         }
         (
             anchor @ (Endpoint::Body(_) | Endpoint::BlockEdge(_) | Endpoint::MathTree(_)),
@@ -981,8 +990,7 @@ fn install_selection_endpoints(
                 .session
                 .set_pointer_inline_math_selection(range, visual_affinities.0, visual_affinities.1)
                 .map_err(|error| format!("selection.inline_math: {error}"))?;
-            runtime.preferred_visual_x_pt = None;
-            if effect.composition_changed {
+            complete_selection_submission(runtime, effect.composition_changed, |runtime| {
                 let anchor_stop = match &anchor {
                     Endpoint::Body(body) => {
                         committed_body_drag_stop(&snapshot, &body.position, body.visual_affinity)
@@ -994,12 +1002,11 @@ fn install_selection_endpoints(
                     Endpoint::Math(_) => None,
                 };
                 runtime.clear_composition_state();
-                return runtime.layout_snapshot_json_after_pointer_composition_cancel(anchor_stop);
-            }
+                runtime.layout_snapshot_json_after_pointer_composition_cancel(anchor_stop)
+            })
         }
-        _ => return Err("selection.invalid_pointer_domain".to_owned()),
+        _ => Err("selection.invalid_pointer_domain".to_owned()),
     }
-    runtime.interaction_state_json()
 }
 
 /// 预览期间验证端点身份，并将命中位置映射回已提交排版。

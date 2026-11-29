@@ -726,9 +726,12 @@ fn copy_whole_environment_keeps_environment_block() {
 #[test]
 fn copy_math_checked_loss_returns_stable_error_and_keeps_state() {
     let first = NodeId::generate();
-    let mut tree = parse_tree("x", MathInputKind::Equation);
-    tree.extra
-        .insert("futureField".to_owned(), serde_json::json!(true));
+    let mut tree = parse_tree(r"\text{x}", MathInputKind::Equation);
+    let Some(caret_doc::MathContent::Text(text)) = tree.root.content.first_mut() else {
+        panic!("text command should produce a math TextFlow");
+    };
+    // 文本语言是有效的文档元数据，但复制到 TeX 时没有无损映射。
+    text.runs[0].language = Some("en".to_owned());
     let equation = Block::Equation(caret_doc::Equation {
         id: NodeId::generate(),
         math_tree: tree,

@@ -6,8 +6,8 @@ use super::{
     InlineEnvironmentKind, MATH_ACCENTS, MATH_ATOM_CLASSES, MATH_DELIMITER_SIZES,
     MATH_DELIMITER_VALUES, MATH_MATRIX_STYLES, MATH_TREE_SCHEMA_VERSION, MAX_MATH_TREE_DEPTH,
     MAX_MATH_TREE_PAYLOAD_BYTES, MathAlignRow, MathAtomClass, MathContent, MathDelimiterSize,
-    MathFlow, MathNode, MathNodeKind, MathTree, NodeId, OpaqueNode, Run, TextFlow,
-    is_valid_language_tag,
+    MathFlow, MathNode, MathNodeKind, MathTree, NodeId, OpaqueNode, ParagraphLineSpacing, Run,
+    TextFlow, is_valid_language_tag,
 };
 use std::collections::BTreeMap;
 
@@ -338,9 +338,9 @@ fn block_alignment_has_stable_wire_names_and_requires_the_feature()
                 }],
             }],
         })],
-        extra: BTreeMap::from([("vendorField".to_owned(), serde_json::json!("kept"))]),
+        extra: BTreeMap::new(),
     })];
-    // The paragraph alignment is in the table cell's content so every supported owner is visited.
+    // 段落对齐放在表格单元格中，确保所有受支持的对齐归属都经过检查。
     let Block::Environment(environment) = &mut document.body[0] else {
         unreachable!();
     };
@@ -357,7 +357,6 @@ fn block_alignment_has_stable_wire_names_and_requires_the_feature()
 
     let encoded = serde_json::to_value(&document)?;
     assert_eq!(encoded["body"][0]["alignment"], "center");
-    assert_eq!(encoded["body"][0]["vendorField"], "kept");
     assert_eq!(
         encoded["body"][0]["children"][0]["alignmentRanges"],
         serde_json::json!([{
@@ -778,6 +777,112 @@ fn inline_math_root_text_flow_must_be_promoted_to_paragraph()
 }
 
 #[test]
+fn known_node_types_in_wrong_content_containers_are_rejected() {
+    assert!(
+        serde_json::from_value::<Block>(serde_json::json!({
+            "type": "softBreak"
+        }))
+        .is_err()
+    );
+    assert!(
+        serde_json::from_value::<super::ParagraphContent>(serde_json::json!({
+            "type": "paragraph", "id": "paragraph", "inlines": []
+        }))
+        .is_err()
+    );
+    assert!(
+        serde_json::from_value::<super::MathContent>(serde_json::json!({
+            "type": "equation", "id": "equation", "mathTree": {
+                "schemaVersion": MATH_TREE_SCHEMA_VERSION,
+                "root": {"id": "root", "content": []}
+            }
+        }))
+        .is_err()
+    );
+
+    let unknown = serde_json::from_value::<super::ParagraphContent>(serde_json::json!({
+        "type": "vendorFutureNode", "payload": {"opaque": true}
+    }))
+    .unwrap_or_else(|error| panic!("unknown node type should remain opaque: {error}"));
+    assert!(matches!(unknown, super::ParagraphContent::Opaque(_)));
+
+    assert!(
+        serde_json::from_value::<Block>(serde_json::json!({
+            "type": "environment", "scope": "inline", "kind": "bold",
+            "id": "wrong-scope", "children": []
+        }))
+        .is_err()
+    );
+    assert!(
+        serde_json::from_value::<super::ParagraphContent>(serde_json::json!({
+            "type": "environment", "scope": "block", "kind": "section",
+            "id": "wrong-scope", "children": []
+        }))
+        .is_err()
+    );
+    let scoped_unknown = serde_json::from_value::<super::ParagraphContent>(serde_json::json!({
+        "type": "environment", "scope": "inline", "kind": "custom",
+        "id": "scoped-unknown", "children": []
+    }))
+    .unwrap_or_else(|error| panic!("unknown inline kind should remain opaque: {error}"));
+    assert!(matches!(scoped_unknown, super::ParagraphContent::Opaque(_)));
+}
+
+#[test]
+fn opaque_inline_math_still_checks_transparent_root_text_flows() {
+    let inline = |root_content| {
+        serde_json::json!({
+            "type": "inlineMath", "id": "inline", "mathTree": {
+                "schemaVersion": MATH_TREE_SCHEMA_VERSION,
+                "root": {"id": "root", "content": root_content}
+            }
+        })
+    };
+    let text = serde_json::json!({"type": "text", "runs": [{"text": "x"}]});
+    let future = serde_json::json!({"type": "futureNode", "payload": {"opaque": true}});
+    let cases = [
+        vec![text.clone(), future.clone()],
+        vec![serde_json::json!({
+            "type": "math", "id": "row", "kind": "row",
+            "children": [{"id": "row-flow", "content": [text.clone(), future.clone()]}]
+        })],
+        vec![serde_json::json!({
+            "type": "environment", "scope": "inline", "kind": "bold", "id": "bold",
+            "children": [text.clone(), future.clone()]
+        })],
+    ];
+    for root_content in cases {
+        assert!(serde_json::from_value::<super::ParagraphContent>(inline(root_content)).is_err());
+    }
+
+    // 已知透明根中的未知子树仍保留为不透明内容。
+    let opaque =
+        serde_json::from_value::<super::ParagraphContent>(inline(vec![serde_json::json!({
+            "type": "math", "id": "row", "kind": "row",
+            "children": [{"id": "row-flow", "content": [future]}]
+        })]))
+        .unwrap_or_else(|error| panic!("unknown root descendant should remain opaque: {error}"));
+    assert!(matches!(opaque, super::ParagraphContent::Opaque(_)));
+
+    let opaque = serde_json::from_value::<super::ParagraphContent>(inline(vec![
+        serde_json::json!({"type": "math", "id": "empty-row", "kind": "row"}),
+        future.clone(),
+    ]))
+    .unwrap_or_else(|error| panic!("empty transparent Row should remain valid: {error}"));
+    assert!(matches!(opaque, super::ParagraphContent::Opaque(_)));
+
+    let opaque =
+        serde_json::from_value::<super::ParagraphContent>(inline(vec![serde_json::json!({
+            "type": "environment", "scope": "inline", "kind": "bold", "id": "bold",
+            "children": [future]
+        })]))
+        .unwrap_or_else(|error| {
+            panic!("unknown environment descendant should remain opaque: {error}")
+        });
+    assert!(matches!(opaque, super::ParagraphContent::Opaque(_)));
+}
+
+#[test]
 fn custom_default_font_size_declares_its_required_capability() {
     let mut document = Document::blank();
     document.global_settings.default_font_size_centipoints = 1450;
@@ -813,52 +918,38 @@ fn invalid_paragraph_line_spacing_is_rejected() {
 }
 
 #[test]
-fn paragraph_layout_keeps_unknown_optional_fields_on_round_trip()
--> Result<(), Box<dyn std::error::Error>> {
+fn paragraph_layout_rejects_unknown_optional_fields() -> Result<(), Box<dyn std::error::Error>> {
     let mut document = Document::blank();
-    document.global_settings.paragraph_layout.line_spacing =
-        super::ParagraphLineSpacing::Multiple {
-            percent: 115,
-            extra: BTreeMap::from([(
-                "futureLineSpacingValue".to_owned(),
-                serde_json::json!("kept"),
-            )]),
-        };
-    document.global_settings.paragraph_layout.extra.insert(
-        "futureProfileValue".to_owned(),
-        serde_json::json!({"enabled": true}),
-    );
     if let Some(Block::Paragraph(paragraph)) = document.body.first_mut() {
-        let mut overrides = super::ParagraphLayoutOverrides::default();
-        overrides
-            .extra
-            .insert("futureParagraphValue".to_owned(), serde_json::json!(42));
-        paragraph.layout = Some(overrides);
+        paragraph.layout = Some(super::ParagraphLayoutOverrides::default());
     }
-
-    let encoded = serde_json::to_value(&document)?;
-    let decoded: Document = serde_json::from_value(encoded)?;
-
-    assert_eq!(
-        decoded.global_settings.paragraph_layout.extra["futureProfileValue"],
-        serde_json::json!({"enabled": true})
-    );
-    let super::ParagraphLineSpacing::Multiple { extra, .. } =
-        &decoded.global_settings.paragraph_layout.line_spacing
-    else {
-        panic!("line spacing kind changed unexpectedly");
-    };
-    assert_eq!(extra["futureLineSpacingValue"], serde_json::json!("kept"));
-    let Some(Block::Paragraph(paragraph)) = decoded.body.first() else {
-        panic!("blank document paragraph missing");
-    };
-    assert_eq!(
-        paragraph
-            .layout
-            .as_ref()
-            .map(|layout| &layout.extra["futureParagraphValue"]),
-        Some(&serde_json::json!(42))
-    );
+    let encoded = serde_json::to_value(document)?;
+    for (pointer, key, value) in [
+        (
+            "/globalSettings/paragraphLayout",
+            "futureProfileValue",
+            serde_json::json!({"enabled": true}),
+        ),
+        (
+            "/globalSettings/paragraphLayout/lineSpacing",
+            "futureLineSpacingValue",
+            serde_json::json!("kept"),
+        ),
+        (
+            "/body/0/layout",
+            "futureParagraphValue",
+            serde_json::json!(42),
+        ),
+    ] {
+        let mut invalid = encoded.clone();
+        invalid
+            .pointer_mut(pointer)
+            .unwrap_or_else(|| panic!("missing layout object at {pointer}"))[key] = value;
+        assert!(
+            serde_json::from_value::<Document>(invalid).is_err(),
+            "unknown layout field {key} at {pointer} must be rejected"
+        );
+    }
     Ok(())
 }
 
@@ -1463,7 +1554,120 @@ fn inline_format_values_and_nesting_are_validated() -> Result<(), Box<dyn std::e
 }
 
 #[test]
-fn retired_math_source_fields_are_rejected_but_plain_text_extensions_are_preserved() {
+fn known_node_properties_accept_only_registered_values() -> Result<(), Box<dyn std::error::Error>> {
+    let document_with_body = |body| -> Result<Document, serde_json::Error> {
+        let mut value = serde_json::to_value(Document::blank())?;
+        value["body"] = serde_json::json!([body]);
+        serde_json::from_value(value)
+    };
+
+    // 结构索引读取 1 到 9 级，段落标记样式须为空。
+    for level in [1, 9] {
+        let document = document_with_body(serde_json::json!({
+            "type": "paragraph", "id": "paragraph", "props": {"outlineLevel": level}
+        }))?;
+        assert!(document.validate().is_ok());
+    }
+    for props in [
+        serde_json::json!({"outlineLevel": 0}),
+        serde_json::json!({"outlineLevel": 10}),
+        serde_json::json!({"outlineLevel": 1.5}),
+        serde_json::json!({"vendor": true}),
+    ] {
+        let document = document_with_body(serde_json::json!({
+            "type": "paragraph", "id": "paragraph", "props": props
+        }))?;
+        assert!(document.validate().is_err());
+    }
+    let nonempty_mark_style = document_with_body(serde_json::json!({
+        "type": "paragraph", "id": "paragraph", "markStyle": {"bold": true}
+    }))?;
+    assert!(nonempty_mark_style.validate().is_err());
+
+    // serde 入口将 false 归一化为缺省，Run 模型只保留 true。
+    let underlined = document_with_body(serde_json::json!({
+        "type": "paragraph", "id": "paragraph", "inlines": [{
+            "type": "text", "runs": [{"text": "x", "props": {"underline": true}}]
+        }]
+    }))?;
+    assert!(underlined.validate().is_ok());
+    let false_underline = document_with_body(serde_json::json!({
+        "type": "paragraph", "id": "paragraph", "inlines": [{
+            "type": "text", "runs": [{"text": "x", "props": {"underline": false}}]
+        }]
+    }))?;
+    assert!(false_underline.validate().is_ok());
+    let normalized: serde_json::Value = serde_json::to_value(false_underline)?;
+    assert!(
+        normalized["body"][0]["inlines"][0]["runs"][0]["props"]
+            .get("underline")
+            .is_none()
+    );
+    let unknown_run_prop = document_with_body(serde_json::json!({
+        "type": "paragraph", "id": "paragraph", "inlines": [{
+            "type": "text", "runs": [{"text": "x", "props": {"vendor": true}}]
+        }]
+    }))?;
+    assert!(unknown_run_prop.validate().is_err());
+
+    for (kind, props) in [
+        ("bold", serde_json::json!({"enabled": true})),
+        ("bold", serde_json::json!({"enabled": false})),
+        ("italic", serde_json::json!({"enabled": true})),
+        ("font", serde_json::json!({"fontFamily": ""})),
+        ("font", serde_json::json!({"fontFamily": "Noto Sans"})),
+        ("alignment", serde_json::json!({"alignment": "left"})),
+        ("alignment", serde_json::json!({"alignment": "center"})),
+        ("alignment", serde_json::json!({"alignment": "right"})),
+    ] {
+        let document = document_with_body(serde_json::json!({
+            "type": "paragraph", "id": "paragraph", "inlines": [{
+                "type": "environment", "scope": "inline", "kind": kind,
+                "id": "inline", "props": props, "children": []
+            }]
+        }))?;
+        assert!(
+            document.validate().is_ok(),
+            "{kind} props {props} should be accepted"
+        );
+    }
+
+    for kind in ["", "page"] {
+        let document = document_with_body(serde_json::json!({
+            "type": "explicitBreak", "kind": kind
+        }))?;
+        assert!(document.validate().is_ok());
+    }
+    let unsupported_break = document_with_body(serde_json::json!({
+        "type": "explicitBreak", "kind": "column"
+    }))?;
+    assert!(unsupported_break.validate().is_err());
+    assert!(
+        document_with_body(serde_json::json!({
+            "type": "explicitBreak", "kind": "page", "vendor": true
+        }))
+        .is_err()
+    );
+
+    let custom_environment = |props| {
+        document_with_body(serde_json::json!({
+            "type": "environment", "scope": "block", "kind": "custom",
+            "id": "custom", "props": props,
+            "children": [{"type": "paragraph", "id": "paragraph"}]
+        }))
+    };
+    let named_custom = custom_environment(serde_json::json!({"displayName": "Example"}))?;
+    assert!(named_custom.validate().is_ok());
+    let unnamed_custom = custom_environment(serde_json::json!({}))?;
+    assert!(unnamed_custom.validate().is_ok());
+    let custom_with_unknown_prop = custom_environment(serde_json::json!({"vendor": true}))?;
+    assert!(custom_with_unknown_prop.validate().is_err());
+
+    Ok(())
+}
+
+#[test]
+fn known_textflow_extras_and_retired_math_source_fields_are_rejected() {
     let mut plain_text = Document::blank();
     let Some(Block::Paragraph(paragraph)) = plain_text.body.first_mut() else {
         panic!("blank document should contain a paragraph");
@@ -1477,7 +1681,7 @@ fn retired_math_source_fields_are_rejected_but_plain_text_extensions_are_preserv
                 serde_json::json!({"vendor": true}),
             )]),
         }));
-    assert!(plain_text.validate().is_ok());
+    assert!(serde_json::to_value(plain_text).is_err());
 
     let mut math_text = Document::blank();
     math_text.body.push(Block::Equation(Equation {
@@ -1504,7 +1708,7 @@ fn retired_math_source_fields_are_rejected_but_plain_text_extensions_are_preserv
 }
 
 #[test]
-fn math_unknown_fields_are_rejected_only_on_their_retired_schema_node() {
+fn known_math_structures_reject_arbitrary_extra_fields() {
     let mut document = Document::blank();
     document.body.push(Block::Equation(Equation {
         id: NodeId::generate(),
@@ -1512,34 +1716,174 @@ fn math_unknown_fields_are_rejected_only_on_their_retired_schema_node() {
             schema_version: MATH_TREE_SCHEMA_VERSION,
             root: MathFlow {
                 id: NodeId::generate(),
-                content: vec![
-                    MathContent::Text(TextFlow {
-                        runs: Vec::new(),
-                        extra: BTreeMap::from([("source".to_owned(), serde_json::json!("vendor"))]),
-                    }),
-                    MathContent::Math(MathNode {
-                        id: NodeId::generate(),
-                        kind: super::MathNodeKind::Symbol,
-                        text: Some("x".to_owned()),
-                        attributes: BTreeMap::new(),
-                        children: Vec::new(),
-                        extra: BTreeMap::from([(
-                            "sourceMap".to_owned(),
-                            serde_json::json!({"vendor": true}),
-                        )]),
-                    }),
-                ],
-                extra: BTreeMap::from([("source".to_owned(), serde_json::json!("vendor"))]),
+                content: vec![MathContent::Text(TextFlow {
+                    runs: Vec::new(),
+                    extra: BTreeMap::new(),
+                })],
+                extra: BTreeMap::from([("futureFlowField".to_owned(), serde_json::json!(true))]),
             },
-            extra: BTreeMap::from([(
-                "sourceRange".to_owned(),
-                serde_json::json!({"vendor": true}),
-            )]),
+            extra: BTreeMap::new(),
         },
         extra: BTreeMap::new(),
     }));
+    assert!(serde_json::to_value(&document).is_err());
+    assert!(document.validate().is_err());
 
-    assert!(document.validate().is_ok());
+    let mut document = Document::blank();
+    document.body.push(Block::Equation(Equation {
+        id: NodeId::generate(),
+        math_tree: MathTree {
+            schema_version: MATH_TREE_SCHEMA_VERSION,
+            root: MathFlow {
+                id: NodeId::generate(),
+                content: vec![MathContent::Math(MathNode {
+                    id: NodeId::generate(),
+                    kind: super::MathNodeKind::Symbol,
+                    text: Some("x".to_owned()),
+                    attributes: BTreeMap::new(),
+                    children: Vec::new(),
+                    extra: BTreeMap::from([(
+                        "futureNodeField".to_owned(),
+                        serde_json::json!(true),
+                    )]),
+                })],
+                extra: BTreeMap::new(),
+            },
+            extra: BTreeMap::from([("futureTreeField".to_owned(), serde_json::json!(true))]),
+        },
+        extra: BTreeMap::new(),
+    }));
+    assert!(serde_json::to_value(document).is_err());
+}
+
+#[test]
+fn document_validation_rejects_programmatic_extras_on_known_dtos() {
+    let unknown = || BTreeMap::from([("vendorField".to_owned(), serde_json::json!(true))]);
+    let assert_invalid = |document: Document| assert!(document.validate().is_err());
+
+    let mut document = Document::blank();
+    document.extra = unknown();
+    assert_invalid(document);
+
+    let mut document = Document::blank();
+    document.global_settings.extra = unknown();
+    assert_invalid(document);
+
+    let mut document = Document::blank();
+    document.global_settings.paragraph_layout.extra = unknown();
+    assert_invalid(document);
+
+    let mut document = Document::blank();
+    document.global_settings.paragraph_layout.line_spacing =
+        ParagraphLineSpacing::Natural { extra: unknown() };
+    assert_invalid(document);
+
+    let mut document = Document::blank();
+    document.body.push(Block::Align(Align {
+        id: NodeId::generate(),
+        rows: vec![MathAlignRow {
+            id: NodeId::generate(),
+            cells: vec![],
+            extra: unknown(),
+        }],
+        extra: BTreeMap::new(),
+    }));
+    assert_invalid(document);
+
+    let mut document = Document::blank();
+    document.page_sections[0].extra = unknown();
+    assert_invalid(document);
+
+    let mut document = Document::blank();
+    let Some(Block::Paragraph(paragraph)) = document.body.first_mut() else {
+        panic!("blank document should contain a paragraph");
+    };
+    paragraph.extra = unknown();
+    assert_invalid(document);
+
+    let mut document = Document::blank();
+    let Some(Block::Paragraph(paragraph)) = document.body.first_mut() else {
+        panic!("blank document should contain a paragraph");
+    };
+    paragraph.layout = Some(super::ParagraphLayoutOverrides {
+        extra: unknown(),
+        ..Default::default()
+    });
+    assert_invalid(document);
+
+    let mut document = Document::blank();
+    let Some(Block::Paragraph(paragraph)) = document.body.first_mut() else {
+        panic!("blank document should contain a paragraph");
+    };
+    paragraph
+        .inlines
+        .push(super::ParagraphContent::Text(TextFlow {
+            runs: vec![Run {
+                text: "text".to_owned(),
+                language: None,
+                props: BTreeMap::new(),
+                extra: unknown(),
+            }],
+            extra: BTreeMap::new(),
+        }));
+    assert_invalid(document);
+
+    let mut document = Document::blank();
+    let Some(Block::Paragraph(paragraph)) = document.body.first_mut() else {
+        panic!("blank document should contain a paragraph");
+    };
+    paragraph
+        .inlines
+        .push(super::ParagraphContent::Text(TextFlow {
+            runs: Vec::new(),
+            extra: unknown(),
+        }));
+    assert_invalid(document);
+
+    let mut document = Document::blank();
+    document
+        .body
+        .push(Block::Environment(super::BlockEnvironment {
+            id: NodeId::generate(),
+            kind: super::BlockEnvironmentKind::Section,
+            definition_id: None,
+            props: BTreeMap::new(),
+            alignment: None,
+            title: None,
+            children: vec![],
+            extra: unknown(),
+        }));
+    assert_invalid(document);
+
+    let mut document = Document::blank();
+    document
+        .body
+        .push(Block::ExplicitBreak(super::ExplicitBreak {
+            kind: "page".to_owned(),
+            extra: unknown(),
+        }));
+    assert_invalid(document);
+}
+
+#[test]
+fn theme_extras_are_version_scoped_for_document_validation() {
+    let theme = |format_version| super::ThemeSnapshot {
+        format_version,
+        source_id: None,
+        named_styles: BTreeMap::new(),
+        environment_templates: BTreeMap::new(),
+        default_inline_environment_templates: BTreeMap::new(),
+        extra: BTreeMap::from([("vendorField".to_owned(), serde_json::json!(true))]),
+    };
+
+    let mut current = Document::blank();
+    current.global_settings.theme = Some(theme(crate::CURRENT_THEME_FORMAT_VERSION));
+    assert!(current.validate().is_err());
+    assert!(current.validate_for_safe_preview().is_err());
+
+    let mut future = Document::blank();
+    future.global_settings.theme = Some(theme(crate::CURRENT_THEME_FORMAT_VERSION + 1));
+    assert!(future.validate_for_safe_preview().is_ok());
 }
 
 #[test]

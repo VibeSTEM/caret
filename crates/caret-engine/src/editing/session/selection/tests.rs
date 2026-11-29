@@ -806,12 +806,11 @@ fn mixed_inline_math_range_deletes_block_covered_only_by_structure_projection() 
 }
 
 #[test]
-fn mixed_inline_math_delete_rejects_unknown_math_metadata_atomically() {
-    let math_id = NodeId::generate();
+fn unknown_math_metadata_is_rejected_before_session_creation() {
     let paragraph = Paragraph {
         id: NodeId::generate(),
         inlines: vec![ParagraphContent::Math(caret_doc::InlineMath {
-            id: math_id.clone(),
+            id: NodeId::generate(),
             math_tree: MathTree {
                 schema_version: caret_doc::MATH_TREE_SCHEMA_VERSION,
                 root: MathFlow {
@@ -835,50 +834,15 @@ fn mixed_inline_math_delete_rejects_unknown_math_metadata_atomically() {
         })],
         ..Paragraph::empty(NodeId::generate())
     };
-    let paragraph_id = paragraph.id.clone();
-    let mut session = Session::new(Document {
+    let document = Document {
         body: vec![Block::Paragraph(paragraph)],
         ..Document::blank()
-    })
-    .unwrap_or_else(|error| panic!("session creation failed: {error}"));
-    let endpoint = |offset| DocumentRangeEndpoint::InlineMathTree {
-        paragraph_id: paragraph_id.clone(),
-        position: MathTreePosition {
-            host: MathPositionHost::InlineMath {
-                owner_id: math_id.clone(),
-            },
-            path: MathSequencePath::root(),
-            offset,
-            affinity: MathPositionAffinity::Downstream,
-        },
-        entry_direction: Direction::Forward,
-        entry_math_forward: true,
     };
-    let selection = StructureSelection {
-        anchor: endpoint(0),
-        focus: endpoint(1),
-    };
-    session
-        .set_pointer_inline_math_selection(
-            selection.clone(),
-            VisualAffinity::Upstream,
-            VisualAffinity::Downstream,
-        )
-        .unwrap_or_else(|error| panic!("selection setup failed: {error}"));
-    let before_document = session.document().clone();
-    let before_generation = session.document_generation();
-
-    assert!(matches!(
-        session.run(Command::Delete(Direction::Forward)),
-        Err(crate::editing::EditError::UnsupportedOpaqueContent)
-    ));
-    assert_eq!(session.document(), &before_document);
-    assert_eq!(session.document_generation(), before_generation);
-    assert_eq!(
-        session.structure_selection_range(),
-        Some((&selection.anchor, &selection.focus))
-    );
-    assert!(!session.can_undo());
+    // 已知节点上的扩展字段不再是可编辑模型；拒绝必须发生在会话接管前。
+    let before = document.clone();
+    assert!(document.validate().is_err());
+    assert!(Session::new(document).is_err());
+    assert_eq!(before.body.len(), 1);
 }
 
 fn section(title: &str, children: Vec<Block>) -> Block {

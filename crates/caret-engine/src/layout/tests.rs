@@ -1218,7 +1218,7 @@ fn optional_placeholder_identity_markers_are_not_structural_hit_targets() {
 }
 
 #[test]
-fn replacing_placeholder_with_unknown_metadata_is_rejected_atomically() -> Result<(), EditError> {
+fn layout_rejects_placeholder_with_unknown_metadata() -> Result<(), EditError> {
     let parsed = caret_math::parse(r"\frac{}{x}", caret_math::MathInputKind::Equation)
         .unwrap_or_else(|error| panic!("fraction should parse: {error}"));
     let caret_math::ParsedMath::Tree(mut math_tree) = parsed else {
@@ -1234,58 +1234,17 @@ fn replacing_placeholder_with_unknown_metadata_is_rejected_atomically() -> Resul
     placeholder
         .extra
         .insert("futureField".to_owned(), serde_json::json!("preserve"));
-    let math_root = math_tree.root.clone();
-    let block_id = NodeId::generate();
     let mut document = Document::blank();
     document.body.push(Block::Equation(Equation {
-        id: block_id.clone(),
+        id: NodeId::generate(),
         math_tree,
         extra: BTreeMap::new(),
     }));
-    let mut session = Session::new(document)?;
     let mut catalog = test_system_font_catalog();
-    let snapshot = DocumentLayoutService::new()
-        .layout_session(&session, &mut catalog, &ShapingStyle::new(1200))
-        .unwrap_or_else(|error| panic!("fraction should layout: {error}"));
-    let page = &snapshot.pages[0];
-    let fragment = &page.layout.math_fragments[0];
-    let layout = &snapshot.math_blocks[&block_id];
-    let slot = layout
-        .nodes
-        .iter()
-        .find(|node| {
-            node.is_flow
-                && !node.is_text_flow
-                && super::shared::math_flow_at_layout_path(&math_root, &node.path).is_some_and(|flow| {
-                    matches!(flow.content.as_slice(), [caret_doc::MathContent::Math(node)] if node.kind == caret_doc::MathNodeKind::Placeholder)
-                })
-        })
-        .unwrap_or_else(|| panic!("placeholder should have a visible flow slot"));
-    let x_pt = page.margin_left_pt + f64::from(fragment.x_offset_pt) + slot.x + slot.width / 2.0;
-    let y_pt = page.margin_top_pt
-        + f64::from(fragment.y_offset_pt)
-        + layout.ascent
-        + slot.y
-        + slot.height / 2.0;
-    let hit = snapshot
-        .hit_test_math_structure(0, x_pt, y_pt)
-        .unwrap_or_else(|| panic!("placeholder should be hittable"));
-    session.focus_math_structure_hit(&hit, catalog.generation())?;
-
-    let document_before = session.document().clone();
-    let selection_before = session.selection().clone();
-    let edit_before = session.math_edit().cloned();
-    let generation_before = session.document_generation();
-    let history_before = session.history_state_id();
-    assert_eq!(
-        session.run(Command::InsertText("n".to_owned())),
-        Err(EditError::UnsupportedOpaqueContent)
-    );
-    assert_eq!(session.document(), &document_before);
-    assert_eq!(session.selection(), &selection_before);
-    assert_eq!(session.math_edit(), edit_before.as_ref());
-    assert_eq!(session.document_generation(), generation_before);
-    assert_eq!(session.history_state_id(), history_before);
+    assert!(matches!(
+        DocumentLayoutService::new().layout(&document, 0, &mut catalog, &ShapingStyle::new(1200)),
+        Err(error) if error.to_string().starts_with("layout.invalid_document:")
+    ));
     Ok(())
 }
 
@@ -3220,12 +3179,9 @@ fn layout_errors_reject_the_entire_document_and_leave_the_service_reusable() {
 
     for (document, expected_prefix) in [
         (invalid_model, "layout.invalid_document:"),
-        (unknown_break, "layout.unknown_break_kind: column"),
+        (unknown_break, "layout.invalid_document:"),
         (opaque_block, "layout.unsupported_content"),
-        (
-            unknown_empty_mark,
-            "layout.unsupported_paragraph_mark_style",
-        ),
+        (unknown_empty_mark, "layout.invalid_document:"),
     ] {
         let Err(error) = service.layout(&document, 7, &mut catalog, &ShapingStyle::new(1200))
         else {

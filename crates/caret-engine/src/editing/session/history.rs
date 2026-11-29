@@ -2266,27 +2266,39 @@ mod tests {
             panic!("paragraph should contain text");
         };
         flow.runs[0].text = "after".to_owned();
-        let mut document = Document {
+        let before_document = Document {
             body: vec![Block::Paragraph(before.clone())],
             ..Document::blank()
         };
-        let patch = DocumentPatch::Compound(vec![
-            DocumentPatch::Paragraphs {
-                before: vec![paragraph_state(before, 0)],
-                after: vec![paragraph_state(after, 0)],
-                merge_group: None,
-                merge_epoch: 0,
-            },
-            DocumentPatch::ParagraphInsertion {
-                parent_environment_ids: vec![NodeId::generate()],
-                sibling_index: 0,
-                paragraph: Box::new(Paragraph::empty(NodeId::generate())),
-            },
-        ]);
-        let unchanged = document.clone();
+        let after_document = Document {
+            body: vec![Block::Paragraph(after.clone())],
+            ..before_document.clone()
+        };
+        let edit = DocumentPatch::Paragraphs {
+            before: vec![paragraph_state(before, 0)],
+            after: vec![paragraph_state(after, 0)],
+            merge_group: None,
+            merge_epoch: 0,
+        };
+        let missing_parent = DocumentPatch::ParagraphInsertion {
+            parent_environment_ids: vec![NodeId::generate()],
+            sibling_index: 0,
+            paragraph: Box::new(Paragraph::empty(NodeId::generate())),
+        };
+        let mut edited = before_document.clone();
+        assert!(edit.redo(&mut edited));
+        assert_eq!(edited, after_document);
+        assert!(edit.undo(&mut edited));
+        assert_eq!(edited, before_document);
 
-        assert!(!patch.redo(&mut document));
-        assert_eq!(document, unchanged);
+        let redo = DocumentPatch::Compound(vec![edit.clone(), missing_parent.clone()]);
+        let undo = DocumentPatch::Compound(vec![missing_parent, edit]);
+        let mut redo_document = before_document.clone();
+        let mut undo_document = after_document.clone();
+        assert!(!redo.redo(&mut redo_document));
+        assert_eq!(redo_document, before_document);
+        assert!(!undo.undo(&mut undo_document));
+        assert_eq!(undo_document, after_document);
     }
 
     #[test]

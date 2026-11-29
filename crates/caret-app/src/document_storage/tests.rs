@@ -97,6 +97,16 @@ fn snapshot_write_validates_before_replacing_and_round_trips()
         DocumentStorageError::Document(DocumentError::InvalidJson(_))
     ));
     assert_eq!(DocumentStorage.read_file_bytes(&path)?, bytes);
+    let mut invalid_schema: serde_json::Value = serde_json::from_slice(&bytes)?;
+    invalid_schema["document"]["body"][0]["vendorParagraph"] = serde_json::json!(true);
+    let invalid_schema = serde_json::to_vec(&invalid_schema)?;
+    assert!(matches!(
+        DocumentStorage.save_snapshot(&path, &invalid_schema),
+        Err(DocumentStorageError::Document(
+            DocumentError::InvalidDocument(_)
+        ))
+    ));
+    assert_eq!(DocumentStorage.read_file_bytes(&path)?, bytes);
     fs::remove_dir_all(root)?;
     Ok(())
 }
@@ -136,12 +146,9 @@ fn queued_snapshot_accepts_the_previous_serialized_app_write()
     fs::create_dir_all(&root)?;
     let path = root.join("document.cdoc");
     let initial = CdocFile::new(Document::blank())?.to_bytes()?;
-    let mut queued_file = CdocFile::new(Document::blank())?;
-    queued_file.extra.insert(
-        "queueMarker".to_owned(),
-        serde_json::json!("first app write"),
-    );
-    let queued = queued_file.to_bytes()?;
+    let mut queued_document = Document::blank();
+    queued_document.global_settings.default_language = Some("en".to_owned());
+    let queued = CdocFile::new(queued_document)?.to_bytes()?;
     let local = CdocFile::new(Document::blank())?.to_bytes()?;
     let baseline = crate::document_session::content_digest(&initial);
     let queued_digest = crate::document_session::content_digest(&queued);
