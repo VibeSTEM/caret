@@ -12,6 +12,7 @@ class ShellDocumentAutoSaveTest final : public ShellTestBase {
     void enablingAutoSaveForANamedDocumentArmsWithoutAskingForAPath();
     void savingAnUnnamedDocumentOnEnableBindsThePathAndReportsEditedThenSaved();
     void cancellingTheUnnamedSaveRequestLeavesAutoSaveOff();
+    void startupWithAutoSaveEnabledRequestsAPathAndCancelPersistsOff_data();
     void startupWithAutoSaveEnabledRequestsAPathAndCancelPersistsOff();
 #endif
 };

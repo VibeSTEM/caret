@@ -28,6 +28,11 @@ Window {
         ResolvingConflict,
         Closing
     }
+    enum StartupDialog {
+        NoStartupDialog,
+        ShowStartupRecovery,
+        ChooseStartupSavePath
+    }
 
     objectName: "caretWindow"
     visible: true
@@ -51,6 +56,13 @@ Window {
     property bool pendingAutoSaveEnable: false
     property bool pendingRecoveryRestore: false
     property bool pendingRecoveryScan: false
+    property bool startupWindowReady: false
+    property int pendingStartupDialog: App.NoStartupDialog
+
+    onCloseFlowStateChanged: {
+        if (pendingStartupDialog !== App.NoStartupDialog && closeFlowState === App.Ready)
+            Qt.callLater(rootWindow.showPendingStartupDialog);
+    }
 
     onClosing: close => {
         if (closeFlowState === App.Closing)
@@ -93,6 +105,18 @@ Window {
             pendingRecoveryScan = false;
             console.warn("Recovery scan skipped:", recovery.error);
             Qt.callLater(rootWindow.requestStartupAutoSavePath);
+        }
+    }
+
+    Connections {
+        target: rootWindow
+        enabled: !rootWindow.startupWindowReady
+
+        // Qt 6.12 在曝光前打开另存为弹窗会遗留 QWindowExposedObserver。
+        function onAfterAnimating() {
+            rootWindow.startupWindowReady = true;
+            if (rootWindow.pendingStartupDialog !== App.NoStartupDialog)
+                Qt.callLater(rootWindow.showPendingStartupDialog);
         }
     }
 
@@ -391,23 +415,13 @@ Window {
         function onDocumentFileOperationFinished(succeeded, error, conflict, recoveryWriteFailed, recoveryError) {
             if (rootWindow.pendingRecoveryScan) {
                 rootWindow.pendingRecoveryScan = false;
-                if (!succeeded) {
+                if (!succeeded)
                     console.warn("Recovery scan failed:", error);
-                    if (rootWindow.closeFlowState === App.WaitingForFileOperation) {
-                        rootWindow.resumeCloseAfterFileOperation();
-                        return;
-                    }
-                    rootWindow.requestStartupAutoSavePath();
-                    return;
-                }
-                if (rootWindow.closeFlowState === App.WaitingForFileOperation) {
-                    rootWindow.resumeCloseAfterFileOperation();
-                    return;
-                }
-                if (LayoutViewModel.recoveryEntries.length > 0)
-                    recoveryDialog.open();
+                if (succeeded && LayoutViewModel.recoveryEntries.length > 0)
+                    rootWindow.queueStartupDialog(App.ShowStartupRecovery);
                 else
                     rootWindow.requestStartupAutoSavePath();
+                rootWindow.resumeCloseAfterFileOperation();
                 return;
             }
             if (rootWindow.pendingRecoveryExportId.length > 0) {
@@ -426,11 +440,9 @@ Window {
                 }
                 rootWindow.pendingRecoveryRestore = false;
                 recoveryDialog.close();
-                if (rootWindow.closeFlowState === App.WaitingForFileOperation) {
-                    rootWindow.resumeCloseAfterFileOperation();
-                    return;
-                }
                 rootWindow.requestStartupAutoSavePath();
+                if (rootWindow.closeFlowState === App.WaitingForFileOperation)
+                    rootWindow.resumeCloseAfterFileOperation();
                 return;
             }
             if (!succeeded) {
@@ -551,7 +563,25 @@ Window {
     }
 
     function requestStartupAutoSavePath() {
-        if (!PreferencesViewModel.autoSaveEnabled)
+        if (PreferencesViewModel.autoSaveEnabled)
+            queueStartupDialog(App.ChooseStartupSavePath);
+    }
+
+    function queueStartupDialog(dialog) {
+        pendingStartupDialog = dialog;
+        Qt.callLater(rootWindow.showPendingStartupDialog);
+    }
+
+    function showPendingStartupDialog() {
+        if (pendingStartupDialog === App.NoStartupDialog || !startupWindowReady || closeFlowState !== App.Ready)
+            return;
+        const dialog = pendingStartupDialog;
+        pendingStartupDialog = App.NoStartupDialog;
+        if (dialog === App.ShowStartupRecovery && LayoutViewModel.recoveryEntries.length > 0) {
+            recoveryDialog.open();
+            return;
+        }
+        if (!PreferencesViewModel.autoSaveEnabled || LayoutViewModel.documentPath.length > 0 || pendingAutoSaveEnable)
             return;
         pendingAutoSaveEnable = true;
         requestSaveAs();

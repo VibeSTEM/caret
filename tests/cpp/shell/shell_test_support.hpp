@@ -39,7 +39,7 @@ class ShellTestBase : public QObject {
 #ifdef CARET_ENABLE_APP
 class AppFixture final {
   public:
-    bool initialize(const QString& recovery_root, QString* error);
+    bool initialize(const QString& recovery_root, QString* error, bool show_window = true);
     bool saveTo(const QString& path);
     bool insert(const QString& text);
     QObject* child(const QString& name) const;

@@ -261,7 +261,15 @@ void ShellDocumentRecoveryTest::missingRecoveryEntryFailsWithoutReplacingTheOpen
                 .isEmpty());
 }
 
+void ShellDocumentRecoveryTest::
+    startupRecoveryEntryIsVisibleAndRestoreReportsEditedThenSaved_data() {
+    QTest::addColumn<bool>("cancel_close");
+    QTest::newRow("normal-startup") << false;
+    QTest::newRow("cancel-close-during-recovery-scan") << true;
+}
+
 void ShellDocumentRecoveryTest::startupRecoveryEntryIsVisibleAndRestoreReportsEditedThenSaved() {
+    QFETCH(bool, cancel_close);
     QTemporaryDir directory;
     QVERIFY(directory.isValid());
     const QString recovery_root = directory.filePath(QStringLiteral("app-local-data"));
@@ -302,15 +310,27 @@ void ShellDocumentRecoveryTest::startupRecoveryEntryIsVisibleAndRestoreReportsEd
 
     AppFixture fixture;
     QString error;
-    if (!fixture.directory.isValid() || !fixture.initialize(recovery_root, &error)) {
+    if (!fixture.directory.isValid() || !fixture.initialize(recovery_root, &error, !cancel_close)) {
         QFAIL(qPrintable(error.isEmpty() ? QStringLiteral("temporary directory is unavailable")
                                          : error));
         return;
     }
-    QVERIFY(waitForStartupScan(fixture));
     auto* dialog =
         qobject_cast<QQuickWindow*>(fixture.child(QStringLiteral("documentRecoveryDialog")));
     QVERIFY(dialog != nullptr);
+    if (cancel_close) {
+        QVERIFY(fixture.insert(QStringLiteral("Temporary edit")));
+        fixture.window->show();
+        QVERIFY(fixture.view_model->documentFileBusy());
+        fixture.window->close();
+        QObject* confirmation = fixture.child(QStringLiteral("closeDocumentConfirmation"));
+        QVERIFY(confirmation != nullptr);
+        QTRY_VERIFY(confirmation->property("visible").toBool());
+        QVERIFY(!dialog->isVisible());
+        QVERIFY(fixture.click(QStringLiteral("closeCancelButton")));
+        QVERIFY(fixture.view_model->undo().value(QStringLiteral("valid")).toBool());
+    }
+    QVERIFY(waitForStartupScan(fixture));
     QTRY_VERIFY_WITH_TIMEOUT(dialog->isVisible(), 10000);
     QCOMPARE(fixture.view_model->recoveryEntries().size(), 1);
     const QVariantMap model_entry = fixture.view_model->recoveryEntries().first().toMap();

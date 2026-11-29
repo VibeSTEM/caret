@@ -94,7 +94,7 @@ bool ShellTestBase::installBlankDocumentRuntime() {
     return caret::install_document_runtime(std::move(runtime));
 }
 
-bool AppFixture::initialize(const QString& recovery_root, QString* error) {
+bool AppFixture::initialize(const QString& recovery_root, QString* error, bool show_window) {
     const QByteArray settings_path = directory.filePath(QStringLiteral("settings.json")).toUtf8();
     auto settings = caret::ffi::new_settings_runtime(
         rust::String(settings_path.constData(), static_cast<std::size_t>(settings_path.size())));
@@ -133,6 +133,9 @@ bool AppFixture::initialize(const QString& recovery_root, QString* error) {
     caret::set_application_qml_engine(engine.get());
     caret::install_icon_provider(*engine);
     engine->addImportPath(QString::fromUtf8(CARET_QML_IMPORT_PATH));
+    if (!show_window) {
+        engine->setInitialProperties({{QStringLiteral("visible"), false}});
+    }
     engine->loadFromModule("Caret.Shell", "App");
     if (engine->rootObjects().size() != 1) {
         *error = engine->rootObjects().isEmpty() ? QStringLiteral("App.qml did not load")
@@ -150,7 +153,7 @@ bool AppFixture::initialize(const QString& recovery_root, QString* error) {
         *error = QStringLiteral("LayoutViewModel is unavailable");
         return false;
     }
-    if (!QTest::qWaitForWindowExposed(window)) {
+    if (show_window && !QTest::qWaitForWindowExposed(window)) {
         *error = QStringLiteral("App window was not exposed");
         return false;
     }
