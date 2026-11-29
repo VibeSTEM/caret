@@ -13,7 +13,8 @@ pub(crate) use caret_app::document_recovery::RecoveryUpdateGate;
 use caret_app::document_session::DocumentSessionService;
 use caret_app::document_storage::DocumentStorage;
 use std::path::Path;
-use std::sync::{Mutex, OnceLock};
+#[cfg(test)]
+use std::sync::Mutex;
 
 pub(super) const RECOVERY_COORDINATOR: DocumentRecoveryCoordinator = DocumentRecoveryCoordinator;
 
@@ -40,28 +41,9 @@ pub(super) fn advance_pending_recovery_revision(
     }
 }
 
-fn recovery_storage()
--> &'static Mutex<Option<caret_app::document_recovery::DocumentRecoveryStorage>> {
-    static STORAGE: OnceLock<Mutex<Option<caret_app::document_recovery::DocumentRecoveryStorage>>> =
-        OnceLock::new();
-    STORAGE.get_or_init(|| Mutex::new(None))
-}
-
-pub(super) fn recovery_storage_for_cleanup()
+pub(super) fn configured_recovery_storage()
 -> Result<caret_app::document_recovery::DocumentRecoveryStorage, String> {
-    recovery_storage()
-        .lock()
-        .map_err(|_| "recovery.storage_unavailable".to_owned())?
-        .as_ref()
-        .cloned()
-        .ok_or_else(|| "recovery.storage_unavailable".to_owned())
-}
-
-fn recovery_process_lease()
--> &'static Mutex<Option<caret_app::document_recovery::RecoveryProcessLease>> {
-    static LEASE: OnceLock<Mutex<Option<caret_app::document_recovery::RecoveryProcessLease>>> =
-        OnceLock::new();
-    LEASE.get_or_init(|| Mutex::new(None))
+    RECOVERY_COORDINATOR.configured_startup_storage()
 }
 
 /// 通过应用层校验保存身份并清理绑定；删除失败时保留绑定供下一次编辑刷新。
@@ -71,7 +53,7 @@ pub(super) fn clear_recovery_after_saved(
     document_revision: u64,
     history_state_id: u64,
 ) {
-    let storage = recovery_storage().lock().ok();
+    let storage = configured_recovery_storage().ok();
     if let Ok(session) = &mut runtime.runtime {
         let mut binding = RecoverySessionBinding {
             lease: &mut runtime.recovery_lease,
@@ -79,7 +61,7 @@ pub(super) fn clear_recovery_after_saved(
             update_gate: &mut runtime.recovery_update_gate,
         };
         let _ = RECOVERY_COORDINATOR.cleanup_recovery_after_saved(
-            storage.as_ref().and_then(|storage| storage.as_ref()),
+            storage.as_ref(),
             session,
             &mut runtime.lifecycle,
             &mut binding,
@@ -95,37 +77,14 @@ pub(super) fn clear_recovery_after_saved(
 /// 由宿主注入 AppLocalDataLocation；恢复策略仍由 Rust 存储服务管理。
 pub(crate) fn configure_document_recovery(root: String) -> String {
     let directory = Path::new(&root).join("recovery");
-    match recovery_storage().lock() {
-        Ok(mut storage) => {
-            let recovery = caret_app::document_recovery::DocumentRecoveryStorage::new(directory);
-            *storage = Some(recovery);
-            String::new()
-        }
-        Err(_) => "recovery.storage_unavailable".to_owned(),
-    }
+    RECOVERY_COORDINATOR
+        .configure_startup_storage(directory)
+        .map_or_else(|error| error, |_| String::new())
 }
 
 /// 返回恢复条目的轻量元数据，不读取正文负载。
 pub(crate) fn recovery_entries_json() -> String {
-    let storage = match recovery_storage().lock() {
-        Ok(storage) => storage.as_ref().cloned(),
-        Err(_) => return "error:recovery.storage_unavailable".to_owned(),
-    };
-    let Some(storage) = storage else {
-        return "error:recovery.storage_unavailable".to_owned();
-    };
-    let now = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .unwrap_or_default()
-        .as_secs();
-    let _ = storage.purge_expired(now);
-    if let Ok(mut lease) = recovery_process_lease().lock()
-        && lease.is_none()
-        && let Ok(active) = storage.acquire_process_lease()
-    {
-        *lease = Some(active);
-    }
-    let entries = match storage.list_entries() {
+    let entries = match RECOVERY_COORDINATOR.scan_startup_entries() {
         Ok(entries) => entries,
         Err(error) => return format!("error:{error}"),
     };
@@ -150,12 +109,9 @@ pub(crate) fn recovery_entries_json() -> String {
 
 /// 在 worker 中将备份的外部原始字节导出到用户明确选择的路径。
 pub(crate) fn export_recovery(id: String, path: String) -> String {
-    let storage = match recovery_storage().lock() {
-        Ok(storage) => storage.as_ref().cloned(),
-        Err(_) => return "recovery.storage_unavailable".to_owned(),
-    };
-    let Some(storage) = storage else {
-        return "recovery.storage_unavailable".to_owned();
+    let storage = match configured_recovery_storage() {
+        Ok(storage) => storage,
+        Err(error) => return error,
     };
     storage
         .export_external(&id, Path::new(&path))
@@ -165,12 +121,9 @@ pub(crate) fn export_recovery(id: String, path: String) -> String {
 
 /// 丢弃用户明确选择的本地恢复项。
 pub(crate) fn discard_recovery(id: String) -> String {
-    let storage = match recovery_storage().lock() {
-        Ok(storage) => storage.as_ref().cloned(),
-        Err(_) => return "recovery.storage_unavailable".to_owned(),
-    };
-    let Some(storage) = storage else {
-        return "recovery.storage_unavailable".to_owned();
+    let storage = match configured_recovery_storage() {
+        Ok(storage) => storage,
+        Err(error) => return error,
     };
     match storage.remove(&id) {
         Ok(()) => {
@@ -190,12 +143,9 @@ pub(crate) fn discard_document_recovery(runtime: &mut DocumentRuntime) -> String
     if session.recovery_id().is_none() {
         return String::new();
     }
-    let storage = match recovery_storage().lock() {
-        Ok(storage) => storage.as_ref().cloned(),
-        Err(_) => return "recovery.storage_unavailable".to_owned(),
-    };
-    let Some(storage) = storage else {
-        return "recovery.storage_unavailable".to_owned();
+    let storage = match configured_recovery_storage() {
+        Ok(storage) => storage,
+        Err(error) => return error,
     };
     RECOVERY_COORDINATOR
         .cleanup_bound_session(
@@ -272,7 +222,7 @@ fn update_recovery_document_with_binding(
         Ok(gate) => gate,
         Err(error) => return fail(captured_binding_generation, error),
     };
-    let storage = match recovery_storage_for_cleanup() {
+    let storage = match configured_recovery_storage() {
         Ok(storage) => storage,
         Err(error) => return fail(captured_binding_generation, error),
     };
@@ -303,12 +253,7 @@ pub(crate) fn prepare_recovery_document(
     expected_document_generation: u64,
 ) -> bridge::DocumentOpenResult {
     let result = (|| {
-        let storage = recovery_storage()
-            .lock()
-            .map_err(|_| "recovery.storage_unavailable".to_owned())?
-            .as_ref()
-            .cloned()
-            .ok_or_else(|| "recovery.storage_unavailable".to_owned())?;
+        let storage = configured_recovery_storage()?;
         let prepared =
             RECOVERY_COORDINATOR.prepare_recovery(&storage, &id, expected_session_generation)?;
         let ticket = next_prepared_document_ticket();
@@ -361,10 +306,7 @@ pub(crate) fn write_document_file_checked(
     document_generation: u64,
 ) -> bridge::DocumentWriteResult {
     let target = Path::new(&path);
-    let recovery_storage = recovery_storage()
-        .lock()
-        .ok()
-        .and_then(|storage| storage.as_ref().cloned());
+    let recovery_storage = configured_recovery_storage().ok();
     let outcome = RECOVERY_COORDINATOR.save_checked(
         &DocumentStorage,
         recovery_storage.as_ref(),
@@ -403,7 +345,7 @@ pub(crate) fn set_document_recovery_id(
     baseline_digest: String,
 ) -> String {
     let baseline_digest = (!baseline_digest.is_empty()).then_some(baseline_digest);
-    let storage = match recovery_storage_for_cleanup() {
+    let storage = match configured_recovery_storage() {
         Ok(storage) => storage,
         Err(error) => return error,
     };
@@ -442,10 +384,7 @@ pub(crate) fn set_document_recovery_id(
 /// 用户确认替换冲突版本前，先把当前外部原始字节存入恢复区再原子写回。
 pub(crate) fn write_document_file_replace_external(path: String, bytes: Vec<u8>) -> String {
     let target = Path::new(&path);
-    let storage = match recovery_storage().lock() {
-        Ok(storage) => storage.as_ref().cloned(),
-        Err(_) => None,
-    };
+    let storage = configured_recovery_storage().ok();
     RECOVERY_COORDINATOR
         .replace_external(&DocumentStorage, storage.as_ref(), target, &bytes)
         .err()
@@ -491,8 +430,8 @@ pub(crate) fn mark_document_saved_json(
 mod tests {
     use super::{
         RECOVERY_COORDINATOR, cancel_pending_recovery_lease, configure_document_recovery,
-        discard_document_recovery, discard_recovery, export_recovery, mark_document_saved_json,
-        prepare_recovery_document, recovery_entries_json, recovery_storage_for_cleanup,
+        configured_recovery_storage, discard_document_recovery, discard_recovery, export_recovery,
+        mark_document_saved_json, prepare_recovery_document, recovery_entries_json,
         set_document_recovery_id, update_recovery_document, update_recovery_document_for_snapshot,
         write_document_file_checked, write_document_file_replace_external,
     };
@@ -593,7 +532,7 @@ mod tests {
         );
         assert!(discard_recovery(external_id).is_empty());
 
-        let storage_result = recovery_storage_for_cleanup();
+        let storage_result = configured_recovery_storage();
         assert!(
             storage_result.is_ok(),
             "recovery storage should be configured"
@@ -677,7 +616,7 @@ mod tests {
         assert_eq!(captured.recovery_id, recovery_id);
         assert_eq!(captured.document_generation, 1);
 
-        let storage_result = recovery_storage_for_cleanup();
+        let storage_result = configured_recovery_storage();
         assert!(storage_result.is_ok());
         let Ok(storage) = storage_result else { return };
         let replacement_result = storage.store(

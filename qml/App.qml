@@ -15,19 +15,6 @@ import Caret.ViewModels
 Window {
     id: rootWindow
 
-    enum CloseFlowState {
-        Ready,
-        WaitingForFileOperation,
-        ConfirmingClose,
-        SavingForClose,
-        SaveSucceededWaitingForActivity,
-        CloseSaveFailed,
-        AutoSaveFlushFailed,
-        FlushingAutoSave,
-        ChoosingSavePath,
-        ResolvingConflict,
-        Closing
-    }
     enum StartupDialog {
         NoStartupDialog,
         ShowStartupRecovery,
@@ -52,49 +39,30 @@ Window {
     property url suggestedSaveFileUrl: ""
     property url suggestedRecoveryExportUrl: ""
     property string pendingRecoveryExportId: ""
-    property int closeFlowState: App.Ready
     property bool pendingAutoSaveEnable: false
-    property bool pendingRecoveryRestore: false
     property bool pendingRecoveryScan: false
     property bool startupWindowReady: false
     property int pendingStartupDialog: App.NoStartupDialog
 
-    onCloseFlowStateChanged: {
-        if (pendingStartupDialog !== App.NoStartupDialog && closeFlowState === App.Ready)
-            Qt.callLater(rootWindow.showPendingStartupDialog);
+    onClosing: close => {
+        close.accepted = closeFlow.requestClose();
     }
 
-    onClosing: close => {
-        if (closeFlowState === App.Closing)
-            return;
-        if (closeFlowState !== App.Ready) {
-            close.accepted = false;
-            return;
+    WindowCloseFlow {
+        id: closeFlow
+
+        fileBusy: LayoutViewModel.documentFileBusy
+        documentEdited: LayoutViewModel.documentEdited
+        mathSourceDraftPending: LayoutViewModel.documentMathSourceDraftPending
+        autoSaveCanFlush: PreferencesViewModel.autoSaveEnabled && LayoutViewModel.documentPath.length > 0
+
+        onReadyChanged: {
+            if (closeFlow.ready && rootWindow.pendingStartupDialog !== App.NoStartupDialog)
+                Qt.callLater(rootWindow.showPendingStartupDialog);
         }
-        if (LayoutViewModel.documentFileBusy) {
-            close.accepted = false;
-            closeFlowState = App.WaitingForFileOperation;
-            return;
-        }
-        if (LayoutViewModel.documentMathSourceDraftPending) {
-            close.accepted = false;
-            closeFlowState = App.ConfirmingClose;
-            closeConfirmation.open();
-            return;
-        }
-        if (PreferencesViewModel.autoSaveEnabled && LayoutViewModel.documentPath.length > 0 && LayoutViewModel.documentEdited) {
-            close.accepted = false;
-            closeFlowState = App.FlushingAutoSave;
-            Qt.callLater(rootWindow.saveDocument);
-            return;
-        }
-        if (LayoutViewModel.documentEdited) {
-            close.accepted = false;
-            closeFlowState = App.ConfirmingClose;
-            closeConfirmation.open();
-        } else {
-            closeFlowState = App.Closing;
-        }
+        onConfirmationRequested: closeConfirmation.open()
+        onSaveRequested: Qt.callLater(rootWindow.saveDocument)
+        onCloseRequested: rootWindow.close()
     }
 
     Component.onCompleted: {
@@ -134,15 +102,15 @@ Window {
                 Layout.preferredHeight: Theme.titlebarHeight
                 Layout.maximumHeight: Theme.titlebarHeight
                 window: rootWindow
-                saveEnabled: rootWindow.closeFlowState === App.Ready
-                autoSaveControlEnabled: rootWindow.closeFlowState === App.Ready
+                saveEnabled: closeFlow.ready
+                autoSaveControlEnabled: closeFlow.ready
                 leftInset: WindowChromeMetrics.leadingSystemControlsInset
                 rightInset: WindowChromeMetrics.trailingSystemControlsInset
                 onSettingsRequested: settingsController.open()
                 onOpenRequested: openDialog.open()
                 documentName: rootWindow.documentName
                 onSaveRequested: {
-                    if (rootWindow.closeFlowState === App.Ready)
+                    if (closeFlow.ready)
                         rootWindow.saveDocument();
                 }
                 onAutoSaveRequested: enabled => rootWindow.requestAutoSave(enabled)
@@ -270,7 +238,9 @@ Window {
         selectedFile: rootWindow.suggestedRecoveryExportUrl
         acceptLabel: qsTr("Save copy")
         onAccepted: {
-            const result = LayoutViewModel.exportRecovery(rootWindow.pendingRecoveryExportId, DocumentPathAdapter.localFilePath(selectedFile));
+            const id = rootWindow.pendingRecoveryExportId;
+            rootWindow.pendingRecoveryExportId = "";
+            const result = LayoutViewModel.exportRecovery(id, DocumentPathAdapter.localFilePath(selectedFile));
             if (!result.valid)
                 documentOperationError.showError(result.error);
         }
@@ -287,16 +257,11 @@ Window {
         selectedFile: rootWindow.suggestedSaveFileUrl
         acceptLabel: qsTr("Save")
         onAccepted: {
-            const result = LayoutViewModel.saveDocument(DocumentPathAdapter.localFilePath(selectedFile));
-            if (!result.valid && !result.needsSaveAs) {
-                if (rootWindow.closeFlowState === App.ChoosingSavePath || rootWindow.closeFlowState === App.CloseSaveFailed)
-                    rootWindow.closeFlowState = App.Ready;
-                documentOperationError.showError(result.error);
-            }
+            closeFlow.acceptPath();
+            rootWindow.handleSaveRequest(LayoutViewModel.saveDocument(DocumentPathAdapter.localFilePath(selectedFile)));
         }
         onRejected: {
-            if (rootWindow.closeFlowState === App.ChoosingSavePath)
-                rootWindow.closeFlowState = App.Ready;
+            closeFlow.rejectPath();
             if (rootWindow.pendingAutoSaveEnable)
                 rootWindow.cancelAutoSaveEnable();
         }
@@ -306,18 +271,15 @@ Window {
         id: closeConfirmation
         ownerWindow: rootWindow
         mathSourceDraftPending: LayoutViewModel.documentMathSourceDraftPending
-        onSaveRequested: {
-            rootWindow.closeFlowState = App.SavingForClose;
-            Qt.callLater(rootWindow.saveDocument);
-        }
+        onSaveRequested: closeFlow.saveForClose()
         onDiscardRequested: {
             const result = LayoutViewModel.discardCurrentRecovery();
             if (!result.valid) {
                 documentOperationError.showError(result.error);
                 return;
             }
-            rootWindow.closeFlowState = App.Closing;
-            Qt.callLater(rootWindow.closeWindow);
+            closeFlow.discardAccepted();
+            Qt.callLater(rootWindow.close);
         }
     }
 
@@ -325,8 +287,8 @@ Window {
         target: closeConfirmation
 
         function onVisibleChanged() {
-            if (!closeConfirmation.visible && rootWindow.closeFlowState === App.ConfirmingClose)
-                rootWindow.closeFlowState = App.Ready;
+            if (!closeConfirmation.visible)
+                closeFlow.confirmationDismissed();
         }
     }
 
@@ -337,21 +299,10 @@ Window {
         replaceAllowed: LayoutViewModel.saveConflictCanReplace
         onSaveCopyRequested: rootWindow.requestSaveCopy()
         onReplaceRequested: {
-            if (rootWindow.closeFlowState === App.ResolvingConflict)
-                rootWindow.closeFlowState = App.SavingForClose;
-            const result = LayoutViewModel.replaceExternalVersion();
-            if (!result.valid) {
-                if (rootWindow.closeFlowState === App.CloseSaveFailed || rootWindow.closeFlowState === App.SavingForClose)
-                    rootWindow.closeFlowState = App.Ready;
-                documentOperationError.showError(result.error);
-            }
+            closeFlow.replaceConflict();
+            rootWindow.handleSaveRequest(LayoutViewModel.replaceExternalVersion());
         }
-        onCancelRequested: {
-            if (rootWindow.closeFlowState === App.ResolvingConflict) {
-                rootWindow.closeFlowState = App.ConfirmingClose;
-                closeConfirmation.open();
-            }
-        }
+        onCancelRequested: closeFlow.cancelConflict()
     }
 
     RecoveryDialog {
@@ -359,12 +310,9 @@ Window {
         entries: LayoutViewModel.recoveryEntries
         busy: LayoutViewModel.documentFileBusy
         onRestoreRequested: id => {
-            rootWindow.pendingRecoveryRestore = true;
             const result = LayoutViewModel.restoreRecovery(id);
-            if (!result.valid) {
-                rootWindow.pendingRecoveryRestore = false;
+            if (!result.valid)
                 documentOperationError.showError(result.error);
-            }
         }
         onDiscardRequested: id => {
             const result = LayoutViewModel.discardRecovery(id);
@@ -398,22 +346,13 @@ Window {
     Connections {
         target: LayoutViewModel
 
-        function onDocumentFileActivityFinished() {
-            rootWindow.resumeCloseAfterFileOperation();
+        function onDocumentFileActivityFinished(operation) {
+            closeFlow.fileActivitySuperseded(operation);
         }
 
-        function onDocumentSaveFinished(succeeded) {
-            if (succeeded && (rootWindow.closeFlowState === App.SavingForClose || rootWindow.closeFlowState === App.FlushingAutoSave || rootWindow.closeFlowState === App.ChoosingSavePath)) {
-                rootWindow.closeFlowState = App.SaveSucceededWaitingForActivity;
-            } else if (!succeeded && rootWindow.closeFlowState === App.FlushingAutoSave) {
-                rootWindow.closeFlowState = App.AutoSaveFlushFailed;
-            } else if (!succeeded && (rootWindow.closeFlowState === App.SavingForClose || rootWindow.closeFlowState === App.ChoosingSavePath)) {
-                rootWindow.closeFlowState = App.CloseSaveFailed;
-            }
-        }
-
-        function onDocumentFileOperationFinished(succeeded, error, conflict, recoveryWriteFailed, recoveryError) {
-            if (rootWindow.pendingRecoveryScan) {
+        function onDocumentFileOperationFinished(succeeded, error, conflict, recoveryWriteFailed, recoveryError, operation) {
+            const handled = closeFlow.fileOperationFinished(operation, succeeded, conflict);
+            if (operation === LayoutViewModel.RecoveryScan && rootWindow.pendingRecoveryScan) {
                 rootWindow.pendingRecoveryScan = false;
                 if (!succeeded)
                     console.warn("Recovery scan failed:", error);
@@ -421,62 +360,28 @@ Window {
                     rootWindow.queueStartupDialog(App.ShowStartupRecovery);
                 else
                     rootWindow.requestStartupAutoSavePath();
-                rootWindow.resumeCloseAfterFileOperation();
-                return;
-            }
-            if (rootWindow.pendingRecoveryExportId.length > 0) {
-                rootWindow.pendingRecoveryExportId = "";
-                if (!succeeded)
-                    documentOperationError.showError(error);
-                rootWindow.resumeCloseAfterFileOperation();
-                return;
-            }
-            if (rootWindow.pendingRecoveryRestore) {
-                if (!succeeded) {
-                    rootWindow.pendingRecoveryRestore = false;
-                    documentOperationError.showError(error);
-                    rootWindow.resumeCloseAfterFileOperation();
-                    return;
-                }
-                rootWindow.pendingRecoveryRestore = false;
+            } else if (operation === LayoutViewModel.RecoveryRestore && succeeded) {
                 recoveryDialog.close();
                 rootWindow.requestStartupAutoSavePath();
-                if (rootWindow.closeFlowState === App.WaitingForFileOperation)
-                    rootWindow.resumeCloseAfterFileOperation();
-                return;
-            }
-            if (!succeeded) {
-                const wasWaitingForFileOperation = rootWindow.closeFlowState === App.WaitingForFileOperation;
-                const closeSaveFailed = rootWindow.closeFlowState === App.CloseSaveFailed;
-                const autoSaveFlushFailed = rootWindow.closeFlowState === App.AutoSaveFlushFailed;
-                const closeSaveAlreadySucceeded = rootWindow.closeFlowState === App.SaveSucceededWaitingForActivity;
-                if (wasWaitingForFileOperation)
-                    rootWindow.closeFlowState = App.Ready;
-                if (rootWindow.pendingAutoSaveEnable)
+            } else if (!succeeded) {
+                if (operation === LayoutViewModel.FileSave && rootWindow.pendingAutoSaveEnable)
                     rootWindow.cancelAutoSaveEnable();
-                if (autoSaveFlushFailed) {
-                    rootWindow.closeFlowState = App.ConfirmingClose;
-                    closeConfirmation.open();
-                    return;
+                if (!handled) {
+                    if (conflict && closeFlow.canShowSaveConflict) {
+                        saveConflictDialog.recoveryWriteFailed = recoveryWriteFailed;
+                        saveConflictDialog.recoveryErrorDetail = recoveryError.length > 0 ? LayoutViewModel.documentOperationMessage(recoveryError) : "";
+                        saveConflictDialog.open();
+                    } else {
+                        documentOperationError.showError(error.length > 0 ? error : recoveryError);
+                    }
                 }
-                if (conflict && (closeSaveFailed || rootWindow.closeFlowState === App.Ready)) {
-                    if (closeSaveFailed)
-                        rootWindow.closeFlowState = App.ResolvingConflict;
-                    saveConflictDialog.recoveryWriteFailed = recoveryWriteFailed;
-                    saveConflictDialog.recoveryErrorDetail = recoveryError.length > 0 ? LayoutViewModel.documentOperationMessage(recoveryError) : "";
-                    saveConflictDialog.open();
-                    return;
-                }
-                if (closeSaveFailed || closeSaveAlreadySucceeded)
-                    rootWindow.closeFlowState = App.Ready;
-                documentOperationError.showError(error.length > 0 ? error : recoveryError);
-                return;
+            } else if (operation === LayoutViewModel.FileOpen || operation === LayoutViewModel.FileSave) {
+                if (rootWindow.pendingAutoSaveEnable && operation === LayoutViewModel.FileSave && LayoutViewModel.documentPath.length > 0)
+                    rootWindow.commitAutoSaveEnable();
+                else if (PreferencesViewModel.autoSaveEnabled && LayoutViewModel.documentPath.length > 0)
+                    LayoutViewModel.setAutoSaveEnabled(true);
             }
-            if (rootWindow.pendingAutoSaveEnable && !LayoutViewModel.documentFileBusy)
-                rootWindow.commitAutoSaveEnable();
-            else if (PreferencesViewModel.autoSaveEnabled && LayoutViewModel.documentPath.length > 0)
-                LayoutViewModel.setAutoSaveEnabled(true);
-            rootWindow.resumeCloseAfterFileOperation();
+            closeFlow.advanceWhenIdle();
         }
     }
 
@@ -488,13 +393,13 @@ Window {
 
     Shortcut {
         sequences: [StandardKey.Save]
-        enabled: rootWindow.closeFlowState === App.Ready
+        enabled: closeFlow.ready
         onActivated: rootWindow.saveDocument()
     }
 
     Shortcut {
         sequences: [StandardKey.SaveAs]
-        enabled: rootWindow.closeFlowState === App.Ready
+        enabled: closeFlow.ready
         onActivated: rootWindow.requestSaveAs()
     }
 
@@ -521,24 +426,22 @@ Window {
     }
 
     function saveDocument() {
-        const result = LayoutViewModel.saveDocument("");
+        handleSaveRequest(LayoutViewModel.saveDocument(""));
+    }
+
+    function handleSaveRequest(result: var) {
         if (result.needsSaveAs) {
             requestSaveAs();
-            return;
-        }
-        if (!result.valid) {
-            if (closeFlowState === App.CloseSaveFailed)
-                closeFlowState = App.Ready;
-            else if (closeFlowState === App.AutoSaveFlushFailed) {
-                closeFlowState = App.ConfirmingClose;
-                closeConfirmation.open();
-            }
+        } else if (!result.valid) {
+            closeFlow.saveRequestRejected();
+            if (pendingAutoSaveEnable)
+                cancelAutoSaveEnable();
             documentOperationError.showError(result.error);
         }
     }
 
     function requestAutoSave(enabled) {
-        if (closeFlowState !== App.Ready)
+        if (!closeFlow.ready)
             return;
         if (!enabled) {
             pendingAutoSaveEnable = false;
@@ -573,7 +476,7 @@ Window {
     }
 
     function showPendingStartupDialog() {
-        if (pendingStartupDialog === App.NoStartupDialog || !startupWindowReady || closeFlowState !== App.Ready)
+        if (pendingStartupDialog === App.NoStartupDialog || !startupWindowReady || !closeFlow.ready)
             return;
         const dialog = pendingStartupDialog;
         pendingStartupDialog = App.NoStartupDialog;
@@ -605,12 +508,10 @@ Window {
     }
 
     function requestSaveAs() {
-        if (closeFlowState === App.SavingForClose || closeFlowState === App.FlushingAutoSave || closeFlowState === App.ResolvingConflict || closeFlowState === App.CloseSaveFailed)
-            closeFlowState = App.ChoosingSavePath;
+        closeFlow.choosePath();
         suggestedSaveFileUrl = LayoutViewModel.documentPath.length > 0 ? DocumentPathAdapter.localFileUrl(LayoutViewModel.documentPath) : DocumentPathAdapter.defaultSaveFileUrl();
         if (suggestedSaveFileUrl.toString().length === 0) {
-            if (closeFlowState === App.ChoosingSavePath)
-                closeFlowState = App.Ready;
+            closeFlow.rejectPath();
             if (pendingAutoSaveEnable)
                 cancelAutoSaveEnable();
             documentOperationError.showError("document.folder_unavailable");
@@ -620,12 +521,10 @@ Window {
     }
 
     function requestSaveCopy() {
-        if (closeFlowState === App.ResolvingConflict)
-            closeFlowState = App.ChoosingSavePath;
+        closeFlow.choosePath();
         suggestedSaveFileUrl = DocumentPathAdapter.defaultSaveFileUrl();
         if (suggestedSaveFileUrl.toString().length === 0) {
-            if (closeFlowState === App.ChoosingSavePath)
-                closeFlowState = App.Ready;
+            closeFlow.rejectPath();
             documentOperationError.showError("document.folder_unavailable");
             return;
         }
@@ -636,49 +535,12 @@ Window {
         const entry = LayoutViewModel.recoveryEntries.find(item => item.id === id);
         if (!entry)
             return;
-        const defaultPath = DocumentPathAdapter.localFilePath(DocumentPathAdapter.defaultSaveFileUrl());
-        const separator = Math.max(defaultPath.lastIndexOf("/"), defaultPath.lastIndexOf("\\"));
-        if (separator < 0) {
+        suggestedRecoveryExportUrl = DocumentPathAdapter.recoveryExportFileUrl(String(entry.originalPath));
+        if (suggestedRecoveryExportUrl.toString().length === 0) {
             documentOperationError.showError("document.folder_unavailable");
             return;
         }
-        const originalName = String(entry.originalPath).split(/[\\/]/).pop();
-        const fileName = originalName.length > 0 ? originalName + ".backup" : "Caret.backup";
-        suggestedRecoveryExportUrl = DocumentPathAdapter.localFileUrl(defaultPath.slice(0, separator + 1) + fileName);
         pendingRecoveryExportId = id;
         recoveryExportDialog.open();
-    }
-
-    function closeWindow() {
-        closeFlowState = App.Closing;
-        close();
-    }
-
-    function resumeCloseAfterFileOperation() {
-        if (LayoutViewModel.documentFileBusy)
-            return;
-        if (closeFlowState === App.CloseSaveFailed || closeFlowState === App.AutoSaveFlushFailed) {
-            closeFlowState = App.Ready;
-            return;
-        }
-        if (closeFlowState === App.SaveSucceededWaitingForActivity) {
-            closeFlowState = App.Ready;
-            if (!LayoutViewModel.documentEdited && !LayoutViewModel.documentMathSourceDraftPending)
-                closeWindow();
-            else {
-                closeFlowState = App.ConfirmingClose;
-                closeConfirmation.open();
-            }
-            return;
-        }
-        if (closeFlowState !== App.WaitingForFileOperation)
-            return;
-        closeFlowState = App.Ready;
-        if (LayoutViewModel.documentEdited || LayoutViewModel.documentMathSourceDraftPending) {
-            closeFlowState = App.ConfirmingClose;
-            closeConfirmation.open();
-        } else {
-            closeWindow();
-        }
     }
 }

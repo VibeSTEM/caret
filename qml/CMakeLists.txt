@@ -6,6 +6,7 @@ set(QT_QML_OUTPUT_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/..")
 set(CARET_SHELL_QML_FILES
     App.qml
     WindowTitleBar.qml
+    WindowCloseFlow.qml
     WindowCommandBar.qml
     PageSurface.qml
     WindowStatusBar.qml

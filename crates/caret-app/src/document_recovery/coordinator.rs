@@ -4,13 +4,14 @@
 // 署名：Yuki Lu
 
 use super::{
-    DocumentRecoveryStorage, RecoveryError, RecoveryKind, RecoverySessionLease,
-    RecoverySnapshotIdentity,
+    DocumentRecoveryStorage, RecoveryEntry, RecoveryError, RecoveryKind, RecoveryProcessLease,
+    RecoverySessionLease, RecoverySnapshotIdentity,
 };
 use crate::document_session::DocumentSessionService;
 use std::path::Path;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Mutex, OnceLock};
+use std::time::{SystemTime, UNIX_EPOCH};
 
 /// 协调同一恢复条目的后台快照更新、绑定代际与待安装租约。
 ///
@@ -60,6 +61,23 @@ impl RecoveryUpdateGate {
 #[derive(Debug, Clone, Copy, Default)]
 pub struct DocumentRecoveryCoordinator;
 
+#[derive(Default)]
+struct StartupRecoveryState {
+    storage: Option<DocumentRecoveryStorage>,
+    process_lease: Option<RecoveryProcessLease>,
+}
+
+fn startup_recovery_state() -> &'static Mutex<StartupRecoveryState> {
+    static STATE: OnceLock<Mutex<StartupRecoveryState>> = OnceLock::new();
+    STATE.get_or_init(|| Mutex::new(StartupRecoveryState::default()))
+}
+
+// 配置与启动扫描由此互斥；状态锁只复制或更新内存状态，不跨文件 I/O 持有。
+fn startup_recovery_operation() -> &'static Mutex<()> {
+    static OPERATION: OnceLock<Mutex<()>> = OnceLock::new();
+    OPERATION.get_or_init(|| Mutex::new(()))
+}
+
 /// 已完成恢复 fork、会话构造与持久化绑定的候选会话。
 ///
 /// 来源条目继续持有租约，候选会话安装后接管新条目的租约。
@@ -103,6 +121,64 @@ fn pending_leases() -> &'static Mutex<std::collections::HashMap<String, Recovery
 
 /// 恢复条目的应用层异步协调操作。
 impl DocumentRecoveryCoordinator {
+    /// 配置应用恢复目录并使旧目录的进程租约随配置一起失效。
+    pub fn configure_startup_storage(&self, directory: std::path::PathBuf) -> Result<(), String> {
+        let _operation = startup_recovery_operation()
+            .lock()
+            .map_err(|_| "recovery.storage_unavailable".to_owned())?;
+        let mut state = startup_recovery_state()
+            .lock()
+            .map_err(|_| "recovery.storage_unavailable".to_owned())?;
+        if state
+            .storage
+            .as_ref()
+            .is_none_or(|storage| storage.directory != directory)
+        {
+            state.process_lease = None;
+        }
+        state.storage = Some(DocumentRecoveryStorage::new(directory));
+        Ok(())
+    }
+
+    /// 返回当前配置的恢复存储服务。
+    pub fn configured_startup_storage(&self) -> Result<DocumentRecoveryStorage, String> {
+        startup_recovery_state()
+            .lock()
+            .map_err(|_| "recovery.storage_unavailable".to_owned())?
+            .storage
+            .clone()
+            .ok_or_else(|| "recovery.storage_unavailable".to_owned())
+    }
+
+    /// 清理过期条目、确保当前目录持有共享进程租约，再列出轻量恢复元数据。
+    pub fn scan_startup_entries(&self) -> Result<Vec<RecoveryEntry>, String> {
+        let _operation = startup_recovery_operation()
+            .lock()
+            .map_err(|_| "recovery.storage_unavailable".to_owned())?;
+        let storage = self.configured_startup_storage()?;
+        let now = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap_or_default()
+            .as_secs();
+        // 清理与进程租约获取均为尽力操作，保持既有扫描契约；列表错误仍返回给调用方。
+        let _ = storage.purge_expired(now);
+        let has_matching_lease = {
+            let state = startup_recovery_state()
+                .lock()
+                .map_err(|_| "recovery.storage_unavailable".to_owned())?;
+            state.process_lease.is_some()
+        };
+        if !has_matching_lease && let Ok(candidate) = storage.acquire_process_lease() {
+            let mut state = startup_recovery_state()
+                .lock()
+                .map_err(|_| "recovery.storage_unavailable".to_owned())?;
+            if state.process_lease.is_none() {
+                state.process_lease = Some(candidate);
+            }
+        }
+        storage.list_entries().map_err(|error| error.to_string())
+    }
+
     /// 准备持有恢复条目租约和持久化绑定的候选会话。
     ///
     /// 先锁定并读取来源，再检查会话代际，保持错误优先级。准备失败时清理新条目并保留来源。
@@ -665,4 +741,153 @@ pub struct CheckedRecoverySaveOutcome {
     pub recovery_id: Option<String>,
     pub recovery_created: bool,
     pub error: Option<String>,
+}
+
+#[cfg(test)]
+mod startup_tests {
+    use super::*;
+    use crate::document_recovery::RecoveryKind;
+    use std::fs;
+    use std::path::PathBuf;
+    use std::sync::Mutex;
+    use std::sync::atomic::{AtomicU64, Ordering};
+
+    static NEXT_ROOT: AtomicU64 = AtomicU64::new(0);
+    static STARTUP_TEST_LOCK: Mutex<()> = Mutex::new(());
+
+    fn test_root(label: &str) -> PathBuf {
+        std::env::temp_dir().join(format!(
+            "caret-startup-recovery-{label}-{}-{}",
+            std::process::id(),
+            NEXT_ROOT.fetch_add(1, Ordering::Relaxed)
+        ))
+    }
+
+    fn age_entry(storage: &DocumentRecoveryStorage, id: &str, seconds: u64) -> std::io::Result<()> {
+        let path = storage.directory.join(format!("{id}.json"));
+        let mut envelope: serde_json::Value =
+            serde_json::from_slice(&fs::read(&path)?).map_err(std::io::Error::other)?;
+        envelope["created_unix_seconds"] = serde_json::json!(seconds);
+        envelope["updated_unix_seconds"] = serde_json::json!(seconds);
+        fs::write(path, serde_json::to_vec(&envelope)?)
+    }
+
+    #[test]
+    fn startup_scan_purges_expired_entries_and_keeps_fresh_metadata() -> Result<(), String> {
+        let _guard = STARTUP_TEST_LOCK
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let root = test_root("purge");
+        let coordinator = DocumentRecoveryCoordinator;
+        coordinator.configure_startup_storage(root.join("recovery"))?;
+        let storage = coordinator.configured_startup_storage()?;
+        let expired = storage
+            .store(
+                RecoveryKind::LocalDocument,
+                Path::new("expired.cdoc"),
+                None,
+                b"old",
+            )
+            .map_err(|error| error.to_string())?;
+        let fresh = storage
+            .store(
+                RecoveryKind::LocalDocument,
+                Path::new("fresh.cdoc"),
+                None,
+                b"new",
+            )
+            .map_err(|error| error.to_string())?;
+        age_entry(&storage, &expired, 1).map_err(|error| error.to_string())?;
+        let recovery_directory = root.join("recovery");
+
+        let entries = coordinator.scan_startup_entries()?;
+        assert_eq!(entries.len(), 1);
+        assert_eq!(entries[0].id, fresh);
+        assert!(!recovery_directory.join(format!("{expired}.json")).exists());
+        assert!(recovery_directory.join(format!("{fresh}.json")).exists());
+        coordinator.configure_startup_storage(test_root("purge-release"))?;
+        fs::remove_dir_all(root).map_err(|error| error.to_string())
+    }
+
+    #[test]
+    fn startup_scan_respects_an_existing_process_lease_and_reconfiguration_releases_old_root()
+    -> Result<(), String> {
+        let _guard = STARTUP_TEST_LOCK
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let first_root = test_root("first");
+        let second_root = test_root("second");
+        let coordinator = DocumentRecoveryCoordinator;
+        coordinator.configure_startup_storage(first_root.join("recovery"))?;
+        let first = coordinator.configured_startup_storage()?;
+        let expired = first
+            .store(
+                RecoveryKind::LocalDocument,
+                Path::new("expired.cdoc"),
+                None,
+                b"old",
+            )
+            .map_err(|error| error.to_string())?;
+        age_entry(&first, &expired, 1).map_err(|error| error.to_string())?;
+        let external_lease = first
+            .acquire_process_lease()
+            .map_err(|error| error.to_string())?;
+        let entries = coordinator.scan_startup_entries()?;
+        assert_eq!(entries.len(), 1, "held process lease keeps expired entry");
+        assert!(
+            first_root
+                .join("recovery")
+                .join(format!("{expired}.json"))
+                .exists()
+        );
+        drop(external_lease);
+
+        coordinator.configure_startup_storage(first_root.join("recovery"))?;
+        assert_eq!(
+            first
+                .purge_expired(u64::MAX)
+                .map_err(|error| error.to_string())?,
+            0,
+            "reconfiguring the same root retains its process lease"
+        );
+
+        coordinator.configure_startup_storage(second_root.join("recovery"))?;
+        let second = coordinator.configured_startup_storage()?;
+        let second_entry = second
+            .store(
+                RecoveryKind::LocalDocument,
+                Path::new("second.cdoc"),
+                None,
+                b"second",
+            )
+            .map_err(|error| error.to_string())?;
+        let entries = coordinator.scan_startup_entries()?;
+        assert_eq!(entries.len(), 1);
+        assert_eq!(entries[0].id, second_entry);
+        age_entry(&second, &second_entry, 1).map_err(|error| error.to_string())?;
+        assert_eq!(
+            first
+                .purge_expired(u64::MAX)
+                .map_err(|error| error.to_string())?,
+            1,
+            "reconfiguring releases the previous root's process lease"
+        );
+        assert_eq!(
+            second
+                .purge_expired(u64::MAX)
+                .map_err(|error| error.to_string())?,
+            0,
+            "the startup scan retains a lease for the newly configured root"
+        );
+        coordinator.configure_startup_storage(test_root("release"))?;
+        assert_eq!(
+            second
+                .purge_expired(u64::MAX)
+                .map_err(|error| error.to_string())?,
+            1,
+            "the second root's expired entry is removable when its lease releases"
+        );
+        fs::remove_dir_all(first_root).map_err(|error| error.to_string())?;
+        fs::remove_dir_all(second_root).map_err(|error| error.to_string())
+    }
 }

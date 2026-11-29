@@ -122,7 +122,7 @@ pub(crate) fn cancel_prepared_document(ticket: u64) {
 
 fn remove_prepared_recovery_entry(lease: Option<RecoverySessionLease>) {
     if let Some(lease) = lease
-        && let Ok(storage) = recovery::recovery_storage_for_cleanup()
+        && let Ok(storage) = recovery::configured_recovery_storage()
     {
         let _ = recovery::RECOVERY_COORDINATOR.remove_leased_entry(&storage, &lease);
     }

@@ -454,6 +454,38 @@ fn opaque_math_carriers_reject_known_ids_duplicated_across_document() {
             if reason == "document.duplicate_node_id: paragraph"
     ));
 
+    let align_with_opaque_cell = |symbol_id: &str| {
+        let mut value: Value = must(serde_json::from_str(&minimal_document(json!([
+            {"type":"paragraph", "id":"outside", "inlines": []},
+            {"type":"align", "id":"align", "rows":[{
+                "id":"row", "cells":[{"schemaVersion":3,"root":{"id":"root","content":[
+                    {"type":"math", "id":symbol_id, "kind":"symbol", "text":"x"},
+                    {"type":"math", "id":"vendor", "kind":"future_kind"}
+                ]}}]
+            }]}
+        ]))));
+        value["requiredFeatures"] = json!([
+            "caret.math.align",
+            "caret.math.content-flow.v2",
+            "caret.paragraph.content-flow.v1"
+        ]);
+        value
+    };
+    let unique_align = align_with_opaque_cell("unique-symbol");
+    let OpenedDocument::SafePreview(preview) = must(open(unique_align.to_string().as_bytes()))
+    else {
+        panic!("unknown math in an Align cell should remain a safe preview");
+    };
+    assert_eq!(
+        must(preview.to_json_value())["document"]["body"][1],
+        unique_align["document"]["body"][1]
+    );
+    assert!(matches!(
+        open(align_with_opaque_cell("outside").to_string().as_bytes()),
+        Err(DocumentError::InvalidDocument(reason))
+            if reason == "document.duplicate_node_id: outside"
+    ));
+
     let mut document = Document::blank();
     document
         .body

@@ -10,6 +10,8 @@
 #include <QUrl>
 #include <QtQml/qqmlregistration.h>
 
+class QFileInfo;
+
 namespace caret {
 
 /// 为保存对话框准备平台文档目录中的默认目标路径。
@@ -25,6 +27,11 @@ class DocumentPathAdapter final : public QObject {
     Q_INVOKABLE QUrl defaultSaveFileUrl() const;
     /// 使用指定 Documents 目录生成默认路径，供无平台副作用的路径验证复用。
     QUrl defaultSaveFileUrlIn(const QString& documents_directory) const;
+    /// 在默认文档目录中为恢复源路径生成备份导出建议 URL。
+    Q_INVOKABLE QUrl recoveryExportFileUrl(const QString& original_path) const;
+    /// 使用指定 Documents 目录生成恢复备份建议 URL，供路径验证复用。
+    QUrl recoveryExportFileUrlIn(const QString& documents_directory,
+                                 const QFileInfo& original_file) const;
     /// 将本地绝对路径转换为文件 URL，供 Save As 对话框定位到当前文档。
     Q_INVOKABLE QUrl localFileUrl(const QString& path) const;
     /// 从文件对话框返回的本地 URL 提取文件系统路径。

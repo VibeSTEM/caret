@@ -9,4 +9,5 @@ class ShellDocumentPathTest final : public ShellTestBase {
   private slots:
     void documentPathAdapterCreatesDefaultSaveLocation();
     void documentPathAdapterConvertsLocalPaths();
+    void documentPathAdapterSuggestsRecoveryExportPaths();
 };

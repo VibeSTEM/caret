@@ -708,6 +708,58 @@ fn retired_math_fields_inside_opaque_subtrees_remain_vendor_data()
 }
 
 #[test]
+fn known_math_inside_custom_environment_is_scanned_beside_opaque_siblings()
+-> Result<(), Box<dyn std::error::Error>> {
+    let mut envelope = blank_envelope()?;
+    envelope["document"]["body"] = json!([{
+        "type":"environment", "scope":"block", "kind":"custom", "id":"custom",
+        "props":{"displayName":"Container"}, "children":[{
+            "type":"equation", "id":"equation", "mathTree":{
+                "schemaVersion":3,
+                "root":{"id":"root","content":[
+                    {"type":"math", "id":"future", "kind":"future_kind",
+                     "sourceRange":{"vendor":"preserve"}},
+                    {"type":"math", "id":"known", "kind":"symbol", "text":"x",
+                     "sourceRange":{"start":0,"end":1}}
+                ]}
+            }
+        }]
+    }]);
+    envelope["requiredFeatures"] = json!([
+        "caret.math.content-flow.v2",
+        "caret.math.equation",
+        "caret.math.syntax.v1",
+        "caret.paragraph.content-flow.v1",
+        "caret.paragraph.layout-settings",
+        "caret.text.default-font-size"
+    ]);
+    assert!(matches!(
+        open(envelope.to_string().as_bytes()),
+        Err(DocumentError::InvalidDocument(reason)) if reason.contains("MathNode.sourceRange")
+    ));
+
+    // Capabilities are still inferred from known carriers nested in a known block environment,
+    // even when an unknown sibling makes that carrier opaque during typed decode.
+    envelope["document"]["body"][0]["children"][0]["mathTree"]["root"]["content"][1]
+        .as_object_mut()
+        .ok_or("known math node should be an object")?
+        .remove("sourceRange");
+    envelope["requiredFeatures"] = json!([
+        "caret.math.content-flow.v2",
+        "caret.math.syntax.v1",
+        "caret.paragraph.content-flow.v1",
+        "caret.paragraph.layout-settings",
+        "caret.text.default-font-size"
+    ]);
+    assert!(matches!(
+        open(envelope.to_string().as_bytes()),
+        Err(DocumentError::InvalidDocument(reason))
+            if reason == "required math capability is missing: caret.math.equation"
+    ));
+    Ok(())
+}
+
+#[test]
 fn known_math_carrier_and_node_ids_are_required_even_with_future_content()
 -> Result<(), Box<dyn std::error::Error>> {
     let malformed = [

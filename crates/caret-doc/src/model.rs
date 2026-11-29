@@ -43,6 +43,33 @@ where
     extra.serialize(serializer)
 }
 
+/// 已知环境节点的存储 scope 与 kind；未知 scope/kind 保持为不透明节点。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum KnownEnvironmentKind {
+    Block(BlockEnvironmentKind),
+    Inline(InlineEnvironmentKind),
+}
+
+/// 在 typed decode 与 raw 文档扫描之间共用环境类型识别，避免已知 kind 列表漂移。
+pub(crate) fn known_environment_kind(
+    object: &serde_json::Map<String, Value>,
+) -> Option<KnownEnvironmentKind> {
+    let scope = object.get("scope").and_then(Value::as_str)?;
+    let kind = object.get("kind").and_then(Value::as_str)?;
+    match scope {
+        "block" => match kind {
+            "section" => Some(KnownEnvironmentKind::Block(BlockEnvironmentKind::Section)),
+            "custom" => Some(KnownEnvironmentKind::Block(BlockEnvironmentKind::Custom)),
+            "alignment" => Some(KnownEnvironmentKind::Block(BlockEnvironmentKind::Alignment)),
+            _ => None,
+        },
+        "inline" => {
+            InlineEnvironmentKind::from_storage_name(kind).map(KnownEnvironmentKind::Inline)
+        }
+        _ => None,
+    }
+}
+
 mod block;
 mod codec;
 mod features;
