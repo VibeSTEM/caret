@@ -315,6 +315,32 @@ fn failed_restore_preparation_leaves_original_recovery_item_available()
 }
 
 #[test]
+fn coordinator_rolls_back_only_the_new_fork_when_recovery_payload_is_invalid()
+-> Result<(), Box<dyn std::error::Error>> {
+    let (root, _cleanup) = recovery_fixture()?;
+    let storage = DocumentRecoveryStorage::new(root.join("recovery"));
+    let id = storage.store(
+        RecoveryKind::LocalDocument,
+        &PathBuf::from("/documents/draft.cdoc"),
+        None,
+        b"invalid payload",
+    )?;
+
+    let error = match DocumentRecoveryCoordinator.prepare_recovery(&storage, &id, 0) {
+        Ok(prepared) => {
+            DocumentRecoveryCoordinator.remove_leased_entry(&storage, &prepared.session_lease)?;
+            return Err("invalid cdoc payload unexpectedly prepared a session".into());
+        }
+        Err(error) => error,
+    };
+
+    assert!(!error.is_empty());
+    assert_eq!(storage.list_entries()?.len(), 1);
+    assert_eq!(storage.load(&id)?.1, b"invalid payload");
+    Ok(())
+}
+
+#[test]
 fn session_recovery_snapshot_is_hidden_until_its_lease_is_released()
 -> Result<(), Box<dyn std::error::Error>> {
     let (root, _cleanup) = recovery_fixture()?;

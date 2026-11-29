@@ -140,5 +140,6 @@
 | 106 | 表格 | [表格接入共享宿主交互与编辑几何](task/106-table-shared-host-interaction.md) | P1 | 045、046、076、080、082、083、027 | L | done |
 | 107 | 排版 | [共享块对齐与公式对齐点](task/107-shared-block-alignment.md) | P2 | 021、026、044、062、068、080、106 | L | implemented |
 | 108 | 质量清理 | [保存替换、拖选与历史的质量整改](task/108-brooks-health-fixes.md) | P1 | 083、099、106 | M | done |
+| 109 | 质量清理 | [恢复准备、拖选安装与撤销回归](task/109-recovery-selection-history.md) | P1 | 085、108 | M | done |
 
 分类描述任务主题；里程碑和实施边界写在对应任务中。任务拆分、状态变更及执行记录以各任务文档为准。

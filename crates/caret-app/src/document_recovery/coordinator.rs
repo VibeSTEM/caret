@@ -7,6 +7,7 @@ use super::{
     DocumentRecoveryStorage, RecoveryError, RecoveryKind, RecoverySessionLease,
     RecoverySnapshotIdentity,
 };
+use crate::document_session::DocumentSessionService;
 use std::path::Path;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Mutex, OnceLock};
@@ -59,6 +60,18 @@ impl RecoveryUpdateGate {
 #[derive(Debug, Clone, Copy, Default)]
 pub struct DocumentRecoveryCoordinator;
 
+/// 已完成恢复 fork、会话构造与持久化绑定的候选会话。
+///
+/// 来源条目继续持有租约，候选会话安装后接管新条目的租约。
+pub struct PreparedRecoveryDocument {
+    pub session: DocumentSessionService,
+    pub snapshot_json: String,
+    pub source_lease: RecoverySessionLease,
+    pub session_lease: RecoverySessionLease,
+    pub binding_generation: u64,
+    pub update_gate: std::sync::Arc<RecoveryUpdateGate>,
+}
+
 fn update_gates()
 -> &'static Mutex<std::collections::HashMap<String, std::sync::Arc<RecoveryUpdateGate>>> {
     static GATES: OnceLock<
@@ -75,6 +88,74 @@ fn pending_leases() -> &'static Mutex<std::collections::HashMap<String, Recovery
 
 /// 恢复条目的应用层异步协调操作。
 impl DocumentRecoveryCoordinator {
+    /// 准备持有恢复条目租约和持久化绑定的候选会话。
+    ///
+    /// 先锁定并读取来源，再检查会话代际，保持错误优先级。准备失败时清理新条目并保留来源。
+    /// 调用方负责票据登记与安装，若这两步失败则用候选租约删除新条目。
+    pub fn prepare_recovery(
+        &self,
+        storage: &DocumentRecoveryStorage,
+        id: &str,
+        expected_session_generation: u64,
+    ) -> Result<PreparedRecoveryDocument, String> {
+        let (envelope, payload, source_lease) = storage
+            .load_for_restore(id)
+            .map_err(|error| error.to_string())?;
+        let next_generation = expected_session_generation
+            .checked_add(1)
+            .ok_or_else(|| "document.session_generation_exhausted".to_owned())?;
+        let (session_id, session_lease) = storage
+            .fork_for_session(&envelope, &payload)
+            .map_err(|error| error.to_string())?;
+
+        let prepared = (|| {
+            let (session, snapshot_json) = DocumentSessionService::prepare_recovery(
+                &payload,
+                session_id.clone(),
+                envelope.original_path.clone(),
+                envelope.baseline_digest.clone(),
+                next_generation,
+            )?;
+            let binding_generation = storage
+                .bind_session(
+                    &session_id,
+                    Path::new(&envelope.original_path),
+                    envelope.baseline_digest.clone(),
+                    session.document_generation(),
+                )
+                .map_err(|error| error.to_string())?;
+            let update_gate = self.gate(&session_id, binding_generation)?;
+            Ok((session, snapshot_json, binding_generation, update_gate))
+        })();
+        match prepared {
+            Ok((session, snapshot_json, binding_generation, update_gate)) => {
+                Ok(PreparedRecoveryDocument {
+                    session,
+                    snapshot_json,
+                    source_lease,
+                    session_lease,
+                    binding_generation,
+                    update_gate,
+                })
+            }
+            Err(error) => {
+                let _ = self.remove_leased_entry(storage, &session_lease);
+                Err(error)
+            }
+        }
+    }
+
+    /// 用现有租约删除条目。只有持久化删除成功后才注销串行更新 gate。
+    pub fn remove_leased_entry(
+        &self,
+        storage: &DocumentRecoveryStorage,
+        lease: &RecoverySessionLease,
+    ) -> Result<(), RecoveryError> {
+        storage.remove_leased(lease)?;
+        self.forget_gate(lease.id());
+        Ok(())
+    }
+
     /// 将用户确认替换的外部版本先备份到恢复区，再原子写入文档快照。
     ///
     /// `target` 是发生外部冲突的文档路径，`bytes` 是待写入的本地文档快照，

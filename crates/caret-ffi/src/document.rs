@@ -8,6 +8,7 @@ use crate::generated::bridge;
 mod autosave;
 mod recovery;
 pub(crate) use autosave::*;
+use caret_app::document_recovery::RecoverySessionLease;
 use caret_app::document_session::{DocumentSaveSnapshot, DocumentSessionService};
 use caret_app::document_storage::DocumentStorage;
 use caret_app::document_view::DocumentViewRuntime;
@@ -22,9 +23,8 @@ pub(super) struct PreparedDocument {
     pub(super) session: DocumentSessionService,
     pub(super) expected_session_generation: u64,
     pub(super) expected_document_generation: u64,
-    pub(super) recovery_source:
-        Option<(String, caret_app::document_recovery::RecoverySessionLease)>,
-    pub(super) recovery_lease: Option<caret_app::document_recovery::RecoverySessionLease>,
+    pub(super) recovery_source: Option<RecoverySessionLease>,
+    pub(super) recovery_lease: Option<RecoverySessionLease>,
     pub(super) recovery_binding_generation: u64,
     pub(super) recovery_update_gate: Option<Arc<recovery::RecoveryUpdateGate>>,
 }
@@ -111,13 +111,20 @@ pub(crate) fn prepare_document_file(
 
 /// 释放尚未安装的候选会话。
 pub(crate) fn cancel_prepared_document(ticket: u64) {
-    if let Ok(mut documents) = prepared_documents().lock()
-        && let Some(mut prepared) = documents.remove(&ticket)
-        && let Some(lease) = prepared.recovery_lease.take()
-        && let Ok(storage) = crate::document::recovery_storage_for_cleanup()
-        && storage.remove_leased(&lease).is_ok()
+    let prepared = prepared_documents()
+        .lock()
+        .ok()
+        .and_then(|mut documents| documents.remove(&ticket));
+    if let Some(prepared) = prepared {
+        remove_prepared_recovery_entry(prepared.recovery_lease);
+    }
+}
+
+fn remove_prepared_recovery_entry(lease: Option<RecoverySessionLease>) {
+    if let Some(lease) = lease
+        && let Ok(storage) = recovery::recovery_storage_for_cleanup()
     {
-        forget_recovery_gate(lease.id());
+        let _ = recovery::RECOVERY_COORDINATOR.remove_leased_entry(&storage, &lease);
     }
 }
 
@@ -141,20 +148,10 @@ pub(crate) fn install_prepared_document(runtime: &mut DocumentRuntime, ticket: u
         Err(error) => Err(format!("error:{error}")),
     };
     if let Err(error) = installed {
-        if let Some(lease) = prepared.recovery_lease.take()
-            && let Ok(storage) = crate::document::recovery_storage_for_cleanup()
-            && storage.remove_leased(&lease).is_ok()
-        {
-            forget_recovery_gate(lease.id());
-        }
+        remove_prepared_recovery_entry(prepared.recovery_lease.take());
         return error;
     }
-    if let Some((_source_id, source_lease)) = prepared.recovery_source.take()
-        && let Ok(storage) = crate::document::recovery_storage_for_cleanup()
-        && storage.remove_leased(&source_lease).is_ok()
-    {
-        forget_recovery_gate(source_lease.id());
-    }
+    remove_prepared_recovery_entry(prepared.recovery_source.take());
     runtime.recovery_lease = prepared.recovery_lease.take();
     runtime.recovery_binding_generation = prepared.recovery_binding_generation;
     runtime.recovery_update_gate = prepared.recovery_update_gate.take();
