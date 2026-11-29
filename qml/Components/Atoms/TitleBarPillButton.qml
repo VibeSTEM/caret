@@ -9,6 +9,9 @@ ThemedToolButton {
     id: button
 
     property bool accent: false
+    // 图标几何使用按钮局部逻辑像素。图标隐藏时返回空矩形。
+    readonly property rect iconBounds: mainIcon.visible ? Qt.rect(pillContent.x + mainIcon.x, pillContent.y + mainIcon.y, mainIcon.width, mainIcon.height) : Qt.rect(0, 0, 0, 0)
+    readonly property rect caretBounds: caretIcon.visible ? Qt.rect(pillContent.x + caretIcon.x, pillContent.y + caretIcon.y, caretIcon.width, caretIcon.height) : Qt.rect(0, 0, 0, 0)
 
     font.pixelSize: Theme.fontSmall
     iconSize: Theme.iconSizeDefault
@@ -29,7 +32,6 @@ ThemedToolButton {
 
         ThemedIcon {
             id: mainIcon
-            objectName: "titleBarPillButtonIcon"
             anchors.left: parent.left
             anchors.verticalCenter: parent.verticalCenter
             visible: button.iconName !== ""
@@ -75,7 +77,6 @@ ThemedToolButton {
 
         ThemedIcon {
             id: caretIcon
-            objectName: "titleBarPillButtonCaret"
             anchors.right: parent.right
             anchors.verticalCenter: parent.verticalCenter
             visible: button.showCaret
@@ -86,7 +87,6 @@ ThemedToolButton {
     }
 
     background: Rectangle {
-        objectName: "titleBarPillButtonBackground"
         radius: button.cornerRadius
         color: {
             if (button.accent)

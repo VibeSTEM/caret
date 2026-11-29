@@ -10,16 +10,25 @@ pub const MAX_DOCUMENT_NESTING_DEPTH: usize = 64;
 
 impl Document {
     pub fn validate(&self) -> Result<(), ModelError> {
-        self.validate_with_template_semantics(true)
+        self.validate_with_template_semantics(true, false)
     }
 
     pub(crate) fn validate_for_safe_preview(&self) -> Result<(), ModelError> {
-        self.validate_with_template_semantics(false)
+        self.validate_with_template_semantics(false, false)
+    }
+
+    /// 校验经 `.cdoc` 解码器确认的载体，包括因未知子节点而保留的已知数学 ID。
+    pub(crate) fn validate_decoded(
+        &self,
+        validate_template_semantics: bool,
+    ) -> Result<(), ModelError> {
+        self.validate_with_template_semantics(validate_template_semantics, true)
     }
 
     fn validate_with_template_semantics(
         &self,
         validate_template_semantics: bool,
+        scan_decoded_opaque_math_ids: bool,
     ) -> Result<(), ModelError> {
         reject_unknown_extra("Document", &self.extra)?;
         reject_unknown_extra("DocumentSettings", &self.global_settings.extra)?;
@@ -87,7 +96,14 @@ impl Document {
         }
         let mut count = 0usize;
         for block in &self.body {
-            validate_block(block, 0, 0, &mut ids, &mut count)?;
+            validate_block(
+                block,
+                0,
+                0,
+                &mut ids,
+                &mut count,
+                scan_decoded_opaque_math_ids,
+            )?;
         }
         if validate_template_semantics {
             let templates =
@@ -334,10 +350,17 @@ fn validate_block<'a>(
     table_depth: usize,
     ids: &mut HashSet<&'a str>,
     node_count: &mut usize,
+    scan_decoded_opaque_math_ids: bool,
 ) -> Result<(), ModelError> {
     validate_depth(depth, node_count)?;
     match block {
-        Block::Paragraph(paragraph) => validate_paragraph(paragraph, depth, ids, node_count),
+        Block::Paragraph(paragraph) => validate_paragraph(
+            paragraph,
+            depth,
+            ids,
+            node_count,
+            scan_decoded_opaque_math_ids,
+        ),
         Block::Equation(equation) => {
             reject_unknown_extra("Equation", &equation.extra)?;
             insert_id(ids, &equation.id)?;
@@ -380,14 +403,34 @@ fn validate_block<'a>(
                 ));
             }
             for child in &environment.children {
-                validate_block(child, depth + 1, table_depth, ids, node_count)?;
+                validate_block(
+                    child,
+                    depth + 1,
+                    table_depth,
+                    ids,
+                    node_count,
+                    scan_decoded_opaque_math_ids,
+                )?;
             }
             if let Some(title) = &environment.title {
-                validate_paragraph(title, depth + 1, ids, node_count)?;
+                validate_paragraph(
+                    title,
+                    depth + 1,
+                    ids,
+                    node_count,
+                    scan_decoded_opaque_math_ids,
+                )?;
             }
             Ok(())
         }
-        Block::Table(table) => validate_table(table, depth, table_depth, ids, node_count),
+        Block::Table(table) => validate_table(
+            table,
+            depth,
+            table_depth,
+            ids,
+            node_count,
+            scan_decoded_opaque_math_ids,
+        ),
         Block::ExplicitBreak(page_break) => {
             reject_unknown_extra("ExplicitBreak", &page_break.extra)?;
             if !page_break.is_page() {
@@ -397,6 +440,9 @@ fn validate_block<'a>(
                 )));
             }
             Ok(())
+        }
+        Block::Opaque(node) if scan_decoded_opaque_math_ids => {
+            validate_opaque_math_ids(&node.raw, ids)
         }
         Block::Opaque(_) => Ok(()),
     }
@@ -414,6 +460,7 @@ fn validate_table<'a>(
     table_depth: usize,
     ids: &mut HashSet<&'a str>,
     node_count: &mut usize,
+    scan_decoded_opaque_math_ids: bool,
 ) -> Result<(), ModelError> {
     insert_id(ids, &table.id)?;
     if table_depth >= MAX_TABLE_NESTING {
@@ -451,7 +498,14 @@ fn validate_table<'a>(
                 ));
             }
             for child in &cell.blocks {
-                validate_block(child, depth + 1, table_depth + 1, ids, node_count)?;
+                validate_block(
+                    child,
+                    depth + 1,
+                    table_depth + 1,
+                    ids,
+                    node_count,
+                    scan_decoded_opaque_math_ids,
+                )?;
             }
         }
     }
@@ -539,6 +593,7 @@ fn validate_paragraph<'a>(
     depth: usize,
     ids: &mut HashSet<&'a str>,
     node_count: &mut usize,
+    scan_decoded_opaque_math_ids: bool,
 ) -> Result<(), ModelError> {
     validate_depth(depth, node_count)?;
     insert_id(ids, &paragraph.id)?;
@@ -569,7 +624,13 @@ fn validate_paragraph<'a>(
         ));
     }
     for content in &paragraph.inlines {
-        validate_paragraph_content(content, depth + 1, ids, node_count)?;
+        validate_paragraph_content(
+            content,
+            depth + 1,
+            ids,
+            node_count,
+            scan_decoded_opaque_math_ids,
+        )?;
     }
     Ok(())
 }
@@ -579,6 +640,7 @@ fn validate_paragraph_content<'a>(
     depth: usize,
     ids: &mut HashSet<&'a str>,
     node_count: &mut usize,
+    scan_decoded_opaque_math_ids: bool,
 ) -> Result<(), ModelError> {
     validate_depth(depth, node_count)?;
     match content {
@@ -609,13 +671,32 @@ fn validate_paragraph_content<'a>(
                 ));
             }
             for child in &environment.children {
-                validate_paragraph_content(child, depth + 1, ids, node_count)?;
+                validate_paragraph_content(
+                    child,
+                    depth + 1,
+                    ids,
+                    node_count,
+                    scan_decoded_opaque_math_ids,
+                )?;
             }
             Ok(())
         }
         ParagraphContent::SoftBreak(value) => reject_unknown_extra("SoftBreak", &value.extra),
+        ParagraphContent::Opaque(node) if scan_decoded_opaque_math_ids => {
+            validate_opaque_math_ids(&node.raw, ids)
+        }
         ParagraphContent::Opaque(_) => Ok(()),
     }
+}
+
+fn validate_opaque_math_ids<'a>(
+    raw: &'a Value,
+    ids: &mut HashSet<&'a str>,
+) -> Result<(), ModelError> {
+    if let Some(id) = super::codec::opaque_math_id_conflict(raw, ids) {
+        return Err(ModelError::DuplicateNodeId(id.to_owned()));
+    }
+    Ok(())
 }
 
 fn contains_inline_alignment(content: &ParagraphContent) -> bool {

@@ -346,6 +346,137 @@ fn ffi_auto_save_captures_and_marks_only_the_written_revision() {
 }
 
 #[test]
+fn ffi_late_auto_save_keeps_recovery_until_the_current_revision_is_saved() -> std::io::Result<()> {
+    use caret_app::document_recovery::{DocumentRecoveryStorage, RecoveryKind};
+
+    let root = std::env::temp_dir().join(format!(
+        "caret-ffi-late-autosave-{}-{}",
+        std::process::id(),
+        SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap_or_default()
+            .as_nanos()
+    ));
+    std::fs::create_dir(&root)?;
+    let _cleanup = core::mem::DropGuard::new(root.clone(), |path| {
+        let _ = std::fs::remove_dir_all(path);
+    });
+    let _configuration = RECOVERY_TEST_CONFIGURATION
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    assert!(configure_document_recovery(root.to_string_lossy().into_owned()).is_empty());
+    let storage = DocumentRecoveryStorage::new(root.join("recovery"));
+    let path = root.join("document.cdoc");
+    let path_text = path.to_string_lossy().into_owned();
+    let mut runtime = new_blank_document_runtime();
+
+    let initial = document_save_snapshot(&mut runtime);
+    assert!(initial.error.is_empty(), "{}", initial.error);
+    assert!(write_document_file(path_text.clone(), initial.bytes).is_empty());
+    assert!(
+        !mark_document_saved_json(
+            &mut runtime,
+            initial.session_generation,
+            initial.document_generation,
+            initial.history_state_id,
+            path_text.clone(),
+            initial.content_digest,
+        )
+        .starts_with("error:")
+    );
+
+    assert!(!insert_text_json(&mut runtime, "revision one".to_owned()).starts_with("error:"));
+    let first = document_save_snapshot(&mut runtime);
+    assert!(first.error.is_empty(), "{}", first.error);
+    let id = storage
+        .store(
+            RecoveryKind::LocalDocument,
+            &path,
+            Some(first.baseline_digest.clone()),
+            &first.bytes,
+        )
+        .map_err(std::io::Error::other)?;
+    assert!(
+        crate::document::set_document_recovery_id(
+            &mut runtime,
+            first.session_generation,
+            first.document_generation,
+            first.recovery_binding_generation,
+            id.clone(),
+            path_text.clone(),
+            first.baseline_digest,
+        )
+        .is_empty()
+    );
+
+    set_document_auto_save_enabled(&mut runtime, true);
+    let deadline: serde_json::Value =
+        serde_json::from_str(&auto_save_deadline_json(&runtime)).map_err(std::io::Error::other)?;
+    let generation = deadline["generation"]
+        .as_str()
+        .and_then(|value| value.parse::<u64>().ok())
+        .unwrap_or_default();
+    runtime.monotonic_origin = Instant::now() - Duration::from_secs(3);
+    let captured = auto_save_deadline_fired(&mut runtime, first.session_generation, generation);
+    assert!(captured.error.is_empty(), "{}", captured.error);
+    assert!(!captured.stale_deadline);
+    assert_eq!(captured.recovery_id, id);
+    assert!(write_document_file(path_text.clone(), captured.bytes.clone()).is_empty());
+
+    assert!(!insert_text_json(&mut runtime, " revision two".to_owned()).starts_with("error:"));
+    let stale_result = auto_save_write_finished(
+        &mut runtime,
+        captured.session_generation,
+        captured.document_generation,
+        captured.history_state_id,
+        path_text.clone(),
+        captured.content_digest,
+        true,
+    );
+    assert!(stale_result.contains("delayMs"), "{stale_result}");
+    let status: serde_json::Value =
+        serde_json::from_str(&document_status_json(&mut runtime)).map_err(std::io::Error::other)?;
+    assert!(status["dirty"].as_bool().unwrap_or(false));
+    assert_eq!(status["recoveryId"], id);
+    assert_eq!(std::fs::read(&path)?, captured.bytes);
+    assert!(storage.list().map_err(std::io::Error::other)?.contains(&id));
+
+    runtime.monotonic_origin -= Duration::from_secs(3);
+    let deadline = runtime
+        .lifecycle
+        .next_deadline(runtime.monotonic_origin.elapsed())
+        .ok_or_else(|| std::io::Error::other("missing follow-up AutoSave deadline"))?;
+    assert!(!deadline.is_recovery_update());
+    let current = auto_save_deadline_fired(
+        &mut runtime,
+        deadline.session_generation(),
+        deadline.generation(),
+    );
+    assert!(current.error.is_empty(), "{}", current.error);
+    assert!(!current.stale_deadline);
+    assert_eq!(
+        current.document_generation,
+        captured.document_generation + 1
+    );
+    assert!(write_document_file(path_text.clone(), current.bytes.clone()).is_empty());
+    let saved = auto_save_write_finished(
+        &mut runtime,
+        current.session_generation,
+        current.document_generation,
+        current.history_state_id,
+        path_text,
+        current.content_digest,
+        true,
+    );
+    let status: serde_json::Value = serde_json::from_str(&saved).map_err(std::io::Error::other)?;
+    assert_eq!(status["dirty"], false);
+    assert_eq!(status["recoveryId"], "");
+    assert_eq!(std::fs::read(&path)?, current.bytes);
+    assert!(!storage.list().map_err(std::io::Error::other)?.contains(&id));
+    Ok(())
+}
+
+#[test]
 fn ffi_glyph_frame_uses_binary_pixels_and_reports_invalid_geometry() {
     let mut runtime = new_blank_document_runtime();
     assert!(!insert_text_json(&mut runtime, "Caret".to_owned()).starts_with("error:"));

@@ -362,11 +362,8 @@ pub fn open(bytes: &[u8]) -> Result<OpenedDocument, DocumentError> {
             .theme
             .as_ref()
             .is_none_or(|theme| theme.format_version == CURRENT_THEME_FORMAT_VERSION);
-    if can_validate_template_schema {
-        file.document.validate()?;
-    } else {
-        file.document.validate_for_safe_preview()?;
-    }
+    file.document
+        .validate_decoded(can_validate_template_schema)?;
     validate_media(&file.media)?;
     let mut reasons: Vec<PreviewReason> = features
         .iter()

@@ -1,6 +1,9 @@
 use caret_app::document_session::DocumentSessionService;
 use caret_app::document_storage::{DocumentStorage, DocumentStorageError};
-use caret_doc::{CdocFile, Document, DocumentError, OpenedDocument, open};
+use caret_doc::{
+    Block, CdocFile, Document, DocumentError, NodeId, OpaqueNode, OpenedDocument, Paragraph,
+    ParagraphContent, open,
+};
 use serde_json::{Value, json};
 use std::fs;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -347,6 +350,139 @@ fn duplicate_node_ids_and_multiple_page_sections_are_rejected() {
         open(multiple_pages.to_string().as_bytes()),
         Err(DocumentError::InvalidDocument(_))
     ));
+}
+
+#[test]
+fn opaque_math_carriers_reject_known_ids_duplicated_across_document() {
+    let source = |math_id: &str, with_unknown: bool| {
+        let mut value: Value = must(serde_json::from_str(&minimal_document(json!([
+            {"type": "paragraph", "id": "p", "inlines": []},
+            {
+                "type": "equation", "id": "eq", "mathTree": {
+                    "schemaVersion": 3,
+                    "root": {"id": "root", "content": [
+                        {"type": "math", "id": math_id, "kind": "symbol", "text": "x"}
+                    ]}
+                }
+            }
+        ]))));
+        value["requiredFeatures"] = json!([
+            "caret.math.content-flow.v2",
+            "caret.math.equation",
+            "caret.paragraph.content-flow.v1"
+        ]);
+        if with_unknown {
+            let Some(content) =
+                value["document"]["body"][1]["mathTree"]["root"]["content"].as_array_mut()
+            else {
+                panic!("equation content should be an array");
+            };
+            content.push(json!({"type": "math", "id": "vendor", "kind": "future_kind"}));
+        }
+        value
+    };
+
+    assert!(matches!(
+        open(source("unique", false).to_string().as_bytes()),
+        Ok(OpenedDocument::Editable(_))
+    ));
+    assert!(matches!(
+        open(source("p", false).to_string().as_bytes()),
+        Err(DocumentError::InvalidDocument(reason))
+            if reason == "document.duplicate_node_id: p"
+    ));
+    assert!(matches!(
+        open(source("p", true).to_string().as_bytes()),
+        Err(DocumentError::InvalidDocument(reason))
+            if reason == "document.duplicate_node_id: p"
+    ));
+
+    let unique_unknown = source("unique", true);
+    let OpenedDocument::SafePreview(preview) = must(open(unique_unknown.to_string().as_bytes()))
+    else {
+        panic!("unknown math content should remain a read-only preview");
+    };
+    assert_eq!(
+        must(preview.to_json_value())["document"]["body"][1],
+        unique_unknown["document"]["body"][1]
+    );
+
+    let mut inline_math: Value = must(serde_json::from_str(&minimal_document(json!([{
+        "type": "paragraph", "id": "paragraph", "inlines": [{
+            "type": "inlineMath", "id": "inline", "mathTree": {
+                "schemaVersion": 3,
+                "root": {"id": "root", "content": [
+                    {"type": "math", "id": "page-1", "kind": "symbol", "text": "x"},
+                    {"type": "math", "id": "vendor", "kind": "future_kind"}
+                ]}
+            }
+        }]
+    }]))));
+    inline_math["requiredFeatures"] = json!([
+        "caret.math.content-flow.v2",
+        "caret.math.inline",
+        "caret.paragraph.content-flow.v1"
+    ]);
+    assert!(matches!(
+        open(inline_math.to_string().as_bytes()),
+        Err(DocumentError::InvalidDocument(reason))
+            if reason == "document.duplicate_node_id: page-1"
+    ));
+
+    let mut align: Value = must(serde_json::from_str(&minimal_document(json!([
+        {"type": "paragraph", "id": "paragraph", "inlines": []},
+        {
+            "type": "align", "id": "align", "rows": [{
+                "id": "paragraph", "cells": [{
+                    "schemaVersion": 3,
+                    "root": {"id": "root", "content": [
+                        {"type": "math", "id": "known", "kind": "symbol", "text": "x"},
+                        {"type": "math", "id": "vendor", "kind": "future_kind"}
+                    ]}
+                }]
+            }]
+        }
+    ]))));
+    align["requiredFeatures"] = json!([
+        "caret.math.align",
+        "caret.math.content-flow.v2",
+        "caret.paragraph.content-flow.v1"
+    ]);
+    assert!(matches!(
+        open(align.to_string().as_bytes()),
+        Err(DocumentError::InvalidDocument(reason))
+            if reason == "document.duplicate_node_id: paragraph"
+    ));
+
+    let mut document = Document::blank();
+    document
+        .body
+        .push(Block::Opaque(OpaqueNode { raw: json!(42) }));
+    assert!(document.validate().is_ok());
+
+    let mut future_schema_opaque = Document::blank();
+    future_schema_opaque.body.push(Block::Opaque(OpaqueNode {
+        raw: json!({
+            "type": "equation",
+            "id": "page-1",
+            "mathTree": {"schemaVersion": 999, "root": {"id": "page-1", "content": []}}
+        }),
+    }));
+    assert!(future_schema_opaque.validate().is_ok());
+
+    let mut misplaced_known_carrier = Document::blank();
+    let mut paragraph = Paragraph::empty(must(NodeId::parse("paragraph")));
+    paragraph.inlines.push(ParagraphContent::Opaque(OpaqueNode {
+        raw: json!({
+            "type": "equation",
+            "id": "page-1",
+            "mathTree": {"schemaVersion": 3, "root": {"id": "root", "content": []}}
+        }),
+    }));
+    misplaced_known_carrier
+        .body
+        .push(Block::Paragraph(paragraph));
+    assert!(misplaced_known_carrier.validate().is_ok());
 }
 
 #[test]

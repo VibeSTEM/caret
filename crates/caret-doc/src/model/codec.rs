@@ -5,7 +5,7 @@
 
 use super::*;
 use serde_json::Map;
-use std::collections::BTreeSet;
+use std::collections::HashSet;
 
 pub(crate) fn block_from_value(value: Value) -> Result<Block, ModelError> {
     let Some(object) = value.as_object() else {
@@ -16,7 +16,7 @@ pub(crate) fn block_from_value(value: Value) -> Result<Block, ModelError> {
     match object.get("type").and_then(Value::as_str) {
         Some("equation") => {
             reject_known_fields(object, &["type", "id", "mathTree"], "equation")?;
-            let mut ids = BTreeSet::new();
+            let mut ids = HashSet::new();
             if !valid_node_id(object) || !insert_known_id(object, &mut ids) {
                 return Err(invalid_math_encoding("equation id"));
             }
@@ -93,7 +93,7 @@ pub(crate) fn paragraph_content_from_value(value: Value) -> Result<ParagraphCont
     match object.get("type").and_then(Value::as_str) {
         Some("inlineMath") => {
             reject_known_fields(object, &["type", "id", "mathTree"], "inlineMath")?;
-            let mut ids = BTreeSet::new();
+            let mut ids = HashSet::new();
             if !valid_node_id(object) || !insert_known_id(object, &mut ids) {
                 return Err(invalid_math_encoding("inlineMath id"));
             }
@@ -295,7 +295,7 @@ fn valid_node_id(object: &Map<String, Value>) -> bool {
 /// 只接受当前 `schemaVersion`，更高或更低的版本都按格式错误拒绝，不做向前兼容；
 /// 当前 schema 内的已知节点严格校验，未知节点类型仍保留为不透明数据。
 pub(crate) fn supported_math_tree(value: Option<&Value>) -> MathTreeSupport {
-    supported_math_tree_with_ids(value, &mut BTreeSet::new())
+    supported_math_tree_with_ids(value, &mut HashSet::new())
 }
 
 /// 判定整棵原始数学树，并把其中已知节点的 ID 收集到 `ids`。
@@ -305,9 +305,9 @@ pub(crate) fn supported_math_tree(value: Option<&Value>) -> MathTreeSupport {
 /// 单独收集。
 /// 版本判定与 [`supported_math_tree`] 一致：任何不匹配的 `schemaVersion` 都是
 /// `Invalid`，未知节点类型才返回 `FutureOpaque`。
-fn supported_math_tree_with_ids(
-    value: Option<&Value>,
-    ids: &mut BTreeSet<String>,
+fn supported_math_tree_with_ids<'a>(
+    value: Option<&'a Value>,
+    ids: &mut HashSet<&'a str>,
 ) -> MathTreeSupport {
     let Some(tree) = value.and_then(Value::as_object) else {
         return MathTreeSupport::Invalid;
@@ -328,72 +328,127 @@ fn supported_math_tree_with_ids(
     if support == MathTreeSupport::Invalid {
         return support;
     }
-    if support == MathTreeSupport::FutureOpaque && !known_math_ids_are_unique(root, ids) {
+    if support == MathTreeSupport::FutureOpaque
+        && first_duplicate_known_math_id(root, ids).is_some()
+    {
         return MathTreeSupport::Invalid;
     }
     support
 }
 
-fn known_math_ids_are_unique(flow: &Value, ids: &mut BTreeSet<String>) -> bool {
-    let Some(flow) = flow.as_object() else {
-        return false;
-    };
-    if !insert_known_id(flow, ids) {
-        return false;
+fn first_duplicate_known_math_id<'a>(
+    flow: &'a Value,
+    ids: &mut HashSet<&'a str>,
+) -> Option<&'a str> {
+    let flow = flow.as_object()?;
+    if let Some(id) = duplicate_known_id(flow, ids) {
+        return Some(id);
     }
-    let Some(content) = flow.get("content").and_then(Value::as_array) else {
-        return false;
-    };
+    let content = flow.get("content").and_then(Value::as_array)?;
     content
         .iter()
-        .all(|item| known_math_ids_are_unique_in_content(item, ids))
+        .find_map(|item| first_duplicate_known_id_in_content(item, ids))
 }
 
-fn known_math_ids_are_unique_in_content(value: &Value, ids: &mut BTreeSet<String>) -> bool {
-    let Some(object) = value.as_object() else {
-        return false;
-    };
+fn first_duplicate_known_id_in_content<'a>(
+    value: &'a Value,
+    ids: &mut HashSet<&'a str>,
+) -> Option<&'a str> {
+    let object = value.as_object()?;
     if object.get("type").and_then(Value::as_str) == Some("math") {
-        let Some(kind) = object.get("kind").and_then(Value::as_str) else {
-            return false;
-        };
-        if serde_json::from_value::<super::MathNodeKind>(Value::String(kind.to_owned())).is_err() {
-            return true;
+        let kind = object.get("kind").and_then(Value::as_str)?;
+        let _ =
+            serde_json::from_value::<super::MathNodeKind>(Value::String(kind.to_owned())).ok()?;
+        if let Some(id) = duplicate_known_id(object, ids) {
+            return Some(id);
         }
-        return insert_known_id(object, ids)
-            && object.get("children").is_none_or(|children| {
-                children.as_array().is_some_and(|children| {
-                    children
-                        .iter()
-                        .all(|child| known_math_ids_are_unique(child, ids))
-                })
+        return object
+            .get("children")
+            .and_then(Value::as_array)
+            .and_then(|children| {
+                children
+                    .iter()
+                    .find_map(|child| first_duplicate_known_math_id(child, ids))
             });
     }
     if object.get("type").and_then(Value::as_str) == Some("environment")
         && object.get("scope").and_then(Value::as_str) == Some("inline")
     {
-        let Some(kind) = object.get("kind").and_then(Value::as_str) else {
-            return false;
-        };
-        return InlineEnvironmentKind::from_storage_name(kind).is_none()
-            || (insert_known_id(object, ids)
-                && object
-                    .get("children")
-                    .and_then(Value::as_array)
-                    .is_some_and(|children| {
-                        children
-                            .iter()
-                            .all(|child| known_math_ids_are_unique_in_content(child, ids))
-                    }));
+        let kind = object.get("kind").and_then(Value::as_str)?;
+        let _ = InlineEnvironmentKind::from_storage_name(kind)?;
+        if let Some(id) = duplicate_known_id(object, ids) {
+            return Some(id);
+        }
+        return object
+            .get("children")
+            .and_then(Value::as_array)
+            .and_then(|children| {
+                children
+                    .iter()
+                    .find_map(|child| first_duplicate_known_id_in_content(child, ids))
+            });
     }
-    true
+    None
 }
 
-fn insert_known_id(object: &Map<String, Value>, ids: &mut BTreeSet<String>) -> bool {
+fn insert_known_id<'a>(object: &'a Map<String, Value>, ids: &mut HashSet<&'a str>) -> bool {
     object
         .get("id")
         .and_then(Value::as_str)
-        .is_some_and(|id| ids.insert(id.to_owned()))
+        .is_some_and(|id| ids.insert(id))
+}
+
+fn duplicate_known_id<'a>(
+    object: &'a Map<String, Value>,
+    ids: &mut HashSet<&'a str>,
+) -> Option<&'a str> {
+    object
+        .get("id")
+        .and_then(Value::as_str)
+        .filter(|id| !ids.insert(id))
+}
+
+/// 将 opaque Equation、InlineMath 或 Align 载体中的已知 ID 合并到文档级集合。
+/// 未知数学节点由 `first_duplicate_known_math_id` 作为子树边界跳过。
+pub(super) fn opaque_math_id_conflict<'a>(
+    value: &'a Value,
+    ids: &mut HashSet<&'a str>,
+) -> Option<&'a str> {
+    let object = value.as_object()?;
+    match object.get("type").and_then(Value::as_str) {
+        Some("equation") | Some("inlineMath") => duplicate_known_id(object, ids).or_else(|| {
+            object
+                .get("mathTree")
+                .and_then(Value::as_object)
+                .and_then(|tree| tree.get("root"))
+                .and_then(|root| first_duplicate_known_math_id(root, ids))
+        }),
+        Some("align") => {
+            if let Some(id) = duplicate_known_id(object, ids) {
+                return Some(id);
+            }
+            object
+                .get("rows")
+                .and_then(Value::as_array)
+                .and_then(|rows| {
+                    rows.iter().find_map(|row| {
+                        let row = row.as_object()?;
+                        if let Some(id) = duplicate_known_id(row, ids) {
+                            return Some(id);
+                        }
+                        row.get("cells")
+                            .and_then(Value::as_array)
+                            .and_then(|cells| {
+                                cells.iter().find_map(|cell| {
+                                    cell.get("root")
+                                        .and_then(|root| first_duplicate_known_math_id(root, ids))
+                                })
+                            })
+                    })
+                })
+        }
+        _ => None,
+    }
 }
 
 fn supported_math_flow(value: &Value, parent: Option<super::MathNodeKind>) -> MathTreeSupport {
@@ -528,7 +583,7 @@ fn supported_align(object: &Map<String, Value>) -> MathTreeSupport {
     let Some(rows) = object.get("rows").and_then(Value::as_array) else {
         return MathTreeSupport::Invalid;
     };
-    let mut ids = BTreeSet::new();
+    let mut ids = HashSet::new();
     if !insert_known_id(object, &mut ids) {
         return MathTreeSupport::Invalid;
     }
@@ -555,7 +610,7 @@ fn supported_align(object: &Map<String, Value>) -> MathTreeSupport {
             // 未知节点导致整格转为 Opaque 时，本检查仍可发现已知兄弟间的重复 ID。
             let ids_are_unique = cell
                 .get("root")
-                .is_none_or(|root| known_math_ids_are_unique(root, &mut ids));
+                .is_none_or(|root| first_duplicate_known_math_id(root, &mut ids).is_none());
             state.combine(if ids_are_unique {
                 tree_support
             } else {

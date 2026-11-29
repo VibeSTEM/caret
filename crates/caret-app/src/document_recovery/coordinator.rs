@@ -72,6 +72,21 @@ pub struct PreparedRecoveryDocument {
     pub update_gate: std::sync::Arc<RecoveryUpdateGate>,
 }
 
+/// 一次保存完成回报所绑定的会话、文档修订与历史状态身份。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct RecoverySaveCompletion {
+    pub session_generation: u64,
+    pub document_revision: u64,
+    pub history_state_id: u64,
+}
+
+/// 活动文档持有的恢复租约、持久化绑定代际和异步更新 gate。
+pub struct RecoverySessionBinding<'a> {
+    pub lease: &'a mut Option<RecoverySessionLease>,
+    pub generation: &'a mut u64,
+    pub update_gate: &'a mut Option<std::sync::Arc<RecoveryUpdateGate>>,
+}
+
 fn update_gates()
 -> &'static Mutex<std::collections::HashMap<String, std::sync::Arc<RecoveryUpdateGate>>> {
     static GATES: OnceLock<
@@ -499,6 +514,58 @@ impl DocumentRecoveryCoordinator {
             lifecycle.resume_recovery_revision(session.document_generation(), now);
         }
         Ok(lifecycle.next_deadline(now))
+    }
+
+    /// 删除已持久化保存或用户丢弃的会话恢复项，并原子解除其会话绑定。
+    ///
+    /// 删除失败时保留所有会话字段、gate、租约和刷新策略，调用方可继续显示并更新恢复项。
+    pub fn cleanup_bound_session(
+        &self,
+        storage: &DocumentRecoveryStorage,
+        session: &mut DocumentSessionService,
+        lifecycle: &mut crate::document_lifecycle::DocumentLifecycleService,
+        binding: &mut RecoverySessionBinding<'_>,
+    ) -> Result<bool, RecoveryError> {
+        let Some(id) = session.recovery_id().map(str::to_owned) else {
+            return Ok(false);
+        };
+        let removed = match binding.lease.as_ref() {
+            Some(lease) if lease.id() == id => self.remove_leased_entry(storage, lease),
+            _ => storage.remove(&id).map(|()| self.forget_gate(&id)),
+        };
+        removed?;
+
+        // 删除期间独占借用 session，成功删除后恢复项身份不会变化。
+        let _ = session.clear_recovery_id();
+        *binding.generation = binding.generation.saturating_add(1);
+        *binding.update_gate = None;
+        *binding.lease = None;
+        lifecycle.set_recovery_enabled(false);
+        Ok(true)
+    }
+
+    /// 仅当成功保存回报仍对应当前会话、修订与历史状态时清理恢复项。
+    pub fn cleanup_recovery_after_saved(
+        &self,
+        storage: Option<&DocumentRecoveryStorage>,
+        session: &mut DocumentSessionService,
+        lifecycle: &mut crate::document_lifecycle::DocumentLifecycleService,
+        binding: &mut RecoverySessionBinding<'_>,
+        completion: RecoverySaveCompletion,
+    ) -> Result<bool, RecoveryError> {
+        if session.session_generation() != completion.session_generation
+            || session.document_generation() != completion.document_revision
+            || session.history_state_id() != completion.history_state_id
+        {
+            return Ok(false);
+        }
+        let cleaned = if let Some(storage) = storage {
+            self.cleanup_bound_session(storage, session, lifecycle, binding)?
+        } else {
+            false
+        };
+        lifecycle.set_recovery_enabled(session.recovery_id().is_some());
+        Ok(cleaned)
     }
 
     /// 将冲突创建的恢复副本绑定到活动会话，并安装对应租约与刷新策略。

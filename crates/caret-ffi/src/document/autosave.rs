@@ -184,7 +184,7 @@ pub(crate) fn auto_save_write_finished(
     succeeded: bool,
 ) -> String {
     let now = runtime.monotonic_origin.elapsed();
-    let (current, current_history_state_id) = match &mut runtime.runtime {
+    let current = match &mut runtime.runtime {
         Ok(session) => {
             if session.session_generation() != session_generation {
                 return "error:document.stale_save_completion".to_owned();
@@ -200,15 +200,20 @@ pub(crate) fn auto_save_write_finished(
             {
                 return "error:document.stale_save_completion".to_owned();
             }
-            (session.document_generation(), session.history_state_id())
+            session.document_generation()
         }
         Err(error) => return format!("error:{error}"),
     };
     let _ = runtime
         .lifecycle
         .auto_save_finished(document_generation, succeeded, now);
-    if succeeded && current == document_generation && current_history_state_id == history_state_id {
-        clear_recovery_after_saved(runtime);
+    if succeeded {
+        clear_recovery_after_saved(
+            runtime,
+            session_generation,
+            document_generation,
+            history_state_id,
+        );
     }
     if current == document_generation {
         document_status_json(runtime)
