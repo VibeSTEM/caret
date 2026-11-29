@@ -25,6 +25,31 @@ const HISTORY_ACTION_LIMIT: usize = 256;
 const HISTORY_MEMORY_LIMIT: usize = 64 * 1024 * 1024;
 const ESTIMATED_BRANCH_OVERHEAD_BYTES: usize = 64;
 
+#[derive(Clone, Copy)]
+enum HistoryDirection {
+    Undo,
+    Redo,
+}
+
+impl HistoryDirection {
+    fn is_undo(self) -> bool {
+        matches!(self, Self::Undo)
+    }
+
+    fn is_redo(self) -> bool {
+        matches!(self, Self::Redo)
+    }
+
+    /// 按方向返回待校验的当前快照与恢复目标。
+    fn snapshots<'a, T>(self, before: &'a T, after: &'a T) -> (&'a T, &'a T) {
+        if self.is_undo() {
+            (after, before)
+        } else {
+            (before, after)
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) struct LatinFontFamilyState {
     default_family: Option<String>,
@@ -761,14 +786,14 @@ impl DocumentPatch {
     }
 
     pub(super) fn undo(&self, document: &mut Document) -> bool {
-        self.apply_transactionally(document, true)
+        self.apply_transactionally(document, HistoryDirection::Undo)
     }
 
     pub(super) fn redo(&self, document: &mut Document) -> bool {
-        self.apply_transactionally(document, false)
+        self.apply_transactionally(document, HistoryDirection::Redo)
     }
 
-    fn apply_transactionally(&self, document: &mut Document, undo: bool) -> bool {
+    fn apply_transactionally(&self, document: &mut Document, direction: HistoryDirection) -> bool {
         if matches!(self, Self::PendingStyle) {
             return true;
         }
@@ -777,14 +802,14 @@ impl DocumentPatch {
             self,
             Self::Alignment { .. } | Self::TableAlignmentRanges { .. }
         ) {
-            return self.apply_unchecked(document, undo);
+            return self.apply_unchecked(document, direction);
         }
         let mut candidate = document.clone();
         let changed = if let Self::Compound(patches) = self {
-            if undo {
+            if direction.is_undo() {
                 for patch in patches.iter().rev() {
                     let mut next = candidate.clone();
-                    if !patch.apply_unchecked(&mut next, true) || next == candidate {
+                    if !patch.apply_unchecked(&mut next, direction) || next == candidate {
                         return false;
                     }
                     candidate = next;
@@ -792,7 +817,7 @@ impl DocumentPatch {
             } else {
                 for patch in patches {
                     let mut next = candidate.clone();
-                    if !patch.apply_unchecked(&mut next, false) || next == candidate {
+                    if !patch.apply_unchecked(&mut next, direction) || next == candidate {
                         return false;
                     }
                     candidate = next;
@@ -800,7 +825,7 @@ impl DocumentPatch {
             }
             candidate != *document
         } else {
-            self.apply_unchecked(&mut candidate, undo) && candidate != *document
+            self.apply_unchecked(&mut candidate, direction) && candidate != *document
         };
         if changed {
             *document = candidate;
@@ -808,36 +833,28 @@ impl DocumentPatch {
         changed
     }
 
-    fn apply_unchecked(&self, document: &mut Document, undo: bool) -> bool {
-        if let Self::Compound(patches) = self {
-            if undo {
-                for patch in patches.iter().rev() {
-                    if !patch.apply_transactionally(document, true) {
-                        return false;
-                    }
-                }
-            } else {
-                for patch in patches {
-                    if !patch.apply_transactionally(document, false) {
-                        return false;
-                    }
-                }
-            }
-            return true;
-        }
-        if undo {
-            self.undo_in_place(document)
-        } else {
-            self.redo_in_place(document)
-        }
-    }
-
-    fn undo_in_place(&self, document: &mut Document) -> bool {
+    fn apply_unchecked(&self, document: &mut Document, direction: HistoryDirection) -> bool {
         match self {
             Self::PendingStyle => true,
-            Self::Compound(_) => false,
+            Self::Compound(patches) => {
+                if direction.is_undo() {
+                    for patch in patches.iter().rev() {
+                        if !patch.apply_transactionally(document, direction) {
+                            return false;
+                        }
+                    }
+                } else {
+                    for patch in patches {
+                        if !patch.apply_transactionally(document, direction) {
+                            return false;
+                        }
+                    }
+                }
+                true
+            }
             Self::Paragraphs { before, after, .. } => {
-                apply_paragraph_states_in_place(document, after, before)
+                let (expected, target) = direction.snapshots(before, after);
+                apply_paragraph_states_in_place(document, expected, target)
             }
             Self::ParagraphInsertion {
                 parent_environment_ids,
@@ -848,15 +865,25 @@ impl DocumentPatch {
                 parent_environment_ids,
                 *sibling_index,
                 paragraph,
-                false,
+                direction.is_redo(),
             ),
-            Self::PageGeometry { before, .. } => set_page_geometry(document, *before),
-            Self::LatinFontFamily { before, .. } => {
-                before.restore(&mut document.global_settings);
+            Self::PageGeometry { before, after } => {
+                set_page_geometry(document, *direction.snapshots(before, after).1)
+            }
+            Self::LatinFontFamily { before, after } => {
+                direction
+                    .snapshots(before, after)
+                    .1
+                    .restore(&mut document.global_settings);
                 true
             }
-            Self::DocumentFontFamily { target, before, .. } => {
-                restore_document_font_family(document, target, before.clone())
+            Self::DocumentFontFamily {
+                target,
+                before,
+                after,
+            } => {
+                let replacement = direction.snapshots(before, after).1.clone();
+                restore_document_font_family(document, target, replacement)
             }
             Self::EnvironmentCreation {
                 container,
@@ -873,42 +900,58 @@ impl DocumentPatch {
                 paragraph,
                 environment_id,
                 (*kind, *alignment),
-                false,
+                direction.is_redo(),
             ),
             Self::BlockRange {
                 container,
                 sibling_index,
                 before,
                 after,
-            } => apply_block_range(document, container, *sibling_index, after, before),
+            } => {
+                let (expected, target) = direction.snapshots(before, after);
+                apply_block_range(document, container, *sibling_index, expected, target)
+            }
             Self::Alignment {
                 target,
                 before,
                 after,
-            } => apply_alignment(document, target, *after, *before),
+            } => {
+                let (expected, target_value) = direction.snapshots(before, after);
+                apply_alignment(document, target, *expected, *target_value)
+            }
             Self::TableAlignmentRanges {
                 container,
                 sibling_index,
                 table_id,
                 before,
                 after,
-            } => apply_table_alignment_ranges(
-                document,
-                container,
-                *sibling_index,
-                table_id,
-                after,
-                before,
-            ),
-            Self::Body { before, after } => apply_body(document, after, before),
+            } => {
+                let (expected, target) = direction.snapshots(before, after);
+                apply_table_alignment_ranges(
+                    document,
+                    container,
+                    *sibling_index,
+                    table_id,
+                    expected,
+                    target,
+                )
+            }
+            Self::Body { before, after } => {
+                let (expected, target) = direction.snapshots(before, after);
+                apply_body(document, expected, target)
+            }
             Self::EnvironmentInsertion {
                 container,
                 sibling_index,
                 environment,
                 ..
-            } => {
-                apply_environment_insertion(document, container, *sibling_index, environment, false)
-            }
+            } => apply_environment_insertion(
+                document,
+                container,
+                *sibling_index,
+                environment,
+                direction.is_redo(),
+            ),
             Self::BlockBoundaryParagraphs {
                 container,
                 sibling_index,
@@ -919,7 +962,7 @@ impl DocumentPatch {
                 container,
                 *sibling_index,
                 paragraphs,
-                false,
+                direction.is_redo(),
             ),
             Self::EnvironmentDeletion {
                 parent_environment_ids,
@@ -933,126 +976,20 @@ impl DocumentPatch {
                 *sibling_index,
                 environment,
                 fallback_paragraph.as_deref(),
-                true,
+                direction.is_undo(),
             ),
             Self::EnvironmentUnwrap {
                 container,
                 sibling_index,
                 environment,
                 ..
-            } => apply_environment_unwrap(document, container, *sibling_index, environment, true),
-        }
-    }
-
-    fn redo_in_place(&self, document: &mut Document) -> bool {
-        match self {
-            Self::PendingStyle => true,
-            Self::Compound(_) => false,
-            Self::Paragraphs { before, after, .. } => {
-                apply_paragraph_states_in_place(document, before, after)
-            }
-            Self::ParagraphInsertion {
-                parent_environment_ids,
-                sibling_index,
-                paragraph,
-            } => apply_paragraph_insertion(
-                document,
-                parent_environment_ids,
-                *sibling_index,
-                paragraph,
-                true,
-            ),
-            Self::PageGeometry { after, .. } => set_page_geometry(document, *after),
-            Self::LatinFontFamily { after, .. } => {
-                after.restore(&mut document.global_settings);
-                true
-            }
-            Self::DocumentFontFamily { target, after, .. } => {
-                restore_document_font_family(document, target, after.clone())
-            }
-            Self::EnvironmentCreation {
-                container,
-                sibling_index,
-                paragraph,
-                environment_id,
-                kind,
-                alignment,
-                ..
-            } => apply_environment_creation(
+            } => apply_environment_unwrap(
                 document,
                 container,
-                *sibling_index,
-                paragraph,
-                environment_id,
-                (*kind, *alignment),
-                true,
-            ),
-            Self::BlockRange {
-                container,
-                sibling_index,
-                before,
-                after,
-            } => apply_block_range(document, container, *sibling_index, before, after),
-            Self::Alignment {
-                target,
-                before,
-                after,
-            } => apply_alignment(document, target, *before, *after),
-            Self::TableAlignmentRanges {
-                container,
-                sibling_index,
-                table_id,
-                before,
-                after,
-            } => apply_table_alignment_ranges(
-                document,
-                container,
-                *sibling_index,
-                table_id,
-                before,
-                after,
-            ),
-            Self::Body { before, after } => apply_body(document, before, after),
-            Self::EnvironmentInsertion {
-                container,
-                sibling_index,
-                environment,
-                ..
-            } => {
-                apply_environment_insertion(document, container, *sibling_index, environment, true)
-            }
-            Self::BlockBoundaryParagraphs {
-                container,
-                sibling_index,
-                paragraphs,
-                ..
-            } => apply_environment_boundary_paragraphs(
-                document,
-                container,
-                *sibling_index,
-                paragraphs,
-                true,
-            ),
-            Self::EnvironmentDeletion {
-                parent_environment_ids,
-                sibling_index,
-                environment,
-                fallback_paragraph,
-                ..
-            } => apply_environment_deletion(
-                document,
-                parent_environment_ids,
                 *sibling_index,
                 environment,
-                fallback_paragraph.as_deref(),
-                false,
+                direction.is_undo(),
             ),
-            Self::EnvironmentUnwrap {
-                container,
-                sibling_index,
-                environment,
-                ..
-            } => apply_environment_unwrap(document, container, *sibling_index, environment, false),
         }
     }
 }
