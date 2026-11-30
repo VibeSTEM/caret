@@ -153,7 +153,10 @@ mod tests {
         }
     }
 
-    #[cfg_attr(miri, ignore = "Miri 不支持 pest/stacker 使用的外部汇编栈指针")]
+    #[cfg_attr(
+        miri,
+        ignore = "Miri 不支持 caret_dsl_core::parse（pest/stacker）使用的外部汇编栈指针"
+    )]
     #[test]
     fn supported_locale_metadata_matches_the_built_in_translation_files() {
         use caret_dsl_core::{Status, parse};
