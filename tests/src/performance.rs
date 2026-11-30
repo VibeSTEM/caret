@@ -7,6 +7,57 @@ use std::process::Command;
 struct Options {
     suite: Suite,
     samples: Option<u32>,
+    shard: Option<Shard>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct Shard {
+    index: usize,
+    total: usize,
+}
+
+impl Shard {
+    fn parse(spec: &str) -> Result<Self, String> {
+        let (index, total) = spec
+            .split_once('/')
+            .ok_or_else(|| format!("--shard 格式须为 <序号>/<总数>，收到：{spec}"))?;
+        let index = index
+            .parse::<usize>()
+            .map_err(|_| format!("--shard 序号无效：{spec}"))?;
+        let total = total
+            .parse::<usize>()
+            .map_err(|_| format!("--shard 总数无效：{spec}"))?;
+        if total == 0 || index == 0 || index > total {
+            return Err(format!("--shard 超出有效范围 1..={total}：{spec}"));
+        }
+        Ok(Self { index, total })
+    }
+}
+
+/// 按耗时权重交错排列，使 `--shard 1/3..3/3` 自动将重型 1M 基准分入不同分片。
+const RUST_CPU_BENCHES: &[(&str, &str)] = &[
+    ("caret-engine", "novel_document_criterion"),
+    ("caret-app", "document_view_input_criterion"),
+    ("caret-app", "document_open_delete_criterion"),
+    ("caret-layout", "layout_criterion"),
+    ("caret-engine", "table_layout_criterion"),
+    ("caret-app", "document_history_save_criterion"),
+    ("caret-engine", "math_edit_criterion"),
+    ("caret-engine", "document_position_criterion"),
+    ("caret-dsl-core", "dsl_core_criterion"),
+];
+
+fn rust_cpu_benches_for_shard(shard: Option<Shard>) -> Vec<(&'static str, &'static str)> {
+    match shard {
+        None => RUST_CPU_BENCHES.to_vec(),
+        Some(Shard { index, total }) => RUST_CPU_BENCHES
+            .iter()
+            .copied()
+            .enumerate()
+            .filter(|(pos, _)| pos % total == index - 1)
+            .map(|(_, entry)| entry)
+            .collect(),
+    }
 }
 
 #[derive(Debug, Default, PartialEq, Eq)]
@@ -49,8 +100,15 @@ impl Options {
                     }
                     options.samples = Some(samples);
                 }
+                "--shard" if options.shard.is_none() => {
+                    let value = arguments.next().ok_or("--shard 缺少分片规格")?;
+                    options.shard = Some(Shard::parse(&value)?);
+                }
                 _ => return Err(format!("未知或重复参数：{argument}")),
             }
+        }
+        if options.shard.is_some() && options.suite != Suite::RustCpu {
+            return Err("--shard 仅用于 Rust CPU 性能基准".into());
         }
         Ok(options)
     }
@@ -59,58 +117,31 @@ impl Options {
 pub(super) fn run(arguments: Vec<String>) -> Result<(), Box<dyn Error>> {
     if arguments == ["--help"] {
         println!(
-            "cargo performance [rust cpu | qt cpu | qt gpu] [--samples N]\n运行独立 CPU/GPU 基准；默认 rust cpu。Rust Criterion 样本数 N 至少为 10。"
+            "cargo performance [rust cpu | qt cpu | qt gpu] [--samples N] [--shard K/N]\n运行独立 CPU/GPU 基准；默认 rust cpu。Rust Criterion 样本数 N 至少为 10。"
         );
         return Ok(());
     }
     let options = Options::parse(arguments)?;
     match options.suite {
-        Suite::RustCpu => run_rust_cpu(options.samples),
+        Suite::RustCpu => run_rust_cpu(options.samples, options.shard),
         Suite::QtCpu => run_qt(options.samples, false),
         Suite::QtGpu => run_qt(options.samples, true),
     }
 }
 
-fn run_rust_cpu(samples: Option<u32>) -> Result<(), Box<dyn Error>> {
+fn run_rust_cpu(samples: Option<u32>, shard: Option<Shard>) -> Result<(), Box<dyn Error>> {
+    let benches = rust_cpu_benches_for_shard(shard);
+    if benches.is_empty() {
+        println!("当前分片未分配 Rust CPU 基准，跳过执行");
+        return Ok(());
+    }
     let mut command = Command::new("cargo");
+    command.args(["bench", "--locked"]);
+    for (package, bench) in &benches {
+        command.args(["--package", package, "--bench", bench]);
+    }
     command
-        .args([
-            "bench",
-            "--locked",
-            "--package",
-            "caret-layout",
-            "--bench",
-            "layout_criterion",
-            "--package",
-            "caret-dsl-core",
-            "--bench",
-            "dsl_core_criterion",
-            "--package",
-            "caret-engine",
-            "--bench",
-            "novel_document_criterion",
-            "--package",
-            "caret-engine",
-            "--bench",
-            "math_edit_criterion",
-            "--package",
-            "caret-engine",
-            "--bench",
-            "table_layout_criterion",
-            "--package",
-            "caret-app",
-            "--bench",
-            "document_view_input_criterion",
-            "--package",
-            "caret-app",
-            "--bench",
-            "document_open_delete_criterion",
-            "--package",
-            "caret-app",
-            "--bench",
-            "document_history_save_criterion",
-            "--target-dir",
-        ])
+        .arg("--target-dir")
         .arg(crate::paths::target_root())
         .current_dir(crate::paths::repository_root()?);
     if let Some(samples) = samples {
@@ -201,7 +232,8 @@ fn verify_qt_xcb_runtime_dependencies() -> Result<(), Box<dyn Error>> {
 
 #[cfg(test)]
 mod tests {
-    use super::{Options, Suite};
+    use super::{Options, RUST_CPU_BENCHES, Shard, Suite, rust_cpu_benches_for_shard};
+    use std::collections::BTreeSet;
 
     #[test]
     fn accepts_default_cpu_and_criterion_sample_count() -> Result<(), String> {
@@ -219,6 +251,17 @@ mod tests {
             Options::parse(["cpu", "--samples", "31"].map(str::to_owned).to_vec())?,
             Options {
                 samples: Some(31),
+                ..Options::default()
+            }
+        );
+        assert_eq!(
+            Options::parse(
+                ["rust", "cpu", "--shard", "2/3"]
+                    .map(str::to_owned)
+                    .to_vec()
+            )?,
+            Options {
+                shard: Some(Shard { index: 2, total: 3 }),
                 ..Options::default()
             }
         );
@@ -240,10 +283,34 @@ mod tests {
             vec!["--samples", "bad"],
             vec!["--samples"],
             vec!["--samples", "10", "--samples", "20"],
+            vec!["--shard"],
+            vec!["--shard", "0/3"],
+            vec!["--shard", "4/3"],
+            vec!["--shard", "1/0"],
+            vec!["--shard", "invalid"],
+            vec!["--shard", "1/3", "--shard", "2/3"],
+            vec!["qt", "cpu", "--shard", "1/3"],
             vec!["--project", "example.caret"],
             vec!["--presentation"],
         ] {
             assert!(Options::parse(arguments.into_iter().map(str::to_owned).collect()).is_err());
         }
+    }
+
+    #[test]
+    fn three_shards_cover_all_rust_cpu_benchmarks_disjointly() -> Result<(), String> {
+        let mut union = BTreeSet::new();
+        for index in 1..=3 {
+            let benches = rust_cpu_benches_for_shard(Some(Shard { index, total: 3 }));
+            assert!(!benches.is_empty(), "shard {index}/3 不应为空");
+            for bench in benches {
+                assert!(union.insert(bench), "基准 {} 在多个分片重复", bench.1);
+            }
+        }
+        assert_eq!(
+            union,
+            RUST_CPU_BENCHES.iter().copied().collect::<BTreeSet<_>>()
+        );
+        Ok(())
     }
 }

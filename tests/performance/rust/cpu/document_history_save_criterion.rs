@@ -2,10 +2,11 @@
 
 use caret_app::document_session::DocumentSessionService;
 use caret_doc::{Block, CdocFile, Document, NodeId, Paragraph, ParagraphContent, Run, TextFlow};
-use criterion::{BatchSize, Criterion, criterion_group, criterion_main};
+use criterion::{Criterion, criterion_group, criterion_main};
 use std::collections::BTreeMap;
 use std::hint::black_box;
 use std::path::PathBuf;
+use std::time::{Duration, Instant};
 use unicode_segmentation::UnicodeSegmentation;
 
 const NOVEL_SOURCE: &str = include_str!("../../fixtures/novel-1m-multilingual.txt");
@@ -129,49 +130,57 @@ fn benchmark_size(criterion: &mut Criterion, paragraph_count: usize, size_label:
     let mut group = criterion.benchmark_group(format!("rust/history_save/{size_label}"));
 
     group.bench_function("undo_one_character_and_relayout", |bencher| {
-        bencher.iter_batched_ref(
-            || prepare_edited(&fixture, target_paragraph),
-            |session| {
+        let mut session = prepare_edited(&fixture, target_paragraph);
+        bencher.iter_custom(|iterations| {
+            let mut elapsed = Duration::ZERO;
+            for _ in 0..iterations {
+                let start = Instant::now();
                 let response = session
                     .view_mut()
                     .undo_json()
                     .unwrap_or_else(|error| panic!("长文档撤销失败：{error}"));
+                elapsed += start.elapsed();
                 black_box(response.len());
-            },
-            BatchSize::PerIteration,
-        );
-    });
-    group.bench_function("redo_one_character_and_relayout", |bencher| {
-        bencher.iter_batched_ref(
-            || {
-                let mut session = prepare_edited(&fixture, target_paragraph);
                 session
                     .view_mut()
-                    .undo_json()
-                    .unwrap_or_else(|error| panic!("无法准备重做基准状态：{error}"));
-                session
-            },
-            |session| {
+                    .redo_json()
+                    .unwrap_or_else(|error| panic!("无法恢复长文档重做状态：{error}"));
+            }
+            elapsed
+        });
+    });
+    group.bench_function("redo_one_character_and_relayout", |bencher| {
+        let mut session = prepare_edited(&fixture, target_paragraph);
+        session
+            .view_mut()
+            .undo_json()
+            .unwrap_or_else(|error| panic!("无法准备重做基准状态：{error}"));
+        bencher.iter_custom(|iterations| {
+            let mut elapsed = Duration::ZERO;
+            for _ in 0..iterations {
+                let start = Instant::now();
                 let response = session
                     .view_mut()
                     .redo_json()
                     .unwrap_or_else(|error| panic!("长文档重做失败：{error}"));
+                elapsed += start.elapsed();
                 black_box(response.len());
-            },
-            BatchSize::PerIteration,
-        );
+                session
+                    .view_mut()
+                    .undo_json()
+                    .unwrap_or_else(|error| panic!("无法恢复长文档撤销状态：{error}"));
+            }
+            elapsed
+        });
     });
     group.bench_function("serialize_save_snapshot", |bencher| {
-        bencher.iter_batched_ref(
-            || fixture.open(),
-            |session| {
-                let snapshot = session
-                    .save_snapshot()
-                    .unwrap_or_else(|error| panic!("无法序列化文档保存快照：{error}"));
-                black_box((snapshot.bytes.len(), snapshot.content_digest));
-            },
-            BatchSize::PerIteration,
-        );
+        let mut session = fixture.open();
+        bencher.iter(|| {
+            let snapshot = session
+                .save_snapshot()
+                .unwrap_or_else(|error| panic!("无法序列化文档保存快照：{error}"));
+            black_box((snapshot.bytes.len(), snapshot.content_digest));
+        });
     });
 
     group.finish();

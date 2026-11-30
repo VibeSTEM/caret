@@ -3,9 +3,10 @@
 use caret_doc::{Block, Document, NodeId, Paragraph, ParagraphContent, Run, TextFlow};
 use caret_engine::{Affinity, Command, DocumentLayoutService, Pos, Selection, Session, StoryId};
 use caret_layout::{FontCatalog, ShapingStyle};
-use criterion::{BatchSize, Criterion, criterion_group, criterion_main};
+use criterion::{Criterion, criterion_group, criterion_main};
 use std::collections::BTreeMap;
 use std::hint::black_box;
+use std::time::{Duration, Instant};
 
 const PARAGRAPH_COUNT: usize = 5_000;
 const CHARACTERS_PER_PARAGRAPH: usize = 200;
@@ -129,9 +130,14 @@ fn benchmark_novel_document_layout(criterion: &mut Criterion) {
         });
     });
     group.bench_function("single_paragraph_edit_and_relayout", |bencher| {
-        bencher.iter_batched(
-            || make_session(&document, &changed_paragraph_id),
-            |mut session| {
+        let mut session = make_session(&document, &changed_paragraph_id);
+        let baseline = service
+            .layout_session(&session, &mut catalog, &base_style)
+            .unwrap_or_else(|error| panic!("百万字长篇单段基线排版失败：{error}"));
+        bencher.iter_custom(|iterations| {
+            let mut elapsed = Duration::ZERO;
+            for _ in 0..iterations {
+                let start = Instant::now();
                 session
                     .run(Command::InsertText("新".to_owned()))
                     .unwrap_or_else(|error| panic!("修改长篇基准段落失败：{error}"));
@@ -144,10 +150,14 @@ fn benchmark_novel_document_layout(criterion: &mut Criterion) {
                         &base_style,
                     )
                     .unwrap_or_else(|error| panic!("长篇单段重排失败：{error}"));
-                black_box((snapshot.paragraphs.len(), snapshot.pages.len()))
-            },
-            BatchSize::SmallInput,
-        );
+                elapsed += start.elapsed();
+                black_box((snapshot.paragraphs.len(), snapshot.pages.len()));
+                session
+                    .run(Command::Undo)
+                    .unwrap_or_else(|error| panic!("恢复长篇基准段落状态失败：{error}"));
+            }
+            elapsed
+        });
     });
     group.bench_function("selection_geometry_10_paragraph_range", |bencher| {
         bencher.iter(|| black_box(baseline.selection_geometry(black_box(&selection))));
