@@ -1437,6 +1437,7 @@ mod tests {
         };
         let (compiler, args) = build_driver_args(&entry, &["-MM", "-MG"])?;
         assert!(compiler.to_string_lossy().contains("clang-cl.exe"));
+        let expected_source = entry.source();
         assert_eq!(
             args,
             vec![
@@ -1444,7 +1445,7 @@ mod tests {
                 "/clang:-MM",
                 "/clang:-MG",
                 "--",
-                "/repo/build/src/sample.cpp",
+                expected_source.to_string_lossy().as_ref(),
             ]
         );
         Ok(())
