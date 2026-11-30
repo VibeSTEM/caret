@@ -1669,3 +1669,255 @@ fn external_mixed_text_newline_fallback_is_a_single_undo_step() {
     assert_eq!(body_paragraph_texts(&session), vec!["abc"]);
     assert!(!session.can_undo());
 }
+
+#[test]
+fn external_whole_display_equation_splits_non_empty_paragraph_and_supports_undo() {
+    let target_id = NodeId::generate();
+    let mut session = session_with_body(vec![paragraph_with(target_id.clone(), "abcd")]);
+    select(&mut session, pos(&target_id, 2), pos(&target_id, 2));
+
+    session
+        .paste_external_clipboard_text("$$x+1$$")
+        .unwrap_or_else(|error| panic!("display math paste should split paragraph: {error}"));
+    assert_eq!(body_paragraph_texts(&session), vec!["ab", "cd"]);
+    assert!(matches!(
+        session.document.body.get(1),
+        Some(Block::Equation(_))
+    ));
+    assert_eq!(caret_paragraph_text(&session), ("cd".to_owned(), 0));
+
+    session
+        .run(Command::Undo)
+        .unwrap_or_else(|error| panic!("undo should restore pre-split paragraph: {error}"));
+    assert_eq!(body_paragraph_texts(&session), vec!["abcd"]);
+}
+
+#[test]
+fn clipboard_operations_reject_pending_ime_composition_empty_inline_and_opaque_paragraphs() {
+    let target_id = NodeId::generate();
+    let mut session = session_with_body(vec![paragraph_with(target_id.clone(), "hello")]);
+    select(&mut session, pos(&target_id, 0), pos(&target_id, 5));
+
+    session
+        .run(Command::UpdateComposition {
+            id: 1,
+            preedit: "ni".to_owned(),
+        })
+        .unwrap_or_else(|error| panic!("composition should start: {error}"));
+    assert_eq!(
+        session.copy_clipboard_fragment(),
+        Err(EditError::CompositionPending)
+    );
+    assert_eq!(
+        session.paste_clipboard_fragment(ClipboardFragment {
+            shape: ClipboardFragmentShape::Inline,
+            start_clipped: false,
+            end_clipped: false,
+            blocks: vec![paragraph_with(NodeId::generate(), "x")],
+        }),
+        Err(EditError::CompositionPending)
+    );
+    session
+        .run(Command::CancelComposition { id: 1 })
+        .unwrap_or_else(|error| panic!("composition cancel should succeed: {error}"));
+
+    assert_eq!(
+        session.paste_clipboard_fragment(ClipboardFragment {
+            shape: ClipboardFragmentShape::Inline,
+            start_clipped: false,
+            end_clipped: false,
+            blocks: vec![Block::Paragraph(Paragraph::empty(NodeId::generate()))],
+        }),
+        Err(EditError::ClipboardHostMismatch)
+    );
+
+    // 公式编辑状态有非空数学选区时复制与粘贴结构片段均必须返回 ClipboardHostMismatch。
+    let math_para_id = NodeId::generate();
+    let mut math_para = Paragraph::empty(math_para_id.clone());
+    math_para.inlines.push(inline_math("x+1"));
+    let mut math_session = session_with_body(vec![Block::Paragraph(math_para)]);
+    select(
+        &mut math_session,
+        pos(&math_para_id, 0),
+        pos(&math_para_id, 0),
+    );
+    math_session
+        .run(Command::EnterMath(Direction::Forward))
+        .unwrap_or_else(|error| panic!("entering inline math should succeed: {error}"));
+    math_session
+        .run(Command::EditorKey(crate::editing::EditorKey::RightArrow {
+            candidate: None,
+            extend: true,
+        }))
+        .unwrap_or_else(|error| panic!("extending math selection should succeed: {error}"));
+    assert_eq!(
+        math_session.copy_clipboard_fragment(),
+        Err(EditError::ClipboardHostMismatch)
+    );
+    assert_eq!(
+        math_session.paste_clipboard_fragment(ClipboardFragment {
+            shape: ClipboardFragmentShape::Inline,
+            start_clipped: false,
+            end_clipped: false,
+            blocks: vec![paragraph_with(NodeId::generate(), "x")],
+        }),
+        Err(EditError::ClipboardHostMismatch)
+    );
+
+    // 不透明块在片段粘贴事务中必须明确拒绝且不破坏现有文档。
+    let valid_id = NodeId::generate();
+    let mut valid_session = session_with_body(vec![paragraph_with(valid_id.clone(), "opaque")]);
+    select(&mut valid_session, pos(&valid_id, 0), pos(&valid_id, 0));
+    assert_eq!(
+        valid_session.paste_clipboard_fragment(ClipboardFragment {
+            shape: ClipboardFragmentShape::Blocks,
+            start_clipped: false,
+            end_clipped: false,
+            blocks: vec![Block::Opaque(caret_doc::OpaqueNode {
+                raw: serde_json::json!({"type": "futureBlock"}),
+            })],
+        }),
+        Err(EditError::UnsupportedOpaqueContent)
+    );
+    assert_eq!(body_paragraph_texts(&valid_session), vec!["opaque"]);
+}
+
+#[test]
+fn external_math_paste_falls_back_to_plain_text_when_inline_target_is_unavailable_or_align() {
+    let target_id = NodeId::generate();
+    let mut session = session_with_body(vec![paragraph_with(target_id.clone(), "abc")]);
+    select(&mut session, pos(&target_id, 1), pos(&target_id, 1));
+
+    session
+        .paste_external_clipboard_text("")
+        .unwrap_or_else(|error| panic!("empty external paste at caret should be no-op: {error}"));
+    assert_eq!(body_paragraph_texts(&session), vec!["abc"]);
+
+    select(&mut session, pos(&target_id, 1), pos(&target_id, 3));
+    session
+        .paste_external_clipboard_text(r"$a+b$")
+        .unwrap_or_else(|error| panic!("inline math paste should replace selection: {error}"));
+    assert!(matches!(
+        session.document.body.first(),
+        Some(Block::Paragraph(p)) if p.inlines.iter().any(|node| matches!(node, ParagraphContent::Math(_)))
+    ));
+
+    // 行内宿主中的 align 块环境与非折叠选区上的显示公式都应回退为纯文本粘贴。
+    let align_para_id = NodeId::generate();
+    let mut align_fallback = session_with_body(vec![paragraph_with(align_para_id.clone(), "xy")]);
+    select(
+        &mut align_fallback,
+        pos(&align_para_id, 1),
+        pos(&align_para_id, 1),
+    );
+    align_fallback
+        .paste_external_clipboard_text(r"$\begin{align}a&=1\end{align}$")
+        .unwrap_or_else(|error| {
+            panic!("align inline paste should fall back to plain text: {error}")
+        });
+    assert_eq!(
+        body_paragraph_texts(&align_fallback),
+        vec![r"x$\begin{align}a&=1\end{align}$y"]
+    );
+    assert!(matches!(
+        align_fallback.document.body.first(),
+        Some(Block::Paragraph(p)) if p.inlines.iter().all(|node| matches!(node, ParagraphContent::Text(_)))
+    ));
+    let range_para_id = NodeId::generate();
+    let mut non_collapsed_display =
+        session_with_body(vec![paragraph_with(range_para_id.clone(), "abcd")]);
+    select(
+        &mut non_collapsed_display,
+        pos(&range_para_id, 1),
+        pos(&range_para_id, 3),
+    );
+    non_collapsed_display
+        .paste_external_clipboard_text(r"$$x+1$$")
+        .unwrap_or_else(|error| {
+            panic!(
+                "display math over non-collapsed selection should fall back to plain text: {error}"
+            )
+        });
+    assert_eq!(
+        body_paragraph_texts(&non_collapsed_display),
+        vec![r"a$$x+1$$d"]
+    );
+
+    // 跨段落时行内公式目标不可用，应回退为纯文本替换而不损坏结构。
+    let first_id = NodeId::generate();
+    let second_id = NodeId::generate();
+    let mut two = session_with_body(vec![
+        paragraph_with(first_id.clone(), "left"),
+        paragraph_with(second_id.clone(), "right"),
+    ]);
+    select(&mut two, pos(&first_id, 2), pos(&second_id, 2));
+    two.paste_external_clipboard_text("$x+1$")
+        .unwrap_or_else(|error| {
+            panic!("cross-paragraph external math paste should fall back to plain text: {error}")
+        });
+    assert_eq!(body_paragraph_texts(&two), vec!["le$x+1$ght"]);
+    assert!(matches!(
+        two.document.body.first(),
+        Some(Block::Paragraph(p)) if p.inlines.iter().all(|node| matches!(node, ParagraphContent::Text(_)))
+    ));
+    two.document
+        .validate()
+        .unwrap_or_else(|error| panic!("document must stay valid: {error}"));
+}
+
+#[test]
+fn block_paste_rebuilds_enclosing_environment_prefixes_and_suffixes_with_single_undo() {
+    let inner_start = Paragraph::empty(NodeId::generate());
+    let inner_start_id = inner_start.id.clone();
+    let mut inner_start = inner_start;
+    inner_start.inlines.push(text_flow("innerFirst"));
+
+    let mut inner_end = Paragraph::empty(NodeId::generate());
+    let inner_end_id = inner_end.id.clone();
+    inner_end.inlines.push(text_flow("innerSecond"));
+
+    let section = Block::Environment(BlockEnvironment {
+        id: NodeId::generate(),
+        kind: BlockEnvironmentKind::Section,
+        definition_id: None,
+        props: Default::default(),
+        title: None,
+        children: vec![Block::Paragraph(inner_start), Block::Paragraph(inner_end)],
+        alignment: None,
+        extra: Default::default(),
+    });
+    let mut outer_before = Paragraph::empty(NodeId::generate());
+    outer_before.inlines.push(text_flow("before"));
+    let mut outer_after = Paragraph::empty(NodeId::generate());
+    outer_after.inlines.push(text_flow("after"));
+
+    let mut session = session_with_body(vec![
+        Block::Paragraph(outer_before),
+        section,
+        Block::Paragraph(outer_after),
+    ]);
+    // 从嵌套 section 内第一段拆前缀、到嵌套 section 内第二段拆后缀，跨越中间结构边界。
+    select(&mut session, pos(&inner_start_id, 5), pos(&inner_end_id, 5));
+    session
+        .paste_clipboard_fragment(ClipboardFragment {
+            shape: ClipboardFragmentShape::Blocks,
+            start_clipped: true,
+            end_clipped: true,
+            blocks: vec![
+                paragraph_with(NodeId::generate(), "MidA"),
+                paragraph_with(NodeId::generate(), "MidB"),
+            ],
+        })
+        .unwrap_or_else(|error| panic!("nested block fragment paste should succeed: {error}"));
+    assert_eq!(
+        body_paragraph_texts(&session),
+        vec!["before", "innerMidA", "MidBSecond", "after"]
+    );
+    session
+        .run(Command::Undo)
+        .unwrap_or_else(|error| panic!("undo should restore section structure: {error}"));
+    assert_eq!(
+        body_paragraph_texts(&session),
+        vec!["before", "innerFirst", "innerSecond", "after"]
+    );
+}

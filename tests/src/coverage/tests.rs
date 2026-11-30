@@ -7,15 +7,24 @@ fn fixture(functions: u64, lines: u64) -> Value {
         "functions": {"count": 100, "covered": functions},
         "lines": {"count": 100, "covered": lines}
     });
+    let files: Vec<Value> = CRATE_MINIMUMS
+        .iter()
+        .map(|minimum| {
+            json!({
+                "filename": format!("/repo/crates/{}/src/lib.rs", minimum.name),
+                "summary": {
+                    "functions": {"count": 100, "covered": functions.max(minimum.functions)},
+                    "lines": {"count": 100, "covered": lines.max(minimum.lines)}
+                }
+            })
+        })
+        .collect();
     json!({
         "type": "llvm.coverage.json.export",
         "version": "3.1.0",
         "data": [{
             "totals": totals,
-            "files": [{
-                "filename": "/repo/crates/caret-app/src/lib.rs",
-                "summary": totals
-            }]
+            "files": files
         }]
     })
 }
@@ -24,9 +33,10 @@ fn fixture(functions: u64, lines: u64) -> Value {
 fn coverage_scope_tracks_workspace_members_and_excludes_only_infrastructure()
 -> Result<(), Box<dyn Error>> {
     let metadata = json!({
-        "workspace_members": ["app-id", "future-domain-id", "tests-id"],
+        "workspace_members": ["app-id", "build-id", "future-domain-id", "tests-id"],
         "packages": [
             {"id": "app-id", "name": "caret-app"},
+            {"id": "build-id", "name": "caret-build"},
             {"id": "future-domain-id", "name": "caret-future-domain"},
             {"id": "tests-id", "name": "caret-tests"},
             {"id": "external-id", "name": "serde"}
@@ -34,7 +44,7 @@ fn coverage_scope_tracks_workspace_members_and_excludes_only_infrastructure()
     });
     assert_eq!(
         coverage_packages_from_metadata(&metadata)?,
-        ["caret-app", "caret-future-domain"]
+        ["caret-app", "caret-build", "caret-future-domain"]
     );
     Ok(())
 }
@@ -210,5 +220,91 @@ fn per_file_report_orders_the_weakest_behavior_coverage_first() -> Result<(), Bo
     assert!(weakest < strongest);
     assert!(summary.contains("functions 1/5 (20.00%)"));
     assert!(summary.contains("lines 49/50 (98.00%)"));
+    Ok(())
+}
+
+#[test]
+fn per_crate_gate_accepts_exact_minimums_and_rejects_any_crate_deficit()
+-> Result<(), Box<dyn Error>> {
+    let mut exact = fixture(100, 100);
+    let exact_files: Vec<Value> = CRATE_MINIMUMS
+        .iter()
+        .map(|minimum| {
+            json!({
+                "filename": format!("/repo/crates/{}/src/lib.rs", minimum.name),
+                "summary": {
+                    "functions": {"count": 100, "covered": minimum.functions},
+                    "lines": {"count": 100, "covered": minimum.lines}
+                }
+            })
+        })
+        .collect();
+    exact["data"][0]["files"] = Value::Array(exact_files);
+    let report = parse(&exact)?;
+    report.check_gate()?;
+    let summary = report.summary();
+    assert!(summary.contains(
+        "caret-build: functions 48/100 (48.00%), lines 57/100 (57.00%) [gate >= 48%/57%]"
+    ));
+
+    for (index, minimum) in CRATE_MINIMUMS.iter().enumerate() {
+        let mut fn_drop = exact.clone();
+        fn_drop["data"][0]["files"][index]["summary"]["functions"]["covered"] =
+            json!(minimum.functions - 1);
+        let err = parse(&fn_drop)?
+            .check_gate()
+            .err()
+            .ok_or("函数低于门槛的 crate 应被拒绝")?
+            .to_string();
+        assert!(err.contains(minimum.name), "{err}");
+
+        let mut line_drop = exact.clone();
+        line_drop["data"][0]["files"][index]["summary"]["lines"]["covered"] =
+            json!(minimum.lines - 1);
+        let err = parse(&line_drop)?
+            .check_gate()
+            .err()
+            .ok_or("行覆盖低于门槛的 crate 应被拒绝")?
+            .to_string();
+        assert!(err.contains(minimum.name), "{err}");
+    }
+    Ok(())
+}
+
+#[test]
+fn per_crate_gate_rejects_missing_or_unregistered_crates() -> Result<(), Box<dyn Error>> {
+    let mut missing = fixture(100, 100);
+    missing["data"][0]["files"]
+        .as_array_mut()
+        .ok_or("files")?
+        .pop();
+    assert!(parse(&missing)?.check_gate().is_err());
+
+    let mut unregistered = fixture(100, 100);
+    unregistered["data"][0]["files"]
+        .as_array_mut()
+        .ok_or("files")?
+        .push(json!({
+            "filename": "/repo/crates/caret-unregistered/src/lib.rs",
+            "summary": {
+                "functions": {"count": 100, "covered": 100},
+                "lines": {"count": 100, "covered": 100}
+            }
+        }));
+    let err = parse(&unregistered)?
+        .check_gate()
+        .err()
+        .ok_or("未登记 crate 应被拒绝")?
+        .to_string();
+    assert!(err.contains("caret-unregistered"), "{err}");
+
+    let registered: Vec<String> = CRATE_MINIMUMS
+        .iter()
+        .map(|minimum| minimum.name.to_owned())
+        .collect();
+    check_registered_packages(&registered)?;
+    let mut with_unregistered = registered;
+    with_unregistered.push("caret-unregistered".to_owned());
+    assert!(check_registered_packages(&with_unregistered).is_err());
     Ok(())
 }
