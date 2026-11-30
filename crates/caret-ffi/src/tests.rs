@@ -648,7 +648,10 @@ fn ffi_recovery_ticket_cancel_stale_and_install_preserve_source_and_session_life
         storage.load(&source_id),
         Err(caret_app::document_recovery::RecoveryError::Busy)
     ));
+    let alternate_root = root.join("alternate-local-data");
+    assert!(configure_document_recovery(alternate_root.to_string_lossy().into_owned()).is_empty());
     cancel_prepared_document(cancelled.ticket);
+    assert!(configure_document_recovery(root.to_string_lossy().into_owned()).is_empty());
     assert_eq!(storage.list_entries()?.len(), 1);
     assert_eq!(storage.load(&source_id)?.1, source_snapshot.bytes);
     assert_eq!(

@@ -74,6 +74,8 @@ cargo quality
 
 `l1` 是直接受影响的 Rust package，`l2` 是它们的消费者以及相关 native / QML 测试。这两个名字不是[分层](layering.md)里的层号。未知路径和公共构建边界扩大到完整范围。
 
+本地范围验证和 PR CI 共用 Rust 测试目标调度。选中 `caret-tests` 时，运行调度器单测和 `document` 公共 API 集成目标。Native 聚合入口按各自的运行范围和 CTest 标签执行。
+
 `cargo hyperfine <command> [options]` 将参数转交给锁定版本的 hyperfine；没有被测命令时不调用。
 
 日常改动用 `cargo verify-changed`。完整聚合用于范围无法缩小的验收和夜间任务。选择器默认比较工作树和 `origin/main` 的 merge-base。

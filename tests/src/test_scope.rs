@@ -280,23 +280,9 @@ pub(super) fn run_scope(arguments: Vec<String>) -> Result<(), Box<dyn Error>> {
     plan.print_github_outputs()?;
 
     let selected = selected_packages(&scope, &plan)?;
-    let mut tested_runner = false;
-    for package in selected {
-        if package == "caret-tests" {
-            run_cargo([
-                "test",
-                "--locked",
-                "--package",
-                "caret-tests",
-                "--bin",
-                "caret-tests",
-            ])?;
-            tested_runner = true;
-        } else {
-            run_cargo(["test", "--locked", "--package", package.as_str()])?;
-        }
-    }
-    if !tested_runner && scope == "all" && plan.rust {
+    run_rust_packages_set(&selected)?;
+    // 全范围验证仍检查调度器自身，即使没有选中文档集成测试所在的包。
+    if scope == "all" && plan.rust && !selected.contains("caret-tests") {
         run_cargo([
             "test",
             "--locked",
@@ -324,6 +310,64 @@ pub(super) fn run_scope(arguments: Vec<String>) -> Result<(), Box<dyn Error>> {
         command.status_checked("受影响的 native/QML 测试")?;
     }
     Ok(())
+}
+
+/// 执行 `cargo test-plan` 输出的 package 列表；CI 传入 L1/L2 JSON，本地传入对应集合。
+pub(super) fn run_rust_packages(arguments: Vec<String>) -> Result<(), Box<dyn Error>> {
+    let packages_json = arguments
+        .first()
+        .ok_or("用法：cargo run -p caret-tests -- test-rust '<JSON package list>'")?;
+    if arguments.len() != 1 {
+        return Err("test-rust 只接受一个 JSON package 列表".into());
+    }
+    let packages: Vec<String> = serde_json::from_str(packages_json)?;
+    if packages.iter().any(String::is_empty) {
+        return Err("Rust package 列表包含空名称".into());
+    }
+    let packages = packages.into_iter().collect();
+    run_rust_packages_set(&packages)
+}
+
+fn run_rust_packages_set(packages: &BTreeSet<String>) -> Result<(), Box<dyn Error>> {
+    println!("Rust 测试 package：{}", display_set(packages));
+    for arguments in rust_test_invocations(packages) {
+        let mut command = cargo_command(arguments)?;
+        command.status_checked("受影响的 Rust 测试")?;
+    }
+    Ok(())
+}
+
+fn rust_test_invocations(packages: &BTreeSet<String>) -> Vec<Vec<String>> {
+    let mut invocations = Vec::new();
+    let regular = packages
+        .iter()
+        .filter(|package| package.as_str() != "caret-tests")
+        .collect::<Vec<_>>();
+    if !regular.is_empty() {
+        let mut arguments = vec!["test".to_owned(), "--locked".to_owned()];
+        for package in regular {
+            arguments.extend(["--package".to_owned(), package.clone()]);
+        }
+        invocations.push(arguments);
+    }
+    if packages.contains("caret-tests") {
+        invocations.push(
+            [
+                "test",
+                "--locked",
+                "--package",
+                "caret-tests",
+                "--bin",
+                "caret-tests",
+                "--test",
+                "document",
+            ]
+            .into_iter()
+            .map(str::to_owned)
+            .collect(),
+        );
+    }
+    invocations
 }
 
 fn parse_scope_args(arguments: Vec<String>) -> Result<(String, String), Box<dyn Error>> {
@@ -978,11 +1022,19 @@ fn git_output_vec(root: &Path, arguments: Vec<String>) -> Result<String, Box<dyn
     Ok(String::from_utf8(output.stdout)?)
 }
 
-fn run_cargo<const N: usize>(arguments: [&str; N]) -> Result<(), Box<dyn Error>> {
+fn run_cargo<I, S>(arguments: I) -> Result<(), Box<dyn Error>>
+where
+    I: IntoIterator<Item = S>,
+    S: AsRef<std::ffi::OsStr>,
+{
     cargo_command(arguments)?.status_checked("Cargo 测试")
 }
 
-fn cargo_command<const N: usize>(arguments: [&str; N]) -> Result<Command, Box<dyn Error>> {
+fn cargo_command<I, S>(arguments: I) -> Result<Command, Box<dyn Error>>
+where
+    I: IntoIterator<Item = S>,
+    S: AsRef<std::ffi::OsStr>,
+{
     let mut command = Command::new("cargo");
     command.args(arguments).current_dir(repository_root()?);
     Ok(command)

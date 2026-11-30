@@ -8,7 +8,7 @@ use crate::generated::bridge;
 mod autosave;
 mod recovery;
 pub(crate) use autosave::*;
-use caret_app::document_recovery::RecoverySessionLease;
+use caret_app::document_recovery::PreparedDocument;
 use caret_app::document_session::{DocumentSaveSnapshot, DocumentSessionService};
 use caret_app::document_storage::DocumentStorage;
 use caret_app::document_view::DocumentViewRuntime;
@@ -19,16 +19,6 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Instant;
 
-pub(super) struct PreparedDocument {
-    pub(super) session: DocumentSessionService,
-    pub(super) expected_session_generation: u64,
-    pub(super) expected_document_generation: u64,
-    pub(super) recovery_source: Option<RecoverySessionLease>,
-    pub(super) recovery_lease: Option<RecoverySessionLease>,
-    pub(super) recovery_binding_generation: u64,
-    pub(super) recovery_update_gate: Option<Arc<recovery::RecoveryUpdateGate>>,
-}
-
 pub(super) fn prepared_documents() -> &'static Mutex<HashMap<u64, PreparedDocument>> {
     static PREPARED: OnceLock<Mutex<HashMap<u64, PreparedDocument>>> = OnceLock::new();
     PREPARED.get_or_init(|| Mutex::new(HashMap::new()))
@@ -37,6 +27,27 @@ pub(super) fn prepared_documents() -> &'static Mutex<HashMap<u64, PreparedDocume
 pub(super) fn next_prepared_document_ticket() -> u64 {
     static NEXT_TICKET: AtomicU64 = AtomicU64::new(1);
     NEXT_TICKET.fetch_add(1, Ordering::Relaxed)
+}
+
+/// 将应用候选会话登记为一次性 FFI ticket；登记失败时由应用层回滚候选资源。
+pub(crate) fn register_prepared_document(
+    mut prepared: PreparedDocument,
+) -> Result<(u64, String), String> {
+    let ticket = next_prepared_document_ticket();
+    if ticket == 0 {
+        prepared.cancel();
+        return Err("document.open_ticket_exhausted".to_owned());
+    }
+    let snapshot = prepared.take_snapshot_json();
+    let mut documents = match prepared_documents().lock() {
+        Ok(documents) => documents,
+        Err(_) => {
+            prepared.cancel();
+            return Err("document.open_registry_unavailable".to_owned());
+        }
+    };
+    documents.insert(ticket, prepared);
+    Ok((ticket, snapshot))
 }
 
 /// 持有文档会话、字体目录与布局缓存的 Rust 应用运行时。
@@ -88,24 +99,13 @@ pub(crate) fn prepare_document_file(
             .ok_or_else(|| "document.session_generation_exhausted".to_owned())?;
         let (session, layout_snapshot) =
             DocumentSessionService::prepare_open(&bytes, Path::new(&path), next_generation)?;
-        let ticket = next_prepared_document_ticket();
-        if ticket == 0 {
-            return Err("document.open_ticket_exhausted".to_owned());
-        }
-        let prepared = PreparedDocument {
+        let prepared = PreparedDocument::plain(
             session,
+            layout_snapshot,
             expected_session_generation,
             expected_document_generation,
-            recovery_source: None,
-            recovery_lease: None,
-            recovery_binding_generation: 0,
-            recovery_update_gate: None,
-        };
-        prepared_documents()
-            .lock()
-            .map_err(|_| "document.open_registry_unavailable".to_owned())?
-            .insert(ticket, prepared);
-        Ok((ticket, layout_snapshot))
+        );
+        register_prepared_document(prepared)
     })();
     match result {
         Ok((ticket, snapshot_json)) => bridge::DocumentOpenResult {
@@ -128,15 +128,7 @@ pub(crate) fn cancel_prepared_document(ticket: u64) {
         .ok()
         .and_then(|mut documents| documents.remove(&ticket));
     if let Some(prepared) = prepared {
-        remove_prepared_recovery_entry(prepared.recovery_lease);
-    }
-}
-
-fn remove_prepared_recovery_entry(lease: Option<RecoverySessionLease>) {
-    if let Some(lease) = lease
-        && let Ok(storage) = recovery::configured_recovery_storage()
-    {
-        let _ = recovery::RECOVERY_COORDINATOR.remove_leased_entry(&storage, &lease);
+        prepared.cancel();
     }
 }
 
@@ -146,34 +138,27 @@ pub(crate) fn install_prepared_document(runtime: &mut DocumentRuntime, ticket: u
         Ok(mut documents) => documents.remove(&ticket),
         Err(_) => return "error:document.open_registry_unavailable".to_owned(),
     };
-    let Some(mut prepared) = prepared else {
+    let Some(prepared) = prepared else {
         return "error:document.open_ticket_expired".to_owned();
     };
-    let installed = match &mut runtime.runtime {
-        Ok(session) => session
-            .install_prepared_session(
-                prepared.session,
-                prepared.expected_session_generation,
-                prepared.expected_document_generation,
-            )
-            .map_err(|error| format!("error:{error}")),
-        Err(error) => Err(format!("error:{error}")),
+    let session = match &mut runtime.runtime {
+        Ok(session) => session,
+        Err(error) => {
+            prepared.cancel();
+            return format!("error:{error}");
+        }
     };
-    if let Err(error) = installed {
-        remove_prepared_recovery_entry(prepared.recovery_lease.take());
-        return error;
-    }
-    remove_prepared_recovery_entry(prepared.recovery_source.take());
-    runtime.recovery_lease = prepared.recovery_lease.take();
-    runtime.recovery_binding_generation = prepared.recovery_binding_generation;
-    runtime.recovery_update_gate = prepared.recovery_update_gate.take();
-    if let Ok(installed) = &runtime.runtime {
-        runtime.lifecycle.set_session(
-            installed.session_generation(),
-            installed.recovery_id().is_some(),
-        );
-    }
-    String::new()
+    prepared
+        .install(
+            session,
+            &mut runtime.lifecycle,
+            caret_app::document_recovery::RecoverySessionBinding {
+                lease: &mut runtime.recovery_lease,
+                generation: &mut runtime.recovery_binding_generation,
+                update_gate: &mut runtime.recovery_update_gate,
+            },
+        )
+        .map_or_else(|error| format!("error:{error}"), |_| String::new())
 }
 
 /// 捕获当前文档的保存快照，并在目标文件冲突时先保存本地恢复副本。

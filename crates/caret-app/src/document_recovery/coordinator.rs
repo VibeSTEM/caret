@@ -90,6 +90,124 @@ pub struct PreparedRecoveryDocument {
     pub update_gate: std::sync::Arc<RecoveryUpdateGate>,
 }
 
+/// 等待 native ticket 安装或取消的应用层候选会话。
+///
+/// 恢复候选保留准备时使用的 storage，目录配置切换后仍在原目录清理租约。
+pub struct PreparedDocument {
+    session: DocumentSessionService,
+    snapshot_json: String,
+    expected_session_generation: u64,
+    expected_document_generation: u64,
+    recovery: Option<PreparedRecoveryOwnership>,
+}
+
+struct PreparedRecoveryOwnership {
+    storage: DocumentRecoveryStorage,
+    source_lease: RecoverySessionLease,
+    session_lease: RecoverySessionLease,
+    binding_generation: u64,
+    update_gate: std::sync::Arc<RecoveryUpdateGate>,
+}
+
+impl PreparedDocument {
+    /// 封装普通打开得到的候选会话。
+    pub fn plain(
+        session: DocumentSessionService,
+        snapshot_json: String,
+        expected_session_generation: u64,
+        expected_document_generation: u64,
+    ) -> Self {
+        Self {
+            session,
+            snapshot_json,
+            expected_session_generation,
+            expected_document_generation,
+            recovery: None,
+        }
+    }
+
+    /// 封装带来源/候选租约的恢复候选会话。
+    pub fn recovered(
+        prepared: PreparedRecoveryDocument,
+        storage: DocumentRecoveryStorage,
+        expected_session_generation: u64,
+        expected_document_generation: u64,
+    ) -> Self {
+        Self {
+            session: prepared.session,
+            snapshot_json: prepared.snapshot_json,
+            expected_session_generation,
+            expected_document_generation,
+            recovery: Some(PreparedRecoveryOwnership {
+                storage,
+                source_lease: prepared.source_lease,
+                session_lease: prepared.session_lease,
+                binding_generation: prepared.binding_generation,
+                update_gate: prepared.update_gate,
+            }),
+        }
+    }
+
+    /// 取出预先生成的页面快照，避免复制大文档 JSON。
+    pub fn take_snapshot_json(&mut self) -> String {
+        std::mem::take(&mut self.snapshot_json)
+    }
+
+    /// 取消候选会话并尽力清理候选恢复项；来源项保持可恢复。
+    pub fn cancel(self) {
+        if let Some(recovery) = self.recovery {
+            let _ = Self::remove_candidate(&recovery);
+        }
+    }
+
+    /// 校验并安装候选会话，应用层负责租约交接和生命周期重置。
+    pub fn install(
+        self,
+        current: &mut DocumentSessionService,
+        lifecycle: &mut crate::document_lifecycle::DocumentLifecycleService,
+        binding: RecoverySessionBinding<'_>,
+    ) -> Result<(), String> {
+        let Self {
+            session,
+            expected_session_generation,
+            expected_document_generation,
+            recovery,
+            ..
+        } = self;
+        if let Err(error) = current.install_prepared_session(
+            session,
+            expected_session_generation,
+            expected_document_generation,
+        ) {
+            if let Some(recovery) = recovery {
+                let _ = Self::remove_candidate(&recovery);
+            }
+            return Err(error);
+        }
+
+        if let Some(recovery) = recovery {
+            let _ = DocumentRecoveryCoordinator
+                .remove_leased_entry(&recovery.storage, &recovery.source_lease);
+            *binding.lease = Some(recovery.session_lease);
+            *binding.generation = recovery.binding_generation;
+            *binding.update_gate = Some(recovery.update_gate);
+        } else {
+            *binding.lease = None;
+            *binding.generation = 0;
+            *binding.update_gate = None;
+        }
+        lifecycle.set_session(
+            current.session_generation(),
+            current.recovery_id().is_some(),
+        );
+        Ok(())
+    }
+
+    fn remove_candidate(recovery: &PreparedRecoveryOwnership) -> Result<(), RecoveryError> {
+        DocumentRecoveryCoordinator.remove_leased_entry(&recovery.storage, &recovery.session_lease)
+    }
+}
+
 /// 一次保存完成回报所绑定的会话、文档修订与历史状态身份。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct RecoverySaveCompletion {
@@ -212,7 +330,7 @@ impl DocumentRecoveryCoordinator {
     /// 准备持有恢复条目租约和持久化绑定的候选会话。
     ///
     /// 先锁定并读取来源，再检查会话代际，保持错误优先级。准备失败时清理新条目并保留来源。
-    /// 调用方负责票据登记与安装，若这两步失败则用候选租约删除新条目。
+    /// 调用方用 [`PreparedDocument::recovered`] 封装结果并登记票据，安装与取消由候选会话处理。
     pub fn prepare_recovery(
         &self,
         storage: &DocumentRecoveryStorage,

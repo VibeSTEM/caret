@@ -30,6 +30,7 @@ fn main() -> ExitCode {
         Some("sdk-googletest") => sdk::run(arguments.collect()),
         Some("test-plan") => test_scope::print_plan(arguments.collect()),
         Some("test-scope") => test_scope::run_scope(arguments.collect()),
+        Some("test-rust") => test_scope::run_rust_packages(arguments.collect()),
         Some("format") => {
             let mut rest: Vec<String> = arguments.collect();
             let check = take_check_flag(&mut rest);

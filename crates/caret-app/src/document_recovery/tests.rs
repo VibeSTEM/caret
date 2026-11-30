@@ -1,8 +1,8 @@
 //! 恢复 envelope 往返、非法路径与过期清理测试。
 
 use super::{
-    CheckedRecoverySave, DocumentRecoveryCoordinator, DocumentRecoveryStorage, RecoveryKind,
-    RecoverySessionBind, RecoverySessionBinding, RecoverySnapshotIdentity,
+    CheckedRecoverySave, DocumentRecoveryCoordinator, DocumentRecoveryStorage, PreparedDocument,
+    RecoveryKind, RecoverySessionBind, RecoverySessionBinding, RecoverySnapshotIdentity,
     RecoveryUpdateCompletion,
 };
 use crate::document_lifecycle::DocumentLifecycleService;
@@ -338,6 +338,98 @@ fn coordinator_rolls_back_only_the_new_fork_when_recovery_payload_is_invalid()
     assert!(!error.is_empty());
     assert_eq!(storage.list_entries()?.len(), 1);
     assert_eq!(storage.load(&id)?.1, b"invalid payload");
+    Ok(())
+}
+
+#[cfg_attr(miri, ignore = "Miri 不支持文档视图初始化调用的系统字体 FFI")]
+#[test]
+fn prepared_recovery_cancel_stale_and_install_keep_recovery_lifecycle_owned_by_app()
+-> Result<(), Box<dyn std::error::Error>> {
+    let (root, _cleanup) = recovery_fixture()?;
+    let storage = DocumentRecoveryStorage::new(root.join("recovery"));
+    let mut source_session = DocumentSessionService::new_blank()?;
+    let source_snapshot = source_session.save_snapshot()?;
+    let source_id = storage.store(
+        RecoveryKind::LocalDocument,
+        Path::new("/documents/draft.cdoc"),
+        Some(source_snapshot.content_digest),
+        &source_snapshot.bytes,
+    )?;
+
+    let mut current = DocumentSessionService::new_blank()?;
+    current.view_mut().insert_text_json("active".to_owned())?;
+    let mut lifecycle = DocumentLifecycleService::new(current.session_generation());
+    lifecycle.set_recovery_enabled(true);
+    lifecycle.resume_recovery_revision(current.document_generation(), Duration::ZERO);
+    let old_deadline = lifecycle
+        .next_deadline(Duration::ZERO)
+        .ok_or("expected recovery deadline")?;
+    let mut lease = None;
+    let mut binding_generation = 0;
+    let mut update_gate = None;
+
+    let prepare = |session: &DocumentSessionService| -> Result<PreparedDocument, String> {
+        let (expected_session_generation, expected_document_generation) =
+            (session.session_generation(), session.document_generation());
+        let recovery = DocumentRecoveryCoordinator.prepare_recovery(
+            &storage,
+            &source_id,
+            expected_session_generation,
+        )?;
+        Ok(PreparedDocument::recovered(
+            recovery,
+            storage.clone(),
+            expected_session_generation,
+            expected_document_generation,
+        ))
+    };
+
+    prepare(&current)?.cancel();
+    assert_eq!(storage.list_entries()?.len(), 1);
+    assert_eq!(storage.load(&source_id)?.1, source_snapshot.bytes);
+
+    let stale = prepare(&current)?;
+    current.view_mut().insert_text_json(" changed".to_owned())?;
+    let error = stale.install(
+        &mut current,
+        &mut lifecycle,
+        RecoverySessionBinding {
+            lease: &mut lease,
+            generation: &mut binding_generation,
+            update_gate: &mut update_gate,
+        },
+    );
+    assert_eq!(error, Err("document.open_stale_session".to_owned()));
+    assert_eq!(lifecycle.next_deadline(Duration::ZERO), Some(old_deadline));
+    assert_eq!(storage.list_entries()?.len(), 1);
+    assert_eq!(storage.load(&source_id)?.1, source_snapshot.bytes);
+
+    let prepared = prepare(&current)?;
+    let installed_generation = current.session_generation() + 1;
+    prepared.install(
+        &mut current,
+        &mut lifecycle,
+        RecoverySessionBinding {
+            lease: &mut lease,
+            generation: &mut binding_generation,
+            update_gate: &mut update_gate,
+        },
+    )?;
+    assert_eq!(current.session_generation(), installed_generation);
+    assert!(current.recovery_id().is_some());
+    assert!(lease.is_some());
+    assert_eq!(lifecycle.next_deadline(Duration::ZERO), None);
+    assert!(
+        lifecycle
+            .recovery_deadline_fired(
+                old_deadline.session_generation(),
+                old_deadline.generation(),
+                Duration::from_secs(1),
+            )
+            .is_none()
+    );
+    assert_eq!(storage.list_entries()?.len(), 0);
+    assert!(storage.load(&source_id).is_err());
     Ok(())
 }
 
