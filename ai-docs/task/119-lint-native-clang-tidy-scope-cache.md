@@ -43,6 +43,7 @@
 
 - 2026-11-30：创建任务。
 - 2026-11-30：实现 `NativeLintScope::Targeted`、`clang -MM -MG` 消费 TU 收窄、基于 `-E -C -dD` 预处理与 `.clang-tidy` / 版本 / 编译参数 SHA-256 的缓存及 `available_parallelism()` 并发调度。独立领域评审发现两项问题并已修复：1) 将 CI 缓存目录由 `target/clang-tidy-cache` 迁至 `${{ runner.temp }}/caret-clang-tidy-cache` 并导出 `CARET_CLANG_TIDY_CACHE_DIR`，彻底避免在 Cargo 写 `CACHEDIR.TAG` 前预创建 `target/`；同时为 workflow 保存步骤补全 `if: ${{ !cancelled() }}`；2) 修复 `tests/src/lint.rs` `build_driver_args` 跳过已有 `--`、正确识别 Windows `clang-cl` 驱动名并收窄 `-o` 过滤避免误删 `-objcmt-*` 标志。
+- 2026-12-01：Nightly `46455001115` 在 `windows-2022` 暴露 `lint::tests::driver_args_strip_existing_separator_and_keep_obj_flags` 断言硬编码 `/` 而非宿主 `entry.source()` 分隔符；已改为对照 `entry.source()` 并复验 `caret-tests`（65 passed）。
 
 ## 完成摘要
 
