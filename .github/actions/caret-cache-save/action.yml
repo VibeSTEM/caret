@@ -5,7 +5,16 @@
 # caret-cache-restore 两处必须同步。Cargo 扩展由 caret-cargo-tool-cache
 # 按工具独立保存；不缓存其 cargo-build 临时编译树。
 name: Save caret caches
-description: 输出缓存体积并保存 cargo-home 与 tools/deps 两键缓存
+description: 输出缓存体积并按 scope 保存 cargo-home 与 tools/deps 缓存
+inputs:
+  cargo_home:
+    description: 是否保存 ~/.cargo 的 index/cache/git（由 rust-cache 管理时传 false）
+    required: false
+    default: "true"
+  tools_deps:
+    description: 是否保存 .toolchain/ 下已安装的工具、Qt 与 SDK
+    required: false
+    default: "true"
 runs:
   using: composite
   steps:
@@ -13,7 +22,7 @@ runs:
       run: |
         du -sh .toolchain/tools .toolchain/qt .toolchain/sdk ~/.cargo/registry 2>/dev/null || true
 
-    - if: github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'schedule' || github.event_name == 'workflow_dispatch')
+    - if: inputs.cargo_home == 'true' && github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'schedule' || github.event_name == 'workflow_dispatch')
       continue-on-error: true
       uses: actions/cache/save@v4
       with:
@@ -24,7 +33,7 @@ runs:
           ~/.cargo/git/checkouts
         key: cargo-home-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('Cargo.lock', 'rust-toolchain.toml') }}
 
-    - if: github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'schedule' || github.event_name == 'workflow_dispatch')
+    - if: inputs.tools_deps == 'true' && github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'schedule' || github.event_name == 'workflow_dispatch')
       continue-on-error: true
       uses: actions/cache/save@v4
       with:

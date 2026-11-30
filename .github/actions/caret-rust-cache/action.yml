@@ -1,0 +1,28 @@
+# 恢复或保存 Cargo 依赖产物缓存（任务 118），只在可信 main 事件保存且只保留依赖层。
+# 恢复后若 target/ 已被创建但缺少 CACHEDIR.TAG，补写标准标记，保证 caret-build::target_root 契约。
+name: Cache Rust dependencies
+description: 按 profile 恢复与保存 Cargo 依赖编译缓存
+inputs:
+  profile:
+    description: 缓存隔离键（如 ci-check、ci-clippy、nightly-coverage）
+    required: true
+  read_only:
+    description: 设为 true 时只恢复不保存，避免轻量 job 抢先锁定共享键
+    required: false
+    default: "false"
+runs:
+  using: composite
+  steps:
+    - uses: Swatinem/rust-cache@v2
+      with:
+        prefix-key: caret-rust-v1
+        shared-key: ${{ runner.os }}-${{ runner.arch }}-${{ inputs.profile }}
+        cache-all-crates: "false"
+        save-if: ${{ inputs.read_only != 'true' && github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') }}
+
+    - name: Ensure Cargo CACHEDIR.TAG exists when target cache restored
+      shell: bash
+      run: |
+        if [[ -d target && ! -f target/CACHEDIR.TAG ]]; then
+          printf 'Signature: 8a477f597d28d172789f06886806bc55\n' > target/CACHEDIR.TAG
+        fi

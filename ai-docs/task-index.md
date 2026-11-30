@@ -147,5 +147,13 @@
 | 113 | 质量清理 | [Nightly Miri 与编辑器边界清理](task/113-nightly-miri-and-editor-cleanup.md) | P1 | 085、112 | M | done |
 | 114 | 质量清理 | [恢复会话事务与定向测试调度](task/114-recovery-and-test-routing.md) | P1 | 006、109、113 | S | done |
 | 115 | 质量清理 | [编辑排期、保存基线与候选行滚动测试](task/115-edit-lifecycle-and-test-cleanup.md) | P1 | 037、099、114 | S | done |
+| 116 | CI | [qmllint、layering 并入 lint-native 共用构建](task/116-ci-merge-lint-jobs.md) | P1 | 006 | S | implemented |
+| 117 | CI | [check 编译重排与单次 nextest 调用](task/117-ci-check-nextest-reorder.md) | P1 | 006 | S | implemented |
+| 118 | CI | [CI 引入 rust-cache 与 ccache 编译缓存](task/118-ci-rust-ccache-cache.md) | P1 | 006 | M | implemented |
+| 119 | CI/Lint | [lint-native 收窄 clang-tidy 范围与结果缓存](task/119-lint-native-clang-tidy-scope-cache.md) | P1 | 006、116、118 | M | implemented |
+| 120 | Miri | [ThemeService Miri 替身与 Miri ignore 审查](task/120-miri-theme-stub-and-ignore-audit.md) | P1 | 113 | M | implemented |
+| 121 | CI | [CI 前移条件 Miri、条件 Linux ASan/UBSan 与 main 全量 nextest](task/121-ci-pr-miri-asan-and-main-nextest.md) | P1 | 117、118、120 | M | implemented |
+| 122 | 性能 | [Nightly Rust CPU 基准准备成本优化、3 分片并行与 cron 错峰](task/122-nightly-rust-cpu-perf-optimization.md) | P2 | 034、041 | M | implemented |
+| 123 | 覆盖率与发布 | [覆盖率逐 crate 门槛、纳入 caret-build、补测与每周打包演练](task/123-coverage-ratchet-and-package-schedule.md) | P1 | 006 | M | implemented |
 
 分类描述任务主题；里程碑和实施边界写在对应任务中。任务拆分、状态变更及执行记录以各任务文档为准。

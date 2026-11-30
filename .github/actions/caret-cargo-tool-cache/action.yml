@@ -4,7 +4,7 @@ name: Cache a pinned Cargo quality tool
 description: 恢复或保存单个 Cargo 质量工具的已完成安装目录
 inputs:
   tool:
-    description: cargo-deny、cargo-machete 或 cargo-llvm-cov
+    description: cargo-deny、cargo-machete、cargo-llvm-cov 或 cargo-nextest
     required: true
   mode:
     description: restore 或 save；仅 main 的受信 workflow 可保存
@@ -24,6 +24,7 @@ runs:
           cargo-deny) source=tests/src/command.rs; constant=CARGO_DENY_VERSION ;;
           cargo-machete) source=tests/src/command.rs; constant=CARGO_MACHETE_VERSION ;;
           cargo-llvm-cov) source=tests/src/coverage.rs; constant=CARGO_LLVM_COV_VERSION ;;
+          cargo-nextest) source=tests/src/command.rs; constant=CARGO_NEXTEST_VERSION ;;
           *) printf 'Unsupported Cargo tool: %s\n' "$TOOL" >&2; exit 1 ;;
         esac
         case "$MODE" in

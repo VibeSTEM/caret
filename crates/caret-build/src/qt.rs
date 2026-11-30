@@ -4,7 +4,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // 署名：Yuki Lu
 
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::process::Command;
 
 /// 供给 Qt 并返回 `staging` 目录。已校验的安装树会直接复用。
@@ -40,9 +40,4 @@ pub fn ensure_qt() -> Result<PathBuf, String> {
         return Err(format!("Qt 供给后缺少 {}", marker.display()));
     }
     Ok(staging)
-}
-
-/// 供测试确认供给目录落在 toolchain 根下，而不是 `target/`。
-pub fn qt_provision_dir(toolchain: &Path) -> PathBuf {
-    toolchain.join("qt")
 }

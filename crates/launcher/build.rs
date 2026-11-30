@@ -39,6 +39,9 @@ const RERUN_ENVS: &[&str] = &[
     "CARET_GTEST_SHA256",
     "CC",
     "CXX",
+    "CARET_USE_CCACHE",
+    "CMAKE_C_COMPILER_LAUNCHER",
+    "CMAKE_CXX_COMPILER_LAUNCHER",
     "CLANG_FORMAT",
     "CMAKE_GENERATOR",
     "CMAKE_GENERATOR_PLATFORM",
@@ -126,6 +129,12 @@ fn orchestrate() -> Result<(PathBuf, PathBuf), String> {
         &llvm.clang
     };
 
+    let compiler_launcher = provision::resolve_compiler_launcher()?;
+    let launcher_value = compiler_launcher
+        .as_ref()
+        .map(|path| path.to_string_lossy().into_owned())
+        .unwrap_or_default();
+
     let mut configure = Command::new(&cmake);
     configure
         .arg("-S")
@@ -151,6 +160,8 @@ fn orchestrate() -> Result<(PathBuf, PathBuf), String> {
         .envs(sdk_env.clone())
         .arg(format!("-DCMAKE_C_COMPILER={}", c_compiler.display()))
         .arg(format!("-DCMAKE_CXX_COMPILER={}", cxx_compiler.display()))
+        .arg(format!("-DCMAKE_C_COMPILER_LAUNCHER={launcher_value}"))
+        .arg(format!("-DCMAKE_CXX_COMPILER_LAUNCHER={launcher_value}"))
         .arg(format!("-DCMAKE_MAKE_PROGRAM={}", ninja.display()))
         .arg(format!("-DCARET_LLVM_VERSION={}", provision::LLVM_VERSION))
         .arg(format!(
@@ -209,6 +220,9 @@ fn orchestrate() -> Result<(PathBuf, PathBuf), String> {
     let ffi_database = PathBuf::from(required_var("DEP_CARET_FFI_COMPILE_DATABASE")?);
     let mut commands = provision::database::read(&binary_dir.join("compile_commands.json"))?;
     commands.extend(provision::database::read(&ffi_database)?);
+    for entry in &mut commands {
+        entry.strip_compiler_launcher()?;
+    }
     let root = PathBuf::from(&manifest_dir)
         .parent()
         .and_then(Path::parent)

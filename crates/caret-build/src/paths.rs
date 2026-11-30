@@ -117,7 +117,15 @@ pub(super) fn find_binary(dir: &Path, name: &str) -> Option<PathBuf> {
 
 pub(super) fn find_on_path(name: &str) -> Option<PathBuf> {
     let path = std::env::var_os("PATH")?;
-    let exe = exe_name(name);
+    let exe = if cfg!(windows)
+        && name
+            .rsplit_once('.')
+            .is_some_and(|(_, ext)| ext.eq_ignore_ascii_case("exe"))
+    {
+        name.to_owned()
+    } else {
+        exe_name(name)
+    };
     std::env::split_paths(&path)
         .map(|directory| directory.join(&exe))
         .find(|candidate| candidate.is_file())
@@ -213,5 +221,32 @@ mod tests {
         for value in [r"D:tools", r"\tools"] {
             assert!(resolve_toolchain_root(Some(std::ffi::OsStr::new(value)), &manifest).is_err());
         }
+    }
+
+    #[test]
+    fn locates_nested_binaries_sets_permissions_and_builds_tools_root() -> Result<(), String> {
+        let dir = std::env::temp_dir().join(format!("caret-paths-bin-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        let nested = dir.join("llvm-22").join("bin");
+        fs::create_dir_all(&nested).map_err(|e| e.to_string())?;
+        let clang = nested.join(exe_name("clang"));
+        fs::write(&clang, b"bin").map_err(|e| e.to_string())?;
+
+        assert_eq!(find_binary(&dir, "clang"), Some(clang.clone()));
+        assert_eq!(find_binary(&dir, "missing-tool"), None);
+        assert_eq!(tools_root(&dir), dir.join("tools"));
+        set_executable(&clang)?;
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let mode = fs::metadata(&clang)
+                .map_err(|e| e.to_string())?
+                .permissions()
+                .mode();
+            assert_eq!(mode & 0o777, 0o755);
+        }
+        assert!(find_on_path("caret-nonexistent-binary-xyz").is_none());
+        let _ = fs::remove_dir_all(&dir);
+        Ok(())
     }
 }

@@ -231,9 +231,9 @@ fn benchmark_open_and_delete(criterion: &mut Criterion) {
 
     let mut group = criterion.benchmark_group("rust/cdoc_edit");
     group.bench_function("delete_one_grapheme_and_build_snapshot", |bencher| {
+        let mut session = prepare_session(&document.path);
+        let grapheme = place_caret_after_first_grapheme(&mut session, target_paragraph_index);
         bencher.iter_custom(|iterations| {
-            let mut session = prepare_session(&document.path);
-            let grapheme = place_caret_after_first_grapheme(&mut session, target_paragraph_index);
             let mut elapsed = Duration::ZERO;
             for _ in 0..iterations {
                 let start = Instant::now();

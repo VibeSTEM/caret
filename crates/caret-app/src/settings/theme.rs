@@ -7,7 +7,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::{Display, Formatter};
 use std::sync::Arc;
 
-use caret_dsl_core::{EvaluatedValue, EvaluatedVariables, evaluate_theme, evaluate_variables};
+use caret_dsl_core::{EvaluatedValue, evaluate_theme, evaluate_variables};
 
 mod schema;
 
@@ -82,12 +82,10 @@ impl ThemeService {
             code: "theme.invalid_gui_baseline",
             detail: diagnostics.to_string(),
         })?;
-        let baseline = validate_values(&baseline, true)?;
-        let mut themes = BTreeMap::new();
-
+        let mut parsed_themes = Vec::new();
         for (id, source) in theme_sources {
             validate_theme_id(&id)?;
-            if themes.contains_key(&id) {
+            if parsed_themes.iter().any(|(existing, _)| existing == &id) {
                 return Err(ThemeError {
                     code: "theme.duplicate_id",
                     detail: format!("theme id '{id}' is repeated"),
@@ -97,13 +95,40 @@ impl ThemeService {
                 code: "theme.invalid_definition",
                 detail: diagnostics.to_string(),
             })?;
-            let overrides = validate_values(&values, false)?;
+            parsed_themes.push((id, values));
+        }
+
+        let baseline_entries = baseline.iter().collect::<Vec<_>>();
+        let override_refs = parsed_themes
+            .iter()
+            .map(|(id, values)| (id.as_str(), values.iter().collect::<Vec<_>>()))
+            .collect::<Vec<_>>();
+        Self::assemble_themes(&baseline_entries, &override_refs, default_theme_id)
+    }
+
+    fn assemble_themes(
+        baseline_entries: &[(&str, &EvaluatedValue)],
+        theme_entries: &[(&str, Vec<(&str, &EvaluatedValue)>)],
+        default_theme_id: &str,
+    ) -> Result<Self, ThemeError> {
+        let baseline = validate_entries(baseline_entries.iter().copied(), true)?;
+        let mut themes = BTreeMap::new();
+
+        for (id, overrides_entries) in theme_entries {
+            validate_theme_id(id)?;
+            if themes.contains_key(*id) {
+                return Err(ThemeError {
+                    code: "theme.duplicate_id",
+                    detail: format!("theme id '{id}' is repeated"),
+                });
+            }
+            let overrides = validate_entries(overrides_entries.iter().copied(), false)?;
             let mut merged = baseline.clone();
             merged.extend(overrides);
             themes.insert(
-                id.clone(),
+                (*id).to_owned(),
                 ThemeSnapshot {
-                    id,
+                    id: (*id).to_owned(),
                     tokens: merged.into_values().collect(),
                 },
             );
@@ -216,8 +241,8 @@ fn validate_theme_id(id: &str) -> Result<(), ThemeError> {
     Ok(())
 }
 
-fn validate_values(
-    evaluated: &EvaluatedVariables,
+fn validate_entries<'a>(
+    evaluated: impl IntoIterator<Item = (&'a str, &'a EvaluatedValue)>,
     require_complete: bool,
 ) -> Result<BTreeMap<String, ThemeToken>, ThemeError> {
     let specs = THEME_TOKEN_SPECS
@@ -225,8 +250,10 @@ fn validate_values(
         .map(|spec| (spec.dsl_key, spec))
         .collect::<BTreeMap<_, _>>();
     let mut values = BTreeMap::new();
+    let mut present = BTreeSet::new();
 
-    for (key, value) in evaluated.iter() {
+    for (key, value) in evaluated {
+        present.insert(key);
         let Some(spec) = specs.get(key) else {
             return Err(ThemeError {
                 code: "theme.unknown_or_disallowed_token",
@@ -244,10 +271,6 @@ fn validate_values(
         );
     }
 
-    let present = evaluated
-        .iter()
-        .map(|(key, _)| key)
-        .collect::<BTreeSet<_>>();
     let missing = if require_complete {
         specs
             .keys()
@@ -314,7 +337,38 @@ fn validate_value(
     Ok(token)
 }
 
+#[cfg(any(miri, test))]
+mod prebuilt {
+    use caret_dsl_core::EvaluatedValue;
+    include!(concat!(env!("OUT_DIR"), "/miri_builtin_themes.rs"));
+}
+
+#[cfg(any(miri, test))]
+fn prebuilt_builtin_theme_service() -> Result<ThemeService, ThemeError> {
+    let baseline = prebuilt::prebuilt_baseline_entries();
+    let themes = prebuilt::prebuilt_theme_entries();
+    let baseline_refs = baseline
+        .iter()
+        .map(|(key, value)| (*key, value))
+        .collect::<Vec<_>>();
+    let theme_refs = themes
+        .iter()
+        .map(|(id, entries)| {
+            (
+                *id,
+                entries
+                    .iter()
+                    .map(|(key, value)| (*key, value))
+                    .collect::<Vec<_>>(),
+            )
+        })
+        .collect::<Vec<_>>();
+    ThemeService::assemble_themes(&baseline_refs, &theme_refs, DEFAULT_THEME_ID)
+}
+
 /// 用仓库里的基线和 light/dark 主题构造服务。源文件就是 QML 资源，不另写默认值。
+/// Miri 不支持 pest/stacker 外部汇编栈指针，因此在 `cfg(miri)` 下改用构建期预求值快照并走同一校验管线。
+#[cfg(not(miri))]
 pub fn builtin_theme_service() -> Result<ThemeService, ThemeError> {
     ThemeService::new(
         include_str!("../../../../qml/Themes/gui-default.pa"),
@@ -330,6 +384,11 @@ pub fn builtin_theme_service() -> Result<ThemeService, ThemeError> {
         ],
         DEFAULT_THEME_ID,
     )
+}
+
+#[cfg(miri)]
+pub fn builtin_theme_service() -> Result<ThemeService, ThemeError> {
+    prebuilt_builtin_theme_service()
 }
 
 /// 返回供桌面入口注入 QML 的完整主题目录快照。

@@ -49,6 +49,29 @@ fn handles_compiler_paths_with_spaces_and_rejects_missing_commands() {
     );
     entry.arguments = Some(vec![]);
     assert!(entry.compiler().is_err());
+
+    let mut wrapped = CompileCommand {
+        directory: PathBuf::from("/repo"),
+        file: "source.cc".into(),
+        arguments: None,
+        command: Some(r#""/usr/bin/ccache" "/tools/LLVM 22/clang++" -c source.cc"#.into()),
+    };
+    assert_eq!(
+        wrapped.compiler().unwrap_or_else(|e| panic!("{e}")),
+        Path::new("/tools/LLVM 22/clang++")
+    );
+    wrapped
+        .strip_compiler_launcher()
+        .unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(
+        wrapped.arguments,
+        Some(vec![
+            "/tools/LLVM 22/clang++".into(),
+            "-c".into(),
+            "source.cc".into(),
+        ])
+    );
+    assert!(wrapped.command.is_none());
 }
 
 #[test]
@@ -98,4 +121,92 @@ fn rejects_system_compiler_even_when_managed_binary_exists() -> Result<(), Strin
     assert!(verify(&[command], &managed).is_err());
     assert!(verify(&[], &managed).is_err());
     std::fs::remove_dir_all(root).map_err(|e| e.to_string())
+}
+
+#[test]
+fn database_round_trip_and_malformed_command_errors() -> Result<(), String> {
+    let root = std::env::temp_dir().join(format!("caret-db-io-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    std::fs::create_dir_all(&root).map_err(|e| e.to_string())?;
+    let db_path = root.join("compile_commands.json");
+
+    let valid = vec![entry("native/app/main.cpp")];
+    write(&db_path, &valid)?;
+    let parsed = read(&db_path)?;
+    assert_eq!(parsed.len(), 1);
+    assert_eq!(parsed[0].file, PathBuf::from("native/app/main.cpp"));
+    assert!(read(&root.join("missing.json")).is_err());
+
+    let empty = CompileCommand {
+        directory: root.clone(),
+        file: "a.cpp".into(),
+        arguments: None,
+        command: Some("   ".into()),
+    };
+    assert!(empty.command_tokens().is_err());
+
+    let unquoted = CompileCommand {
+        directory: root.clone(),
+        file: "a.cpp".into(),
+        arguments: None,
+        command: Some("\"unterminated".into()),
+    };
+    assert!(unquoted.command_tokens().is_err());
+
+    let mut missing_compiler = CompileCommand {
+        directory: root.clone(),
+        file: "a.cpp".into(),
+        arguments: Some(vec!["ccache".into()]),
+        command: None,
+    };
+    assert!(missing_compiler.compiler().is_err());
+    assert!(missing_compiler.strip_compiler_launcher().is_err());
+
+    let mut missing_flag_arg = CompileCommand {
+        directory: root.clone(),
+        file: "a.cpp".into(),
+        arguments: Some(vec!["clang++".into(), "-I".into()]),
+        command: None,
+    };
+    assert!(missing_flag_arg.exclude_include_root(&root).is_err());
+
+    let windows_cmd = r#""C:\Program Files\ccache\ccache.exe" C:\Toolchain\llvm\bin\clang-cl.exe /c /FoCMakeFiles\target.dir\file.cpp.obj -I"C:\Program Files\Qt\include" -DSTR="a\"b\\c" -DTRAIL="dir\\" -- C:\repo\native\file.cpp"#;
+    let windows_tokens = split_command_tokens(windows_cmd, true)?;
+    assert_eq!(
+        windows_tokens,
+        vec![
+            r"C:\Program Files\ccache\ccache.exe",
+            r"C:\Toolchain\llvm\bin\clang-cl.exe",
+            "/c",
+            r"/FoCMakeFiles\target.dir\file.cpp.obj",
+            r"-IC:\Program Files\Qt\include",
+            r#"-DSTR=a"b\\c"#,
+            r"-DTRAIL=dir\",
+            "--",
+            r"C:\repo\native\file.cpp",
+        ]
+    );
+    assert!(split_command_tokens(r#""C:\unterminated"#, true).is_err());
+    assert!(is_compiler_launcher(r"C:\Tools\CCACHE.EXE"));
+
+    let mut win_entry = CompileCommand {
+        directory: PathBuf::from("/repo"),
+        file: r"native\foo.cpp".into(),
+        arguments: None,
+        command: Some(
+            r#""C:\LLVM\bin\clang-cl.exe" -I"/repo/target/qt/include" -DWIN_ROOT="C:\repo\src" -c native\foo.cpp"#.into(),
+        ),
+    };
+    win_entry.exclude_include_root_for(Path::new("/repo/target/qt"), true)?;
+    assert_eq!(
+        win_entry.arguments,
+        Some(vec![
+            r"C:\LLVM\bin\clang-cl.exe".into(),
+            r"-DWIN_ROOT=C:\repo\src".into(),
+            "-c".into(),
+            r"native\foo.cpp".into(),
+        ])
+    );
+
+    std::fs::remove_dir_all(&root).map_err(|e| e.to_string())
 }

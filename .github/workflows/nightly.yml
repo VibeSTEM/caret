@@ -3,7 +3,7 @@ name: Nightly diagnostics
 
 on:
   schedule:
-    - cron: "0 18 * * *" # 每天 UTC 18:00 / 上海 02:00
+    - cron: "23 17 * * *" # 避开整点队列峰值；每天 UTC 17:23 / 上海 01:23
   workflow_dispatch:
 
 permissions:
@@ -33,12 +33,24 @@ jobs:
         uses: ./.github/actions/linux-gl-prereqs
 
       - uses: ./.github/actions/caret-cache-restore
+        with:
+          cargo_home: "false"
+
+      - uses: ./.github/actions/caret-rust-cache
+        with:
+          profile: nightly-full-tests
+
+      - uses: ./.github/actions/caret-ccache
+        with:
+          profile: nightly-full-tests
 
       - name: Run complete Rust, native and QML test suites
         shell: bash
         run: cargo test --locked --workspace
 
       - uses: ./.github/actions/caret-cache-save
+        with:
+          cargo_home: "false"
 
   full-lint:
     name: full quality checks (ubuntu)
@@ -56,6 +68,21 @@ jobs:
       - uses: ./.github/actions/linux-gl-prereqs
 
       - uses: ./.github/actions/caret-cache-restore
+        with:
+          cargo_home: "false"
+
+      - uses: ./.github/actions/caret-rust-cache
+        with:
+          profile: nightly-full-lint
+
+      - uses: ./.github/actions/caret-ccache
+        with:
+          profile: nightly-full-lint
+
+      - uses: ./.github/actions/caret-clang-tidy-cache
+        with:
+          profile: linux
+          mode: restore
 
       - uses: ./.github/actions/caret-cargo-tool-cache
         with:
@@ -84,6 +111,12 @@ jobs:
           tool: cargo-deny
           mode: save
 
+      - uses: ./.github/actions/caret-clang-tidy-cache
+        if: ${{ !cancelled() }}
+        with:
+          profile: linux
+          mode: save
+
   objcxx-lint:
     name: full Objective-C++ checks (macOS)
     runs-on: macos-latest
@@ -96,12 +129,33 @@ jobs:
       - uses: ./.github/actions/caret-toolchain
 
       - uses: ./.github/actions/caret-cache-restore
+        with:
+          cargo_home: "false"
+
+      - uses: ./.github/actions/caret-rust-cache
+        with:
+          profile: nightly-objcxx-lint
+
+      - uses: ./.github/actions/caret-ccache
+        with:
+          profile: nightly-objcxx-lint
+
+      - uses: ./.github/actions/caret-clang-tidy-cache
+        with:
+          profile: macos-objcxx
+          mode: restore
 
       - name: Check all handwritten Objective-C++ translation units
         shell: bash
         run: |
           cargo lint clang-tidy --objcxx-only --check
           cargo lint includes --objcxx-only --check
+
+      - uses: ./.github/actions/caret-clang-tidy-cache
+        if: ${{ !cancelled() }}
+        with:
+          profile: macos-objcxx
+          mode: save
 
   rust-coverage:
     name: full Rust coverage gate (ubuntu)
@@ -117,6 +171,12 @@ jobs:
       - uses: ./.github/actions/linux-gl-prereqs
 
       - uses: ./.github/actions/caret-cache-restore
+        with:
+          cargo_home: "false"
+
+      - uses: ./.github/actions/caret-rust-cache
+        with:
+          profile: nightly-rust-coverage
 
       - uses: ./.github/actions/caret-cargo-tool-cache
         with:
@@ -155,6 +215,16 @@ jobs:
       - uses: ./.github/actions/linux-gl-prereqs
 
       - uses: ./.github/actions/caret-cache-restore
+        with:
+          cargo_home: "false"
+
+      - uses: ./.github/actions/caret-rust-cache
+        with:
+          profile: nightly-native-coverage
+
+      - uses: ./.github/actions/caret-ccache
+        with:
+          profile: nightly-native-coverage
 
       - name: Run native coverage and full QML/native tests
         shell: bash
@@ -207,15 +277,35 @@ jobs:
         uses: ./.github/actions/linux-gl-prereqs
 
       - uses: ./.github/actions/caret-cache-restore
+        with:
+          cargo_home: "false"
+
+      - uses: ./.github/actions/caret-rust-cache
+        with:
+          profile: nightly-sanitize
+
+      - uses: ./.github/actions/caret-ccache
+        with:
+          profile: nightly-sanitize
 
       - name: Build and test with sanitizers
         shell: bash
         run: cargo sanitize
 
   rust-cpu-performance:
-    name: Rust CPU performance sample (ubuntu)
+    name: Rust CPU performance sample (${{ matrix.label }}, ubuntu)
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - shard: "1/3"
+            label: "shard-1"
+          - shard: "2/3"
+            label: "shard-2"
+          - shard: "3/3"
+            label: "shard-3"
     runs-on: ubuntu-latest
-    timeout-minutes: 90
+    timeout-minutes: 60
     env:
       CMAKE_GENERATOR: Ninja
       # 报告目录必须放在 target 之外：Cargo 只在自己创建 target 根时写入
@@ -229,8 +319,14 @@ jobs:
       - uses: ./.github/actions/linux-gl-prereqs
 
       - uses: ./.github/actions/caret-cache-restore
+        with:
+          cargo_home: "false"
 
-      - name: Run Rust CPU performance suite
+      - uses: ./.github/actions/caret-rust-cache
+        with:
+          profile: nightly-perf-rust-cpu-${{ matrix.label }}
+
+      - name: Run Rust CPU performance shard (${{ matrix.shard }})
         shell: bash
         run: |
           set -euo pipefail
@@ -238,6 +334,7 @@ jobs:
           mkdir -p "$report_dir"
           {
             printf 'commit=%s\n' "$GITHUB_SHA"
+            printf 'shard=%s\n' "${{ matrix.shard }}"
             printf 'runner_os=%s\n' "$RUNNER_OS"
             printf 'runner_arch=%s\n' "$RUNNER_ARCH"
             printf 'cpu_model=%s\n' "$(lscpu | awk -F: '/Model name/ {gsub(/^[[:space:]]+/, "", $2); print $2; exit}')"
@@ -247,14 +344,16 @@ jobs:
             fc-list --format='%{family}\t%{style}\t%{file}\n' | LC_ALL=C sort > "$report_dir/font-manifest.txt"
             sha256sum "$report_dir/font-manifest.txt"
             printf 'started_at_utc=%s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)"
-            cargo performance rust cpu --samples 31
-            cargo build --locked -p caret-dslc
-            cargo build --locked --release -p caret-dslc
-            cargo hyperfine --runs 30 --warmup 5 \
-              --export-json "$report_dir/dslc-hyperfine.json" \
-              'target/debug/caret-dslc check tests/fixtures/dsl/artifacts.pa' \
-              'target/release/caret-dslc check tests/fixtures/dsl/artifacts.pa'
-          } 2>&1 | tee "$report_dir/cpu.log"
+            cargo performance rust cpu --samples 31 --shard "${{ matrix.shard }}"
+            if [ "${{ matrix.shard }}" = "1/3" ]; then
+              cargo build --locked -p caret-dslc
+              cargo build --locked --release -p caret-dslc
+              cargo hyperfine --runs 30 --warmup 5 \
+                --export-json "$report_dir/dslc-hyperfine.json" \
+                'target/debug/caret-dslc check tests/fixtures/dsl/artifacts.pa' \
+                'target/release/caret-dslc check tests/fixtures/dsl/artifacts.pa'
+            fi
+          } 2>&1 | tee "$report_dir/cpu-${{ matrix.label }}.log"
 
       - name: Collect Criterion statistics
         if: always()
@@ -276,7 +375,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: rust-cpu-performance-${{ github.run_id }}-${{ github.run_attempt }}
+          name: rust-cpu-performance-${{ matrix.label }}-${{ github.run_id }}-${{ github.run_attempt }}
           path: ${{ env.CARET_PERF_REPORT_DIR }}/
           if-no-files-found: warn
           retention-days: 30
@@ -298,6 +397,16 @@ jobs:
       - uses: ./.github/actions/linux-gl-prereqs
 
       - uses: ./.github/actions/caret-cache-restore
+        with:
+          cargo_home: "false"
+
+      - uses: ./.github/actions/caret-rust-cache
+        with:
+          profile: nightly-perf-qt-cpu
+
+      - uses: ./.github/actions/caret-ccache
+        with:
+          profile: nightly-perf-qt-cpu
 
       - name: Run headless Qt CPU performance suite
         shell: bash
@@ -343,6 +452,16 @@ jobs:
       - uses: ./.github/actions/linux-gl-prereqs
 
       - uses: ./.github/actions/caret-cache-restore
+        with:
+          cargo_home: "false"
+
+      - uses: ./.github/actions/caret-rust-cache
+        with:
+          profile: nightly-perf-qt-gpu
+
+      - uses: ./.github/actions/caret-ccache
+        with:
+          profile: nightly-perf-qt-gpu
 
       - name: Install virtual X server for headless OpenGL
         uses: ./.github/actions/linux-apt-install

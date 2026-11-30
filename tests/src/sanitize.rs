@@ -60,11 +60,44 @@ fn sanitizer_profiles(platform: SanitizerPlatform) -> &'static [SanitizerProfile
     }
 }
 
-pub(super) fn sanitize() -> Result<(), Box<dyn Error>> {
-    for profile in sanitizer_profiles(sanitizer_platform()) {
-        sanitize_profile(*profile)?;
+pub(super) fn sanitize(arguments: Vec<String>) -> Result<(), Box<dyn Error>> {
+    if arguments == ["--help"] {
+        println!(
+            "cargo sanitize [--profile asan-ubsan | asan | tsan]\n执行 C/C++ sanitizer 构建与 CTest；不传参数时运行当前平台完整矩阵。"
+        );
+        return Ok(());
+    }
+    let selected = parse_sanitize_profiles(&arguments, sanitizer_platform())?;
+    for profile in selected {
+        sanitize_profile(profile)?;
     }
     Ok(())
+}
+
+fn parse_sanitize_profiles(
+    arguments: &[String],
+    platform: SanitizerPlatform,
+) -> Result<Vec<SanitizerProfile>, Box<dyn Error>> {
+    if arguments.is_empty() {
+        return Ok(sanitizer_profiles(platform).to_vec());
+    }
+    if arguments.len() != 2 || arguments[0] != "--profile" {
+        return Err("用法：cargo sanitize [--profile asan-ubsan | asan | tsan]".into());
+    }
+    let profile = match arguments[1].as_str() {
+        "asan" => SanitizerProfile::Address,
+        "asan-ubsan" => SanitizerProfile::AddressUndefined,
+        "tsan" => SanitizerProfile::Thread,
+        other => {
+            return Err(
+                format!("未知 sanitizer profile '{other}'；可用：asan-ubsan、asan、tsan").into(),
+            );
+        }
+    };
+    if !sanitizer_profiles(platform).contains(&profile) {
+        return Err(format!("当前平台不支持 sanitizer profile '{}'", profile.name()).into());
+    }
+    Ok(vec![profile])
 }
 
 /// 每个组合构建独立的插桩 CMake 树并完整执行 CTest；UBSan 以

@@ -18,10 +18,12 @@ mod qt;
 pub mod database;
 pub mod python;
 
+pub use archive::sha256_bytes;
 pub use assets::{HYPERFINE_VERSION, LLVM_VERSION};
 pub use atomic_directory::replace_directory_with_files;
 pub use compiler::{
-    LlvmCompilers, compiler_rt_dll_dir, resolve_cmake, resolve_llvm_compilers, resolve_ninja,
+    LlvmCompilers, compiler_rt_dll_dir, resolve_cmake, resolve_compiler_launcher,
+    resolve_llvm_compilers, resolve_ninja,
 };
 pub use environment::{
     MACOS_DEPLOYMENT_TARGET, artifact_dir, macos_deployment_target, macos_sdk, native_test_env,
@@ -29,7 +31,7 @@ pub use environment::{
 };
 pub use install::{install_directory, install_lock};
 pub use paths::{exe_name, toolchain_root};
-pub use qt::{ensure_qt, qt_provision_dir};
+pub use qt::ensure_qt;
 
 /// 解析按需安装并经 SHA256 校验的 hyperfine 命令。安装根是 `.toolchain/`。
 pub fn resolve_hyperfine() -> Result<PathBuf, String> {

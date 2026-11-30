@@ -17,7 +17,10 @@ fn service() -> Result<ThemeService, ThemeError> {
     )
 }
 
-#[cfg_attr(miri, ignore = "Miri 不支持 pest/stacker 使用的外部汇编栈指针")]
+#[cfg_attr(
+    miri,
+    ignore = "Miri 不支持 ThemeService::new（pest/stacker）使用的外部汇编栈指针"
+)]
 #[test]
 fn built_in_themes_merge_full_typed_snapshots() -> Result<(), ThemeError> {
     let mut service = service()?;
@@ -51,7 +54,10 @@ fn built_in_themes_merge_full_typed_snapshots() -> Result<(), ThemeError> {
     Ok(())
 }
 
-#[cfg_attr(miri, ignore = "Miri 不支持 pest/stacker 使用的外部汇编栈指针")]
+#[cfg_attr(
+    miri,
+    ignore = "Miri 不支持 ThemeService::new（pest/stacker）使用的外部汇编栈指针"
+)]
 #[test]
 fn missing_default_theme_is_rejected() {
     assert_eq!(
@@ -69,7 +75,10 @@ fn missing_default_theme_is_rejected() {
     );
 }
 
-#[cfg_attr(miri, ignore = "Miri 不支持 pest/stacker 使用的外部汇编栈指针")]
+#[cfg_attr(
+    miri,
+    ignore = "Miri 不支持 ThemeService::new（pest/stacker）使用的外部汇编栈指针"
+)]
 #[test]
 fn themes_can_override_typed_layout_tokens() -> Result<(), ThemeError> {
     let layout_overrides = LIGHT.replace(
@@ -112,7 +121,10 @@ fn themes_can_override_typed_layout_tokens() -> Result<(), ThemeError> {
     Ok(())
 }
 
-#[cfg_attr(miri, ignore = "Miri 不支持 pest/stacker 使用的外部汇编栈指针")]
+#[cfg_attr(
+    miri,
+    ignore = "Miri 不支持 ThemeService::new（pest/stacker）使用的外部汇编栈指针"
+)]
 #[test]
 fn optional_visual_tokens_allow_zero_but_required_dimensions_remain_positive()
 -> Result<(), ThemeError> {
@@ -161,7 +173,10 @@ fn optional_visual_tokens_allow_zero_but_required_dimensions_remain_positive()
     Ok(())
 }
 
-#[cfg_attr(miri, ignore = "Miri 不支持 pest/stacker 使用的外部汇编栈指针")]
+#[cfg_attr(
+    miri,
+    ignore = "Miri 不支持 ThemeService::new（pest/stacker）使用的外部汇编栈指针"
+)]
 #[test]
 fn invalid_theme_selection_preserves_current_snapshot() -> Result<(), ThemeError> {
     let mut service = service()?;
@@ -175,7 +190,10 @@ fn invalid_theme_selection_preserves_current_snapshot() -> Result<(), ThemeError
     Ok(())
 }
 
-#[cfg_attr(miri, ignore = "Miri 不支持 pest/stacker 使用的外部汇编栈指针")]
+#[cfg_attr(
+    miri,
+    ignore = "Miri 不支持 ThemeService::new（pest/stacker）使用的外部汇编栈指针"
+)]
 #[test]
 fn schema_rejects_unknown_and_invalid_color_tokens() -> Result<(), ThemeError> {
     let unknown = DARK.replace("color-panel", "color-unknown");
@@ -283,7 +301,10 @@ fn schema_rejects_unknown_and_invalid_color_tokens() -> Result<(), ThemeError> {
     Ok(())
 }
 
-#[cfg_attr(miri, ignore = "Miri 不支持 pest/stacker 使用的外部汇编栈指针")]
+#[cfg_attr(
+    miri,
+    ignore = "Miri 不支持 ThemeService::new（pest/stacker）使用的外部汇编栈指针"
+)]
 #[test]
 fn baseline_requires_all_tokens_and_rejects_out_of_range_values() {
     let missing = GUI.replace("  control-height: int = 24\n", "");
@@ -317,7 +338,6 @@ fn baseline_requires_all_tokens_and_rejects_out_of_range_values() {
     );
 }
 
-#[cfg_attr(miri, ignore = "Miri 不支持 pest/stacker 使用的外部汇编栈指针")]
 #[test]
 fn builtin_catalog_json_carries_the_light_panel_color() {
     let json = builtin_theme_catalog().unwrap_or_else(|error| panic!("{error}"));
@@ -327,4 +347,13 @@ fn builtin_catalog_json_carries_the_light_panel_color() {
     assert_eq!(value["themes"]["light"]["colorPanel"]["kind"], "color");
     assert_eq!(value["themes"]["light"]["colorPanel"]["value"], "#ffffff");
     assert_eq!(value["themes"]["dark"]["fontBody"]["kind"], "int");
+}
+
+#[cfg(not(miri))]
+#[test]
+fn prebuilt_theme_service_matches_parsed_builtin_themes() -> Result<(), ThemeError> {
+    let parsed = service()?;
+    let prebuilt = prebuilt_builtin_theme_service()?;
+    assert_eq!(prebuilt.bridge_json()?, parsed.bridge_json()?);
+    Ok(())
 }

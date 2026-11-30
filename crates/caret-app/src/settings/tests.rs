@@ -18,7 +18,6 @@ fn absolute_path(name: &str) -> String {
         .into_owned()
 }
 
-#[cfg_attr(miri, ignore = "Miri 不支持 pest/stacker 使用的外部汇编栈指针")]
 #[test]
 fn settings_default_composes_theme_language_and_preferences() {
     let service = service();
@@ -32,7 +31,6 @@ fn settings_default_composes_theme_language_and_preferences() {
     assert_eq!(service.validate(current.clone()), Ok(current));
 }
 
-#[cfg_attr(miri, ignore = "Miri 不支持 pest/stacker 使用的外部汇编栈指针")]
 #[test]
 fn invalid_subservice_candidates_preserve_the_complete_settings_snapshot() {
     let mut service = service();
@@ -63,7 +61,6 @@ fn invalid_subservice_candidates_preserve_the_complete_settings_snapshot() {
     }
 }
 
-#[cfg_attr(miri, ignore = "Miri 不支持 pest/stacker 使用的外部汇编栈指针")]
 #[test]
 fn recent_projects_are_deduplicated_ordered_and_bounded() -> Result<(), PreferencesError> {
     let paths: Vec<_> = (0..MAX_RECENT_PROJECTS)
@@ -117,7 +114,6 @@ fn temp_dir(label: &str) -> std::io::Result<(PathBuf, TempDirGuard)> {
     Ok((root, guard))
 }
 
-#[cfg_attr(miri, ignore = "Miri 不支持 pest/stacker 使用的外部汇编栈指针")]
 #[test]
 fn settings_file_round_trips_all_services() -> Result<(), Box<dyn std::error::Error>> {
     let (dir, _cleanup) = temp_dir("roundtrip")?;
@@ -139,7 +135,6 @@ fn settings_file_round_trips_all_services() -> Result<(), Box<dyn std::error::Er
     Ok(())
 }
 
-#[cfg_attr(miri, ignore = "Miri 不支持 pest/stacker 使用的外部汇编栈指针")]
 #[test]
 fn legacy_china_locale_loads_as_generic_simplified_chinese()
 -> Result<(), Box<dyn std::error::Error>> {
@@ -156,7 +151,6 @@ fn legacy_china_locale_loads_as_generic_simplified_chinese()
     Ok(())
 }
 
-#[cfg_attr(miri, ignore = "Miri 不支持 pest/stacker 使用的外部汇编栈指针")]
 #[test]
 fn old_flat_settings_without_blink_flag_use_the_default() -> Result<(), Box<dyn std::error::Error>>
 {
@@ -172,7 +166,6 @@ fn old_flat_settings_without_blink_flag_use_the_default() -> Result<(), Box<dyn 
     Ok(())
 }
 
-#[cfg_attr(miri, ignore = "Miri 不支持 pest/stacker 使用的外部汇编栈指针")]
 #[test]
 fn failed_persistence_does_not_publish_the_candidate() -> Result<(), Box<dyn std::error::Error>> {
     let (dir, _cleanup) = temp_dir("commit-failure")?;
@@ -186,7 +179,6 @@ fn failed_persistence_does_not_publish_the_candidate() -> Result<(), Box<dyn std
     Ok(())
 }
 
-#[cfg_attr(miri, ignore = "Miri 不支持 pest/stacker 使用的外部汇编栈指针")]
 #[test]
 fn unknown_fields_are_rejected_and_quarantined() -> Result<(), Box<dyn std::error::Error>> {
     let (dir, _cleanup) = temp_dir("unknown-field")?;
@@ -206,7 +198,6 @@ fn unknown_fields_are_rejected_and_quarantined() -> Result<(), Box<dyn std::erro
     Ok(())
 }
 
-#[cfg_attr(miri, ignore = "Miri 不支持 pest/stacker 使用的外部汇编栈指针")]
 #[test]
 fn invalid_settings_isolation_keeps_existing_quarantines() -> Result<(), Box<dyn std::error::Error>>
 {
@@ -233,7 +224,6 @@ fn invalid_settings_isolation_keeps_existing_quarantines() -> Result<(), Box<dyn
     Ok(())
 }
 
-#[cfg_attr(miri, ignore = "Miri 不支持 pest/stacker 使用的外部汇编栈指针")]
 #[test]
 fn invalid_candidate_is_rejected_before_creating_a_settings_file()
 -> Result<(), Box<dyn std::error::Error>> {

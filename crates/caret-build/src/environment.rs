@@ -14,6 +14,10 @@ pub const MACOS_DEPLOYMENT_TARGET: &str = "14.4";
 pub fn macos_deployment_target() -> Result<String, std::io::Error> {
     let version = std::env::var("MACOSX_DEPLOYMENT_TARGET")
         .unwrap_or_else(|_| MACOS_DEPLOYMENT_TARGET.to_owned());
+    validate_macos_deployment_target(&version)
+}
+
+fn validate_macos_deployment_target(version: &str) -> Result<String, std::io::Error> {
     let mut components = version.split('.');
     let major = components.next().and_then(|part| part.parse::<u32>().ok());
     let minor = components.next().and_then(|part| part.parse::<u32>().ok());
@@ -25,7 +29,7 @@ pub fn macos_deployment_target() -> Result<String, std::io::Error> {
             ),
         ));
     }
-    Ok(version)
+    Ok(version.to_owned())
 }
 
 pub fn use_system_tools() -> bool {
@@ -363,6 +367,23 @@ mod tests {
             root.join("debug")
         );
         fs::remove_dir_all(&parent).map_err(|error| error.to_string())?;
+        Ok(())
+    }
+
+    #[test]
+    fn non_windows_sdk_env_and_deployment_target_validation_do_not_require_host_env()
+    -> Result<(), String> {
+        assert!(windows_sdk_env("x86_64-unknown-linux-gnu")?.is_empty());
+        assert_eq!(
+            validate_macos_deployment_target("14.4").map_err(|e| e.to_string())?,
+            "14.4"
+        );
+        assert_eq!(
+            validate_macos_deployment_target("15.0").map_err(|e| e.to_string())?,
+            "15.0"
+        );
+        assert!(validate_macos_deployment_target("14.3").is_err());
+        assert!(validate_macos_deployment_target("bad").is_err());
         Ok(())
     }
 }

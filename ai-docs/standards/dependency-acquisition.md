@@ -1,6 +1,6 @@
 # 依赖获取与主平台环境
 
-更新日期：2026-10-25。版本选择见[技术基线](baseline.md)。供给程序在 `caret-build`：固定 URL 与 SHA256、安装到仓库根的 `.toolchain/`、缺包即失败。不把工具装进 `target/`。
+更新日期：2026-11-30。版本选择见[技术基线](baseline.md)。供给程序在 `caret-build`：固定 URL 与 SHA256、安装到仓库根的 `.toolchain/`、缺包即失败。不把工具装进 `target/`。
 
 ## 目录
 
@@ -64,4 +64,10 @@ Caret 的[独立 SDK 管线](ci.md#桌面包与独立-sdk)生产[技术基线](b
 
 ## 缓存
 
-CI 分开缓存两样东西：Cargo registry，以及按版本和摘要校验过的 `.toolchain/`。不缓存 `target/`。缓存键包含平台、架构、工具版本和供给清单。命中缓存后仍要核对目录里的版本和摘要。
+CI 分开缓存以下内容：
+
+- Cargo registry 与 Rust 第三方依赖编译产物：通过 `Swatinem/rust-cache` 仅缓存工作空间外部依赖（`cache-all-crates: "false"`），按 OS、lockfile、toolchain 与 job prefix 分键，并保持 `target/CACHEDIR.TAG` 与 `.toolchain/` 边界约定；不把工作空间全量构建缓存膨胀成跨 PR 污染源。
+- 按版本和摘要校验过的 `.toolchain/`（含随各 job 按需复用的 Cargo 工具缓存）。
+- `ccache` 编译器缓存与 `clang-tidy` 结果缓存：当启用 `CARET_USE_CCACHE=1` 时由 `caret-build` / `launcher` 向 CMake 透传 `ccache`（不改变 `compile_commands.json` 内托管 LLVM 编译器身份校验）；CI 中的 `clang-tidy` 缓存放在 runner 临时目录并通过 `CARET_CLANG_TIDY_CACHE_DIR` 传递，避免在 Cargo 运行前预创建 `target/` 破坏 `CACHEDIR.TAG`。
+
+上述 Rust 编译缓存、`ccache` 与分析缓存在 PR 中只恢复不保存，仅可信 `main` 事件保存；`.toolchain/` 命中缓存后仍核对目录里的版本和摘要。

@@ -3,6 +3,8 @@ name: Package desktop builds
 
 on:
   workflow_dispatch:
+  schedule:
+    - cron: "17 19 * * 0" # 每周非整点（周日 UTC 19:17）执行 Linux 打包干跑演练
 
 permissions:
   contents: read
@@ -17,16 +19,12 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - os: macos-latest
-            platform: macos-arm64
-            archive: caret-macos-arm64.zip
-          - os: windows-2022
-            platform: windows-x86_64
-            archive: caret-windows-x86_64.zip
-          - os: ubuntu-latest
-            platform: linux-x86_64
-            archive: caret-linux-x86_64.tar.gz
+        include: >-
+          ${{
+            github.event_name == 'schedule'
+            && fromJSON('[{"os":"ubuntu-latest","platform":"linux-x86_64","archive":"caret-linux-x86_64.tar.gz"}]')
+            || fromJSON('[{"os":"macos-latest","platform":"macos-arm64","archive":"caret-macos-arm64.zip"},{"os":"windows-2022","platform":"windows-x86_64","archive":"caret-windows-x86_64.zip"},{"os":"ubuntu-latest","platform":"linux-x86_64","archive":"caret-linux-x86_64.tar.gz"}]')
+          }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 120
     env:
@@ -39,6 +37,14 @@ jobs:
       - if: runner.os == 'Linux'
         uses: ./.github/actions/linux-gl-prereqs
       - uses: ./.github/actions/caret-cache-restore
+        with:
+          cargo_home: "false"
+      - uses: ./.github/actions/caret-rust-cache
+        with:
+          profile: package-release
+      - uses: ./.github/actions/caret-ccache
+        with:
+          profile: package-release
       - name: Install virtual X server for Linux smoke
         if: runner.os == 'Linux'
         uses: ./.github/actions/linux-apt-install

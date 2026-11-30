@@ -1,4 +1,4 @@
-//! Rust 覆盖率报告与阶段门禁、native 覆盖率报告；逐 crate 汇总不设分模块阈值。
+//! Rust 覆盖率报告、全局阶段门槛与逐 crate 最低覆盖率门槛及 native 覆盖率报告。
 
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
@@ -16,16 +16,108 @@ const CARGO_LLVM_COV_VERSION: &str = "0.9.1";
 const FUNCTIONS_MINIMUM: u64 = 85;
 const LINES_MINIMUM: u64 = 85;
 const NATIVE_COVERAGE_MINIMUM: u64 = 85;
-const IGNORED_SOURCE_REGEX: &str = r"[/\\](caret-launcher|caret-tests|caret-build)[/\\]";
+
+struct CrateCoverageMinimum {
+    name: &'static str,
+    functions: u64,
+    lines: u64,
+}
+
+// 逐 crate 基线留出适量跨平台 cfg 余量（如 caret-build / caret-foundation），同时拦截新增测试欠覆盖回归。
+const CRATE_MINIMUMS: &[CrateCoverageMinimum] = &[
+    CrateCoverageMinimum {
+        name: "caret-app",
+        functions: 75,
+        lines: 88,
+    },
+    CrateCoverageMinimum {
+        name: "caret-build",
+        functions: 48,
+        lines: 57,
+    },
+    CrateCoverageMinimum {
+        name: "caret-doc",
+        functions: 88,
+        lines: 90,
+    },
+    CrateCoverageMinimum {
+        name: "caret-dsl-core",
+        functions: 95,
+        lines: 90,
+    },
+    CrateCoverageMinimum {
+        name: "caret-dslc",
+        functions: 90,
+        lines: 94,
+    },
+    CrateCoverageMinimum {
+        name: "caret-engine",
+        functions: 86,
+        lines: 86,
+    },
+    CrateCoverageMinimum {
+        name: "caret-ffi",
+        functions: 67,
+        lines: 82,
+    },
+    CrateCoverageMinimum {
+        name: "caret-font-roles",
+        functions: 95,
+        lines: 95,
+    },
+    CrateCoverageMinimum {
+        name: "caret-foundation",
+        functions: 80,
+        lines: 82,
+    },
+    CrateCoverageMinimum {
+        name: "caret-grid-layout",
+        functions: 92,
+        lines: 92,
+    },
+    CrateCoverageMinimum {
+        name: "caret-layout",
+        functions: 90,
+        lines: 90,
+    },
+    CrateCoverageMinimum {
+        name: "caret-math",
+        functions: 84,
+        lines: 85,
+    },
+    CrateCoverageMinimum {
+        name: "caret-structure",
+        functions: 90,
+        lines: 90,
+    },
+];
+
+fn crate_minimum(name: &str) -> Option<&'static CrateCoverageMinimum> {
+    CRATE_MINIMUMS.iter().find(|minimum| minimum.name == name)
+}
+
+fn check_registered_packages(packages: &[String]) -> Result<(), Box<dyn Error>> {
+    for package in packages {
+        if crate_minimum(package).is_none() {
+            return Err(
+                format!("workspace crate {package} 尚未登记到覆盖率门槛表 CRATE_MINIMUMS").into(),
+            );
+        }
+    }
+    Ok(())
+}
+
+const IGNORED_SOURCE_REGEX: &str = r"[/\\](launcher|caret-launcher|caret-tests)[/\\]";
 const NATIVE_PRODUCT_IGNORED_SOURCE_REGEX: &str = r"(/target/|googletest|/usr/|/tests/)";
-// 构建和测试调度不计入领域覆盖率；caret-tests::document 作为额外测试目标单独参与采集，
-// 避免执行会重新构建并启动 CTest 的 native 聚合入口。报告范围从 workspace 动态推导。
-const WORKSPACE_TEST_EXCLUSIONS: &[&str] = &["caret-tests", "caret-launcher", "caret-build"];
+// 测试调度（caret-tests）与桌面壳入口不计入领域覆盖率；caret-build 与 Workspace 各成员库均纳入统计。
+// caret-tests::document 作为额外测试目标单独参与采集，避免执行会重新构建并启动 CTest 的 native 聚合入口。
+const WORKSPACE_TEST_EXCLUSIONS: &[&str] = &["caret-tests", "caret-launcher"];
 
 pub(super) fn run() -> Result<(), Box<dyn Error>> {
     let tool = ensure_cargo_tool("cargo-llvm-cov", CARGO_LLVM_COV_VERSION)?;
     let root = repository_root()?;
     let coverage_packages = coverage_packages(root)?;
+    check_registered_packages(&coverage_packages)?;
     let target = target_root();
     let directory = target.join("rust-coverage");
     // 失败时也不能把上次的报告上传成当前提交的结果。
@@ -37,6 +129,15 @@ pub(super) fn run() -> Result<(), Box<dyn Error>> {
     let dirty = !command_text("git", &["status", "--porcelain"], root)?.is_empty();
     let rustc = command_text("rustc", &["--version"], root)?;
     let tool_version = command_text(&tool, &["llvm-cov", "--version"], root)?;
+    let crate_minimums: BTreeMap<&str, Value> = CRATE_MINIMUMS
+        .iter()
+        .map(|minimum| {
+            (
+                minimum.name,
+                json!({"functions": minimum.functions, "lines": minimum.lines}),
+            )
+        })
+        .collect();
     let metadata = json!({
         "commit": commit, "working_tree_dirty": dirty,
         "rustc": rustc, "cargo_llvm_cov": tool_version,
@@ -44,6 +145,7 @@ pub(super) fn run() -> Result<(), Box<dyn Error>> {
         "coverage_packages": coverage_packages,
         "additional_test_targets": ["caret-tests::document"],
         "minimum_percent": {"functions": FUNCTIONS_MINIMUM, "lines": LINES_MINIMUM},
+        "crate_minimum_percent": crate_minimums,
         "branch_coverage": "not measured",
         "scope": "cargo-llvm-cov default filters; inline tests remain included",
         "detailed_reports": ["uncovered-lines.txt", "file-coverage.txt", "html/index.html"]
@@ -91,7 +193,12 @@ pub(super) fn run() -> Result<(), Box<dyn Error>> {
     report_command.arg("llvm-cov").args(["report", "--locked"]);
     configure_report_scope(&mut report_command, &coverage_packages);
     report_command
-        .args(["--json", "--output-path"])
+        .args([
+            "--ignore-filename-regex",
+            IGNORED_SOURCE_REGEX,
+            "--json",
+            "--output-path",
+        ])
         .arg(&report_path)
         .env("CARGO_TARGET_DIR", target.as_os_str())
         .current_dir(root);
@@ -338,15 +445,22 @@ impl Report {
     }
     fn summary(&self) -> String {
         let mut text = format!(
-            "Rust coverage: global gate functions >= {FUNCTIONS_MINIMUM}%, lines >= {LINES_MINIMUM}%\nCrate totals are informational; branch coverage is not measured.\n"
+            "Rust coverage: global gate functions >= {FUNCTIONS_MINIMUM}%, lines >= {LINES_MINIMUM}%; per-crate gates enforced (branch coverage not measured).\n"
         );
         for (name, totals) in std::iter::once(("TOTAL", &self.global)).chain(
             self.crates
                 .iter()
                 .map(|(name, totals)| (name.as_str(), totals)),
         ) {
+            let gate = if name == "TOTAL" {
+                format!(" [gate >= {FUNCTIONS_MINIMUM}%/{LINES_MINIMUM}%]")
+            } else if let Some(minimum) = crate_minimum(name) {
+                format!(" [gate >= {}%/{}%]", minimum.functions, minimum.lines)
+            } else {
+                " [unregistered]".to_owned()
+            };
             text.push_str(&format!(
-                "{name}: functions {}/{} ({}), lines {}/{} ({})\n",
+                "{name}: functions {}/{} ({}), lines {}/{} ({}){gate}\n",
                 totals.functions.covered,
                 totals.functions.count,
                 totals.functions.percent(),
@@ -381,17 +495,50 @@ impl Report {
         text
     }
     fn check_gate(&self) -> Result<(), Box<dyn Error>> {
+        let mut failures = Vec::new();
         if !self.global.functions.reaches(FUNCTIONS_MINIMUM)
             || !self.global.lines.reaches(LINES_MINIMUM)
         {
-            return Err(format!(
-                "Rust coverage 低于阶段下限或统计为空：functions {}，lines {}",
+            failures.push(format!(
+                "全局覆盖率低于门槛（functions >= {FUNCTIONS_MINIMUM}%, lines >= {LINES_MINIMUM}%）：实际 functions {}，lines {}",
                 self.global.functions.percent(),
                 self.global.lines.percent()
-            )
-            .into());
+            ));
         }
-        Ok(())
+        for minimum in CRATE_MINIMUMS {
+            match self.crates.get(minimum.name) {
+                None => failures.push(format!(
+                    "Rust coverage 缺少已登记 crate 的统计：{}",
+                    minimum.name
+                )),
+                Some(totals) => {
+                    if !totals.functions.reaches(minimum.functions)
+                        || !totals.lines.reaches(minimum.lines)
+                    {
+                        failures.push(format!(
+                            "crate {} 低于覆盖率门槛（functions >= {}%, lines >= {}%）：实际 functions {}，lines {}",
+                            minimum.name,
+                            minimum.functions,
+                            minimum.lines,
+                            totals.functions.percent(),
+                            totals.lines.percent()
+                        ));
+                    }
+                }
+            }
+        }
+        for name in self.crates.keys() {
+            if crate_minimum(name).is_none() {
+                failures.push(format!(
+                    "发现未登记到 CRATE_MINIMUMS 的 crate 覆盖率统计：{name}"
+                ));
+            }
+        }
+        if failures.is_empty() {
+            Ok(())
+        } else {
+            Err(failures.join("\n").into())
+        }
     }
 }
 

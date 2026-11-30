@@ -1,0 +1,26 @@
+# 恢复或保存 C/C++ 编译缓存（任务 118），通过 caret-build 注入 CMAKE_*_COMPILER_LAUNCHER=ccache。
+# 缓存键按 OS、架构、profile、LLVM 与 Qt/构建策略版本隔离；仅可信 main 事件保存，PR 只恢复。
+name: Cache C/C++ compiler outputs via ccache
+description: 配置 ccache 并按构建 profile 恢复/保存原生编译缓存
+inputs:
+  profile:
+    description: 缓存隔离键（如 ci-native、nightly-sanitize、package-release）
+    required: true
+  max_size:
+    description: ccache 最大磁盘配额
+    required: false
+    default: "400M"
+runs:
+  using: composite
+  steps:
+    - name: Enable ccache launcher for caret-build
+      shell: bash
+      run: echo "CARET_USE_CCACHE=1" >> "$GITHUB_ENV"
+
+    - uses: hendrikmuhs/ccache-action@v1
+      with:
+        key: caret-ccache-v1-${{ runner.os }}-${{ runner.arch }}-${{ inputs.profile }}-${{ hashFiles('crates/caret-build/src/assets.rs', 'native/cmake/qt-provision.cmake', 'native/cmake/build-policy.cmake') }}
+        restore-keys: |
+          caret-ccache-v1-${{ runner.os }}-${{ runner.arch }}-${{ inputs.profile }}-
+        max-size: ${{ inputs.max_size }}
+        save: ${{ github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') }}
