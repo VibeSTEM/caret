@@ -154,6 +154,12 @@ fn run_tool_command(command: &mut Command, stage: &str, timeout: Duration) -> Re
     }
 }
 
+pub fn sha256_bytes(bytes: &[u8]) -> String {
+    let mut hasher = Sha256::new();
+    hasher.update(bytes);
+    hex(&hasher.finalize())
+}
+
 pub(super) fn sha256_file(path: &Path) -> Result<String, String> {
     let mut file =
         fs::File::open(path).map_err(|error| format!("打开 {} 失败：{error}", path.display()))?;
@@ -249,6 +255,11 @@ mod tests {
             sha256_file(&file).unwrap_or_else(|error| panic!("hash failed: {error}")),
             "2d717ccf122fdd913024e7e38ef4bfa1634fded8c1d3891de121f2d2481ed5a4"
         );
+        assert_eq!(
+            sha256_bytes(b"caret"),
+            "2d717ccf122fdd913024e7e38ef4bfa1634fded8c1d3891de121f2d2481ed5a4"
+        );
+        assert!(sha256_file(&dir.join("missing.txt")).is_err());
         let _ = fs::remove_dir_all(&dir);
     }
 }

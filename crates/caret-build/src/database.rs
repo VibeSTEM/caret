@@ -23,16 +23,15 @@ impl CompileCommand {
 
     /// 用库模型代替指定依赖的头文件，同时保留自有头文件和真实编译选项。
     pub fn exclude_include_root(&mut self, root: &Path) -> Result<(), String> {
-        let arguments = if let Some(arguments) = &self.arguments {
-            arguments.clone()
-        } else {
-            shlex::split(
-                self.command
-                    .as_deref()
-                    .ok_or("编译命令缺少 command/arguments")?,
-            )
-            .ok_or("编译命令包含无效引号")?
-        };
+        self.exclude_include_root_for(root, cfg!(windows))
+    }
+
+    pub(crate) fn exclude_include_root_for(
+        &mut self,
+        root: &Path,
+        windows_mode: bool,
+    ) -> Result<(), String> {
+        let arguments = self.command_tokens_for(windows_mode)?;
         let prefixes = [
             "-isystem",
             "-imsvc",
@@ -63,23 +62,138 @@ impl CompileCommand {
     }
 
     /// CMake 的 command 使用引号保护含空格的编译器路径；CXX 直接提供 arguments。
+    /// 若前面挂了 ccache/sccache 启动器，则跳过启动器返回真实编译器路径。
     pub fn compiler(&self) -> Result<PathBuf, String> {
-        let value = if let Some(args) = &self.arguments {
-            args.first().ok_or("编译命令 arguments 为空")?.as_str()
+        let tokens = self.command_tokens()?;
+        let value = if tokens
+            .first()
+            .is_some_and(|token| is_compiler_launcher(token))
+        {
+            tokens.get(1).ok_or("编译器启动器后缺少实际编译器路径")?
+        } else {
+            tokens.first().ok_or("编译命令 arguments 为空")?
+        };
+        Ok(self.directory.join(value))
+    }
+
+    /// 剥离前导的编译器启动器（如 ccache/sccache），避免影响静态检查工具与编译器校验。
+    pub fn strip_compiler_launcher(&mut self) -> Result<(), String> {
+        let mut tokens = self.command_tokens()?;
+        if tokens
+            .first()
+            .is_some_and(|token| is_compiler_launcher(token))
+        {
+            if tokens.len() < 2 {
+                return Err("编译器启动器后缺少实际编译器路径".to_owned());
+            }
+            tokens.remove(0);
+            self.arguments = Some(tokens);
+            self.command = None;
+        }
+        Ok(())
+    }
+
+    /// 解析 `arguments` 或 `command` 里的命令行参数列表。
+    pub fn command_tokens(&self) -> Result<Vec<String>, String> {
+        self.command_tokens_for(cfg!(windows))
+    }
+
+    fn command_tokens_for(&self, windows_mode: bool) -> Result<Vec<String>, String> {
+        if let Some(arguments) = &self.arguments {
+            if arguments.is_empty() {
+                return Err("编译命令 arguments 为空".to_owned());
+            }
+            Ok(arguments.clone())
         } else {
             let command = self
                 .command
                 .as_deref()
                 .ok_or("编译命令缺少 command/arguments")?
                 .trim();
-            if let Some(quoted) = command.strip_prefix('"') {
-                quoted.split_once('"').ok_or("编译器路径引号未闭合")?.0
-            } else {
-                command.split_whitespace().next().ok_or("编译命令为空")?
+            if command.is_empty() {
+                return Err("编译命令为空".to_owned());
             }
-        };
-        Ok(self.directory.join(value))
+            split_command_tokens(command, windows_mode)
+        }
     }
+}
+
+pub(crate) fn split_command_tokens(
+    command: &str,
+    windows_mode: bool,
+) -> Result<Vec<String>, String> {
+    if !windows_mode {
+        return shlex::split(command).ok_or_else(|| "编译命令包含无效引号".to_owned());
+    }
+    let mut tokens = Vec::new();
+    let mut current = String::new();
+    let mut in_token = false;
+    let mut in_quotes = false;
+    let mut chars = command.chars().peekable();
+    while let Some(ch) = chars.next() {
+        match ch {
+            '\\' => {
+                in_token = true;
+                push_windows_backslashes(&mut current, &mut chars);
+            }
+            '"' => {
+                in_token = true;
+                in_quotes = !in_quotes;
+            }
+            other if !in_quotes && other.is_ascii_whitespace() => {
+                if in_token {
+                    tokens.push(std::mem::take(&mut current));
+                    in_token = false;
+                }
+            }
+            other => {
+                in_token = true;
+                current.push(other);
+            }
+        }
+    }
+    if in_quotes {
+        return Err("编译命令包含无效引号".to_owned());
+    }
+    if in_token {
+        tokens.push(current);
+    }
+    Ok(tokens)
+}
+
+fn push_windows_backslashes(
+    current: &mut String,
+    chars: &mut std::iter::Peekable<std::str::Chars<'_>>,
+) {
+    let mut backslashes = 1usize;
+    while chars.peek() == Some(&'\\') {
+        chars.next();
+        backslashes += 1;
+    }
+    if chars.peek() == Some(&'"') {
+        for _ in 0..(backslashes / 2) {
+            current.push('\\');
+        }
+        if backslashes % 2 == 1 {
+            chars.next();
+            current.push('"');
+        }
+        return;
+    }
+    for _ in 0..backslashes {
+        current.push('\\');
+    }
+}
+
+pub(crate) fn is_compiler_launcher(token: &str) -> bool {
+    let Some(name) = token.rsplit(['/', '\\']).next().filter(|s| !s.is_empty()) else {
+        return false;
+    };
+    let stem = name
+        .rsplit_once('.')
+        .filter(|(_, ext)| ext.eq_ignore_ascii_case("exe"))
+        .map_or(name, |(base, _)| base);
+    stem.eq_ignore_ascii_case("ccache") || stem.eq_ignore_ascii_case("sccache")
 }
 
 pub fn read(path: &Path) -> Result<Vec<CompileCommand>, String> {

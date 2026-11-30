@@ -1,6 +1,16 @@
 # native 入口。来源 panta ee84d95 的构建策略，裁掉几何、网格和工艺模块。
 # 3.22 是本树用到的最低版本，不随在线文档的最新版浮动。
 cmake_minimum_required(VERSION 3.22)
+
+# CMP0141 必须在 project() 之前设定才能阻止 CMake 向 MSVC/clang-cl 调试参数注入 /Zi；
+# 仅在使用编译器启动器（ccache）时为 Debug / RelWithDebInfo 内嵌调试信息（/Z7），不污染 Release。
+if(CMAKE_C_COMPILER_LAUNCHER OR CMAKE_CXX_COMPILER_LAUNCHER)
+  if(POLICY CMP0141)
+    cmake_policy(SET CMP0141 NEW)
+    set(CMAKE_MSVC_DEBUG_INFORMATION_FORMAT "$<$<CONFIG:Debug,RelWithDebInfo>:Embedded>")
+  endif()
+endif()
+
 project(
   caret_native
   VERSION 0.1.0
