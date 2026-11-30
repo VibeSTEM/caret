@@ -389,7 +389,7 @@ fn block_alignment_has_stable_wire_names_and_requires_the_feature()
             .any(|feature| feature == "caret.block.alignment.v1")
     );
 
-    // Missing alignment stays absent on write, preserving the legacy wire shape.
+    // 旧文档缺少 alignment 时，写回后仍省略该字段。
     let legacy: Block = serde_json::from_value(serde_json::json!({
         "type": "environment", "scope": "block", "id": "legacy-env",
         "kind": "section", "children": []

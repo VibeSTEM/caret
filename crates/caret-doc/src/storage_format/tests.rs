@@ -738,8 +738,7 @@ fn known_math_inside_custom_environment_is_scanned_beside_opaque_siblings()
         Err(DocumentError::InvalidDocument(reason)) if reason.contains("MathNode.sourceRange")
     ));
 
-    // Capabilities are still inferred from known carriers nested in a known block environment,
-    // even when an unknown sibling makes that carrier opaque during typed decode.
+    // 即使未知兄弟节点使载体在类型化解码时作为不透明数据保留，仍须从已知块环境内的已知载体推断所需能力。
     envelope["document"]["body"][0]["children"][0]["mathTree"]["root"]["content"][1]
         .as_object_mut()
         .ok_or("known math node should be an object")?

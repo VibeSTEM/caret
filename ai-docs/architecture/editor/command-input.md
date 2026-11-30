@@ -1,10 +1,10 @@
 # `\` 命令输入
 
-更新日期：2026-10-30。本文定义命令输入的目标行为与职责边界；实现进度和未完成项见[043 公式模型与编辑](../../task/043-math-model-and-editing.md)。键位总表见[快捷键](../interface/keyboard-shortcuts.md)。
+更新日期：2026-11-30。本文定义命令输入的目标行为与职责边界；实现进度和未完成项见[043 公式模型与编辑](../../task/043-math-model-and-editing.md)。键位总表见[快捷键](../interface/keyboard-shortcuts.md)。
 
 ## 状态
 
-命令输入是 `Session` 上的 `CommandLine { at, query, cursor, selected, mode, font_families, preedit }`。普通命令模式只接受 ASCII 命令字符，`cursor` 是查询字符串内的 UTF-8 字节偏移。Enter 接受 `\font` 后进入字体族候选模式；Tab 在普通模式仍只补全别名，不执行候选。字体族模式允许 Unicode 字体名与空格，输入法预编辑和提交都更新该查询，不触碰正文；字体候选来自 024 的本机字体目录，不由 QML 扫描或维护。候选过滤、顺序、查询光标和当前选中项由 Rust 计算；QML 只显示 Rust 快照并把按键转回会话。快照同时提供 Rust UTF-8 光标和 QML 使用的 UTF-16 光标偏移，避免以 JS 字符索引解释 Rust 字节偏移。查询画在插入点旁的补全层里，不插入文档，因此不改变 `rev`，也不触发排版。
+命令输入是 `Session` 上的 `CommandLine { at, query, cursor, selected, mode, font_families, preedit }`。普通命令模式只接受 ASCII 命令字符，`cursor` 是查询字符串内的 UTF-8 字节偏移。Enter 接受 `\font` 后进入字体族候选模式；Tab 在普通模式仍只补全别名，不执行候选。字体族模式允许 Unicode 字体名与空格，输入法预编辑和提交都更新该查询，不触碰正文；字体候选来自 024 的本机字体目录，不由 QML 扫描或维护。候选过滤、顺序、查询光标和当前选中项由 Rust 计算；QML 只显示 Rust 快照并把按键转回会话。快照的 `commandLine` 对象必须同时提供查询中的 UTF-8 字节偏移 `cursor`，以及计入前缀的 UTF-16 偏移 `cursorUtf16`。Qt 拒绝缺失光标或两种偏移不一致的快照。查询画在插入点旁的补全层里，不插入文档，因此不改变 `rev`，也不触发排版。
 
 ## 外观
 

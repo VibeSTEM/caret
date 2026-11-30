@@ -382,21 +382,23 @@ pub(crate) fn set_document_recovery_id(
         Err(error) => return format!("error:{error}"),
     };
     RECOVERY_COORDINATOR
-        .bind_session(
-            &storage,
+        .bind_session(caret_app::document_recovery::RecoverySessionBind {
+            storage: &storage,
             session,
-            &mut runtime.lifecycle,
-            &mut runtime.recovery_lease,
-            &mut runtime.recovery_binding_generation,
-            &mut runtime.recovery_update_gate,
+            lifecycle: &mut runtime.lifecycle,
+            binding: caret_app::document_recovery::RecoverySessionBinding {
+                lease: &mut runtime.recovery_lease,
+                generation: &mut runtime.recovery_binding_generation,
+                update_gate: &mut runtime.recovery_update_gate,
+            },
             session_generation,
             source_revision,
             expected_binding_generation,
             id,
-            Path::new(&original_path),
-            baseline_digest.clone(),
-            runtime.monotonic_origin.elapsed(),
-        )
+            original_path: Path::new(&original_path),
+            baseline_digest: baseline_digest.clone(),
+            now: runtime.monotonic_origin.elapsed(),
+        })
         .map_or_else(
             |error| {
                 if error == "document.stale_recovery_completion" {

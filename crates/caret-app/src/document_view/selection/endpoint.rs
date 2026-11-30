@@ -265,293 +265,286 @@ fn parse_visual_affinity(value: Option<String>) -> Result<VisualAffinity, String
         _ => Err("selection.invalid_visual_affinity".to_owned()),
     }
 }
-fn parse_endpoint(
-    session: &caret_engine::Session,
-    preview_session: Option<&caret_engine::Session>,
-    dto: PositionDto,
-) -> Result<Endpoint, String> {
-    if dto.kind.as_deref() == Some("blockEdge") {
-        if dto.domain_id.as_deref() != Some("body") {
-            return Err("selection.invalid_pointer_domain".to_owned());
-        }
-        let block_id = caret_doc::NodeId::parse(
-            dto.block_id
-                .ok_or_else(|| "selection.invalid_block_edge".to_owned())?,
-        )
-        .map_err(|_| "selection.invalid_block_edge".to_owned())?;
-        let side = match dto.side.as_deref() {
-            Some("backward") => caret_engine::Direction::Backward,
-            Some("forward") => caret_engine::Direction::Forward,
-            _ => return Err("selection.invalid_block_edge".to_owned()),
-        };
-        dto.y_pt
-            .ok_or_else(|| "selection.invalid_block_edge".to_owned())?;
-        return Ok(Endpoint::BlockEdge(BlockEdgeEndpoint {
-            block_id,
-            side,
-            visual_affinity: parse_visual_affinity(dto.visual_affinity)?,
-            session_id: dto
-                .session_id
-                .ok_or_else(|| "selection.missing_session_id".to_owned())?,
-            document_generation: dto
-                .document_generation
-                .ok_or_else(|| "selection.invalid_generation".to_owned())?
-                .parse::<u64>()
-                .map_err(|_| "selection.invalid_generation".to_owned())?,
-            font_generation: dto
-                .font_generation
-                .ok_or_else(|| "selection.invalid_generation".to_owned())?
-                .parse::<u64>()
-                .map_err(|_| "selection.invalid_generation".to_owned())?,
-            page_index: dto
-                .page_index
-                .ok_or_else(|| "selection.invalid_page_index".to_owned())?,
-            x_pt: dto
-                .x_pt
-                .ok_or_else(|| "selection.invalid_block_edge".to_owned())?,
-            y_pt: dto
-                .y_pt
-                .ok_or_else(|| "selection.invalid_block_edge".to_owned())?,
-            composition_revision: dto
-                .composition_revision
-                .map(|value| {
-                    value
-                        .parse::<u64>()
-                        .map_err(|_| "selection.invalid_composition_revision".to_owned())
-                })
-                .transpose()?,
-        }));
-    }
-    if dto.kind.as_deref() == Some("mathTree") {
-        let target_dto = dto
-            .target
-            .ok_or_else(|| "selection.invalid_math_target".to_owned())?;
-        let target = match target_dto.kind.as_str() {
-            "inline" => MathEditTarget::Inline {
-                paragraph_id: caret_doc::NodeId::parse(
-                    target_dto
-                        .paragraph_id
-                        .ok_or_else(|| "selection.invalid_math_target".to_owned())?,
-                )
-                .map_err(|_| "selection.invalid_math_target".to_owned())?,
-                math_id: caret_doc::NodeId::parse(
-                    target_dto
-                        .math_id
-                        .ok_or_else(|| "selection.invalid_math_target".to_owned())?,
-                )
-                .map_err(|_| "selection.invalid_math_target".to_owned())?,
-            },
-            "block" => MathEditTarget::Block {
-                block_id: caret_doc::NodeId::parse(
-                    target_dto
-                        .block_id
-                        .ok_or_else(|| "selection.invalid_math_target".to_owned())?,
-                )
-                .map_err(|_| "selection.invalid_math_target".to_owned())?,
-                align: target_dto.align.unwrap_or(false),
-            },
-            _ => return Err("selection.invalid_math_target".to_owned()),
-        };
-        let host = match &target {
-            MathEditTarget::Inline { math_id, .. } => {
-                if dto.tree_host.as_ref().is_some_and(|host| {
-                    host.kind != "inlineMath" || host.owner_id.as_deref() != Some(math_id.as_str())
-                }) {
-                    return Err("selection.invalid_math_target".to_owned());
-                }
-                caret_engine::MathPositionHost::InlineMath {
-                    owner_id: math_id.clone(),
-                }
-            }
-            MathEditTarget::Block {
-                block_id,
-                align: false,
-            } => {
-                let host = dto
-                    .tree_host
-                    .ok_or_else(|| "selection.invalid_math_target".to_owned())?;
-                if host.kind != "equation" || host.owner_id.as_deref() != Some(block_id.as_str()) {
-                    return Err("selection.invalid_math_target".to_owned());
-                }
-                caret_engine::MathPositionHost::Equation {
-                    owner_id: block_id.clone(),
-                }
-            }
-            MathEditTarget::Block { align: true, .. } => {
-                let host = dto
-                    .tree_host
-                    .ok_or_else(|| "selection.invalid_math_target".to_owned())?;
-                if host.kind != "alignCell" {
-                    return Err("selection.invalid_math_target".to_owned());
-                }
-                caret_engine::MathPositionHost::AlignCell {
-                    row_id: caret_doc::NodeId::parse(
-                        host.row_id
-                            .ok_or_else(|| "selection.invalid_math_target".to_owned())?,
-                    )
-                    .map_err(|_| "selection.invalid_math_target".to_owned())?,
-                    cell_id: caret_doc::NodeId::parse(
-                        host.cell_id
-                            .ok_or_else(|| "selection.invalid_math_target".to_owned())?,
-                    )
-                    .map_err(|_| "selection.invalid_math_target".to_owned())?,
-                }
-            }
-        };
-        let path = dto
-            .tree_path
-            .unwrap_or_default()
-            .into_iter()
-            .map(|step| match step.kind.as_str() {
-                "operand" => Ok(caret_engine::MathSequenceStep::Operand {
-                    content_index: step.content_index,
-                    operand_index: step
-                        .operand_index
-                        .ok_or_else(|| "selection.invalid_math_path".to_owned())?,
-                }),
-                "environmentChildren" if step.operand_index.is_none() => {
-                    Ok(caret_engine::MathSequenceStep::EnvironmentChildren {
-                        content_index: step.content_index,
-                    })
-                }
-                _ => Err("selection.invalid_math_path".to_owned()),
-            })
-            .collect::<Result<Vec<_>, _>>()?;
-        let offset = dto
-            .offset_utf8
-            .ok_or_else(|| "selection.invalid_math_offset".to_owned())?
-            .parse::<usize>()
-            .map_err(|_| "selection.invalid_math_offset".to_owned())?;
-        let position = MathTreePosition {
-            host,
-            path: MathSequencePath::new(path),
-            offset,
-            affinity: parse_math_affinity(dto.affinity)?,
-        };
-        let page_index = dto
-            .page_index
-            .ok_or_else(|| "selection.invalid_page_index".to_owned())?;
-        let document_generation = dto
-            .document_generation
-            .ok_or_else(|| "selection.invalid_generation".to_owned())?
-            .parse::<u64>()
-            .map_err(|_| "selection.invalid_generation".to_owned())?;
-        let font_generation = dto
-            .font_generation
-            .ok_or_else(|| "selection.invalid_generation".to_owned())?
-            .parse::<u64>()
-            .map_err(|_| "selection.invalid_generation".to_owned())?;
-        let session_id = dto
-            .session_id
-            .ok_or_else(|| "selection.missing_session_id".to_owned())?;
-        return Ok(Endpoint::MathTree(MathTreeEndpoint {
-            page_index,
-            document_generation,
-            font_generation,
-            session_id,
-            target,
-            position,
-            visual_affinity: parse_visual_affinity(dto.visual_affinity)?,
-            x_pt: dto
-                .x_pt
-                .ok_or_else(|| "selection.invalid_pointer_hit".to_owned())?,
-            y_pt: dto
-                .y_pt
-                .ok_or_else(|| "selection.invalid_pointer_hit".to_owned())?,
-            composition_revision: dto
-                .composition_revision
-                .map(|value| {
-                    value
-                        .parse::<u64>()
-                        .map_err(|_| "selection.invalid_composition_revision".to_owned())
-                })
-                .transpose()?,
-        }));
-    }
-    if dto.kind.as_deref() != Some("math") {
-        let paragraph_id = caret_doc::NodeId::parse(
-            dto.paragraph_id
-                .ok_or_else(|| "selection.invalid_paragraph_id".to_owned())?,
-        )
-        .map_err(|error| format!("selection.invalid_paragraph_id: {error}"))?;
-        let offset = dto
-            .offset_utf8
-            .ok_or_else(|| "selection.invalid_utf8_offset".to_owned())?
-            .parse::<usize>()
-            .map_err(|_| "selection.invalid_utf8_offset".to_owned())?;
-        let affinity = parse_affinity(dto.affinity)?;
-        let visual_affinity = parse_visual_affinity(dto.visual_affinity)?;
-        let story = session
-            .story_for_paragraph(&paragraph_id)
-            .or_else(|| {
-                preview_session.and_then(|preview| preview.story_for_paragraph(&paragraph_id))
-            })
-            .ok_or_else(|| "selection.unknown_paragraph".to_owned())?;
-        return Ok(Endpoint::Body(BodyEndpoint {
-            position: Pos {
-                story,
-                paragraph_id,
-                offset,
-                affinity,
-            },
-            visual_affinity,
-            session_id: dto.session_id,
-            document_generation: dto
-                .document_generation
-                .map(|value| {
-                    value
-                        .parse::<u64>()
-                        .map_err(|_| "selection.invalid_generation".to_owned())
-                })
-                .transpose()?,
-            font_generation: dto
-                .font_generation
-                .map(|value| {
-                    value
-                        .parse::<u64>()
-                        .map_err(|_| "selection.invalid_generation".to_owned())
-                })
-                .transpose()?,
-            page_index: dto.page_index,
-            composition_revision: dto
-                .composition_revision
-                .map(|value| {
-                    value
-                        .parse::<u64>()
-                        .map_err(|_| "selection.invalid_composition_revision".to_owned())
-                })
-                .transpose()?,
-        }));
-    }
-    let target_dto = dto
-        .target
-        .ok_or_else(|| "selection.invalid_math_target".to_owned())?;
-    let target = match target_dto.kind.as_str() {
-        "inline" => MathEditTarget::Inline {
+fn parse_math_target(target: MathTargetDto) -> Result<MathEditTarget, String> {
+    match target.kind.as_str() {
+        "inline" => Ok(MathEditTarget::Inline {
             paragraph_id: caret_doc::NodeId::parse(
-                target_dto
+                target
                     .paragraph_id
                     .ok_or_else(|| "selection.invalid_math_target".to_owned())?,
             )
             .map_err(|_| "selection.invalid_math_target".to_owned())?,
             math_id: caret_doc::NodeId::parse(
-                target_dto
+                target
                     .math_id
                     .ok_or_else(|| "selection.invalid_math_target".to_owned())?,
             )
             .map_err(|_| "selection.invalid_math_target".to_owned())?,
-        },
-        "block" => MathEditTarget::Block {
+        }),
+        "block" => Ok(MathEditTarget::Block {
             block_id: caret_doc::NodeId::parse(
-                target_dto
+                target
                     .block_id
                     .ok_or_else(|| "selection.invalid_math_target".to_owned())?,
             )
             .map_err(|_| "selection.invalid_math_target".to_owned())?,
-            align: target_dto.align.unwrap_or(false),
-        },
-        _ => return Err("selection.invalid_math_target".to_owned()),
+            align: target.align.unwrap_or(false),
+        }),
+        _ => Err("selection.invalid_math_target".to_owned()),
+    }
+}
+
+fn parse_endpoint(
+    session: &caret_engine::Session,
+    preview_session: Option<&caret_engine::Session>,
+    dto: PositionDto,
+) -> Result<Endpoint, String> {
+    match dto.kind.as_deref() {
+        Some("blockEdge") => parse_block_edge_endpoint(dto),
+        Some("mathTree") => parse_math_tree_endpoint(dto),
+        Some("math") => parse_math_text_endpoint(dto),
+        _ => parse_body_endpoint(session, preview_session, dto),
+    }
+}
+
+fn parse_block_edge_endpoint(dto: PositionDto) -> Result<Endpoint, String> {
+    if dto.domain_id.as_deref() != Some("body") {
+        return Err("selection.invalid_pointer_domain".to_owned());
+    }
+    let block_id = caret_doc::NodeId::parse(
+        dto.block_id
+            .ok_or_else(|| "selection.invalid_block_edge".to_owned())?,
+    )
+    .map_err(|_| "selection.invalid_block_edge".to_owned())?;
+    let side = match dto.side.as_deref() {
+        Some("backward") => caret_engine::Direction::Backward,
+        Some("forward") => caret_engine::Direction::Forward,
+        _ => return Err("selection.invalid_block_edge".to_owned()),
     };
+    dto.y_pt
+        .ok_or_else(|| "selection.invalid_block_edge".to_owned())?;
+    Ok(Endpoint::BlockEdge(BlockEdgeEndpoint {
+        block_id,
+        side,
+        visual_affinity: parse_visual_affinity(dto.visual_affinity)?,
+        session_id: dto
+            .session_id
+            .ok_or_else(|| "selection.missing_session_id".to_owned())?,
+        document_generation: dto
+            .document_generation
+            .ok_or_else(|| "selection.invalid_generation".to_owned())?
+            .parse::<u64>()
+            .map_err(|_| "selection.invalid_generation".to_owned())?,
+        font_generation: dto
+            .font_generation
+            .ok_or_else(|| "selection.invalid_generation".to_owned())?
+            .parse::<u64>()
+            .map_err(|_| "selection.invalid_generation".to_owned())?,
+        page_index: dto
+            .page_index
+            .ok_or_else(|| "selection.invalid_page_index".to_owned())?,
+        x_pt: dto
+            .x_pt
+            .ok_or_else(|| "selection.invalid_block_edge".to_owned())?,
+        y_pt: dto
+            .y_pt
+            .ok_or_else(|| "selection.invalid_block_edge".to_owned())?,
+        composition_revision: dto
+            .composition_revision
+            .map(|value| {
+                value
+                    .parse::<u64>()
+                    .map_err(|_| "selection.invalid_composition_revision".to_owned())
+            })
+            .transpose()?,
+    }))
+}
+
+fn parse_math_tree_endpoint(dto: PositionDto) -> Result<Endpoint, String> {
+    let target_dto = dto
+        .target
+        .ok_or_else(|| "selection.invalid_math_target".to_owned())?;
+    let target = parse_math_target(target_dto)?;
+    let host = match &target {
+        MathEditTarget::Inline { math_id, .. } => {
+            if dto.tree_host.as_ref().is_some_and(|host| {
+                host.kind != "inlineMath" || host.owner_id.as_deref() != Some(math_id.as_str())
+            }) {
+                return Err("selection.invalid_math_target".to_owned());
+            }
+            caret_engine::MathPositionHost::InlineMath {
+                owner_id: math_id.clone(),
+            }
+        }
+        MathEditTarget::Block {
+            block_id,
+            align: false,
+        } => {
+            let host = dto
+                .tree_host
+                .ok_or_else(|| "selection.invalid_math_target".to_owned())?;
+            if host.kind != "equation" || host.owner_id.as_deref() != Some(block_id.as_str()) {
+                return Err("selection.invalid_math_target".to_owned());
+            }
+            caret_engine::MathPositionHost::Equation {
+                owner_id: block_id.clone(),
+            }
+        }
+        MathEditTarget::Block { align: true, .. } => {
+            let host = dto
+                .tree_host
+                .ok_or_else(|| "selection.invalid_math_target".to_owned())?;
+            if host.kind != "alignCell" {
+                return Err("selection.invalid_math_target".to_owned());
+            }
+            caret_engine::MathPositionHost::AlignCell {
+                row_id: caret_doc::NodeId::parse(
+                    host.row_id
+                        .ok_or_else(|| "selection.invalid_math_target".to_owned())?,
+                )
+                .map_err(|_| "selection.invalid_math_target".to_owned())?,
+                cell_id: caret_doc::NodeId::parse(
+                    host.cell_id
+                        .ok_or_else(|| "selection.invalid_math_target".to_owned())?,
+                )
+                .map_err(|_| "selection.invalid_math_target".to_owned())?,
+            }
+        }
+    };
+    let path = dto
+        .tree_path
+        .unwrap_or_default()
+        .into_iter()
+        .map(|step| match step.kind.as_str() {
+            "operand" => Ok(caret_engine::MathSequenceStep::Operand {
+                content_index: step.content_index,
+                operand_index: step
+                    .operand_index
+                    .ok_or_else(|| "selection.invalid_math_path".to_owned())?,
+            }),
+            "environmentChildren" if step.operand_index.is_none() => {
+                Ok(caret_engine::MathSequenceStep::EnvironmentChildren {
+                    content_index: step.content_index,
+                })
+            }
+            _ => Err("selection.invalid_math_path".to_owned()),
+        })
+        .collect::<Result<Vec<_>, _>>()?;
+    let offset = dto
+        .offset_utf8
+        .ok_or_else(|| "selection.invalid_math_offset".to_owned())?
+        .parse::<usize>()
+        .map_err(|_| "selection.invalid_math_offset".to_owned())?;
+    let position = MathTreePosition {
+        host,
+        path: MathSequencePath::new(path),
+        offset,
+        affinity: parse_math_affinity(dto.affinity)?,
+    };
+    let page_index = dto
+        .page_index
+        .ok_or_else(|| "selection.invalid_page_index".to_owned())?;
+    let document_generation = dto
+        .document_generation
+        .ok_or_else(|| "selection.invalid_generation".to_owned())?
+        .parse::<u64>()
+        .map_err(|_| "selection.invalid_generation".to_owned())?;
+    let font_generation = dto
+        .font_generation
+        .ok_or_else(|| "selection.invalid_generation".to_owned())?
+        .parse::<u64>()
+        .map_err(|_| "selection.invalid_generation".to_owned())?;
+    let session_id = dto
+        .session_id
+        .ok_or_else(|| "selection.missing_session_id".to_owned())?;
+    Ok(Endpoint::MathTree(MathTreeEndpoint {
+        page_index,
+        document_generation,
+        font_generation,
+        session_id,
+        target,
+        position,
+        visual_affinity: parse_visual_affinity(dto.visual_affinity)?,
+        x_pt: dto
+            .x_pt
+            .ok_or_else(|| "selection.invalid_pointer_hit".to_owned())?,
+        y_pt: dto
+            .y_pt
+            .ok_or_else(|| "selection.invalid_pointer_hit".to_owned())?,
+        composition_revision: dto
+            .composition_revision
+            .map(|value| {
+                value
+                    .parse::<u64>()
+                    .map_err(|_| "selection.invalid_composition_revision".to_owned())
+            })
+            .transpose()?,
+    }))
+}
+
+fn parse_body_endpoint(
+    session: &caret_engine::Session,
+    preview_session: Option<&caret_engine::Session>,
+    dto: PositionDto,
+) -> Result<Endpoint, String> {
+    let paragraph_id = caret_doc::NodeId::parse(
+        dto.paragraph_id
+            .ok_or_else(|| "selection.invalid_paragraph_id".to_owned())?,
+    )
+    .map_err(|error| format!("selection.invalid_paragraph_id: {error}"))?;
+    let offset = dto
+        .offset_utf8
+        .ok_or_else(|| "selection.invalid_utf8_offset".to_owned())?
+        .parse::<usize>()
+        .map_err(|_| "selection.invalid_utf8_offset".to_owned())?;
+    let affinity = parse_affinity(dto.affinity)?;
+    let visual_affinity = parse_visual_affinity(dto.visual_affinity)?;
+    let story = session
+        .story_for_paragraph(&paragraph_id)
+        .or_else(|| preview_session.and_then(|preview| preview.story_for_paragraph(&paragraph_id)))
+        .ok_or_else(|| "selection.unknown_paragraph".to_owned())?;
+    Ok(Endpoint::Body(BodyEndpoint {
+        position: Pos {
+            story,
+            paragraph_id,
+            offset,
+            affinity,
+        },
+        visual_affinity,
+        session_id: dto.session_id,
+        document_generation: dto
+            .document_generation
+            .map(|value| {
+                value
+                    .parse::<u64>()
+                    .map_err(|_| "selection.invalid_generation".to_owned())
+            })
+            .transpose()?,
+        font_generation: dto
+            .font_generation
+            .map(|value| {
+                value
+                    .parse::<u64>()
+                    .map_err(|_| "selection.invalid_generation".to_owned())
+            })
+            .transpose()?,
+        page_index: dto.page_index,
+        composition_revision: dto
+            .composition_revision
+            .map(|value| {
+                value
+                    .parse::<u64>()
+                    .map_err(|_| "selection.invalid_composition_revision".to_owned())
+            })
+            .transpose()?,
+    }))
+}
+
+fn parse_math_text_endpoint(dto: PositionDto) -> Result<Endpoint, String> {
+    let target_dto = dto
+        .target
+        .ok_or_else(|| "selection.invalid_math_target".to_owned())?;
+    let target = parse_math_target(target_dto)?;
     let token = dto
         .token
         .ok_or_else(|| "selection.invalid_math_token".to_owned())?;
@@ -613,7 +606,6 @@ fn parse_endpoint(
     if domain_id != math_drag_domain_id(&target, token) {
         return Err("selection.invalid_math_domain".to_owned());
     }
-    let _ = session;
     Ok(Endpoint::Math(MathEndpoint {
         domain_id,
         page_index,
