@@ -123,12 +123,7 @@ impl DocumentStorage {
         if current_digest != accepted_digest {
             return Err(DocumentStorageError::ExternalConflict);
         }
-        self.save_snapshot(path, bytes)?;
-        successful_digests.insert(
-            path.to_path_buf(),
-            crate::document_session::content_digest(bytes),
-        );
-        Ok(())
+        self.save_snapshot_and_record_digest(&mut successful_digests, path, bytes)
     }
 
     /// 保留显式 Save As 覆盖语义，并记录成功结果供本批次后续保存使用。
@@ -142,6 +137,16 @@ impl DocumentStorage {
             .successful_digests
             .lock()
             .map_err(|_| DocumentStorageError::SaveBatchUnavailable)?;
+        self.save_snapshot_and_record_digest(&mut successful_digests, path, bytes)
+    }
+
+    /// 成功写入后更新批次基线；调用方持有批次锁以串行化校验、写入和记录。
+    fn save_snapshot_and_record_digest(
+        &self,
+        successful_digests: &mut HashMap<std::path::PathBuf, String>,
+        path: &Path,
+        bytes: &[u8],
+    ) -> Result<(), DocumentStorageError> {
         self.save_snapshot(path, bytes)?;
         successful_digests.insert(
             path.to_path_buf(),

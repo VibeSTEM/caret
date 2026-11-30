@@ -146,5 +146,6 @@
 | 112 | 质量清理 | [自动保存队列、关窗与候选项测试整改](task/112-autosave-queue-and-window-flow.md) | P1 | 094、099、111 | M | done |
 | 113 | 质量清理 | [Nightly Miri 与编辑器边界清理](task/113-nightly-miri-and-editor-cleanup.md) | P1 | 085、112 | M | done |
 | 114 | 质量清理 | [恢复会话事务与定向测试调度](task/114-recovery-and-test-routing.md) | P1 | 006、109、113 | S | done |
+| 115 | 质量清理 | [编辑排期、保存基线与候选行滚动测试](task/115-edit-lifecycle-and-test-cleanup.md) | P1 | 037、099、114 | S | done |
 
 分类描述任务主题；里程碑和实施边界写在对应任务中。任务拆分、状态变更及执行记录以各任务文档为准。

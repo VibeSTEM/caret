@@ -55,6 +55,19 @@ impl RecoveryUpdateGate {
             .lock()
             .map_err(|_| "recovery.update_gate_unavailable".to_owned())
     }
+
+    /// 原子记录因修订代际回绕而等待重新绑定的目标修订。
+    pub(crate) fn mark_rebind_pending(&self, revision: u64) {
+        self.target_revision.store(revision, Ordering::Relaxed);
+        self.pending.store(true, Ordering::Release);
+    }
+
+    /// 若 gate 正等待重绑，则推进其目标修订。
+    pub(crate) fn advance_pending_revision(&self, revision: u64) {
+        if self.is_rebind_pending() {
+            self.target_revision.store(revision, Ordering::Release);
+        }
+    }
 }
 
 /// 进程内恢复更新协调器；存储对象仍由应用配置时注入。
@@ -558,19 +571,6 @@ impl DocumentRecoveryCoordinator {
     pub fn forget_gate(&self, id: &str) {
         if let Ok(mut gates) = update_gates().lock() {
             gates.remove(id);
-        }
-    }
-
-    /// 将本次绑定更新标记为待后台重绑。
-    pub fn mark_rebind_pending(&self, gate: &RecoveryUpdateGate, revision: u64) {
-        gate.target_revision.store(revision, Ordering::Relaxed);
-        gate.pending.store(true, Ordering::Release);
-    }
-
-    /// 更新待重绑任务目标修订。
-    pub fn advance_pending_revision(&self, gate: &RecoveryUpdateGate, revision: u64) {
-        if gate.is_rebind_pending() {
-            gate.target_revision.store(revision, Ordering::Release);
         }
     }
 
