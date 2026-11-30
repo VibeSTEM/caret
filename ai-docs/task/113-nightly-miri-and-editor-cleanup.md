@@ -1,6 +1,6 @@
 # 113 — Nightly Miri 与编辑器边界清理
 
-- 状态：implemented
+- 状态：done
 - 依赖：085、112
 - 优先级：P1
 - 创建 / 更新：2026-11-30 / 2026-11-30
@@ -28,4 +28,5 @@
 - Terra 分别审查了测试选择、Qt 快照错误和依赖扫描，以及选区端点、预览失效和恢复回报的 Rust/FFI 映射。未发现行为偏差。Qt 6.12 下两个快照回归通过，单独运行的 CTest 为 20/20。
 - Terra 对照基线检查了排版和剪贴板模块边界，以及公式的行内根提升、块级映射、草稿和撤销历史。拆分保留原有分支行为，复用恢复绑定状态；源码提交入口按宿主分派，显示公式在保留元数据前后执行相同的校验和重绑。
 - 本机已缓存的固定 nightly 直接运行 Miri，caret-app 为 92 通过、317 忽略，四组 DSL 共 5 通过。本机 `cargo ub-check` 尝试联网校验工具链时访问 static.rust-lang.org 超时，Ubuntu 仍用仓库原入口验收。
-- `cargo test --workspace --locked` 通过，测试程序汇总为 2,218 通过、1 忽略，CTest 20/20。`cargo format --check`、完整 workspace Clippy 和文档相对链接核对通过。Sol 对相对 `ddee0faa` 的 35 个文件完成只读终审，未发现待修复项。Ubuntu Nightly 验收待运行。
+- `cargo test --workspace --locked` 通过，测试程序汇总为 2,218 通过、1 忽略，CTest 20/20。`cargo format --check`、完整 workspace Clippy 和文档相对链接核对通过。Sol 对相对 `ddee0faa` 的 35 个文件完成只读终审，未发现待修复项。变更范围 lint（`cargo lint --changed --check`）通过。
+- 实现提交 `ec167773` 的 [Ubuntu Nightly Miri](https://github.com/VibeSTEM/caret/actions/runs/46352251024/job/141628218299) 运行仓库入口 `cargo ub-check`，3 分 33 秒通过，满足 #179 的验收标准。
