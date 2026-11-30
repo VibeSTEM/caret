@@ -314,6 +314,7 @@ fn set_body_caret(
     Ok(())
 }
 
+#[cfg_attr(miri, ignore = "Miri 不支持文档视图初始化调用的系统字体 FFI")]
 #[test]
 fn horizontal_navigation_enters_adjacent_inline_and_display_math_from_both_sides()
 -> Result<(), Box<dyn std::error::Error>> {
@@ -412,6 +413,7 @@ fn horizontal_navigation_enters_adjacent_inline_and_display_math_from_both_sides
     Ok(())
 }
 
+#[cfg_attr(miri, ignore = "Miri 不支持文档视图初始化调用的系统字体 FFI")]
 #[test]
 fn horizontal_navigation_crosses_the_page_break_after_a_table()
 -> Result<(), Box<dyn std::error::Error>> {
@@ -459,6 +461,7 @@ fn horizontal_navigation_crosses_the_page_break_after_a_table()
     Ok(())
 }
 
+#[cfg_attr(miri, ignore = "Miri 不支持文档视图初始化调用的系统字体 FFI")]
 #[test]
 fn dragging_from_text_to_inline_math_in_another_cell_previews_the_whole_table()
 -> Result<(), Box<dyn std::error::Error>> {
@@ -574,6 +577,7 @@ fn dragging_from_text_to_inline_math_in_another_cell_previews_the_whole_table()
     Ok(())
 }
 
+#[cfg_attr(miri, ignore = "Miri 不支持文档视图初始化调用的系统字体 FFI")]
 #[test]
 fn body_drag_from_preedit_only_offset_rehits_across_table_cells()
 -> Result<(), Box<dyn std::error::Error>> {
@@ -671,6 +675,7 @@ fn body_drag_from_preedit_only_offset_rehits_across_table_cells()
     Ok(())
 }
 
+#[cfg_attr(miri, ignore = "Miri 不支持文档视图初始化调用的系统字体 FFI")]
 #[test]
 fn stale_body_preedit_hits_cannot_cancel_a_newer_composition()
 -> Result<(), Box<dyn std::error::Error>> {
@@ -741,6 +746,7 @@ fn stale_body_preedit_hits_cannot_cancel_a_newer_composition()
     Ok(())
 }
 
+#[cfg_attr(miri, ignore = "Miri 不支持文档视图初始化调用的系统字体 FFI")]
 #[test]
 fn vertical_navigation_leaves_math_block_boundary_for_adjacent_visual_paragraph()
 -> Result<(), Box<dyn std::error::Error>> {
@@ -856,6 +862,7 @@ fn table_between_paragraphs() -> (Document, NodeId, NodeId, NodeId, [NodeId; 2])
     (document, before_id, after_id, table_id, cell_ids)
 }
 
+#[cfg_attr(miri, ignore = "Miri 不支持文档视图初始化调用的系统字体 FFI")]
 #[test]
 fn table_boundary_caret_centers_on_the_visible_edge_row() -> Result<(), Box<dyn std::error::Error>>
 {
@@ -907,6 +914,7 @@ fn table_boundary_caret_centers_on_the_visible_edge_row() -> Result<(), Box<dyn 
     Ok(())
 }
 
+#[cfg_attr(miri, ignore = "Miri 不支持文档视图初始化调用的系统字体 FFI")]
 #[test]
 fn vertical_navigation_leaves_a_clipped_table_row_on_the_next_page()
 -> Result<(), Box<dyn std::error::Error>> {
@@ -945,6 +953,7 @@ fn vertical_navigation_leaves_a_clipped_table_row_on_the_next_page()
     Ok(())
 }
 
+#[cfg_attr(miri, ignore = "Miri 不支持文档视图初始化调用的系统字体 FFI")]
 #[test]
 fn shift_vertical_crosses_each_adjacent_atomic_block_in_one_key()
 -> Result<(), Box<dyn std::error::Error>> {
@@ -995,6 +1004,7 @@ fn shift_vertical_crosses_each_adjacent_atomic_block_in_one_key()
     Ok(())
 }
 
+#[cfg_attr(miri, ignore = "Miri 不支持文档视图初始化调用的系统字体 FFI")]
 #[test]
 fn shift_vertical_from_line_start_selects_text_before_the_atomic_block()
 -> Result<(), Box<dyn std::error::Error>> {
@@ -1050,6 +1060,7 @@ fn shift_vertical_from_line_start_selects_text_before_the_atomic_block()
     Ok(())
 }
 
+#[cfg_attr(miri, ignore = "Miri 不支持文档视图初始化调用的系统字体 FFI")]
 #[test]
 fn vertical_arrows_keep_adjacent_tables_atomic_in_both_directions()
 -> Result<(), Box<dyn std::error::Error>> {
@@ -1117,6 +1128,7 @@ fn vertical_arrows_keep_adjacent_tables_atomic_in_both_directions()
     Ok(())
 }
 
+#[cfg_attr(miri, ignore = "Miri 不支持文档视图初始化调用的系统字体 FFI")]
 #[test]
 fn vertical_arrows_reach_the_table_entry_of_an_adjacent_environment()
 -> Result<(), Box<dyn std::error::Error>> {
@@ -1194,6 +1206,7 @@ fn vertical_arrows_reach_the_table_entry_of_an_adjacent_environment()
     Ok(())
 }
 
+#[cfg_attr(miri, ignore = "Miri 不支持文档视图初始化调用的系统字体 FFI")]
 #[test]
 fn shift_vertical_reaches_the_table_after_the_last_visual_line()
 -> Result<(), Box<dyn std::error::Error>> {
@@ -1244,6 +1257,7 @@ fn shift_vertical_reaches_the_table_after_the_last_visual_line()
     Ok(())
 }
 
+#[cfg_attr(miri, ignore = "Miri 不支持文档视图初始化调用的系统字体 FFI")]
 #[test]
 fn vertical_navigation_visits_each_neighboring_display_row_and_section_title()
 -> Result<(), Box<dyn std::error::Error>> {
@@ -1284,6 +1298,7 @@ fn vertical_navigation_visits_each_neighboring_display_row_and_section_title()
     Ok(())
 }
 
+#[cfg_attr(miri, ignore = "Miri 不支持文档视图初始化调用的系统字体 FFI")]
 #[test]
 fn vertical_navigation_does_not_enter_adjacent_inline_math()
 -> Result<(), Box<dyn std::error::Error>> {
@@ -1308,6 +1323,7 @@ fn vertical_navigation_does_not_enter_adjacent_inline_math()
     Ok(())
 }
 
+#[cfg_attr(miri, ignore = "Miri 不支持文档视图初始化调用的系统字体 FFI")]
 #[test]
 fn horizontal_navigation_enters_inline_math_in_section_title_from_both_sides()
 -> Result<(), Box<dyn std::error::Error>> {
@@ -1370,6 +1386,7 @@ fn horizontal_navigation_enters_inline_math_in_section_title_from_both_sides()
     Ok(())
 }
 
+#[cfg_attr(miri, ignore = "Miri 不支持文档视图初始化调用的系统字体 FFI")]
 #[test]
 fn visual_line_edge_navigation_does_not_enter_inline_math_it_skips()
 -> Result<(), Box<dyn std::error::Error>> {
@@ -1396,6 +1413,7 @@ fn visual_line_edge_navigation_does_not_enter_inline_math_it_skips()
     Ok(())
 }
 
+#[cfg_attr(miri, ignore = "Miri 不支持文档视图初始化调用的系统字体 FFI")]
 #[test]
 fn invalid_horizontal_candidate_does_not_enter_adjacent_display_math()
 -> Result<(), Box<dyn std::error::Error>> {
@@ -1439,6 +1457,7 @@ fn invalid_horizontal_candidate_does_not_enter_adjacent_display_math()
     Ok(())
 }
 
+#[cfg_attr(miri, ignore = "Miri 不支持文档视图初始化调用的系统字体 FFI")]
 #[test]
 fn horizontal_navigation_rejects_interior_candidate_across_display_math()
 -> Result<(), Box<dyn std::error::Error>> {
@@ -1480,6 +1499,7 @@ fn horizontal_navigation_rejects_interior_candidate_across_display_math()
     Ok(())
 }
 
+#[cfg_attr(miri, ignore = "Miri 不支持文档视图初始化调用的系统字体 FFI")]
 #[test]
 fn horizontal_navigation_enters_display_math_at_document_edges()
 -> Result<(), Box<dyn std::error::Error>> {
@@ -1530,6 +1550,7 @@ fn horizontal_navigation_enters_display_math_at_document_edges()
     Ok(())
 }
 
+#[cfg_attr(miri, ignore = "Miri 不支持文档视图初始化调用的系统字体 FFI")]
 #[test]
 fn display_math_has_a_shared_outer_stop_for_reentry_and_text_materialization()
 -> Result<(), Box<dyn std::error::Error>> {
@@ -1613,6 +1634,7 @@ fn display_math_has_a_shared_outer_stop_for_reentry_and_text_materialization()
     Ok(())
 }
 
+#[cfg_attr(miri, ignore = "Miri 不支持文档视图初始化调用的系统字体 FFI")]
 #[test]
 fn backspace_at_empty_line_after_equation_removes_line_and_enters_formula()
 -> Result<(), Box<dyn std::error::Error>> {
@@ -1657,6 +1679,7 @@ fn backspace_at_empty_line_after_equation_removes_line_and_enters_formula()
     Ok(())
 }
 
+#[cfg_attr(miri, ignore = "Miri 不支持文档视图初始化调用的系统字体 FFI")]
 #[test]
 fn backspace_after_consecutive_math_blocks_enters_the_last_block()
 -> Result<(), Box<dyn std::error::Error>> {
@@ -1699,6 +1722,7 @@ fn backspace_after_consecutive_math_blocks_enters_the_last_block()
     Ok(())
 }
 
+#[cfg_attr(miri, ignore = "Miri 不支持文档视图初始化调用的系统字体 FFI")]
 #[test]
 fn backspace_after_nested_math_uses_a_surviving_body_anchor()
 -> Result<(), Box<dyn std::error::Error>> {
@@ -1751,6 +1775,7 @@ fn backspace_after_nested_math_uses_a_surviving_body_anchor()
     Ok(())
 }
 
+#[cfg_attr(miri, ignore = "Miri 不支持文档视图初始化调用的系统字体 FFI")]
 #[test]
 fn backspace_at_a_virtual_math_boundary_does_not_delete_the_adjacent_paragraph()
 -> Result<(), Box<dyn std::error::Error>> {
@@ -1792,6 +1817,7 @@ fn backspace_at_a_virtual_math_boundary_does_not_delete_the_adjacent_paragraph()
     Ok(())
 }
 
+#[cfg_attr(miri, ignore = "Miri 不支持文档视图初始化调用的系统字体 FFI")]
 #[test]
 fn math_tree_vertical_navigation_moves_between_fraction_operands()
 -> Result<(), Box<dyn std::error::Error>> {
@@ -1897,6 +1923,7 @@ fn math_tree_vertical_navigation_moves_between_fraction_operands()
     Ok(())
 }
 
+#[cfg_attr(miri, ignore = "Miri 不支持文档视图初始化调用的系统字体 FFI")]
 #[test]
 fn subsup_pointer_focus_routes_backspace_and_mod_backspace_by_operand_path()
 -> Result<(), Box<dyn std::error::Error>> {
@@ -2096,6 +2123,7 @@ fn subsup_pointer_focus_routes_backspace_and_mod_backspace_by_operand_path()
     Ok(())
 }
 
+#[cfg_attr(miri, ignore = "Miri 不支持文档视图初始化调用的系统字体 FFI")]
 #[test]
 fn subsup_base_start_pointer_focus_supports_mod_backspace() -> Result<(), Box<dyn std::error::Error>>
 {
@@ -2148,6 +2176,7 @@ fn subsup_base_start_pointer_focus_supports_mod_backspace() -> Result<(), Box<dy
     Ok(())
 }
 
+#[cfg_attr(miri, ignore = "Miri 不支持文档视图初始化调用的系统字体 FFI")]
 #[test]
 fn inserting_before_superscript_base_then_mod_backspace_succeeds()
 -> Result<(), Box<dyn std::error::Error>> {
@@ -2204,6 +2233,7 @@ fn inserting_before_superscript_base_then_mod_backspace_succeeds()
     Ok(())
 }
 
+#[cfg_attr(miri, ignore = "Miri 不支持文档视图初始化调用的系统字体 FFI")]
 #[test]
 fn typing_at_empty_superscript_base_fills_its_placeholder() -> Result<(), Box<dyn std::error::Error>>
 {
@@ -2274,6 +2304,7 @@ fn typing_at_empty_superscript_base_fills_its_placeholder() -> Result<(), Box<dy
     Ok(())
 }
 
+#[cfg_attr(miri, ignore = "Miri 不支持文档视图初始化调用的系统字体 FFI")]
 #[test]
 fn math_tree_vertical_navigation_enters_textflow_in_an_operand()
 -> Result<(), Box<dyn std::error::Error>> {
@@ -2330,6 +2361,7 @@ fn math_tree_vertical_navigation_enters_textflow_in_an_operand()
     Ok(())
 }
 
+#[cfg_attr(miri, ignore = "Miri 不支持文档视图初始化调用的系统字体 FFI")]
 #[test]
 fn math_tree_vertical_navigation_keeps_empty_fraction_operand_insertable()
 -> Result<(), Box<dyn std::error::Error>> {
@@ -2450,6 +2482,7 @@ fn math_tree_vertical_navigation_keeps_empty_fraction_operand_insertable()
     Ok(())
 }
 
+#[cfg_attr(miri, ignore = "Miri 不支持文档视图初始化调用的系统字体 FFI")]
 #[test]
 fn math_tree_focus_after_required_placeholder_is_normalized_before_typing()
 -> Result<(), Box<dyn std::error::Error>> {
@@ -2567,6 +2600,7 @@ fn math_tree_focus_after_required_placeholder_is_normalized_before_typing()
     Ok(())
 }
 
+#[cfg_attr(miri, ignore = "Miri 不支持文档视图初始化调用的系统字体 FFI")]
 #[test]
 fn math_tree_focus_normalizes_a_stale_hit_after_required_placeholder()
 -> Result<(), Box<dyn std::error::Error>> {
@@ -2670,6 +2704,7 @@ fn math_tree_focus_normalizes_a_stale_hit_after_required_placeholder()
     Ok(())
 }
 
+#[cfg_attr(miri, ignore = "Miri 不支持文档视图初始化调用的系统字体 FFI")]
 #[test]
 fn math_tree_vertical_navigation_escapes_nested_fraction_to_outer_sibling()
 -> Result<(), Box<dyn std::error::Error>> {
@@ -2747,6 +2782,7 @@ fn math_tree_vertical_navigation_escapes_nested_fraction_to_outer_sibling()
     Ok(())
 }
 
+#[cfg_attr(miri, ignore = "Miri 不支持文档视图初始化调用的系统字体 FFI")]
 #[test]
 fn undo_restores_anchor_visual_side_at_a_soft_wrap_boundary()
 -> Result<(), Box<dyn std::error::Error>> {
@@ -2820,6 +2856,7 @@ fn undo_restores_anchor_visual_side_at_a_soft_wrap_boundary()
     Ok(())
 }
 
+#[cfg_attr(miri, ignore = "Miri 不支持文档视图初始化调用的系统字体 FFI")]
 #[test]
 fn math_textflow_vertical_navigation_enters_a_math_tree_operand()
 -> Result<(), Box<dyn std::error::Error>> {
@@ -2893,6 +2930,7 @@ fn math_textflow_vertical_navigation_enters_a_math_tree_operand()
     Ok(())
 }
 
+#[cfg_attr(miri, ignore = "Miri 不支持文档视图初始化调用的系统字体 FFI")]
 #[test]
 fn math_textflow_vertical_navigation_enters_next_align_row_tree_slot()
 -> Result<(), Box<dyn std::error::Error>> {
@@ -2959,6 +2997,7 @@ fn math_textflow_vertical_navigation_enters_next_align_row_tree_slot()
     Ok(())
 }
 
+#[cfg_attr(miri, ignore = "Miri 不支持文档视图初始化调用的系统字体 FFI")]
 #[test]
 fn unsupported_line_edge_navigation_preserves_formula_focus()
 -> Result<(), Box<dyn std::error::Error>> {
@@ -3086,6 +3125,7 @@ fn assert_align_caret_is_nearest_to_x(
     Ok(())
 }
 
+#[cfg_attr(miri, ignore = "Miri 不支持文档视图初始化调用的系统字体 FFI")]
 #[test]
 fn drag_hit_map_keeps_soft_break_carets_but_omits_its_highlight_geometry()
 -> Result<(), Box<dyn std::error::Error>> {
@@ -3127,6 +3167,7 @@ fn drag_hit_map_keeps_soft_break_carets_but_omits_its_highlight_geometry()
     Ok(())
 }
 
+#[cfg_attr(miri, ignore = "Miri 不支持文档视图初始化调用的系统字体 FFI")]
 #[test]
 fn visual_navigation_keeps_selection_and_vertical_line_target()
 -> Result<(), Box<dyn std::error::Error>> {
@@ -3176,6 +3217,7 @@ fn visual_navigation_keeps_selection_and_vertical_line_target()
     Ok(())
 }
 
+#[cfg_attr(miri, ignore = "Miri 不支持文档视图初始化调用的系统字体 FFI")]
 #[test]
 fn visual_navigation_crosses_paragraph_boundaries() -> Result<(), Box<dyn std::error::Error>> {
     let mut runtime = DocumentViewRuntime::new_blank()?;
@@ -3229,6 +3271,7 @@ fn visual_navigation_crosses_paragraph_boundaries() -> Result<(), Box<dyn std::e
     Ok(())
 }
 
+#[cfg_attr(miri, ignore = "Miri 不支持文档视图初始化调用的系统字体 FFI")]
 #[test]
 fn align_vertical_navigation_moves_between_row_and_neighboring_paragraph_edges()
 -> Result<(), Box<dyn std::error::Error>> {
@@ -3287,6 +3330,7 @@ fn align_vertical_navigation_moves_between_row_and_neighboring_paragraph_edges()
     Ok(())
 }
 
+#[cfg_attr(miri, ignore = "Miri 不支持文档视图初始化调用的系统字体 FFI")]
 #[test]
 fn align_vertical_navigation_preserves_target_x_across_short_rows()
 -> Result<(), Box<dyn std::error::Error>> {
@@ -3331,6 +3375,7 @@ fn align_vertical_navigation_preserves_target_x_across_short_rows()
     Ok(())
 }
 
+#[cfg_attr(miri, ignore = "Miri 不支持文档视图初始化调用的系统字体 FFI")]
 #[test]
 fn align_vertical_navigation_enters_an_empty_cell_and_recovers_text_focus()
 -> Result<(), Box<dyn std::error::Error>> {
@@ -3364,6 +3409,7 @@ fn align_vertical_navigation_enters_an_empty_cell_and_recovers_text_focus()
     Ok(())
 }
 
+#[cfg_attr(miri, ignore = "Miri 不支持文档视图初始化调用的系统字体 FFI")]
 #[test]
 fn shift_down_at_an_align_text_island_boundary_keeps_selection_stable()
 -> Result<(), Box<dyn std::error::Error>> {
@@ -3396,6 +3442,7 @@ fn shift_down_at_an_align_text_island_boundary_keeps_selection_stable()
     Ok(())
 }
 
+#[cfg_attr(miri, ignore = "Miri 不支持文档视图初始化调用的系统字体 FFI")]
 #[test]
 fn shift_navigation_selects_an_environment_across_its_title_story_boundary()
 -> Result<(), Box<dyn std::error::Error>> {
@@ -3484,6 +3531,7 @@ fn shift_navigation_selects_an_environment_across_its_title_story_boundary()
     Ok(())
 }
 
+#[cfg_attr(miri, ignore = "Miri 不支持文档视图初始化调用的系统字体 FFI")]
 #[test]
 fn pointer_selection_rejects_invalid_utf8_positions_before_selecting_environment()
 -> Result<(), Box<dyn std::error::Error>> {
@@ -3528,6 +3576,7 @@ fn pointer_selection_rejects_invalid_utf8_positions_before_selecting_environment
     Ok(())
 }
 
+#[cfg_attr(miri, ignore = "Miri 不支持文档视图初始化调用的系统字体 FFI")]
 #[test]
 fn pointer_selection_preserves_text_before_a_section_and_selects_the_section()
 -> Result<(), Box<dyn std::error::Error>> {
@@ -3585,6 +3634,7 @@ fn pointer_selection_preserves_text_before_a_section_and_selects_the_section()
     Ok(())
 }
 
+#[cfg_attr(miri, ignore = "Miri 不支持文档视图初始化调用的系统字体 FFI")]
 #[test]
 fn pointer_selection_can_cover_two_adjacent_block_environments()
 -> Result<(), Box<dyn std::error::Error>> {
@@ -3634,6 +3684,7 @@ fn pointer_selection_can_cover_two_adjacent_block_environments()
     Ok(())
 }
 
+#[cfg_attr(miri, ignore = "Miri 不支持文档视图初始化调用的系统字体 FFI")]
 #[test]
 fn pointer_selection_from_outside_to_outside_includes_the_intervening_environment()
 -> Result<(), Box<dyn std::error::Error>> {
@@ -3688,6 +3739,7 @@ fn pointer_selection_from_outside_to_outside_includes_the_intervening_environmen
     Ok(())
 }
 
+#[cfg_attr(miri, ignore = "Miri 不支持文档视图初始化调用的系统字体 FFI")]
 #[test]
 fn shift_right_keeps_a_contiguous_selection_across_paragraph_section_paragraph()
 -> Result<(), Box<dyn std::error::Error>> {
@@ -3756,6 +3808,7 @@ fn shift_right_keeps_a_contiguous_selection_across_paragraph_section_paragraph()
     Ok(())
 }
 
+#[cfg_attr(miri, ignore = "Miri 不支持文档视图初始化调用的系统字体 FFI")]
 #[test]
 fn shift_down_keeps_a_contiguous_selection_across_paragraph_section_paragraph()
 -> Result<(), Box<dyn std::error::Error>> {
@@ -3823,6 +3876,7 @@ fn shift_down_keeps_a_contiguous_selection_across_paragraph_section_paragraph()
     Ok(())
 }
 
+#[cfg_attr(miri, ignore = "Miri 不支持文档视图初始化调用的系统字体 FFI")]
 #[test]
 fn shift_vertical_selects_section_across_its_title_story_boundary()
 -> Result<(), Box<dyn std::error::Error>> {
@@ -3853,6 +3907,7 @@ fn shift_vertical_selects_section_across_its_title_story_boundary()
     Ok(())
 }
 
+#[cfg_attr(miri, ignore = "Miri 不支持文档视图初始化调用的系统字体 FFI")]
 #[test]
 fn shift_horizontal_keeps_the_original_paragraph_anchor_when_entering_a_section()
 -> Result<(), Box<dyn std::error::Error>> {
@@ -3926,6 +3981,7 @@ fn shift_horizontal_keeps_the_original_paragraph_anchor_when_entering_a_section(
     Ok(())
 }
 
+#[cfg_attr(miri, ignore = "Miri 不支持文档视图初始化调用的系统字体 FFI")]
 #[test]
 fn visual_navigation_stops_between_adjacent_environments_without_creating_a_line()
 -> Result<(), Box<dyn std::error::Error>> {
@@ -3969,6 +4025,7 @@ fn visual_navigation_stops_between_adjacent_environments_without_creating_a_line
     Ok(())
 }
 
+#[cfg_attr(miri, ignore = "Miri 不支持文档视图初始化调用的系统字体 FFI")]
 #[test]
 fn horizontal_navigation_keeps_the_boundary_stop_for_an_empty_environment_paragraph()
 -> Result<(), Box<dyn std::error::Error>> {
@@ -4004,6 +4061,7 @@ fn horizontal_navigation_keeps_the_boundary_stop_for_an_empty_environment_paragr
     Ok(())
 }
 
+#[cfg_attr(miri, ignore = "Miri 不支持文档视图初始化调用的系统字体 FFI")]
 #[test]
 fn repeated_arrow_from_outer_stop_enters_the_adjacent_environment()
 -> Result<(), Box<dyn std::error::Error>> {
@@ -4098,6 +4156,7 @@ fn repeated_arrow_from_outer_stop_enters_the_adjacent_environment()
     Ok(())
 }
 
+#[cfg_attr(miri, ignore = "Miri 不支持文档视图初始化调用的系统字体 FFI")]
 #[test]
 fn body_drag_from_block_boundary_composition_preview_uses_virtual_edge()
 -> Result<(), Box<dyn std::error::Error>> {
@@ -4221,6 +4280,7 @@ fn body_drag_from_block_boundary_composition_preview_uses_virtual_edge()
     Ok(())
 }
 
+#[cfg_attr(miri, ignore = "Miri 不支持文档视图初始化调用的系统字体 FFI")]
 #[test]
 fn block_boundary_preedit_drag_into_table_formula_keeps_tree_anchor_versioned()
 -> Result<(), Box<dyn std::error::Error>> {
@@ -4355,6 +4415,7 @@ fn block_boundary_preedit_drag_into_table_formula_keeps_tree_anchor_versioned()
     Ok(())
 }
 
+#[cfg_attr(miri, ignore = "Miri 不支持文档视图初始化调用的系统字体 FFI")]
 #[test]
 fn typing_after_structural_navigation_uses_the_visible_paragraph()
 -> Result<(), Box<dyn std::error::Error>> {
@@ -4401,6 +4462,7 @@ fn typing_after_structural_navigation_uses_the_visible_paragraph()
     Ok(())
 }
 
+#[cfg_attr(miri, ignore = "Miri 不支持文档视图初始化调用的系统字体 FFI")]
 #[test]
 fn typing_at_environment_exit_uses_a_full_snapshot_for_the_new_paragraph()
 -> Result<(), Box<dyn std::error::Error>> {
@@ -4445,6 +4507,7 @@ fn typing_at_environment_exit_uses_a_full_snapshot_for_the_new_paragraph()
     Ok(())
 }
 
+#[cfg_attr(miri, ignore = "Miri 不支持文档视图初始化调用的系统字体 FFI")]
 #[test]
 fn pointer_selection_across_section_title_and_body_selects_the_whole_environment()
 -> Result<(), Box<dyn std::error::Error>> {
@@ -4511,6 +4574,7 @@ fn pointer_selection_across_section_title_and_body_selects_the_whole_environment
     Ok(())
 }
 
+#[cfg_attr(miri, ignore = "Miri 不支持文档视图初始化调用的系统字体 FFI")]
 #[test]
 fn shift_left_from_section_start_selects_the_whole_environment()
 -> Result<(), Box<dyn std::error::Error>> {
@@ -4549,6 +4613,7 @@ fn shift_left_from_section_start_selects_the_whole_environment()
     Ok(())
 }
 
+#[cfg_attr(miri, ignore = "Miri 不支持文档视图初始化调用的系统字体 FFI")]
 #[test]
 fn escape_cancels_environment_selection_before_leaving_it() -> Result<(), Box<dyn std::error::Error>>
 {
@@ -4588,6 +4653,7 @@ fn escape_cancels_environment_selection_before_leaving_it() -> Result<(), Box<dy
     Ok(())
 }
 
+#[cfg_attr(miri, ignore = "Miri 不支持文档视图初始化调用的系统字体 FFI")]
 #[test]
 fn deleting_selected_environment_through_runtime_is_undoable()
 -> Result<(), Box<dyn std::error::Error>> {
@@ -4633,6 +4699,7 @@ fn deleting_selected_environment_through_runtime_is_undoable()
     Ok(())
 }
 
+#[cfg_attr(miri, ignore = "Miri 不支持文档视图初始化调用的系统字体 FFI")]
 #[test]
 fn environment_virtual_stops_use_outer_geometry_and_insert_outside_paragraphs()
 -> Result<(), Box<dyn std::error::Error>> {
@@ -4755,6 +4822,7 @@ fn environment_virtual_stops_use_outer_geometry_and_insert_outside_paragraphs()
     Ok(())
 }
 
+#[cfg_attr(miri, ignore = "Miri 不支持文档视图初始化调用的系统字体 FFI")]
 #[test]
 fn existing_paragraphs_do_not_skip_environment_outer_stops()
 -> Result<(), Box<dyn std::error::Error>> {
@@ -4853,6 +4921,7 @@ fn existing_paragraphs_do_not_skip_environment_outer_stops()
     Ok(())
 }
 
+#[cfg_attr(miri, ignore = "Miri 不支持文档视图初始化调用的系统字体 FFI")]
 #[test]
 fn rtl_visual_right_exit_uses_logical_start_boundary() -> Result<(), Box<dyn std::error::Error>> {
     let before = section("before", "body");
@@ -4891,6 +4960,7 @@ fn rtl_visual_right_exit_uses_logical_start_boundary() -> Result<(), Box<dyn std
     Ok(())
 }
 
+#[cfg_attr(miri, ignore = "Miri 不支持文档视图初始化调用的系统字体 FFI")]
 #[test]
 fn exiting_nested_environment_reuses_existing_parent_paragraph()
 -> Result<(), Box<dyn std::error::Error>> {
@@ -4944,6 +5014,7 @@ fn exiting_nested_environment_reuses_existing_parent_paragraph()
     Ok(())
 }
 
+#[cfg_attr(miri, ignore = "Miri 不支持文档视图初始化调用的系统字体 FFI")]
 #[test]
 fn section_title_navigation_and_backspace_keep_story_and_layout_in_sync()
 -> Result<(), Box<dyn std::error::Error>> {
@@ -5030,6 +5101,7 @@ fn section_title_navigation_and_backspace_keep_story_and_layout_in_sync()
     Ok(())
 }
 
+#[cfg_attr(miri, ignore = "Miri 不支持文档视图初始化调用的系统字体 FFI")]
 #[test]
 fn section_title_drag_selection_uses_the_title_story() -> Result<(), Box<dyn std::error::Error>> {
     let mut runtime = DocumentViewRuntime::new_blank()?;
@@ -5089,6 +5161,7 @@ fn section_title_drag_selection_uses_the_title_story() -> Result<(), Box<dyn std
     Ok(())
 }
 
+#[cfg_attr(miri, ignore = "Miri 不支持文档视图初始化调用的系统字体 FFI")]
 #[test]
 fn structure_navigation_commands_update_interaction_snapshot_without_editing_document()
 -> Result<(), Box<dyn std::error::Error>> {
@@ -5110,6 +5183,7 @@ fn structure_navigation_commands_update_interaction_snapshot_without_editing_doc
     Ok(())
 }
 
+#[cfg_attr(miri, ignore = "Miri 不支持文档视图初始化调用的系统字体 FFI")]
 #[test]
 fn structure_selection_action_expands_through_the_public_runtime_entry_point()
 -> Result<(), Box<dyn std::error::Error>> {
@@ -5126,6 +5200,7 @@ fn structure_selection_action_expands_through_the_public_runtime_entry_point()
     Ok(())
 }
 
+#[cfg_attr(miri, ignore = "Miri 不支持文档视图初始化调用的系统字体 FFI")]
 #[test]
 fn drag_hit_map_is_page_local_and_release_commits_one_selection()
 -> Result<(), Box<dyn std::error::Error>> {
@@ -5192,6 +5267,7 @@ fn drag_hit_map_is_page_local_and_release_commits_one_selection()
     Ok(())
 }
 
+#[cfg_attr(miri, ignore = "Miri 不支持文档视图初始化调用的系统字体 FFI")]
 #[test]
 fn pointer_selection_preserves_inline_math_endpoint_order_and_supports_cross_paragraph_ranges()
 -> Result<(), Box<dyn std::error::Error>> {
@@ -5330,6 +5406,7 @@ fn pointer_selection_preserves_inline_math_endpoint_order_and_supports_cross_par
     Ok(())
 }
 
+#[cfg_attr(miri, ignore = "Miri 不支持文档视图初始化调用的系统字体 FFI")]
 #[test]
 fn pointer_selection_handles_nested_inline_math_sequences() -> Result<(), Box<dyn std::error::Error>>
 {
@@ -5409,6 +5486,7 @@ fn pointer_selection_handles_nested_inline_math_sequences() -> Result<(), Box<dy
     Ok(())
 }
 
+#[cfg_attr(miri, ignore = "Miri 不支持文档视图初始化调用的系统字体 FFI")]
 #[test]
 fn pointer_selection_crossing_inline_math_hosts_selects_their_document_range()
 -> Result<(), Box<dyn std::error::Error>> {
@@ -5472,6 +5550,7 @@ fn pointer_selection_crossing_inline_math_hosts_selects_their_document_range()
     Ok(())
 }
 
+#[cfg_attr(miri, ignore = "Miri 不支持文档视图初始化调用的系统字体 FFI")]
 #[test]
 fn body_drag_into_inline_math_text_stays_in_the_shared_pointer_domain()
 -> Result<(), Box<dyn std::error::Error>> {
@@ -5629,6 +5708,7 @@ fn body_drag_into_inline_math_text_stays_in_the_shared_pointer_domain()
     Ok(())
 }
 
+#[cfg_attr(miri, ignore = "Miri 不支持文档视图初始化调用的系统字体 FFI")]
 #[test]
 fn body_drag_from_another_paragraph_into_inline_math_keeps_document_anchor()
 -> Result<(), Box<dyn std::error::Error>> {
@@ -5730,6 +5810,7 @@ fn math_text_drag_runtime_with_text(text: &str) -> Result<DocumentViewRuntime, S
     DocumentViewRuntime::new(document)
 }
 
+#[cfg_attr(miri, ignore = "Miri 不支持文档视图初始化调用的系统字体 FFI")]
 #[test]
 fn math_text_drag_order_ordinal_tracks_multibyte_utf8_offsets() -> Result<(), String> {
     let mut runtime = math_text_drag_runtime_with_text("你1234567890好")?;
@@ -5781,6 +5862,7 @@ fn math_text_drag_order_ordinal_tracks_multibyte_utf8_offsets() -> Result<(), St
     Ok(())
 }
 
+#[cfg_attr(miri, ignore = "Miri 不支持文档视图初始化调用的系统字体 FFI")]
 #[test]
 fn math_text_drag_reuses_the_shared_hit_map_and_replaces_the_selected_grapheme()
 -> Result<(), Box<dyn std::error::Error>> {
@@ -5849,6 +5931,7 @@ fn math_text_drag_reuses_the_shared_hit_map_and_replaces_the_selected_grapheme()
     Ok(())
 }
 
+#[cfg_attr(miri, ignore = "Miri 不支持文档视图初始化调用的系统字体 FFI")]
 #[test]
 fn stale_math_drag_stops_do_not_change_the_session() -> Result<(), Box<dyn std::error::Error>> {
     let mut runtime = math_text_drag_runtime()?;
@@ -5879,6 +5962,7 @@ fn stale_math_drag_stops_do_not_change_the_session() -> Result<(), Box<dyn std::
     Ok(())
 }
 
+#[cfg_attr(miri, ignore = "Miri 不支持文档视图初始化调用的系统字体 FFI")]
 #[test]
 fn math_drag_stops_from_a_reopened_session_are_rejected() -> Result<(), Box<dyn std::error::Error>>
 {
@@ -5905,6 +5989,7 @@ fn math_drag_stops_from_a_reopened_session_are_rejected() -> Result<(), Box<dyn 
     Ok(())
 }
 
+#[cfg_attr(miri, ignore = "Miri 不支持文档视图初始化调用的系统字体 FFI")]
 #[test]
 fn math_drag_cancels_body_preedit_and_moves_focus_atomically()
 -> Result<(), Box<dyn std::error::Error>> {
@@ -5937,6 +6022,7 @@ fn math_drag_cancels_body_preedit_and_moves_focus_atomically()
     Ok(())
 }
 
+#[cfg_attr(miri, ignore = "Miri 不支持文档视图初始化调用的系统字体 FFI")]
 #[test]
 fn zero_length_math_drag_enters_formula_text_without_changing_generation()
 -> Result<(), Box<dyn std::error::Error>> {
@@ -5957,6 +6043,7 @@ fn zero_length_math_drag_enters_formula_text_without_changing_generation()
     Ok(())
 }
 
+#[cfg_attr(miri, ignore = "Miri 不支持文档视图初始化调用的系统字体 FFI")]
 #[test]
 fn math_drag_during_math_preedit_rehits_original_text_positions()
 -> Result<(), Box<dyn std::error::Error>> {
@@ -6020,6 +6107,7 @@ fn math_drag_during_math_preedit_rehits_original_text_positions()
     Ok(())
 }
 
+#[cfg_attr(miri, ignore = "Miri 不支持文档视图初始化调用的系统字体 FFI")]
 #[test]
 fn cross_paragraph_cjk_drag_stops_commit_a_valid_selection()
 -> Result<(), Box<dyn std::error::Error>> {
@@ -6095,6 +6183,7 @@ fn cross_paragraph_cjk_drag_stops_commit_a_valid_selection()
     Ok(())
 }
 
+#[cfg_attr(miri, ignore = "Miri 不支持文档视图初始化调用的系统字体 FFI")]
 #[test]
 fn page_click_updates_the_rust_session_selection() -> Result<(), Box<dyn std::error::Error>> {
     let mut document = Document::blank();
@@ -6154,6 +6243,7 @@ fn page_click_updates_the_rust_session_selection() -> Result<(), Box<dyn std::er
     Ok(())
 }
 
+#[cfg_attr(miri, ignore = "Miri 不支持文档视图初始化调用的系统字体 FFI")]
 #[test]
 fn current_structure_exposes_heading_kind_and_level() -> Result<(), Box<dyn std::error::Error>> {
     let mut document = caret_doc::Document::blank();
@@ -6269,6 +6359,7 @@ fn enter_inline_math_text_island(
     Err("inline math text island focus was not reached".into())
 }
 
+#[cfg_attr(miri, ignore = "Miri 不支持文档视图初始化调用的系统字体 FFI")]
 #[test]
 fn inline_math_vertical_navigation_exits_and_moves_to_adjacent_visual_line()
 -> Result<(), Box<dyn std::error::Error>> {
@@ -6305,6 +6396,7 @@ fn inline_math_vertical_navigation_exits_and_moves_to_adjacent_visual_line()
     Ok(())
 }
 
+#[cfg_attr(miri, ignore = "Miri 不支持文档视图初始化调用的系统字体 FFI")]
 #[test]
 fn inline_math_shift_vertical_navigation_extends_document_selection()
 -> Result<(), Box<dyn std::error::Error>> {
@@ -6334,6 +6426,7 @@ fn inline_math_shift_vertical_navigation_extends_document_selection()
     Ok(())
 }
 
+#[cfg_attr(miri, ignore = "Miri 不支持文档视图初始化调用的系统字体 FFI")]
 #[test]
 fn shift_down_stops_at_equation_after_inline_math_range_before_continuing()
 -> Result<(), Box<dyn std::error::Error>> {
@@ -6414,6 +6507,7 @@ fn shift_down_stops_at_equation_after_inline_math_range_before_continuing()
     Ok(())
 }
 
+#[cfg_attr(miri, ignore = "Miri 不支持文档视图初始化调用的系统字体 FFI")]
 #[test]
 fn inline_math_fraction_vertical_navigation_moves_inside_then_exits()
 -> Result<(), Box<dyn std::error::Error>> {
@@ -6455,6 +6549,7 @@ fn inline_math_fraction_vertical_navigation_moves_inside_then_exits()
     Ok(())
 }
 
+#[cfg_attr(miri, ignore = "Miri 不支持文档视图初始化调用的系统字体 FFI")]
 #[test]
 fn inline_math_text_island_vertical_edge_exits_at_the_document_edge()
 -> Result<(), Box<dyn std::error::Error>> {
@@ -6475,6 +6570,7 @@ fn inline_math_text_island_vertical_edge_exits_at_the_document_edge()
     Ok(())
 }
 
+#[cfg_attr(miri, ignore = "Miri 不支持文档视图初始化调用的系统字体 FFI")]
 #[test]
 fn inline_math_vertical_navigation_at_document_edges_only_exits_the_formula()
 -> Result<(), Box<dyn std::error::Error>> {
@@ -6503,6 +6599,7 @@ fn inline_math_vertical_navigation_at_document_edges_only_exits_the_formula()
     Ok(())
 }
 
+#[cfg_attr(miri, ignore = "Miri 不支持文档视图初始化调用的系统字体 FFI")]
 #[test]
 fn command_query_vertical_navigation_does_not_leave_inline_math()
 -> Result<(), Box<dyn std::error::Error>> {
@@ -6528,6 +6625,7 @@ fn command_query_vertical_navigation_does_not_leave_inline_math()
     Ok(())
 }
 
+#[cfg_attr(miri, ignore = "Miri 不支持文档视图初始化调用的系统字体 FFI")]
 #[test]
 fn ime_composition_vertical_navigation_does_not_leave_inline_math()
 -> Result<(), Box<dyn std::error::Error>> {
@@ -6550,6 +6648,7 @@ fn ime_composition_vertical_navigation_does_not_leave_inline_math()
     Ok(())
 }
 
+#[cfg_attr(miri, ignore = "Miri 不支持文档视图初始化调用的系统字体 FFI")]
 #[test]
 fn empty_inline_math_vertical_navigation_exits_the_formula()
 -> Result<(), Box<dyn std::error::Error>> {
@@ -6637,6 +6736,7 @@ fn rectangle_bounds(value: &Value) -> Vec<RectangleBounds> {
         .unwrap_or_default()
 }
 
+#[cfg_attr(miri, ignore = "Miri 不支持文档视图初始化调用的系统字体 FFI")]
 #[test]
 fn inline_environment_highlight_excludes_adjacent_inline_math()
 -> Result<(), Box<dyn std::error::Error>> {
@@ -6691,6 +6791,7 @@ fn inline_environment_highlight_excludes_adjacent_inline_math()
     Ok(())
 }
 
+#[cfg_attr(miri, ignore = "Miri 不支持文档视图初始化调用的系统字体 FFI")]
 #[test]
 fn text_selection_after_inline_math_excludes_the_math_box() -> Result<(), Box<dyn std::error::Error>>
 {
@@ -6765,6 +6866,7 @@ fn consecutive_math_blocks_document() -> (Document, NodeId, NodeId, NodeId, Node
     (document, before_id, first_id, second_id, after_id)
 }
 
+#[cfg_attr(miri, ignore = "Miri 不支持文档视图初始化调用的系统字体 FFI")]
 #[test]
 fn arrow_keys_enter_consecutive_display_math_blocks_one_at_a_time()
 -> Result<(), Box<dyn std::error::Error>> {
@@ -6821,6 +6923,7 @@ fn arrow_keys_enter_consecutive_display_math_blocks_one_at_a_time()
     Ok(())
 }
 
+#[cfg_attr(miri, ignore = "Miri 不支持文档视图初始化调用的系统字体 FFI")]
 #[test]
 fn shift_arrows_include_consecutive_display_math_blocks_one_at_a_time()
 -> Result<(), Box<dyn std::error::Error>> {
@@ -6909,6 +7012,7 @@ fn section_environment_ids(block: &Block) -> (NodeId, NodeId, NodeId) {
     (environment.id.clone(), title.id.clone(), body.id.clone())
 }
 
+#[cfg_attr(miri, ignore = "Miri 不支持文档视图初始化调用的系统字体 FFI")]
 #[test]
 fn horizontal_navigation_steps_through_equation_before_section()
 -> Result<(), Box<dyn std::error::Error>> {
@@ -6995,6 +7099,7 @@ fn horizontal_navigation_steps_through_equation_before_section()
     Ok(())
 }
 
+#[cfg_attr(miri, ignore = "Miri 不支持文档视图初始化调用的系统字体 FFI")]
 #[test]
 fn shift_navigation_adds_equation_and_section_one_unit_at_a_time()
 -> Result<(), Box<dyn std::error::Error>> {
@@ -7037,6 +7142,7 @@ fn shift_navigation_adds_equation_and_section_one_unit_at_a_time()
     Ok(())
 }
 
+#[cfg_attr(miri, ignore = "Miri 不支持文档视图初始化调用的系统字体 FFI")]
 #[test]
 fn backward_navigation_steps_through_section_before_equation()
 -> Result<(), Box<dyn std::error::Error>> {
@@ -7094,6 +7200,7 @@ fn backward_navigation_steps_through_section_before_equation()
     Ok(())
 }
 
+#[cfg_attr(miri, ignore = "Miri 不支持文档视图初始化调用的系统字体 FFI")]
 #[test]
 fn shift_navigation_backward_adds_equation_then_section_one_unit_at_a_time()
 -> Result<(), Box<dyn std::error::Error>> {
@@ -7136,6 +7243,7 @@ fn shift_navigation_backward_adds_equation_then_section_one_unit_at_a_time()
     Ok(())
 }
 
+#[cfg_attr(miri, ignore = "Miri 不支持文档视图初始化调用的系统字体 FFI")]
 #[test]
 fn shift_navigation_adds_consecutive_environments_one_at_a_time()
 -> Result<(), Box<dyn std::error::Error>> {
@@ -7171,6 +7279,7 @@ fn shift_navigation_adds_consecutive_environments_one_at_a_time()
     Ok(())
 }
 
+#[cfg_attr(miri, ignore = "Miri 不支持文档视图初始化调用的系统字体 FFI")]
 #[test]
 fn horizontal_navigation_steps_through_equation_inside_environment()
 -> Result<(), Box<dyn std::error::Error>> {
@@ -7289,6 +7398,7 @@ fn set_title_caret(
     Ok(())
 }
 
+#[cfg_attr(miri, ignore = "Miri 不支持文档视图初始化调用的系统字体 FFI")]
 #[test]
 fn horizontal_navigation_from_environment_outer_stop_stops_at_equation()
 -> Result<(), Box<dyn std::error::Error>> {
@@ -7385,6 +7495,7 @@ fn horizontal_navigation_from_environment_outer_stop_stops_at_equation()
     Ok(())
 }
 
+#[cfg_attr(miri, ignore = "Miri 不支持文档视图初始化调用的系统字体 FFI")]
 #[test]
 fn horizontal_navigation_returns_to_equation_between_two_environments()
 -> Result<(), Box<dyn std::error::Error>> {
@@ -7441,6 +7552,7 @@ fn horizontal_navigation_returns_to_equation_between_two_environments()
     Ok(())
 }
 
+#[cfg_attr(miri, ignore = "Miri 不支持文档视图初始化调用的系统字体 FFI")]
 #[test]
 fn shift_left_from_selected_environment_continues_by_document_units()
 -> Result<(), Box<dyn std::error::Error>> {
@@ -7519,6 +7631,7 @@ fn shift_left_from_selected_environment_continues_by_document_units()
     Ok(())
 }
 
+#[cfg_attr(miri, ignore = "Miri 不支持文档视图初始化调用的系统字体 FFI")]
 #[test]
 fn shift_right_from_text_adds_environment_equation_environment_by_document_units()
 -> Result<(), Box<dyn std::error::Error>> {
@@ -7576,6 +7689,7 @@ fn shift_right_from_text_adds_environment_equation_environment_by_document_units
     Ok(())
 }
 
+#[cfg_attr(miri, ignore = "Miri 不支持文档视图初始化调用的系统字体 FFI")]
 #[test]
 fn inline_math_partial_root_selection_publishes_both_parts_and_its_caret()
 -> Result<(), Box<dyn std::error::Error>> {
@@ -7622,6 +7736,7 @@ fn inline_math_partial_root_selection_publishes_both_parts_and_its_caret()
     Ok(())
 }
 
+#[cfg_attr(miri, ignore = "Miri 不支持文档视图初始化调用的系统字体 FFI")]
 #[test]
 fn rtl_visual_arrow_enters_inline_math_from_the_crossed_side()
 -> Result<(), Box<dyn std::error::Error>> {
@@ -7742,6 +7857,7 @@ fn rtl_visual_arrow_enters_inline_math_from_the_crossed_side()
     Ok(())
 }
 
+#[cfg_attr(miri, ignore = "Miri 不支持文档视图初始化调用的系统字体 FFI")]
 #[test]
 fn rtl_pointer_math_selection_continues_in_focus_local_direction()
 -> Result<(), Box<dyn std::error::Error>> {
@@ -7843,6 +7959,7 @@ fn rtl_pointer_math_selection_continues_in_focus_local_direction()
     Ok(())
 }
 
+#[cfg_attr(miri, ignore = "Miri 不支持文档视图初始化调用的系统字体 FFI")]
 #[test]
 fn math_text_range_rechecks_local_direction_after_bidi_boundary()
 -> Result<(), Box<dyn std::error::Error>> {
@@ -8006,6 +8123,7 @@ fn math_text_range_rechecks_local_direction_after_bidi_boundary()
     Ok(())
 }
 
+#[cfg_attr(miri, ignore = "Miri 不支持文档视图初始化调用的系统字体 FFI")]
 #[test]
 fn math_text_range_exits_single_nested_text_flow_at_visual_edge()
 -> Result<(), Box<dyn std::error::Error>> {
@@ -8139,6 +8257,7 @@ fn math_text_range_exits_single_nested_text_flow_at_visual_edge()
     Ok(())
 }
 
+#[cfg_attr(miri, ignore = "Miri 不支持文档视图初始化调用的系统字体 FFI")]
 #[test]
 fn rtl_inline_math_visual_right_edge_uses_body_visual_side()
 -> Result<(), Box<dyn std::error::Error>> {
@@ -8228,6 +8347,7 @@ fn rtl_inline_math_visual_right_edge_uses_body_visual_side()
     Ok(())
 }
 
+#[cfg_attr(miri, ignore = "Miri 不支持文档视图初始化调用的系统字体 FFI")]
 #[test]
 fn math_text_range_visits_local_sibling_before_exiting_its_math_node()
 -> Result<(), Box<dyn std::error::Error>> {

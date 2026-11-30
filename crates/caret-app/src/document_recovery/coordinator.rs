@@ -98,6 +98,36 @@ pub struct RecoverySaveCompletion {
     pub history_state_id: u64,
 }
 
+/// Worker 完成时用于裁决恢复快照是否仍属于当前会话的输入。
+pub struct RecoveryUpdateCompletion<'a> {
+    pub session: &'a DocumentSessionService,
+    pub lifecycle: &'a mut crate::document_lifecycle::DocumentLifecycleService,
+    pub gate: &'a RecoveryUpdateGate,
+    pub runtime_binding_generation: &'a mut u64,
+    pub session_generation: u64,
+    pub revision: u64,
+    pub recovery_id: &'a str,
+    pub recovery_binding_generation: u64,
+    pub worker_binding_generation: u64,
+    pub succeeded: bool,
+    pub now: std::time::Duration,
+}
+
+/// 将冲突恢复副本绑定到会话所需的状态与候选身份。
+pub struct RecoverySessionBind<'a> {
+    pub storage: &'a DocumentRecoveryStorage,
+    pub session: &'a mut DocumentSessionService,
+    pub lifecycle: &'a mut crate::document_lifecycle::DocumentLifecycleService,
+    pub binding: RecoverySessionBinding<'a>,
+    pub session_generation: u64,
+    pub source_revision: u64,
+    pub expected_binding_generation: u64,
+    pub id: String,
+    pub original_path: &'a Path,
+    pub baseline_digest: Option<String>,
+    pub now: std::time::Duration,
+}
+
 /// 活动文档持有的恢复租约、持久化绑定代际和异步更新 gate。
 pub struct RecoverySessionBinding<'a> {
     pub lease: &'a mut Option<RecoverySessionLease>,
@@ -548,21 +578,23 @@ impl DocumentRecoveryCoordinator {
     }
 
     /// 仲裁 worker 完成回报，并为完成期间产生的新修订恢复恢复快照排期。
-    #[allow(clippy::too_many_arguments)]
     pub fn update_finished(
         &self,
-        session: &crate::document_session::DocumentSessionService,
-        lifecycle: &mut crate::document_lifecycle::DocumentLifecycleService,
-        gate: &RecoveryUpdateGate,
-        runtime_binding_generation: &mut u64,
-        session_generation: u64,
-        revision: u64,
-        recovery_id: &str,
-        recovery_binding_generation: u64,
-        worker_binding_generation: u64,
-        succeeded: bool,
-        now: std::time::Duration,
+        completion: RecoveryUpdateCompletion<'_>,
     ) -> Result<Option<crate::document_lifecycle::DocumentLifecycleDeadline>, &'static str> {
+        let RecoveryUpdateCompletion {
+            session,
+            lifecycle,
+            gate,
+            runtime_binding_generation,
+            session_generation,
+            revision,
+            recovery_id,
+            recovery_binding_generation,
+            worker_binding_generation,
+            succeeded,
+            now,
+        } = completion;
         if session.session_generation() != session_generation
             || session.recovery_id() != Some(recovery_id)
         {
@@ -647,23 +679,25 @@ impl DocumentRecoveryCoordinator {
     }
 
     /// 将冲突创建的恢复副本绑定到活动会话，并安装对应租约与刷新策略。
-    #[allow(clippy::too_many_arguments)]
-    pub fn bind_session(
-        &self,
-        storage: &DocumentRecoveryStorage,
-        session: &mut crate::document_session::DocumentSessionService,
-        lifecycle: &mut crate::document_lifecycle::DocumentLifecycleService,
-        runtime_lease: &mut Option<RecoverySessionLease>,
-        runtime_binding_generation: &mut u64,
-        runtime_gate: &mut Option<std::sync::Arc<RecoveryUpdateGate>>,
-        session_generation: u64,
-        source_revision: u64,
-        expected_binding_generation: u64,
-        id: String,
-        original_path: &Path,
-        baseline_digest: Option<String>,
-        now: std::time::Duration,
-    ) -> Result<(), String> {
+    pub fn bind_session(&self, binding: RecoverySessionBind<'_>) -> Result<(), String> {
+        let RecoverySessionBind {
+            storage,
+            session,
+            lifecycle,
+            binding,
+            session_generation,
+            source_revision,
+            expected_binding_generation,
+            id,
+            original_path,
+            baseline_digest,
+            now,
+        } = binding;
+        let RecoverySessionBinding {
+            lease: runtime_lease,
+            generation: runtime_binding_generation,
+            update_gate: runtime_gate,
+        } = binding;
         let original_path_text = original_path.to_string_lossy();
         let binding_unchanged =
             session.recovery_binding_matches(&id, &original_path_text, baseline_digest.as_deref());

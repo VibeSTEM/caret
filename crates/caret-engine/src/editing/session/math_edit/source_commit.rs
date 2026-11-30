@@ -6,6 +6,20 @@
 use super::super::history::DocumentEditSnapshot;
 use super::*;
 
+/// 一次源码编辑及其历史起点。两类宿主共享源码映射与新旧编辑范围。
+struct MathSourceChange<'a> {
+    edit: &'a MathEdit,
+    source: String,
+    cursor: usize,
+    candidate: Option<(
+        caret_math::ProjectedMath,
+        caret_math::MathSourceMap<'static>,
+    )>,
+    old_range: Range<usize>,
+    new_range: Range<usize>,
+    before: MathEditPosition,
+}
+
 impl Session {
     /// 空公式中退格：删除整个公式对象并退出编辑。
     pub(super) fn delete_math_object(&mut self) -> Result<Effect, EditError> {
@@ -265,7 +279,7 @@ impl Session {
         {
             return Err(EditError::InvalidPosition);
         }
-        let mut source_projection_candidate = if matches!(edit.branch, MathEditBranch::Source) {
+        let source_projection_candidate = if matches!(edit.branch, MathEditBranch::Source) {
             let (kind, candidate_source) = match &edit.target {
                 MathEditTarget::Inline { .. } => {
                     (caret_math::MathInputKind::Inline, source.clone())
@@ -294,15 +308,7 @@ impl Session {
                     if reject_unmapped_metadata {
                         return Err(EditError::InvalidMath(error.to_string()));
                     }
-                    self.math_edit
-                        .as_mut()
-                        .ok_or(EditError::InvalidPosition)?
-                        .record_source_draft(source, cursor)?;
-                    self.advance_history_merge_epoch();
-                    return Ok(Effect {
-                        selection_changed: true,
-                        ..Effect::default()
-                    });
+                    return self.retain_math_source_draft(source, cursor);
                 }
                 Err(error) => return Err(EditError::InvalidMath(error.to_string())),
             }
@@ -332,485 +338,334 @@ impl Session {
         } else {
             MathEditPosition::from_edit(&edit)
         };
-        let mut next_branch = MathEditBranch::Source;
-        let mut next_cursor = cursor;
-        let mut next_edit = MathEdit::editing_source(
-            edit.target.clone(),
-            edit.source_projection.clone(),
+        let change = MathSourceChange {
+            edit: &edit,
+            source,
             cursor,
-            edit.revision.clone(),
-        );
-        let before_selection = self.selection.clone();
-        let before_visual_affinity = self.selection_visual_affinity;
-        let mut position_map = None;
-        let mut selection_changed = false;
+            candidate: source_projection_candidate,
+            old_range: transaction_old_edit,
+            new_range: new_edit,
+            before: before_math_position,
+        };
         match &edit.target {
             MathEditTarget::Inline {
                 paragraph_id,
                 math_id,
-            } => {
-                let story = self
-                    .story_for_paragraph(paragraph_id)
-                    .ok_or_else(|| EditError::UnknownParagraph(paragraph_id.to_string()))?;
-                let position = Pos {
-                    story,
-                    paragraph_id: paragraph_id.clone(),
-                    offset: 0,
-                    affinity: Affinity::Downstream,
-                };
-                let mut paragraph = self.paragraph_for(&position)?.clone();
-                let math = find_inline_math_mut(&mut paragraph.inlines, math_id)
-                    .ok_or(EditError::InvalidPosition)?;
-                let (parsed, mut source_projection) = source_projection_candidate
-                    .take()
-                    .ok_or(EditError::InvalidPosition)?;
-                let caret_math::ProjectedMath::Tree(parsed_tree) = parsed else {
-                    return Err(EditError::InvalidMath("expected inline math".to_owned()));
-                };
-                let mut math_tree = parsed_tree.clone();
-                let previous_projection = edit.required_source_projection()?;
-                let previous_map = previous_projection
-                    .tree()
-                    .ok_or(EditError::InvalidPosition)?;
-                let parsed_map = source_projection
-                    .tree()
-                    .cloned()
-                    .ok_or(EditError::InvalidPosition)?;
-                let metadata_preserved = crate::math_validation::bind_tree_sidecar(
-                    &mut source_projection,
-                    &parsed_tree,
-                    &math_tree,
-                    Some(previous_map),
-                ) && preserve_math_tree_metadata_for_edit(
-                    &math.math_tree,
-                    &mut math_tree,
-                    &absolute_source_edit(previous_projection, &transaction_old_edit)
-                        .ok_or(EditError::InvalidPosition)?,
-                    &absolute_source_edit(&source_projection, &new_edit)
-                        .ok_or(EditError::InvalidPosition)?,
-                    previous_map,
-                    source_projection.tree().ok_or(EditError::InvalidPosition)?,
-                );
-                if !metadata_preserved {
-                    if matches!(edit.branch, MathEditBranch::Source) {
-                        self.math_edit
-                            .as_mut()
-                            .ok_or(EditError::InvalidPosition)?
-                            .record_source_draft(source, cursor)?;
-                        self.advance_history_merge_epoch();
-                        return Ok(Effect {
-                            selection_changed: true,
-                            ..Effect::default()
-                        });
-                    }
+            } => self.commit_inline_math_source(paragraph_id, math_id, change, merge_group),
+            MathEditTarget::Block { block_id, align } => {
+                self.commit_block_math_source(block_id, *align, change, reject_unmapped_metadata)
+            }
+        }
+    }
+
+    fn retain_math_source_draft(
+        &mut self,
+        source: String,
+        cursor: usize,
+    ) -> Result<Effect, EditError> {
+        self.math_edit
+            .as_mut()
+            .ok_or(EditError::InvalidPosition)?
+            .record_source_draft(source, cursor)?;
+        self.advance_history_merge_epoch();
+        Ok(Effect {
+            selection_changed: true,
+            ..Effect::default()
+        })
+    }
+
+    fn commit_inline_math_source(
+        &mut self,
+        paragraph_id: &NodeId,
+        math_id: &NodeId,
+        change: MathSourceChange<'_>,
+        merge_group: Option<EditGroup>,
+    ) -> Result<Effect, EditError> {
+        let story = self
+            .story_for_paragraph(paragraph_id)
+            .ok_or_else(|| EditError::UnknownParagraph(paragraph_id.to_string()))?;
+        let position = Pos {
+            story,
+            paragraph_id: paragraph_id.clone(),
+            offset: 0,
+            affinity: Affinity::Downstream,
+        };
+        let mut paragraph = self.paragraph_for(&position)?.clone();
+        let math = find_inline_math_mut(&mut paragraph.inlines, math_id)
+            .ok_or(EditError::InvalidPosition)?;
+        let (parsed, mut source_projection) = change.candidate.ok_or(EditError::InvalidPosition)?;
+        let caret_math::ProjectedMath::Tree(parsed_tree) = parsed else {
+            return Err(EditError::InvalidMath("expected inline math".to_owned()));
+        };
+        let mut math_tree = parsed_tree.clone();
+        let previous_projection = change.edit.required_source_projection()?;
+        let previous_map = previous_projection
+            .tree()
+            .ok_or(EditError::InvalidPosition)?;
+        let parsed_map = source_projection
+            .tree()
+            .cloned()
+            .ok_or(EditError::InvalidPosition)?;
+        let metadata_preserved = crate::math_validation::bind_tree_sidecar(
+            &mut source_projection,
+            &parsed_tree,
+            &math_tree,
+            Some(previous_map),
+        ) && preserve_math_tree_metadata_for_edit(
+            &math.math_tree,
+            &mut math_tree,
+            &absolute_source_edit(previous_projection, &change.old_range)
+                .ok_or(EditError::InvalidPosition)?,
+            &absolute_source_edit(&source_projection, &change.new_range)
+                .ok_or(EditError::InvalidPosition)?,
+            previous_map,
+            source_projection.tree().ok_or(EditError::InvalidPosition)?,
+        );
+        if !metadata_preserved {
+            if matches!(change.edit.branch, MathEditBranch::Source) {
+                return self.retain_math_source_draft(change.source, change.cursor);
+            }
+            return Err(EditError::InvalidMath(
+                "editing would discard unmapped math metadata".to_owned(),
+            ));
+        }
+        math_tree
+            .validate()
+            .map_err(|error| EditError::InvalidMath(error.to_string()))?;
+        let mapped = parsed_map
+            .reconcile_for_tree(
+                &parsed_tree,
+                &math_tree,
+                Some(previous_map),
+                source_projection.source(),
+                None,
+            )
+            .ok_or_else(|| {
+                EditError::InvalidMath("edited formula cannot preserve source sidecar".to_owned())
+            })?;
+        if !source_projection.bind_tree_sidecar_after_validated_edit(&math_tree, mapped) {
+            return Err(EditError::InvalidMath(
+                "edited formula cannot be rebound to its source sidecar".to_owned(),
+            ));
+        }
+
+        math.math_tree = math_tree;
+        let source_map = source_projection.tree().ok_or(EditError::InvalidPosition)?;
+        let split = split_inline_math_root_with_map(
+            math,
+            source_map,
+            change.cursor,
+            change.cursor,
+            source_projection.source(),
+        )?;
+
+        if let Some(split) = split {
+            return self.commit_split_inline_math(
+                paragraph,
+                position,
+                math_id,
+                split,
+                change.before,
+                &change.edit.revision,
+            );
+        }
+        let next_edit = committed_source_edit(change.edit, change.cursor, source_projection);
+        let before_states = history::paragraph_states_for_ids(
+            &self.document,
+            &self.paragraph_index,
+            [paragraph_id.clone()],
+        );
+        self.replace_paragraph(&position, paragraph)?;
+        self.text_map_cache.clear();
+        let after_states = history::paragraph_states_for_ids(
+            &self.document,
+            &self.paragraph_index,
+            [paragraph_id.clone()],
+        );
+        let patch = DocumentPatch::Paragraphs {
+            before: before_states,
+            after: after_states,
+            merge_group,
+            merge_epoch: self.history_merge_epoch,
+        };
+        self.record_math_history(
+            patch,
+            (self.selection.clone(), self.selection_visual_affinity),
+            (self.selection.clone(), self.selection_visual_affinity),
+            Some(change.before),
+            Some(MathEditPosition::from_edit(&next_edit)),
+        );
+        self.set_math_edit(Some(next_edit));
+        self.sync_math_edit_revision();
+        Ok(Effect {
+            document_changed: true,
+            changed_paragraph_id: Some(paragraph_id.clone()),
+            ..Effect::default()
+        })
+    }
+
+    fn commit_split_inline_math(
+        &mut self,
+        mut paragraph: Paragraph,
+        position: Pos,
+        math_id: &NodeId,
+        split: inline_root_split::InlineRootSplit,
+        before_math_position: MathEditPosition,
+        revision: &MathEditRevision,
+    ) -> Result<Effect, EditError> {
+        let paragraph_id = &position.paragraph_id;
+        let inline_start = inline_math_slots(&paragraph)?
+            .into_iter()
+            .find(|(_, id)| id == math_id)
+            .map(|(start, _)| start)
+            .ok_or(EditError::InvalidPosition)?;
+        if !replace_inline_math_with_split(&mut paragraph.inlines, math_id, split.contents) {
+            return Err(EditError::InvalidPosition);
+        }
+        let map = TextMap::new(&paragraph)?;
+        let (after_selection, affinity, next_edit) = split_inline_focus(
+            split.focus,
+            inline_start,
+            &position,
+            &paragraph,
+            &map,
+            revision,
+        )?;
+        let after_visual_affinity = match affinity {
+            Affinity::Upstream => VisualAffinity::Upstream,
+            Affinity::Downstream => VisualAffinity::Downstream,
+        };
+        let before_selection = self.selection.clone();
+        let before_visual_affinity = self.selection_visual_affinity;
+        let selection_changed =
+            after_selection != before_selection || after_visual_affinity != before_visual_affinity;
+        let position_map = Some(PositionMap::TextEdit {
+            paragraph_id: paragraph_id.clone(),
+            start: inline_start,
+            end: inline_start + OBJECT_REPLACEMENT.len_utf8(),
+            inserted_len: split.inserted_len,
+            snap_graphemes: true,
+            result_boundaries: map.grapheme_boundaries,
+        });
+        let before_states = history::paragraph_states_for_ids(
+            &self.document,
+            &self.paragraph_index,
+            [paragraph_id.clone()],
+        );
+        self.replace_paragraph(&position, paragraph)?;
+        self.text_map_cache.clear();
+        self.selection = after_selection.clone();
+        self.selection_visual_affinity = after_visual_affinity;
+        let after_states = history::paragraph_states_for_ids(
+            &self.document,
+            &self.paragraph_index,
+            [paragraph_id.clone()],
+        );
+        self.advance_history_merge_epoch();
+        let patch = DocumentPatch::Paragraphs {
+            before: before_states,
+            after: after_states,
+            merge_group: None,
+            merge_epoch: self.history_merge_epoch,
+        };
+        self.record_math_history_with_pending_style(
+            patch,
+            (before_selection, before_visual_affinity),
+            (after_selection, self.selection_visual_affinity),
+            Some(before_math_position),
+            next_edit.as_ref().map(MathEditPosition::from_edit),
+            self.pending_inline_style.clone(),
+        );
+        self.set_math_edit(next_edit);
+        self.sync_math_edit_revision();
+        Ok(Effect {
+            document_changed: true,
+            selection_changed,
+            changed_paragraph_id: Some(paragraph_id.clone()),
+            position_map,
+            ..Effect::default()
+        })
+    }
+
+    fn commit_block_math_source(
+        &mut self,
+        block_id: &NodeId,
+        align: bool,
+        change: MathSourceChange<'_>,
+        reject_unmapped_metadata: bool,
+    ) -> Result<Effect, EditError> {
+        let original = find_block_container_path(&self.document.body, block_id).and_then(
+            |(container, index)| {
+                caret_structure::block_list_by_container(&self.document.body, &container)
+                    .and_then(|blocks| blocks.get(index).cloned())
+            },
+        );
+        let (content, mut source_projection) =
+            change.candidate.ok_or(EditError::InvalidPosition)?;
+        let mut block = match (align, content) {
+            (false, caret_math::ProjectedMath::Tree(math_tree)) => Block::Equation(Equation {
+                id: block_id.clone(),
+                math_tree,
+                extra: Default::default(),
+            }),
+            (true, caret_math::ProjectedMath::Align(parsed)) => Block::Align(Align {
+                id: block_id.clone(),
+                ..parsed
+            }),
+            _ => return Err(EditError::InvalidPosition),
+        };
+        let previous_projection = change.edit.required_source_projection()?;
+        bind_display_projection(&block, &mut source_projection, previous_projection)?;
+        if let Some(original) = original.as_ref() {
+            let metadata_preserved = preserve_display_math_metadata(
+                original,
+                &mut block,
+                &change.old_range,
+                &change.new_range,
+                previous_projection,
+                &source_projection,
+            );
+            if !metadata_preserved {
+                if reject_unmapped_metadata {
                     return Err(EditError::InvalidMath(
                         "editing would discard unmapped math metadata".to_owned(),
                     ));
                 }
-                math_tree
-                    .validate()
-                    .map_err(|error| EditError::InvalidMath(error.to_string()))?;
-                let mapped = parsed_map
-                    .reconcile_for_tree(
-                        &parsed_tree,
-                        &math_tree,
-                        Some(previous_map),
-                        source_projection.source(),
-                        None,
-                    )
-                    .ok_or_else(|| {
-                        EditError::InvalidMath(
-                            "edited formula cannot preserve source sidecar".to_owned(),
-                        )
-                    })?;
-                if !source_projection.bind_tree_sidecar_after_validated_edit(&math_tree, mapped) {
-                    return Err(EditError::InvalidMath(
-                        "edited formula cannot be rebound to its source sidecar".to_owned(),
-                    ));
+                if matches!(change.edit.branch, MathEditBranch::Source) {
+                    return self.retain_math_source_draft(change.source, change.cursor);
                 }
-                let (source_anchor, source_cursor) = (next_cursor, next_cursor);
-                math.math_tree = math_tree;
-                let source_map = source_projection.tree().ok_or(EditError::InvalidPosition)?;
-                let split = split_inline_math_root_with_map(
-                    math,
-                    source_map,
-                    source_anchor,
-                    source_cursor,
-                    source_projection.source(),
-                )?;
-                next_edit.replace_source_projection(Some(Arc::new(source_projection)));
-                if let Some(split) = split {
-                    let inline_start = inline_math_slots(&paragraph)?
-                        .into_iter()
-                        .find(|(_, id)| id == math_id)
-                        .map(|(start, _)| start)
-                        .ok_or(EditError::InvalidPosition)?;
-                    let split_focus = split.focus.clone();
-                    let split_len = split.inserted_len;
-                    let replacement = split.contents;
-                    if !replace_inline_math_with_split(&mut paragraph.inlines, math_id, replacement)
-                    {
-                        return Err(EditError::InvalidPosition);
-                    }
-                    let map = TextMap::new(&paragraph)?;
-                    let (after_selection, affinity, after_math) = match split_focus {
-                        InlineRootFocus::Text {
-                            anchor_offset,
-                            cursor_offset,
-                        } => {
-                            let anchor_offset = inline_start
-                                .checked_add(anchor_offset)
-                                .ok_or(EditError::InvalidPosition)?;
-                            let cursor_offset = inline_start
-                                .checked_add(cursor_offset)
-                                .ok_or(EditError::InvalidPosition)?;
-                            let anchor_affinity = if anchor_offset == cursor_offset {
-                                Affinity::Downstream
-                            } else if anchor_offset < cursor_offset {
-                                Affinity::Upstream
-                            } else {
-                                Affinity::Downstream
-                            };
-                            let cursor_affinity = if anchor_offset <= cursor_offset {
-                                Affinity::Downstream
-                            } else {
-                                Affinity::Upstream
-                            };
-                            let anchor = Pos {
-                                offset: anchor_offset,
-                                affinity: anchor_affinity,
-                                ..position.clone()
-                            };
-                            let cursor = Pos {
-                                offset: cursor_offset,
-                                affinity: cursor_affinity,
-                                ..position.clone()
-                            };
-                            map.validate_pos(&anchor)?;
-                            map.validate_pos(&cursor)?;
-                            (
-                                Selection {
-                                    anchor,
-                                    focus: cursor,
-                                },
-                                cursor_affinity,
-                                None,
-                            )
-                        }
-                        InlineRootFocus::Math {
-                            math_id,
-                            source,
-                            cursor,
-                            paragraph_offset,
-                        } => {
-                            let offset = inline_start
-                                .checked_add(paragraph_offset)
-                                .and_then(|start| start.checked_add(OBJECT_REPLACEMENT.len_utf8()))
-                                .ok_or(EditError::InvalidPosition)?;
-                            next_cursor = cursor;
-                            next_branch = MathEditBranch::Source;
-                            let target = MathEditTarget::Inline {
-                                paragraph_id: paragraph_id.clone(),
-                                math_id: math_id.clone(),
-                            };
-                            let projection = caret_math::parse_projection(
-                                &source,
-                                caret_math::MathInputKind::Inline,
-                            )
-                            .map_err(|error| EditError::InvalidMath(error.to_string()))?;
-                            let (content, mut source_projection) = projection.into_parts();
-                            let caret_math::ProjectedMath::Tree(parsed_tree) = content else {
-                                return Err(EditError::InvalidPosition);
-                            };
-                            let split_tree = find_inline_math(&paragraph.inlines, &math_id)
-                                .map(|inline| &inline.math_tree)
-                                .ok_or(EditError::InvalidPosition)?;
-                            if !crate::math_validation::bind_tree_sidecar(
-                                &mut source_projection,
-                                &parsed_tree,
-                                split_tree,
-                                None,
-                            ) {
-                                return Err(EditError::InvalidMath(
-                                    "split formula cannot be bound to its source map".to_owned(),
-                                ));
-                            }
-                            next_edit = MathEdit::editing_source(
-                                target.clone(),
-                                Some(Arc::new(source_projection)),
-                                cursor,
-                                edit.revision.clone(),
-                            );
-                            let position = Pos {
-                                offset,
-                                affinity: Affinity::Upstream,
-                                ..position.clone()
-                            };
-                            map.validate_pos(&position)?;
-                            (
-                                Selection {
-                                    anchor: position.clone(),
-                                    focus: position,
-                                },
-                                Affinity::Upstream,
-                                Some(target),
-                            )
-                        }
-                    };
-                    let after_visual_affinity = match affinity {
-                        Affinity::Upstream => VisualAffinity::Upstream,
-                        Affinity::Downstream => VisualAffinity::Downstream,
-                    };
-                    selection_changed = after_selection != before_selection
-                        || after_visual_affinity != before_visual_affinity;
-                    position_map = Some(PositionMap::TextEdit {
-                        paragraph_id: paragraph_id.clone(),
-                        start: inline_start,
-                        end: inline_start + OBJECT_REPLACEMENT.len_utf8(),
-                        inserted_len: split_len,
-                        snap_graphemes: true,
-                        result_boundaries: map.grapheme_boundaries.clone(),
-                    });
-                    let before_states = history::paragraph_states_for_ids(
-                        &self.document,
-                        &self.paragraph_index,
-                        [paragraph_id.clone()],
-                    );
-                    self.replace_paragraph(&position, paragraph)?;
-                    self.text_map_cache.clear();
-                    let after_math_position = after_math.map(|target| {
-                        debug_assert_eq!(target, next_edit.target);
-                        MathEditPosition::with_edit_state(
-                            &next_edit,
-                            next_cursor,
-                            next_branch.clone(),
-                        )
-                    });
-                    self.selection = after_selection.clone();
-                    self.selection_visual_affinity = after_visual_affinity;
-                    let after_states = history::paragraph_states_for_ids(
-                        &self.document,
-                        &self.paragraph_index,
-                        [paragraph_id.clone()],
-                    );
-                    self.advance_history_merge_epoch();
-                    let patch = DocumentPatch::Paragraphs {
-                        before: before_states,
-                        after: after_states,
-                        merge_group: None,
-                        merge_epoch: self.history_merge_epoch,
-                    };
-                    self.record_math_history_with_pending_style(
-                        patch,
-                        (before_selection, before_visual_affinity),
-                        (after_selection, self.selection_visual_affinity),
-                        Some(before_math_position.clone()),
-                        after_math_position.clone(),
-                        self.pending_inline_style.clone(),
-                    );
-                    self.set_math_edit(after_math_position.map(|_| next_edit.clone()));
-                    self.sync_math_edit_revision();
-                    return Ok(Effect {
-                        document_changed: true,
-                        selection_changed,
-                        changed_paragraph_id: Some(paragraph_id.clone()),
-                        position_map,
-                        ..Effect::default()
-                    });
-                }
-                let before_states = history::paragraph_states_for_ids(
-                    &self.document,
-                    &self.paragraph_index,
-                    [paragraph_id.clone()],
-                );
-                self.replace_paragraph(&position, paragraph)?;
-                self.text_map_cache.clear();
-                let after_states = history::paragraph_states_for_ids(
-                    &self.document,
-                    &self.paragraph_index,
-                    [paragraph_id.clone()],
-                );
-                let patch = DocumentPatch::Paragraphs {
-                    before: before_states,
-                    after: after_states,
-                    merge_group,
-                    merge_epoch: self.history_merge_epoch,
-                };
-                self.record_math_history(
-                    patch,
-                    (self.selection.clone(), self.selection_visual_affinity),
-                    (self.selection.clone(), self.selection_visual_affinity),
-                    Some(before_math_position.clone()),
-                    Some(MathEditPosition::with_edit_state(
-                        &next_edit,
-                        next_cursor,
-                        next_branch.clone(),
-                    )),
-                );
-            }
-            MathEditTarget::Block { block_id, align } => {
-                let original = find_block_container_path(&self.document.body, block_id).and_then(
-                    |(container, index)| {
-                        caret_structure::block_list_by_container(&self.document.body, &container)
-                            .and_then(|blocks| blocks.get(index).cloned())
-                    },
-                );
-                let (content, mut source_projection) = source_projection_candidate
-                    .take()
-                    .ok_or(EditError::InvalidPosition)?;
-                let mut block = match (align, content) {
-                    (false, caret_math::ProjectedMath::Tree(math_tree)) => {
-                        Block::Equation(Equation {
-                            id: block_id.clone(),
-                            math_tree,
-                            extra: Default::default(),
-                        })
-                    }
-                    (true, caret_math::ProjectedMath::Align(parsed)) => Block::Align(Align {
-                        id: block_id.clone(),
-                        ..parsed
-                    }),
-                    _ => return Err(EditError::InvalidPosition),
-                };
-                match &block {
-                    Block::Equation(equation) => equation
-                        .math_tree
-                        .validate()
-                        .map_err(|error| EditError::InvalidMath(error.to_string()))?,
-                    Block::Align(align) => align
-                        .validate()
-                        .map_err(|error| EditError::InvalidMath(error.to_string()))?,
-                    _ => return Err(EditError::InvalidPosition),
-                }
-                let previous_projection = edit.required_source_projection()?;
-                let rebound = match (&block, align) {
-                    (Block::Equation(equation), false) => {
-                        crate::math_validation::bind_tree_sidecar(
-                            &mut source_projection,
-                            &equation.math_tree,
-                            &equation.math_tree,
-                            previous_projection.tree(),
-                        )
-                    }
-                    (Block::Align(align), true) => crate::math_validation::bind_align_sidecars(
-                        &mut source_projection,
-                        align,
-                        align,
-                        previous_projection.align(),
-                    ),
-                    _ => false,
-                };
-                if !rebound {
-                    return Err(EditError::InvalidMath(
-                        "edited formula cannot be rebound to its source map".to_owned(),
-                    ));
-                }
-                if let Some(original) = original.as_ref() {
-                    let metadata_preserved = preserve_display_math_metadata(
-                        original,
-                        &mut block,
-                        &transaction_old_edit,
-                        &new_edit,
-                        edit.required_source_projection()?,
-                        &source_projection,
-                    );
-                    if !metadata_preserved {
-                        if reject_unmapped_metadata {
-                            return Err(EditError::InvalidMath(
-                                "editing would discard unmapped math metadata".to_owned(),
-                            ));
-                        }
-                        if matches!(edit.branch, MathEditBranch::Source) {
-                            self.math_edit
-                                .as_mut()
-                                .ok_or(EditError::InvalidPosition)?
-                                .record_source_draft(source, cursor)?;
-                            self.advance_history_merge_epoch();
-                            return Ok(Effect {
-                                selection_changed: true,
-                                ..Effect::default()
-                            });
-                        }
-                        return Err(EditError::InvalidMath(
-                            "editing would discard unmapped math metadata".to_owned(),
-                        ));
-                    }
-                }
-                match &block {
-                    Block::Equation(equation) => equation
-                        .math_tree
-                        .validate()
-                        .map_err(|error| EditError::InvalidMath(error.to_string()))?,
-                    Block::Align(align) => align
-                        .validate()
-                        .map_err(|error| EditError::InvalidMath(error.to_string()))?,
-                    _ => return Err(EditError::InvalidPosition),
-                }
-                let rebound = match (&block, align) {
-                    (Block::Equation(equation), false) => {
-                        crate::math_validation::bind_tree_sidecar(
-                            &mut source_projection,
-                            &equation.math_tree,
-                            &equation.math_tree,
-                            previous_projection.tree(),
-                        )
-                    }
-                    (Block::Align(align), true) => crate::math_validation::bind_align_sidecars(
-                        &mut source_projection,
-                        align,
-                        align,
-                        previous_projection.align(),
-                    ),
-                    _ => false,
-                };
-                if !rebound {
-                    return Err(EditError::InvalidMath(
-                        "edited formula cannot be rebound to its source map".to_owned(),
-                    ));
-                }
-                next_edit.replace_source_projection(Some(Arc::new(source_projection)));
-                let (container, index) = find_block_container_path(&self.document.body, block_id)
-                    .ok_or(EditError::InvalidPosition)?;
-                let blocks = caret_structure::block_list_by_container_mut(
-                    &mut self.document.body,
-                    &container,
-                )
-                .ok_or(EditError::InvalidPosition)?;
-                let slot = blocks.get_mut(index).ok_or(EditError::InvalidPosition)?;
-                let before = std::mem::replace(slot, block.clone());
-                self.text_map_cache.clear();
-                self.advance_history_merge_epoch();
-                self.record_math_history(
-                    DocumentPatch::BlockRange {
-                        container,
-                        sibling_index: index,
-                        before: vec![before],
-                        after: vec![block],
-                    },
-                    (self.selection.clone(), self.selection_visual_affinity),
-                    (self.selection.clone(), self.selection_visual_affinity),
-                    Some(before_math_position),
-                    Some(MathEditPosition::with_edit_state(
-                        &next_edit,
-                        next_cursor,
-                        next_branch.clone(),
-                    )),
-                );
+                return Err(EditError::InvalidMath(
+                    "editing would discard unmapped math metadata".to_owned(),
+                ));
             }
         }
-        next_edit.cursor = next_cursor;
-        next_edit.branch = next_branch;
+        bind_display_projection(&block, &mut source_projection, previous_projection)?;
+        let next_edit = committed_source_edit(change.edit, change.cursor, source_projection);
+        let (container, index) = find_block_container_path(&self.document.body, block_id)
+            .ok_or(EditError::InvalidPosition)?;
+        let blocks =
+            caret_structure::block_list_by_container_mut(&mut self.document.body, &container)
+                .ok_or(EditError::InvalidPosition)?;
+        let slot = blocks.get_mut(index).ok_or(EditError::InvalidPosition)?;
+        let before = std::mem::replace(slot, block.clone());
+        self.text_map_cache.clear();
+        self.advance_history_merge_epoch();
+        self.record_math_history(
+            DocumentPatch::BlockRange {
+                container,
+                sibling_index: index,
+                before: vec![before],
+                after: vec![block],
+            },
+            (self.selection.clone(), self.selection_visual_affinity),
+            (self.selection.clone(), self.selection_visual_affinity),
+            Some(change.before),
+            Some(MathEditPosition::from_edit(&next_edit)),
+        );
         self.set_math_edit(Some(next_edit));
         self.sync_math_edit_revision();
-        let changed_paragraph_id = match &edit.target {
-            MathEditTarget::Inline { paragraph_id, .. } => Some(paragraph_id.clone()),
-            MathEditTarget::Block { .. } => None,
-        };
         Ok(Effect {
             document_changed: true,
-            selection_changed,
-            changed_paragraph_id,
-            position_map,
             ..Effect::default()
         })
     }
@@ -1004,4 +859,167 @@ impl Session {
             DocumentEditSnapshot::Explicit(Box::new(after_state)),
         );
     }
+}
+
+fn committed_source_edit(
+    previous: &MathEdit,
+    cursor: usize,
+    projection: caret_math::MathSourceMap<'static>,
+) -> MathEdit {
+    let mut edit = MathEdit::editing_source(
+        previous.target.clone(),
+        None,
+        cursor,
+        previous.revision.clone(),
+    );
+    edit.replace_source_projection(Some(Arc::new(projection)));
+    edit
+}
+
+fn split_inline_focus(
+    split_focus: InlineRootFocus,
+    inline_start: usize,
+    position: &Pos,
+    paragraph: &Paragraph,
+    map: &TextMap,
+    revision: &MathEditRevision,
+) -> Result<(Selection, Affinity, Option<MathEdit>), EditError> {
+    Ok(match split_focus {
+        InlineRootFocus::Text {
+            anchor_offset,
+            cursor_offset,
+        } => {
+            let anchor_offset = inline_start
+                .checked_add(anchor_offset)
+                .ok_or(EditError::InvalidPosition)?;
+            let cursor_offset = inline_start
+                .checked_add(cursor_offset)
+                .ok_or(EditError::InvalidPosition)?;
+            let anchor_affinity = if anchor_offset == cursor_offset {
+                Affinity::Downstream
+            } else if anchor_offset < cursor_offset {
+                Affinity::Upstream
+            } else {
+                Affinity::Downstream
+            };
+            let cursor_affinity = if anchor_offset <= cursor_offset {
+                Affinity::Downstream
+            } else {
+                Affinity::Upstream
+            };
+            let anchor = Pos {
+                offset: anchor_offset,
+                affinity: anchor_affinity,
+                ..position.clone()
+            };
+            let cursor = Pos {
+                offset: cursor_offset,
+                affinity: cursor_affinity,
+                ..position.clone()
+            };
+            map.validate_pos(&anchor)?;
+            map.validate_pos(&cursor)?;
+            (
+                Selection {
+                    anchor,
+                    focus: cursor,
+                },
+                cursor_affinity,
+                None,
+            )
+        }
+        InlineRootFocus::Math {
+            math_id,
+            source,
+            cursor,
+            paragraph_offset,
+        } => {
+            let offset = inline_start
+                .checked_add(paragraph_offset)
+                .and_then(|start| start.checked_add(OBJECT_REPLACEMENT.len_utf8()))
+                .ok_or(EditError::InvalidPosition)?;
+            let target = MathEditTarget::Inline {
+                paragraph_id: position.paragraph_id.clone(),
+                math_id: math_id.clone(),
+            };
+            let projection =
+                caret_math::parse_projection(&source, caret_math::MathInputKind::Inline)
+                    .map_err(|error| EditError::InvalidMath(error.to_string()))?;
+            let (content, mut source_projection) = projection.into_parts();
+            let caret_math::ProjectedMath::Tree(parsed_tree) = content else {
+                return Err(EditError::InvalidPosition);
+            };
+            let split_tree = find_inline_math(&paragraph.inlines, &math_id)
+                .map(|inline| &inline.math_tree)
+                .ok_or(EditError::InvalidPosition)?;
+            if !crate::math_validation::bind_tree_sidecar(
+                &mut source_projection,
+                &parsed_tree,
+                split_tree,
+                None,
+            ) {
+                return Err(EditError::InvalidMath(
+                    "split formula cannot be bound to its source map".to_owned(),
+                ));
+            }
+            let next_edit = MathEdit::editing_source(
+                target,
+                Some(Arc::new(source_projection)),
+                cursor,
+                revision.clone(),
+            );
+            let position = Pos {
+                offset,
+                affinity: Affinity::Upstream,
+                ..position.clone()
+            };
+            map.validate_pos(&position)?;
+            (
+                Selection {
+                    anchor: position.clone(),
+                    focus: position,
+                },
+                Affinity::Upstream,
+                Some(next_edit),
+            )
+        }
+    })
+}
+
+fn bind_display_projection(
+    block: &Block,
+    source_projection: &mut caret_math::MathSourceMap<'static>,
+    previous_projection: &caret_math::MathSourceMap<'_>,
+) -> Result<(), EditError> {
+    match block {
+        Block::Equation(equation) => equation
+            .math_tree
+            .validate()
+            .map_err(|error| EditError::InvalidMath(error.to_string()))?,
+        Block::Align(align) => align
+            .validate()
+            .map_err(|error| EditError::InvalidMath(error.to_string()))?,
+        _ => return Err(EditError::InvalidPosition),
+    }
+    let rebound = match block {
+        Block::Equation(equation) => crate::math_validation::bind_tree_sidecar(
+            source_projection,
+            &equation.math_tree,
+            &equation.math_tree,
+            previous_projection.tree(),
+        ),
+        Block::Align(align) => crate::math_validation::bind_align_sidecars(
+            source_projection,
+            align,
+            align,
+            previous_projection.align(),
+        ),
+        _ => false,
+    };
+    if !rebound {
+        return Err(EditError::InvalidMath(
+            "edited formula cannot be rebound to its source map".to_owned(),
+        ));
+    }
+    Ok(())
 }

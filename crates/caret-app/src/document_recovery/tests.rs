@@ -2,7 +2,8 @@
 
 use super::{
     CheckedRecoverySave, DocumentRecoveryCoordinator, DocumentRecoveryStorage, RecoveryKind,
-    RecoverySnapshotIdentity,
+    RecoverySessionBind, RecoverySessionBinding, RecoverySnapshotIdentity,
+    RecoveryUpdateCompletion,
 };
 use crate::document_lifecycle::DocumentLifecycleService;
 use crate::document_session::DocumentSessionService;
@@ -563,38 +564,38 @@ fn recovery_completion_rejects_replaced_session_and_accepts_failed_rebind()
     let mut runtime_binding_generation = 0;
 
     assert_eq!(
-        coordinator.update_finished(
-            &session,
-            &mut lifecycle,
-            &gate,
-            &mut runtime_binding_generation,
-            session_generation.saturating_add(1),
-            4,
-            "completion-test",
-            0,
-            0,
-            false,
-            Duration::from_secs(1),
-        ),
+        coordinator.update_finished(RecoveryUpdateCompletion {
+            session: &session,
+            lifecycle: &mut lifecycle,
+            gate: &gate,
+            runtime_binding_generation: &mut runtime_binding_generation,
+            session_generation: session_generation.saturating_add(1),
+            revision: 4,
+            recovery_id: "completion-test",
+            recovery_binding_generation: 0,
+            worker_binding_generation: 0,
+            succeeded: false,
+            now: Duration::from_secs(1),
+        },),
         Err("document.stale_recovery_completion")
     );
     assert_eq!(runtime_binding_generation, 0);
     assert!(gate.is_rebind_pending());
     assert!(
         coordinator
-            .update_finished(
-                &session,
-                &mut lifecycle,
-                &gate,
-                &mut runtime_binding_generation,
+            .update_finished(RecoveryUpdateCompletion {
+                session: &session,
+                lifecycle: &mut lifecycle,
+                gate: &gate,
+                runtime_binding_generation: &mut runtime_binding_generation,
                 session_generation,
-                5,
-                "completion-test",
-                0,
-                0,
-                false,
-                Duration::from_secs(2),
-            )
+                revision: 5,
+                recovery_id: "completion-test",
+                recovery_binding_generation: 0,
+                worker_binding_generation: 0,
+                succeeded: false,
+                now: Duration::from_secs(2),
+            },)
             .is_ok()
     );
     assert_eq!(runtime_binding_generation, 0);
@@ -642,21 +643,23 @@ fn checked_conflict_save_creates_then_reuses_the_session_recovery_item()
     let mut lease = None;
     let mut binding_generation = 0;
     let mut gate = None;
-    coordinator.bind_session(
-        &recovery_storage,
-        &mut session,
-        &mut lifecycle,
-        &mut lease,
-        &mut binding_generation,
-        &mut gate,
+    coordinator.bind_session(RecoverySessionBind {
+        storage: &recovery_storage,
+        session: &mut session,
+        lifecycle: &mut lifecycle,
+        binding: RecoverySessionBinding {
+            lease: &mut lease,
+            generation: &mut binding_generation,
+            update_gate: &mut gate,
+        },
         session_generation,
-        0,
-        0,
-        id.clone(),
-        &target,
-        Some(baseline.clone()),
-        Duration::ZERO,
-    )?;
+        source_revision: 0,
+        expected_binding_generation: 0,
+        id: id.clone(),
+        original_path: &target,
+        baseline_digest: Some(baseline.clone()),
+        now: Duration::ZERO,
+    })?;
     assert!(lease.is_some());
     assert!(gate.is_some());
 

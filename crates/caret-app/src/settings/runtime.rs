@@ -192,6 +192,7 @@ mod tests {
     use super::{SettingsRuntime, SettingsState, SettingsStatus};
     use std::fs;
 
+    #[cfg_attr(miri, ignore = "Miri 不支持 pest/stacker 使用的外部汇编栈指针")]
     #[test]
     fn isolated_settings_remain_writable_and_publish_a_saved_preference()
     -> Result<(), Box<dyn std::error::Error>> {
@@ -220,6 +221,7 @@ mod tests {
         Ok(())
     }
 
+    #[cfg_attr(miri, ignore = "Miri 不支持 pest/stacker 使用的外部汇编栈指针")]
     #[test]
     fn inaccessible_configuration_preserves_defaults_and_rejects_updates()
     -> Result<(), Box<dyn std::error::Error>> {
@@ -262,6 +264,7 @@ mod tests {
         );
     }
 
+    #[cfg_attr(miri, ignore = "Miri 不支持 pest/stacker 使用的外部汇编栈指针")]
     #[test]
     fn ui_selection_commits_theme_and_language_together_and_persists()
     -> Result<(), Box<dyn std::error::Error>> {

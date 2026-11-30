@@ -1,13 +1,14 @@
 //! 覆盖剪贴板片段复制、粘贴事务与外部纯文本数学识别。
 
 use super::*;
+use crate::editing::paragraph_ops::paragraph_at_location;
 use crate::editing::text_map::TextMap;
 use crate::editing::{
     Affinity, Command, Direction, DocumentRangeEndpoint, EditError, MathEditBranch, Pos, Selection,
     StoryId, StructureSelection,
 };
 use caret_doc::{
-    Block, BlockEnvironment, BlockEnvironmentKind, Document, InlineEnvironment,
+    Align, Block, BlockEnvironment, BlockEnvironmentKind, Document, InlineEnvironment,
     InlineEnvironmentKind, InlineMath, NodeId, Paragraph, ParagraphContent, Run, Table, TableCell,
     TableRow, TextFlow,
 };

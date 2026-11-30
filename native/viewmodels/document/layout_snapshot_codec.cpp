@@ -175,10 +175,8 @@ bool parse_geometry_rectangles(const QJsonValue& value, const QVariantList& page
 }
 
 bool parse_command_line(const QJsonValue& value, QVariantMap& result, QString& error) {
-    // commandLine 整体缺省是手写/测试快照表示「无活动命令行」的哨兵；Rust 生产快照
-    // 始终包含 commandLine，这不是旧快照兼容路径。对象存在时 Mode/Prefix/CursorUtf16
-    // 必填；Preedit 仅在活动分支输出，故保持可选；Cursor/CodeFontFamily 已由 Rust
-    // 两端始终输出，后续如需彻底关闭缺省容忍可一并收紧。
+    // 手写快照可省略整个 commandLine，表示无活动命令行。对象存在时，
+    // cursor 是 query 的 UTF-8 字节位置，cursorUtf16 还计入 prefix。
     if (value.isUndefined()) {
         const QString default_mode_text = command_line_wire_default_mode();
         const QString default_prefix_text = command_line_wire_default_prefix(default_mode_text);
@@ -217,8 +215,7 @@ bool parse_command_line(const QJsonValue& value, QVariantMap& result, QString& e
     qsizetype selected_index = 0;
     qsizetype cursor_position_utf16 = 0;
     qsizetype preedit_cursor_position_utf16 = 0;
-    if (!active.isBool() || !query.isString() ||
-        (!cursor.isUndefined() && !nonnegative_index(cursor, cursor_position)) ||
+    if (!active.isBool() || !query.isString() || !nonnegative_index(cursor, cursor_position) ||
         !nonnegative_index(selected, selected_index) || !candidates.isArray() || !mode.isString() ||
         !prefix.isString() || !nonnegative_index(cursor_utf16, cursor_position_utf16) ||
         (!preedit.isUndefined() && !preedit.isString()) ||

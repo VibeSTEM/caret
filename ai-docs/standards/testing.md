@@ -1,6 +1,6 @@
 # 测试目录与入口
 
-更新日期：2026-10-30。断言风格见 [GTest](gtest.md)、[Rust](rust.md) 和 [QML](qml.md)。CI 范围见[持续集成](ci.md)。
+更新日期：2026-11-30。断言风格见 [GTest](gtest.md)、[Rust](rust.md) 和 [QML](qml.md)。CI 范围见[持续集成](ci.md)。
 
 `caret-tests` 已接入。下面是测试目录约定，不因目录树而提前建立空文件。现有 native 聚合入口为 `tests/integration/native.rs`，`cargo test --workspace --locked` 会同时执行 Rust 测试、qmllint 和 CTest；Qt 相关用例使用 Qt Test。GoogleTest 的生产与消费见[依赖获取](dependency-acquisition.md#googletest-生产与消费)。
 
@@ -67,6 +67,8 @@ cargo hyperfine <command> [options]
 cargo performance
 cargo quality
 ```
+
+`cargo ub-check` 解释执行 caret-app 库测试及选定的纯 Rust DSL 测试。caret-app 用例若必须调用 Miri 不支持的系统字体或栈指针函数，在测试上用 `#[cfg_attr(miri, ignore = "具体原因")]` 标记，并保留普通测试执行。
 
 `cargo lint` 包含 Clippy、未使用依赖、CMake 格式与 lint、Rust/CMake 分层、qmllint、clang-tidy、include-cleaner 和 cppcheck。Objective-C++ 仅在 macOS 检查。`cargo test --locked -p caret-tests --test native` 是单独的 native 聚合；CI 可通过 `CARET_TEST_CTEST_LABELS` 选择 CTest 标签，空匹配会失败。`CARET_TEST_QML_LINT=false` 仅供已有独立 qmllint job 的 CI 跳过重复扫描，本地默认仍检查。
 

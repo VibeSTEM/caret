@@ -1,6 +1,6 @@
 # Task 索引
 
-更新日期：2026-11-29。非平凡改动先从[模板](task/_template.md)建 task，在本索引登记，然后再动代码。行为规格在[架构](architecture/README.md)和[规范](standards/README.md)。2026-10-25 删去未执行的旧队列，现行任务从 001 重新编号。
+更新日期：2026-11-30。非平凡改动先从[模板](task/_template.md)建 task，在本索引登记，然后再动代码。行为规格在[架构](architecture/README.md)和[规范](standards/README.md)。2026-10-25 删去未执行的旧队列，现行任务从 001 重新编号。
 
 ## 使用方式
 
@@ -144,5 +144,6 @@
 | 110 | 质量清理 | [已知节点 ID 与保存恢复边界](task/110-known-node-ids-and-save-recovery.md) | P1 | 085、099、109 | M | done |
 | 111 | 质量清理 | [恢复扫描、文档校验与关窗流程整改](task/111-health-recovery-validation-close.md) | P1 | 085、094、099、110 | M | done |
 | 112 | 质量清理 | [自动保存队列、关窗与候选项测试整改](task/112-autosave-queue-and-window-flow.md) | P1 | 094、099、111 | M | done |
+| 113 | 质量清理 | [Nightly Miri 与编辑器边界清理](task/113-nightly-miri-and-editor-cleanup.md) | P1 | 085、112 | M | done |
 
 分类描述任务主题；里程碑和实施边界写在对应任务中。任务拆分、状态变更及执行记录以各任务文档为准。

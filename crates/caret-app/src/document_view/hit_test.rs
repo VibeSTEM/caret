@@ -211,6 +211,7 @@ mod tests {
             .collect()
     }
 
+    #[cfg_attr(miri, ignore = "Miri 不支持文档视图初始化调用的系统字体 FFI")]
     #[test]
     fn body_hit_keeps_following_text_after_atomic_inline_math_and_combining_mark()
     -> Result<(), String> {

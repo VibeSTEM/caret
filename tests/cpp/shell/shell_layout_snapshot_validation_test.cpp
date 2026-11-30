@@ -30,7 +30,8 @@ void ShellLayoutSnapshotValidationTest::commandLineProtocolDescriptionMatchesCod
     QCOMPARE(parsed.value(QStringLiteral("prefix")).toString(), QStringLiteral("\\"));
     QCOMPARE(parsed.value(QStringLiteral("cursorUtf16")).toInt(), 1);
 
-    // 有效快照始终输出 mode、prefix 与 cursorUtf16；只有 commandLine 整体缺省才使用默认结果。
+    // 有效快照始终输出 mode、prefix、cursor 与 cursorUtf16；只有 commandLine
+    // 整体缺省才使用默认结果。
     const auto command_line = [](const QString& mode, const QString& prefix) {
         return QJsonObject{{QStringLiteral("active"), true},
                            {QStringLiteral("mode"), mode},
@@ -63,8 +64,8 @@ void ShellLayoutSnapshotValidationTest::commandLineProtocolDescriptionMatchesCod
     QCOMPARE(error, QStringLiteral("layout.invalid_command_line"));
     QVERIFY(accepts(QStringLiteral("defaultFontScope"), QStringLiteral("\\defaultfont ")));
 
-    for (const QString& field :
-         {QStringLiteral("mode"), QStringLiteral("prefix"), QStringLiteral("cursorUtf16")}) {
+    for (const QString& field : {QStringLiteral("mode"), QStringLiteral("prefix"),
+                                 QStringLiteral("cursor"), QStringLiteral("cursorUtf16")}) {
         QJsonObject missing_required =
             command_line(QStringLiteral("command"), QStringLiteral("\\"));
         missing_required.remove(field);
@@ -72,8 +73,8 @@ void ShellLayoutSnapshotValidationTest::commandLineProtocolDescriptionMatchesCod
                  qPrintable(QStringLiteral("缺少必填字段 %1 仍被接受").arg(field)));
         QCOMPARE(error, QStringLiteral("layout.invalid_command_line"));
     }
-    for (const QString& field :
-         {QStringLiteral("mode"), QStringLiteral("prefix"), QStringLiteral("cursorUtf16")}) {
+    for (const QString& field : {QStringLiteral("mode"), QStringLiteral("prefix"),
+                                 QStringLiteral("cursor"), QStringLiteral("cursorUtf16")}) {
         QJsonObject wrong_type = command_line(QStringLiteral("command"), QStringLiteral("\\"));
         wrong_type.insert(field, true);
         QVERIFY2(!parse(wrong_type),
@@ -197,8 +198,8 @@ void ShellLayoutSnapshotValidationTest::
     invalid_command_cursor.insert(QStringLiteral("cursorUtf16"), 6);
     QVERIFY(!caret::layout_snapshot::parse_command_line_state(
         invalid_command_cursor, parsed_command_line, command_line_error));
-    for (const QString& field :
-         {QStringLiteral("mode"), QStringLiteral("prefix"), QStringLiteral("cursorUtf16")}) {
+    for (const QString& field : {QStringLiteral("mode"), QStringLiteral("prefix"),
+                                 QStringLiteral("cursor"), QStringLiteral("cursorUtf16")}) {
         QJsonObject missing_command_line_field = root;
         QJsonObject command_line = root.value(QStringLiteral("commandLine")).toObject();
         command_line.remove(field);

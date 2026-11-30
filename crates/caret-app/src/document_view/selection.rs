@@ -360,19 +360,24 @@ fn complete_selection_submission(
     }
 }
 
-/// 按端点载体验证布局并提交正文、块边界和数学结构选区。
-fn install_selection_endpoints(
+/// 选区命中仍来自输入法预览时，使用提交版本的布局作为端点映射基准。
+fn selection_base_snapshot(
     runtime: &mut DocumentViewRuntime,
-    anchor: Endpoint,
-    focus: Endpoint,
     composition_hit_active: bool,
-) -> Result<String, String> {
-    let body_is_anchor = matches!((&anchor, &focus), (Endpoint::Body(_), Endpoint::Math(_)));
-    let math_is_anchor = matches!(
-        (&anchor, &focus),
-        (Endpoint::Math(_), Endpoint::MathTree(_))
-    );
-    let with_math_forward = |endpoint, forward| match endpoint {
+) -> Result<DocumentLayoutSnapshot, String> {
+    if composition_hit_active {
+        Ok(runtime.base_snapshot()?.clone())
+    } else {
+        Ok(runtime.current_snapshot()?.clone())
+    }
+}
+
+/// 将数学进入方向写回支持该状态的结构化端点。
+fn with_math_forward(
+    endpoint: caret_engine::DocumentRangeEndpoint,
+    forward: bool,
+) -> caret_engine::DocumentRangeEndpoint {
+    match endpoint {
         caret_engine::DocumentRangeEndpoint::InlineMathText {
             paragraph_id,
             math_id,
@@ -398,7 +403,628 @@ fn install_selection_endpoints(
             entry_math_forward: forward,
         },
         body => body,
+    }
+}
+
+/// 校验正文与块边界端点后安装结构选区，并在取消预编辑时恢复锚点命中。
+fn install_body_block_edge_selection(
+    runtime: &mut DocumentViewRuntime,
+    anchor: &Endpoint,
+    focus: &Endpoint,
+    composition_hit_active: bool,
+) -> Result<String, String> {
+    let snapshot = selection_base_snapshot(runtime, composition_hit_active)?;
+    let validate = |edge: &BlockEdgeEndpoint| {
+        layout_identity_matches(
+            &snapshot,
+            Some(&edge.session_id),
+            edge.document_generation,
+            edge.font_generation,
+        ) && block_edge_matches_snapshot(edge, &snapshot, &runtime.session)
     };
+    let as_range_endpoint = |endpoint: &Endpoint| match endpoint {
+        Endpoint::Body(body) => Ok(caret_engine::DocumentRangeEndpoint::Text(
+            body.position.clone(),
+        )),
+        Endpoint::BlockEdge(edge) => {
+            if !validate(edge) {
+                return Err("selection.stale_body_hit".to_owned());
+            }
+            Ok(caret_engine::DocumentRangeEndpoint::BlockEdge {
+                block_id: edge.block_id.clone(),
+                side: edge.side,
+            })
+        }
+        _ => Err("selection.invalid_pointer_domain".to_owned()),
+    };
+    if let Endpoint::Body(body) = &anchor
+        && body.has_layout_identity()
+        && !body.matches_layout(&snapshot)
+    {
+        return Err("selection.stale_body_hit".to_owned());
+    }
+    if let Endpoint::Body(body) = &focus
+        && body.has_layout_identity()
+        && !body.matches_layout(&snapshot)
+    {
+        return Err("selection.stale_body_hit".to_owned());
+    }
+    let anchor_endpoint = as_range_endpoint(anchor)?;
+    let focus_endpoint = as_range_endpoint(focus)?;
+    let visual_affinity = |endpoint: &Endpoint| match endpoint {
+        Endpoint::Body(body) => body.visual_affinity,
+        Endpoint::BlockEdge(edge) => edge.visual_affinity,
+        _ => VisualAffinity::Downstream,
+    };
+    let effect = runtime
+        .session
+        .set_pointer_structure_selection(
+            caret_engine::StructureSelection {
+                anchor: anchor_endpoint,
+                focus: focus_endpoint,
+            },
+            visual_affinity(anchor),
+            visual_affinity(focus),
+        )
+        .map_err(|error| format!("selection.block_edge: {error}"))?;
+    complete_selection_submission(runtime, effect.composition_changed, |runtime| {
+        let anchor_stop = match anchor {
+            Endpoint::BlockEdge(edge) => {
+                committed_block_edge_drag_stop(&snapshot, edge, &runtime.session)
+            }
+            Endpoint::Body(body) => {
+                committed_body_drag_stop(&snapshot, &body.position, body.visual_affinity)
+            }
+            _ => None,
+        };
+        runtime.clear_composition_state();
+        runtime.layout_snapshot_json_after_pointer_composition_cancel(anchor_stop)
+    })
+}
+
+/// 验证正文端点后安装文本范围，并在取消预编辑时恢复锚点命中。
+fn install_body_text_selection(
+    runtime: &mut DocumentViewRuntime,
+    anchor: endpoint::BodyEndpoint,
+    focus: endpoint::BodyEndpoint,
+    composition_hit_active: bool,
+) -> Result<String, String> {
+    if !composition_hit_active && (anchor.has_layout_identity() || focus.has_layout_identity()) {
+        let snapshot = runtime.current_snapshot()?;
+        if [&anchor, &focus]
+            .into_iter()
+            .any(|body| body.has_layout_identity() && !body.matches_layout(snapshot))
+        {
+            return Err("selection.stale_body_hit".to_owned());
+        }
+    }
+    let effect = runtime
+        .session
+        .set_pointer_selection_range(
+            anchor.position.clone(),
+            focus.position,
+            anchor.visual_affinity,
+            focus.visual_affinity,
+        )
+        .map_err(|error| format!("selection.set: {error}"))?;
+    complete_selection_submission(runtime, effect.composition_changed, |runtime| {
+        runtime.clear_composition_state();
+        let snapshot = runtime.base_snapshot()?;
+        let anchor_stop =
+            committed_body_drag_stop(snapshot, &anchor.position, anchor.visual_affinity);
+        runtime.layout_snapshot_json_after_pointer_composition_cancel(anchor_stop)
+    })
+}
+
+/// 验证正文与行内公式命中后安装跨域文本选区。
+fn install_body_math_text_selection(
+    runtime: &mut DocumentViewRuntime,
+    body: endpoint::BodyEndpoint,
+    math: MathEndpoint,
+    body_is_anchor: bool,
+    composition_hit_active: bool,
+) -> Result<String, String> {
+    let MathEditTarget::Inline {
+        paragraph_id,
+        math_id,
+    } = &math.target
+    else {
+        return Err("selection.invalid_math_target".to_owned());
+    };
+    let snapshot = selection_base_snapshot(runtime, composition_hit_active)?;
+    if !math.matches_layout(&snapshot) || !body.matches_layout(&snapshot) {
+        return Err("selection.stale_pointer_hit".to_owned());
+    }
+    math.hit(&snapshot)
+        .ok_or_else(|| "selection.stale_math_hit".to_owned())?;
+    let math_endpoint_value = Endpoint::Math(math.clone());
+    let math_forward = math_right_moves_forward(&math_endpoint_value, &snapshot)?;
+    let math_endpoint = caret_engine::DocumentRangeEndpoint::InlineMathText {
+        paragraph_id: paragraph_id.clone(),
+        math_id: math_id.clone(),
+        position: math.position.clone(),
+        entry_direction: caret_engine::Direction::Forward,
+        entry_math_forward: math_forward,
+    };
+    let body_endpoint = caret_engine::DocumentRangeEndpoint::Text(body.position.clone());
+    let range = if body_is_anchor {
+        caret_engine::StructureSelection {
+            anchor: body_endpoint,
+            focus: math_endpoint,
+        }
+    } else {
+        caret_engine::StructureSelection {
+            anchor: math_endpoint,
+            focus: body_endpoint,
+        }
+    };
+    let effect = runtime
+        .session
+        .set_pointer_inline_math_selection(
+            range,
+            if body_is_anchor {
+                body.visual_affinity
+            } else {
+                math.visual_affinity
+            },
+            if body_is_anchor {
+                math.visual_affinity
+            } else {
+                body.visual_affinity
+            },
+        )
+        .map_err(|error| format!("selection.inline_math_text: {error}"))?;
+    complete_selection_submission(runtime, effect.composition_changed, |runtime| {
+        let anchor_stop = if body_is_anchor {
+            committed_body_drag_stop(&snapshot, &body.position, body.visual_affinity)
+        } else {
+            math.committed_anchor_json(&snapshot)
+        };
+        runtime.clear_composition_state();
+        runtime.layout_snapshot_json_after_pointer_composition_cancel(anchor_stop)
+    })
+}
+
+/// 验证公式文本与公式结构命中后安装混合数学选区。
+fn install_math_text_tree_selection(
+    runtime: &mut DocumentViewRuntime,
+    math: MathEndpoint,
+    tree: MathTreeEndpoint,
+    math_is_anchor: bool,
+    composition_hit_active: bool,
+) -> Result<String, String> {
+    let snapshot = if composition_hit_active {
+        runtime.base_snapshot()?
+    } else {
+        runtime.current_snapshot()?
+    };
+    if !math.matches_layout(snapshot)
+        || !layout_identity_matches(
+            snapshot,
+            Some(&tree.session_id),
+            tree.document_generation,
+            tree.font_generation,
+        )
+        || snapshot
+            .math_tree_caret_geometry(&tree.target, &tree.position)
+            .is_none_or(|caret| caret.page_index != tree.page_index)
+    {
+        return Err("selection.stale_pointer_hit".to_owned());
+    }
+    math.hit(snapshot)
+        .ok_or_else(|| "selection.stale_math_hit".to_owned())?;
+    let MathEditTarget::Inline {
+        paragraph_id: math_paragraph_id,
+        math_id,
+    } = &math.target
+    else {
+        return Err("selection.invalid_math_target".to_owned());
+    };
+    let (tree_endpoint, display_tree_as_block_edge) = match &tree.target {
+        MathEditTarget::Inline {
+            paragraph_id: tree_paragraph_id,
+            ..
+        } => (
+            caret_engine::DocumentRangeEndpoint::InlineMathTree {
+                paragraph_id: tree_paragraph_id.clone(),
+                position: tree.position.clone(),
+                entry_direction: caret_engine::Direction::Forward,
+                entry_math_forward: true,
+            },
+            false,
+        ),
+        MathEditTarget::Block { block_id, .. } => {
+            if snapshot
+                .math_target_cell_id(tree.page_index, &tree.target)
+                .is_none()
+                || !snapshot
+                    .math_tree_drag_stops(tree.page_index)
+                    .iter()
+                    .any(|stop| stop.target == tree.target && stop.position == tree.position)
+            {
+                return Err("selection.invalid_math_target".to_owned());
+            }
+            (
+                caret_engine::DocumentRangeEndpoint::BlockEdge {
+                    block_id: block_id.clone(),
+                    side: math_tree_block_edge_side(&tree.position),
+                },
+                true,
+            )
+        }
+    };
+    let math_direction_endpoint = if math_is_anchor && !display_tree_as_block_edge {
+        Endpoint::MathTree(tree.clone())
+    } else {
+        Endpoint::Math(math.clone())
+    };
+    let math_forward = math_right_moves_forward(&math_direction_endpoint, snapshot)?;
+    let math_endpoint = caret_engine::DocumentRangeEndpoint::InlineMathText {
+        paragraph_id: math_paragraph_id.clone(),
+        math_id: math_id.clone(),
+        position: math.position.clone(),
+        entry_direction: caret_engine::Direction::Forward,
+        entry_math_forward: math_forward,
+    };
+    let tree_endpoint = with_math_forward(tree_endpoint, math_forward);
+    let range = if math_is_anchor {
+        caret_engine::StructureSelection {
+            anchor: math_endpoint,
+            focus: tree_endpoint,
+        }
+    } else {
+        caret_engine::StructureSelection {
+            anchor: tree_endpoint,
+            focus: math_endpoint,
+        }
+    };
+    let anchor_stop = if composition_hit_active {
+        if math_is_anchor {
+            math.committed_anchor_json(snapshot)
+        } else {
+            committed_math_tree_drag_stop(snapshot, &tree)
+        }
+    } else {
+        None
+    };
+    let effect = runtime
+        .session
+        .set_pointer_inline_math_selection(
+            range,
+            if math_is_anchor {
+                math.visual_affinity
+            } else {
+                tree.visual_affinity
+            },
+            if math_is_anchor {
+                tree.visual_affinity
+            } else {
+                math.visual_affinity
+            },
+        )
+        .map_err(|error| format!("selection.inline_math_mixed: {error}"))?;
+    complete_selection_submission(runtime, effect.composition_changed, |runtime| {
+        runtime.clear_composition_state();
+        runtime.layout_snapshot_json_after_pointer_composition_cancel(anchor_stop)
+    })
+}
+
+/// 验证两个公式文本命中并安装同岛或跨岛数学选区。
+fn install_math_text_range_selection(
+    runtime: &mut DocumentViewRuntime,
+    anchor: MathEndpoint,
+    focus: MathEndpoint,
+) -> Result<String, String> {
+    if anchor.document_generation != focus.document_generation
+        || anchor.font_generation != focus.font_generation
+        || anchor.session_id != focus.session_id
+    {
+        return Err("selection.invalid_math_range".to_owned());
+    }
+    if anchor.target != focus.target || anchor.token != focus.token {
+        let snapshot = if runtime.composition_preview_session.is_some() {
+            runtime.base_snapshot()?
+        } else {
+            runtime.current_snapshot()?
+        };
+        if !layout_identity_matches(
+            snapshot,
+            Some(&anchor.session_id),
+            anchor.document_generation,
+            anchor.font_generation,
+        ) {
+            return Err("selection.stale_math_hit".to_owned());
+        }
+        for endpoint in [&anchor, &focus] {
+            snapshot
+                .math_text_drag_hit(
+                    endpoint.page_index,
+                    endpoint.token,
+                    &endpoint.target,
+                    &endpoint.position,
+                    endpoint.order_utf8,
+                    endpoint.visual_affinity,
+                )
+                .ok_or_else(|| "selection.stale_math_hit".to_owned())?;
+        }
+        let endpoint = |math: &MathEndpoint, direction| {
+            let MathEditTarget::Inline {
+                paragraph_id,
+                math_id,
+            } = &math.target
+            else {
+                return Err("selection.invalid_math_target".to_owned());
+            };
+            Ok(caret_engine::DocumentRangeEndpoint::InlineMathText {
+                paragraph_id: paragraph_id.clone(),
+                math_id: math_id.clone(),
+                position: math.position.clone(),
+                entry_direction: direction,
+                entry_math_forward: true,
+            })
+        };
+        let math_forward = math_right_moves_forward(&Endpoint::Math(focus.clone()), snapshot)?;
+        let range = caret_engine::StructureSelection {
+            anchor: with_math_forward(
+                endpoint(&anchor, caret_engine::Direction::Forward)?,
+                math_forward,
+            ),
+            focus: with_math_forward(
+                endpoint(&focus, caret_engine::Direction::Forward)?,
+                math_forward,
+            ),
+        };
+        let effect = runtime
+            .session
+            .set_pointer_inline_math_selection(range, anchor.visual_affinity, focus.visual_affinity)
+            .map_err(|error| format!("selection.inline_math_mixed: {error}"))?;
+        return complete_selection_submission(runtime, effect.composition_changed, |runtime| {
+            runtime.clear_composition_state();
+            runtime.layout_snapshot_json_after_composition_cancel()
+        });
+    }
+    if anchor.domain_id != focus.domain_id {
+        return Err("selection.invalid_math_range".to_owned());
+    }
+    let (anchor_hit, focus_hit) = {
+        let composing = runtime.composition_preview_session.is_some();
+        let snapshot = if composing {
+            runtime.base_snapshot()?
+        } else {
+            runtime.current_snapshot()?
+        };
+        if !layout_identity_matches(
+            snapshot,
+            Some(&anchor.session_id),
+            anchor.document_generation,
+            anchor.font_generation,
+        ) {
+            return Err("selection.stale_math_hit".to_owned());
+        }
+        let resolve = |endpoint: &MathEndpoint| {
+            if endpoint.composition_revision.is_some() {
+                let mut original_stops = snapshot
+                    .pages
+                    .iter()
+                    .enumerate()
+                    .flat_map(|(page_index, _)| snapshot.math_text_drag_stops(page_index))
+                    .filter(|stop| {
+                        stop.target == endpoint.target
+                            && stop.position.path == endpoint.position.path
+                    })
+                    .collect::<Vec<_>>();
+                original_stops.sort_by(|left, right| {
+                    let distance = |stop: &caret_engine::PageMathTextDragStop| {
+                        let vertical = if endpoint.y_pt < stop.caret.y0_pt {
+                            stop.caret.y0_pt - endpoint.y_pt
+                        } else if endpoint.y_pt > stop.caret.y1_pt {
+                            endpoint.y_pt - stop.caret.y1_pt
+                        } else {
+                            0.0
+                        };
+                        (stop.caret.x_pt - endpoint.x_pt).hypot(vertical)
+                    };
+                    distance(left).total_cmp(&distance(right)).then_with(|| {
+                        left.caret
+                            .page_index
+                            .abs_diff(endpoint.page_index)
+                            .cmp(&right.caret.page_index.abs_diff(endpoint.page_index))
+                    })
+                });
+                original_stops.into_iter().next().and_then(|stop| {
+                    snapshot.math_text_drag_hit(
+                        stop.caret.page_index,
+                        stop.token,
+                        &stop.target,
+                        &stop.position,
+                        stop.order_utf8,
+                        stop.visual_affinity,
+                    )
+                })
+            } else {
+                snapshot.math_text_drag_hit(
+                    endpoint.page_index,
+                    endpoint.token,
+                    &endpoint.target,
+                    &endpoint.position,
+                    endpoint.order_utf8,
+                    endpoint.visual_affinity,
+                )
+            }
+            .ok_or_else(|| "selection.stale_math_hit".to_owned())
+        };
+        let anchor_hit = resolve(&anchor)?;
+        let focus_hit = resolve(&focus)?;
+        (anchor_hit, focus_hit)
+    };
+    let effect = runtime
+        .session
+        .set_math_text_selection_from_hits(&anchor_hit, &focus_hit, anchor_hit.font_generation)
+        .map_err(|error| format!("selection.math_text: {error}"))?;
+    complete_selection_submission(runtime, effect.composition_changed, |runtime| {
+        runtime.clear_composition_state();
+        runtime.layout_snapshot_json_after_composition_cancel()
+    })
+}
+
+/// 验证公式结构端点后安装正文、块边界或结构之间的选区。
+fn install_math_tree_structure_selection(
+    runtime: &mut DocumentViewRuntime,
+    anchor: Endpoint,
+    focus: Endpoint,
+    composition_hit_active: bool,
+) -> Result<String, String> {
+    let snapshot = selection_base_snapshot(runtime, composition_hit_active)?;
+    let (first_tree, second_tree) = match (&anchor, &focus) {
+        (Endpoint::Body(_), Endpoint::MathTree(tree))
+        | (Endpoint::MathTree(tree), Endpoint::Body(_))
+        | (Endpoint::BlockEdge(_), Endpoint::MathTree(tree))
+        | (Endpoint::MathTree(tree), Endpoint::BlockEdge(_)) => (tree, None),
+        (Endpoint::MathTree(first), Endpoint::MathTree(second)) => (first, Some(second)),
+        _ => return Err("selection.invalid_math_target".to_owned()),
+    };
+    let target = first_tree.target.clone();
+    for tree in [Some(first_tree), second_tree].into_iter().flatten() {
+        if !layout_identity_matches(
+            &snapshot,
+            Some(&tree.session_id),
+            tree.document_generation,
+            tree.font_generation,
+        ) || snapshot
+            .math_tree_caret_geometry(&tree.target, &tree.position)
+            .is_none_or(|caret| caret.page_index != tree.page_index)
+        {
+            return Err("selection.stale_math_hit".to_owned());
+        }
+    }
+    if let Some(body) = match (&anchor, &focus) {
+        (Endpoint::Body(body), _) | (_, Endpoint::Body(body)) => Some(body),
+        _ => None,
+    } && !body.matches_layout(&snapshot)
+    {
+        return Err("selection.stale_body_hit".to_owned());
+    }
+    if let Some(edge) = match (&anchor, &focus) {
+        (Endpoint::BlockEdge(edge), _) | (_, Endpoint::BlockEdge(edge)) => Some(edge),
+        _ => None,
+    } && (!layout_identity_matches(
+        &snapshot,
+        Some(&edge.session_id),
+        edge.document_generation,
+        edge.font_generation,
+    ) || !block_edge_matches_snapshot(edge, &snapshot, &runtime.session))
+    {
+        return Err("selection.stale_body_hit".to_owned());
+    }
+    if let (Some(first), Some(second)) = (Some(first_tree), second_tree)
+        && first.position.host == second.position.host
+        && first.position.path == second.position.path
+        && first.position.offset == second.position.offset
+    {
+        let caret = snapshot
+            .math_tree_caret_geometry(&target, &second.position)
+            .ok_or_else(|| "selection.stale_math_hit".to_owned())?;
+        runtime
+            .session
+            .focus_math_structure_hit(
+                &PageMathStructureHit {
+                    session_id: Some(
+                        caret_doc::NodeId::parse(&second.session_id)
+                            .map_err(|_| "selection.missing_session_id".to_owned())?,
+                    ),
+                    document_generation: second.document_generation,
+                    font_generation: second.font_generation,
+                    target,
+                    position: second.position.clone(),
+                    caret,
+                },
+                second.font_generation,
+            )
+            .map_err(|error| format!("selection.inline_math_tree: {error}"))?;
+        runtime.preferred_visual_x_pt = None;
+        return runtime.interaction_state_json();
+    }
+    let visual_affinity = |endpoint: &Endpoint| match endpoint {
+        Endpoint::Body(body) => body.visual_affinity,
+        Endpoint::BlockEdge(edge) => edge.visual_affinity,
+        Endpoint::MathTree(tree) => tree.visual_affinity,
+        Endpoint::Math(_) => VisualAffinity::Downstream,
+    };
+    let as_range_endpoint = |endpoint: &Endpoint, direction| match endpoint {
+        Endpoint::Body(body) => Ok(caret_engine::DocumentRangeEndpoint::Text(
+            body.position.clone(),
+        )),
+        Endpoint::BlockEdge(edge) => Ok(caret_engine::DocumentRangeEndpoint::BlockEdge {
+            block_id: edge.block_id.clone(),
+            side: edge.side,
+        }),
+        Endpoint::MathTree(tree) => match &tree.target {
+            MathEditTarget::Inline { paragraph_id, .. } => {
+                Ok(caret_engine::DocumentRangeEndpoint::InlineMathTree {
+                    paragraph_id: paragraph_id.clone(),
+                    position: tree.position.clone(),
+                    entry_direction: direction,
+                    entry_math_forward: true,
+                })
+            }
+            MathEditTarget::Block { block_id, .. } => {
+                Ok(caret_engine::DocumentRangeEndpoint::BlockEdge {
+                    block_id: block_id.clone(),
+                    side: math_tree_block_edge_side(&tree.position),
+                })
+            }
+        },
+        Endpoint::Math(_) => Err("selection.invalid_pointer_domain".to_owned()),
+    };
+    let focus_endpoint = if matches!(&focus, Endpoint::MathTree(_)) {
+        &focus
+    } else {
+        &anchor
+    };
+    let math_forward = math_right_moves_forward(focus_endpoint, &snapshot)?;
+    let range = caret_engine::StructureSelection {
+        anchor: with_math_forward(
+            as_range_endpoint(&anchor, caret_engine::Direction::Forward)?,
+            math_forward,
+        ),
+        focus: with_math_forward(
+            as_range_endpoint(&focus, caret_engine::Direction::Forward)?,
+            math_forward,
+        ),
+    };
+    let visual_affinities = (visual_affinity(&anchor), visual_affinity(&focus));
+    let effect = runtime
+        .session
+        .set_pointer_inline_math_selection(range, visual_affinities.0, visual_affinities.1)
+        .map_err(|error| format!("selection.inline_math: {error}"))?;
+    complete_selection_submission(runtime, effect.composition_changed, |runtime| {
+        let anchor_stop = match &anchor {
+            Endpoint::Body(body) => {
+                committed_body_drag_stop(&snapshot, &body.position, body.visual_affinity)
+            }
+            Endpoint::BlockEdge(edge) => {
+                committed_block_edge_drag_stop(&snapshot, edge, &runtime.session)
+            }
+            Endpoint::MathTree(tree) => committed_math_tree_drag_stop(&snapshot, tree),
+            Endpoint::Math(_) => None,
+        };
+        runtime.clear_composition_state();
+        runtime.layout_snapshot_json_after_pointer_composition_cancel(anchor_stop)
+    })
+}
+
+/// 按端点载体验证布局并提交正文、块边界和数学结构选区。
+fn install_selection_endpoints(
+    runtime: &mut DocumentViewRuntime,
+    anchor: Endpoint,
+    focus: Endpoint,
+    composition_hit_active: bool,
+) -> Result<String, String> {
+    let body_is_anchor = matches!((&anchor, &focus), (Endpoint::Body(_), Endpoint::Math(_)));
+    let math_is_anchor = matches!(
+        (&anchor, &focus),
+        (Endpoint::Math(_), Endpoint::MathTree(_))
+    );
     let body_block_edge_range = matches!(
         (&anchor, &focus),
         (
@@ -407,604 +1033,35 @@ fn install_selection_endpoints(
         ) | (Endpoint::Body(_), Endpoint::BlockEdge(_))
     );
     if body_block_edge_range {
-        let snapshot = if composition_hit_active {
-            runtime.base_snapshot()?.clone()
-        } else {
-            runtime.current_snapshot()?.clone()
-        };
-        let validate = |edge: &BlockEdgeEndpoint| {
-            layout_identity_matches(
-                &snapshot,
-                Some(&edge.session_id),
-                edge.document_generation,
-                edge.font_generation,
-            ) && block_edge_matches_snapshot(edge, &snapshot, &runtime.session)
-        };
-        let as_range_endpoint = |endpoint: &Endpoint| match endpoint {
-            Endpoint::Body(body) => Ok(caret_engine::DocumentRangeEndpoint::Text(
-                body.position.clone(),
-            )),
-            Endpoint::BlockEdge(edge) => {
-                if !validate(edge) {
-                    return Err("selection.stale_body_hit".to_owned());
-                }
-                Ok(caret_engine::DocumentRangeEndpoint::BlockEdge {
-                    block_id: edge.block_id.clone(),
-                    side: edge.side,
-                })
-            }
-            _ => Err("selection.invalid_pointer_domain".to_owned()),
-        };
-        if let Endpoint::Body(body) = &anchor
-            && body.has_layout_identity()
-            && !body.matches_layout(&snapshot)
-        {
-            return Err("selection.stale_body_hit".to_owned());
-        }
-        if let Endpoint::Body(body) = &focus
-            && body.has_layout_identity()
-            && !body.matches_layout(&snapshot)
-        {
-            return Err("selection.stale_body_hit".to_owned());
-        }
-        let anchor_endpoint = as_range_endpoint(&anchor)?;
-        let focus_endpoint = as_range_endpoint(&focus)?;
-        let visual_affinity = |endpoint: &Endpoint| match endpoint {
-            Endpoint::Body(body) => body.visual_affinity,
-            Endpoint::BlockEdge(edge) => edge.visual_affinity,
-            _ => VisualAffinity::Downstream,
-        };
-        let effect = runtime
-            .session
-            .set_pointer_structure_selection(
-                caret_engine::StructureSelection {
-                    anchor: anchor_endpoint,
-                    focus: focus_endpoint,
-                },
-                visual_affinity(&anchor),
-                visual_affinity(&focus),
-            )
-            .map_err(|error| format!("selection.block_edge: {error}"))?;
-        return complete_selection_submission(runtime, effect.composition_changed, |runtime| {
-            let anchor_stop = match &anchor {
-                Endpoint::BlockEdge(edge) => {
-                    committed_block_edge_drag_stop(&snapshot, edge, &runtime.session)
-                }
-                Endpoint::Body(body) => {
-                    committed_body_drag_stop(&snapshot, &body.position, body.visual_affinity)
-                }
-                _ => None,
-            };
-            runtime.clear_composition_state();
-            runtime.layout_snapshot_json_after_pointer_composition_cancel(anchor_stop)
-        });
+        return install_body_block_edge_selection(runtime, &anchor, &focus, composition_hit_active);
     }
     match (anchor, focus) {
         (Endpoint::Body(anchor), Endpoint::Body(focus)) => {
-            if !composition_hit_active
-                && (anchor.has_layout_identity() || focus.has_layout_identity())
-            {
-                let snapshot = runtime.current_snapshot()?;
-                if [&anchor, &focus]
-                    .into_iter()
-                    .any(|body| body.has_layout_identity() && !body.matches_layout(snapshot))
-                {
-                    return Err("selection.stale_body_hit".to_owned());
-                }
-            }
-            let effect = runtime
-                .session
-                .set_pointer_selection_range(
-                    anchor.position.clone(),
-                    focus.position,
-                    anchor.visual_affinity,
-                    focus.visual_affinity,
-                )
-                .map_err(|error| format!("selection.set: {error}"))?;
-            complete_selection_submission(runtime, effect.composition_changed, |runtime| {
-                runtime.clear_composition_state();
-                let snapshot = runtime.base_snapshot()?;
-                let anchor_stop =
-                    committed_body_drag_stop(snapshot, &anchor.position, anchor.visual_affinity);
-                runtime.layout_snapshot_json_after_pointer_composition_cancel(anchor_stop)
-            })
+            install_body_text_selection(runtime, anchor, focus, composition_hit_active)
         }
         (Endpoint::Body(body), Endpoint::Math(math))
-        | (Endpoint::Math(math), Endpoint::Body(body)) => {
-            let MathEditTarget::Inline {
-                paragraph_id,
-                math_id,
-            } = &math.target
-            else {
-                return Err("selection.invalid_math_target".to_owned());
-            };
-            let snapshot = if composition_hit_active {
-                runtime.base_snapshot()?.clone()
-            } else {
-                runtime.current_snapshot()?.clone()
-            };
-            if !math.matches_layout(&snapshot) || !body.matches_layout(&snapshot) {
-                return Err("selection.stale_pointer_hit".to_owned());
-            }
-            math.hit(&snapshot)
-                .ok_or_else(|| "selection.stale_math_hit".to_owned())?;
-            let math_endpoint_value = Endpoint::Math(math.clone());
-            let math_forward = math_right_moves_forward(&math_endpoint_value, &snapshot)?;
-            let math_endpoint = caret_engine::DocumentRangeEndpoint::InlineMathText {
-                paragraph_id: paragraph_id.clone(),
-                math_id: math_id.clone(),
-                position: math.position.clone(),
-                entry_direction: caret_engine::Direction::Forward,
-                entry_math_forward: math_forward,
-            };
-            let body_endpoint = caret_engine::DocumentRangeEndpoint::Text(body.position.clone());
-            let range = if body_is_anchor {
-                caret_engine::StructureSelection {
-                    anchor: body_endpoint,
-                    focus: math_endpoint,
-                }
-            } else {
-                caret_engine::StructureSelection {
-                    anchor: math_endpoint,
-                    focus: body_endpoint,
-                }
-            };
-            let effect = runtime
-                .session
-                .set_pointer_inline_math_selection(
-                    range,
-                    if body_is_anchor {
-                        body.visual_affinity
-                    } else {
-                        math.visual_affinity
-                    },
-                    if body_is_anchor {
-                        math.visual_affinity
-                    } else {
-                        body.visual_affinity
-                    },
-                )
-                .map_err(|error| format!("selection.inline_math_text: {error}"))?;
-            complete_selection_submission(runtime, effect.composition_changed, |runtime| {
-                let anchor_stop = if body_is_anchor {
-                    committed_body_drag_stop(&snapshot, &body.position, body.visual_affinity)
-                } else {
-                    math.committed_anchor_json(&snapshot)
-                };
-                runtime.clear_composition_state();
-                runtime.layout_snapshot_json_after_pointer_composition_cancel(anchor_stop)
-            })
-        }
+        | (Endpoint::Math(math), Endpoint::Body(body)) => install_body_math_text_selection(
+            runtime,
+            body,
+            math,
+            body_is_anchor,
+            composition_hit_active,
+        ),
         (Endpoint::Math(math), Endpoint::MathTree(tree))
-        | (Endpoint::MathTree(tree), Endpoint::Math(math)) => {
-            let snapshot = if composition_hit_active {
-                runtime.base_snapshot()?
-            } else {
-                runtime.current_snapshot()?
-            };
-            if !math.matches_layout(snapshot)
-                || !layout_identity_matches(
-                    snapshot,
-                    Some(&tree.session_id),
-                    tree.document_generation,
-                    tree.font_generation,
-                )
-                || snapshot
-                    .math_tree_caret_geometry(&tree.target, &tree.position)
-                    .is_none_or(|caret| caret.page_index != tree.page_index)
-            {
-                return Err("selection.stale_pointer_hit".to_owned());
-            }
-            math.hit(snapshot)
-                .ok_or_else(|| "selection.stale_math_hit".to_owned())?;
-            let MathEditTarget::Inline {
-                paragraph_id: math_paragraph_id,
-                math_id,
-            } = &math.target
-            else {
-                return Err("selection.invalid_math_target".to_owned());
-            };
-            let (tree_endpoint, display_tree_as_block_edge) = match &tree.target {
-                MathEditTarget::Inline {
-                    paragraph_id: tree_paragraph_id,
-                    ..
-                } => (
-                    caret_engine::DocumentRangeEndpoint::InlineMathTree {
-                        paragraph_id: tree_paragraph_id.clone(),
-                        position: tree.position.clone(),
-                        entry_direction: caret_engine::Direction::Forward,
-                        entry_math_forward: true,
-                    },
-                    false,
-                ),
-                MathEditTarget::Block { block_id, .. } => {
-                    if snapshot
-                        .math_target_cell_id(tree.page_index, &tree.target)
-                        .is_none()
-                        || !snapshot
-                            .math_tree_drag_stops(tree.page_index)
-                            .iter()
-                            .any(|stop| {
-                                stop.target == tree.target && stop.position == tree.position
-                            })
-                    {
-                        return Err("selection.invalid_math_target".to_owned());
-                    }
-                    (
-                        caret_engine::DocumentRangeEndpoint::BlockEdge {
-                            block_id: block_id.clone(),
-                            side: math_tree_block_edge_side(&tree.position),
-                        },
-                        true,
-                    )
-                }
-            };
-            let math_direction_endpoint = if math_is_anchor && !display_tree_as_block_edge {
-                Endpoint::MathTree(tree.clone())
-            } else {
-                Endpoint::Math(math.clone())
-            };
-            let math_forward = math_right_moves_forward(&math_direction_endpoint, snapshot)?;
-            let math_endpoint = caret_engine::DocumentRangeEndpoint::InlineMathText {
-                paragraph_id: math_paragraph_id.clone(),
-                math_id: math_id.clone(),
-                position: math.position.clone(),
-                entry_direction: caret_engine::Direction::Forward,
-                entry_math_forward: math_forward,
-            };
-            let tree_endpoint = with_math_forward(tree_endpoint, math_forward);
-            let range = if math_is_anchor {
-                caret_engine::StructureSelection {
-                    anchor: math_endpoint,
-                    focus: tree_endpoint,
-                }
-            } else {
-                caret_engine::StructureSelection {
-                    anchor: tree_endpoint,
-                    focus: math_endpoint,
-                }
-            };
-            let anchor_stop = if composition_hit_active {
-                if math_is_anchor {
-                    math.committed_anchor_json(snapshot)
-                } else {
-                    committed_math_tree_drag_stop(snapshot, &tree)
-                }
-            } else {
-                None
-            };
-            let effect = runtime
-                .session
-                .set_pointer_inline_math_selection(
-                    range,
-                    if math_is_anchor {
-                        math.visual_affinity
-                    } else {
-                        tree.visual_affinity
-                    },
-                    if math_is_anchor {
-                        tree.visual_affinity
-                    } else {
-                        math.visual_affinity
-                    },
-                )
-                .map_err(|error| format!("selection.inline_math_mixed: {error}"))?;
-            complete_selection_submission(runtime, effect.composition_changed, |runtime| {
-                runtime.clear_composition_state();
-                runtime.layout_snapshot_json_after_pointer_composition_cancel(anchor_stop)
-            })
-        }
+        | (Endpoint::MathTree(tree), Endpoint::Math(math)) => install_math_text_tree_selection(
+            runtime,
+            math,
+            tree,
+            math_is_anchor,
+            composition_hit_active,
+        ),
         (Endpoint::Math(anchor), Endpoint::Math(focus)) => {
-            if anchor.document_generation != focus.document_generation
-                || anchor.font_generation != focus.font_generation
-                || anchor.session_id != focus.session_id
-            {
-                return Err("selection.invalid_math_range".to_owned());
-            }
-            if anchor.target != focus.target || anchor.token != focus.token {
-                let snapshot = if runtime.composition_preview_session.is_some() {
-                    runtime.base_snapshot()?
-                } else {
-                    runtime.current_snapshot()?
-                };
-                if !layout_identity_matches(
-                    snapshot,
-                    Some(&anchor.session_id),
-                    anchor.document_generation,
-                    anchor.font_generation,
-                ) {
-                    return Err("selection.stale_math_hit".to_owned());
-                }
-                for endpoint in [&anchor, &focus] {
-                    snapshot
-                        .math_text_drag_hit(
-                            endpoint.page_index,
-                            endpoint.token,
-                            &endpoint.target,
-                            &endpoint.position,
-                            endpoint.order_utf8,
-                            endpoint.visual_affinity,
-                        )
-                        .ok_or_else(|| "selection.stale_math_hit".to_owned())?;
-                }
-                let endpoint = |math: &MathEndpoint, direction| {
-                    let MathEditTarget::Inline {
-                        paragraph_id,
-                        math_id,
-                    } = &math.target
-                    else {
-                        return Err("selection.invalid_math_target".to_owned());
-                    };
-                    Ok(caret_engine::DocumentRangeEndpoint::InlineMathText {
-                        paragraph_id: paragraph_id.clone(),
-                        math_id: math_id.clone(),
-                        position: math.position.clone(),
-                        entry_direction: direction,
-                        entry_math_forward: true,
-                    })
-                };
-                let math_forward =
-                    math_right_moves_forward(&Endpoint::Math(focus.clone()), snapshot)?;
-                let range = caret_engine::StructureSelection {
-                    anchor: with_math_forward(
-                        endpoint(&anchor, caret_engine::Direction::Forward)?,
-                        math_forward,
-                    ),
-                    focus: with_math_forward(
-                        endpoint(&focus, caret_engine::Direction::Forward)?,
-                        math_forward,
-                    ),
-                };
-                let effect = runtime
-                    .session
-                    .set_pointer_inline_math_selection(
-                        range,
-                        anchor.visual_affinity,
-                        focus.visual_affinity,
-                    )
-                    .map_err(|error| format!("selection.inline_math_mixed: {error}"))?;
-                return complete_selection_submission(
-                    runtime,
-                    effect.composition_changed,
-                    |runtime| {
-                        runtime.clear_composition_state();
-                        runtime.layout_snapshot_json_after_composition_cancel()
-                    },
-                );
-            }
-            if anchor.domain_id != focus.domain_id {
-                return Err("selection.invalid_math_range".to_owned());
-            }
-            let (anchor_hit, focus_hit) = {
-                let composing = runtime.composition_preview_session.is_some();
-                let snapshot = if composing {
-                    runtime.base_snapshot()?
-                } else {
-                    runtime.current_snapshot()?
-                };
-                if !layout_identity_matches(
-                    snapshot,
-                    Some(&anchor.session_id),
-                    anchor.document_generation,
-                    anchor.font_generation,
-                ) {
-                    return Err("selection.stale_math_hit".to_owned());
-                }
-                let resolve = |endpoint: &MathEndpoint| {
-                    if endpoint.composition_revision.is_some() {
-                        let mut original_stops = snapshot
-                            .pages
-                            .iter()
-                            .enumerate()
-                            .flat_map(|(page_index, _)| snapshot.math_text_drag_stops(page_index))
-                            .filter(|stop| {
-                                stop.target == endpoint.target
-                                    && stop.position.path == endpoint.position.path
-                            })
-                            .collect::<Vec<_>>();
-                        original_stops.sort_by(|left, right| {
-                            let distance = |stop: &caret_engine::PageMathTextDragStop| {
-                                let vertical = if endpoint.y_pt < stop.caret.y0_pt {
-                                    stop.caret.y0_pt - endpoint.y_pt
-                                } else if endpoint.y_pt > stop.caret.y1_pt {
-                                    endpoint.y_pt - stop.caret.y1_pt
-                                } else {
-                                    0.0
-                                };
-                                (stop.caret.x_pt - endpoint.x_pt).hypot(vertical)
-                            };
-                            distance(left).total_cmp(&distance(right)).then_with(|| {
-                                left.caret
-                                    .page_index
-                                    .abs_diff(endpoint.page_index)
-                                    .cmp(&right.caret.page_index.abs_diff(endpoint.page_index))
-                            })
-                        });
-                        original_stops.into_iter().next().and_then(|stop| {
-                            snapshot.math_text_drag_hit(
-                                stop.caret.page_index,
-                                stop.token,
-                                &stop.target,
-                                &stop.position,
-                                stop.order_utf8,
-                                stop.visual_affinity,
-                            )
-                        })
-                    } else {
-                        snapshot.math_text_drag_hit(
-                            endpoint.page_index,
-                            endpoint.token,
-                            &endpoint.target,
-                            &endpoint.position,
-                            endpoint.order_utf8,
-                            endpoint.visual_affinity,
-                        )
-                    }
-                    .ok_or_else(|| "selection.stale_math_hit".to_owned())
-                };
-                let anchor_hit = resolve(&anchor)?;
-                let focus_hit = resolve(&focus)?;
-                (anchor_hit, focus_hit)
-            };
-            let effect = runtime
-                .session
-                .set_math_text_selection_from_hits(
-                    &anchor_hit,
-                    &focus_hit,
-                    anchor_hit.font_generation,
-                )
-                .map_err(|error| format!("selection.math_text: {error}"))?;
-            complete_selection_submission(runtime, effect.composition_changed, |runtime| {
-                runtime.clear_composition_state();
-                runtime.layout_snapshot_json_after_composition_cancel()
-            })
+            install_math_text_range_selection(runtime, anchor, focus)
         }
         (
             anchor @ (Endpoint::Body(_) | Endpoint::BlockEdge(_) | Endpoint::MathTree(_)),
             focus @ (Endpoint::Body(_) | Endpoint::BlockEdge(_) | Endpoint::MathTree(_)),
-        ) => {
-            let snapshot = if composition_hit_active {
-                runtime.base_snapshot()?.clone()
-            } else {
-                runtime.current_snapshot()?.clone()
-            };
-            let (first_tree, second_tree) = match (&anchor, &focus) {
-                (Endpoint::Body(_), Endpoint::MathTree(tree))
-                | (Endpoint::MathTree(tree), Endpoint::Body(_))
-                | (Endpoint::BlockEdge(_), Endpoint::MathTree(tree))
-                | (Endpoint::MathTree(tree), Endpoint::BlockEdge(_)) => (tree, None),
-                (Endpoint::MathTree(first), Endpoint::MathTree(second)) => (first, Some(second)),
-                _ => return Err("selection.invalid_math_target".to_owned()),
-            };
-            let target = first_tree.target.clone();
-            for tree in [Some(first_tree), second_tree].into_iter().flatten() {
-                if !layout_identity_matches(
-                    &snapshot,
-                    Some(&tree.session_id),
-                    tree.document_generation,
-                    tree.font_generation,
-                ) || snapshot
-                    .math_tree_caret_geometry(&tree.target, &tree.position)
-                    .is_none_or(|caret| caret.page_index != tree.page_index)
-                {
-                    return Err("selection.stale_math_hit".to_owned());
-                }
-            }
-            if let Some(body) = match (&anchor, &focus) {
-                (Endpoint::Body(body), _) | (_, Endpoint::Body(body)) => Some(body),
-                _ => None,
-            } && !body.matches_layout(&snapshot)
-            {
-                return Err("selection.stale_body_hit".to_owned());
-            }
-            if let Some(edge) = match (&anchor, &focus) {
-                (Endpoint::BlockEdge(edge), _) | (_, Endpoint::BlockEdge(edge)) => Some(edge),
-                _ => None,
-            } && (!layout_identity_matches(
-                &snapshot,
-                Some(&edge.session_id),
-                edge.document_generation,
-                edge.font_generation,
-            ) || !block_edge_matches_snapshot(edge, &snapshot, &runtime.session))
-            {
-                return Err("selection.stale_body_hit".to_owned());
-            }
-            if let (Some(first), Some(second)) = (Some(first_tree), second_tree)
-                && first.position.host == second.position.host
-                && first.position.path == second.position.path
-                && first.position.offset == second.position.offset
-            {
-                let caret = snapshot
-                    .math_tree_caret_geometry(&target, &second.position)
-                    .ok_or_else(|| "selection.stale_math_hit".to_owned())?;
-                runtime
-                    .session
-                    .focus_math_structure_hit(
-                        &PageMathStructureHit {
-                            session_id: Some(
-                                caret_doc::NodeId::parse(&second.session_id)
-                                    .map_err(|_| "selection.missing_session_id".to_owned())?,
-                            ),
-                            document_generation: second.document_generation,
-                            font_generation: second.font_generation,
-                            target,
-                            position: second.position.clone(),
-                            caret,
-                        },
-                        second.font_generation,
-                    )
-                    .map_err(|error| format!("selection.inline_math_tree: {error}"))?;
-                runtime.preferred_visual_x_pt = None;
-                return runtime.interaction_state_json();
-            }
-            let visual_affinity = |endpoint: &Endpoint| match endpoint {
-                Endpoint::Body(body) => body.visual_affinity,
-                Endpoint::BlockEdge(edge) => edge.visual_affinity,
-                Endpoint::MathTree(tree) => tree.visual_affinity,
-                Endpoint::Math(_) => VisualAffinity::Downstream,
-            };
-            let as_range_endpoint = |endpoint: &Endpoint, direction| match endpoint {
-                Endpoint::Body(body) => Ok(caret_engine::DocumentRangeEndpoint::Text(
-                    body.position.clone(),
-                )),
-                Endpoint::BlockEdge(edge) => Ok(caret_engine::DocumentRangeEndpoint::BlockEdge {
-                    block_id: edge.block_id.clone(),
-                    side: edge.side,
-                }),
-                Endpoint::MathTree(tree) => match &tree.target {
-                    MathEditTarget::Inline { paragraph_id, .. } => {
-                        Ok(caret_engine::DocumentRangeEndpoint::InlineMathTree {
-                            paragraph_id: paragraph_id.clone(),
-                            position: tree.position.clone(),
-                            entry_direction: direction,
-                            entry_math_forward: true,
-                        })
-                    }
-                    MathEditTarget::Block { block_id, .. } => {
-                        Ok(caret_engine::DocumentRangeEndpoint::BlockEdge {
-                            block_id: block_id.clone(),
-                            side: math_tree_block_edge_side(&tree.position),
-                        })
-                    }
-                },
-                Endpoint::Math(_) => Err("selection.invalid_pointer_domain".to_owned()),
-            };
-            let focus_endpoint = if matches!(&focus, Endpoint::MathTree(_)) {
-                &focus
-            } else {
-                &anchor
-            };
-            let math_forward = math_right_moves_forward(focus_endpoint, &snapshot)?;
-            let range = caret_engine::StructureSelection {
-                anchor: with_math_forward(
-                    as_range_endpoint(&anchor, caret_engine::Direction::Forward)?,
-                    math_forward,
-                ),
-                focus: with_math_forward(
-                    as_range_endpoint(&focus, caret_engine::Direction::Forward)?,
-                    math_forward,
-                ),
-            };
-            let visual_affinities = (visual_affinity(&anchor), visual_affinity(&focus));
-            let effect = runtime
-                .session
-                .set_pointer_inline_math_selection(range, visual_affinities.0, visual_affinities.1)
-                .map_err(|error| format!("selection.inline_math: {error}"))?;
-            complete_selection_submission(runtime, effect.composition_changed, |runtime| {
-                let anchor_stop = match &anchor {
-                    Endpoint::Body(body) => {
-                        committed_body_drag_stop(&snapshot, &body.position, body.visual_affinity)
-                    }
-                    Endpoint::BlockEdge(edge) => {
-                        committed_block_edge_drag_stop(&snapshot, edge, &runtime.session)
-                    }
-                    Endpoint::MathTree(tree) => committed_math_tree_drag_stop(&snapshot, tree),
-                    Endpoint::Math(_) => None,
-                };
-                runtime.clear_composition_state();
-                runtime.layout_snapshot_json_after_pointer_composition_cancel(anchor_stop)
-            })
-        }
+        ) => install_math_tree_structure_selection(runtime, anchor, focus, composition_hit_active),
         _ => Err("selection.invalid_pointer_domain".to_owned()),
     }
 }
