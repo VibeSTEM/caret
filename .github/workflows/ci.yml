@@ -404,23 +404,7 @@ jobs:
         env:
           TEST_PACKAGES: ${{ needs.changes.outputs.test_packages_l1 }}
         run: |
-          selected=()
-          test_runner=false
-          while IFS= read -r -d '' package; do
-            [[ -n "$package" ]] || continue
-            if [[ "$package" == "caret-tests" ]]; then
-              test_runner=true
-            else
-              selected+=(--package "$package")
-            fi
-            printf 'Selected L1 Rust package: %s\n' "$package"
-          done < <(jq -j '.[] | ., "\u0000"' <<< "$TEST_PACKAGES")
-          if (( ${#selected[@]} > 0 )); then
-            cargo test --locked "${selected[@]}"
-          fi
-          if $test_runner; then
-            cargo test --locked --package caret-tests --bin caret-tests
-          fi
+          cargo run --locked --package caret-tests -- test-rust "$TEST_PACKAGES"
 
       - name: Test L2 Rust consumers
         if: needs.changes.outputs.rust == 'true'
@@ -428,23 +412,7 @@ jobs:
         env:
           TEST_PACKAGES: ${{ needs.changes.outputs.test_packages_l2 }}
         run: |
-          selected=()
-          test_runner=false
-          while IFS= read -r -d '' package; do
-            [[ -n "$package" ]] || continue
-            if [[ "$package" == "caret-tests" ]]; then
-              test_runner=true
-            else
-              selected+=(--package "$package")
-            fi
-            printf 'Selected L2 Rust package: %s\n' "$package"
-          done < <(jq -j '.[] | ., "\u0000"' <<< "$TEST_PACKAGES")
-          if (( ${#selected[@]} > 0 )); then
-            cargo test --locked "${selected[@]}"
-          fi
-          if $test_runner; then
-            cargo test --locked --package caret-tests --bin caret-tests
-          fi
+          cargo run --locked --package caret-tests -- test-rust "$TEST_PACKAGES"
 
       - name: Test affected C++ and native cases
         if: needs.changes.outputs.cpp == 'true' && needs.changes.outputs.native_labels != '[]'

@@ -134,8 +134,9 @@ if(BUILD_TESTING)
       "LSAN_OPTIONS=suppressions=${CMAKE_CURRENT_SOURCE_DIR}/../tests/fixtures/sanitizers/linux-fontconfig-lsan.supp"
     )
   endif()
-  set_tests_properties(caret_code_font_failure_test
-                       PROPERTIES ENVIRONMENT "${_caret_code_font_failure_test_environment}")
+  set_tests_properties(
+    caret_code_font_failure_test PROPERTIES LABELS "qml" ENVIRONMENT
+                                            "${_caret_code_font_failure_test_environment}")
 
   add_executable(
     caret_shell_load_test

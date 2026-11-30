@@ -249,6 +249,63 @@ fn dslc_and_app_changes_select_their_packages() -> Result<(), Box<dyn Error>> {
 }
 
 #[test]
+fn rust_dispatch_runs_document_integration_target_for_selected_packages()
+-> Result<(), Box<dyn Error>> {
+    let root = repository_root()?;
+    let document = make_plan(&["tests/rust/document.rs".into()], &root)?;
+    assert_eq!(document.packages_l1, BTreeSet::from(["caret-tests".into()]));
+
+    let app = make_plan(&["crates/caret-app/src/lib.rs".into()], &root)?;
+    let selected = app.packages();
+    assert!(selected.contains("caret-app"));
+    assert!(selected.contains("caret-tests"));
+    let args = |values: &[&str]| {
+        values
+            .iter()
+            .map(|value| (*value).to_owned())
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(
+        rust_test_invocations(&selected),
+        vec![
+            args(&[
+                "test",
+                "--locked",
+                "--package",
+                "caret-app",
+                "--package",
+                "caret-ffi"
+            ]),
+            args(&[
+                "test",
+                "--locked",
+                "--package",
+                "caret-tests",
+                "--bin",
+                "caret-tests",
+                "--test",
+                "document"
+            ])
+        ]
+    );
+    assert_eq!(
+        rust_test_invocations(&document.packages()),
+        vec![args(&[
+            "test",
+            "--locked",
+            "--package",
+            "caret-tests",
+            "--bin",
+            "caret-tests",
+            "--test",
+            "document",
+        ])]
+    );
+    assert!(rust_test_invocations(&BTreeSet::new()).is_empty());
+    Ok(())
+}
+
+#[test]
 fn criterion_benches_select_their_registered_cargo_packages() -> Result<(), Box<dyn Error>> {
     let root = repository_root()?;
     for (path, package) in [

@@ -3,10 +3,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // 署名：Yuki Lu
 
-use super::{
-    DocumentRuntime, DocumentWriteBatch, PreparedDocument, bridge, next_prepared_document_ticket,
-    prepared_documents,
-};
+use super::{DocumentRuntime, DocumentWriteBatch, bridge, register_prepared_document};
 use caret_app::document_recovery::DocumentRecoveryCoordinator;
 use caret_app::document_recovery::RecoverySaveCompletion;
 use caret_app::document_recovery::RecoverySessionBinding;
@@ -255,33 +252,15 @@ pub(crate) fn prepare_recovery_document(
 ) -> bridge::DocumentOpenResult {
     let result = (|| {
         let storage = configured_recovery_storage()?;
-        let prepared =
+        let prepared_recovery =
             RECOVERY_COORDINATOR.prepare_recovery(&storage, &id, expected_session_generation)?;
-        let ticket = next_prepared_document_ticket();
-        if ticket == 0 {
-            let _ = RECOVERY_COORDINATOR.remove_leased_entry(&storage, &prepared.session_lease);
-            return Err("document.open_ticket_exhausted".to_owned());
-        }
-        let mut documents = match prepared_documents().lock() {
-            Ok(documents) => documents,
-            Err(_) => {
-                let _ = RECOVERY_COORDINATOR.remove_leased_entry(&storage, &prepared.session_lease);
-                return Err("document.open_registry_unavailable".to_owned());
-            }
-        };
-        documents.insert(
-            ticket,
-            PreparedDocument {
-                session: prepared.session,
-                expected_session_generation,
-                expected_document_generation,
-                recovery_source: Some(prepared.source_lease),
-                recovery_lease: Some(prepared.session_lease),
-                recovery_binding_generation: prepared.binding_generation,
-                recovery_update_gate: Some(prepared.update_gate),
-            },
+        let prepared = caret_app::document_recovery::PreparedDocument::recovered(
+            prepared_recovery,
+            storage,
+            expected_session_generation,
+            expected_document_generation,
         );
-        Ok((ticket, prepared.snapshot_json))
+        register_prepared_document(prepared)
     })();
     match result {
         Ok((ticket, snapshot_json)) => bridge::DocumentOpenResult {
