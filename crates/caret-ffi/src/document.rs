@@ -421,70 +421,31 @@ fn json_response(
     runtime: &mut DocumentRuntime,
     operation: impl FnOnce(&mut DocumentViewRuntime) -> Result<String, String>,
 ) -> String {
-    let before_generation = runtime
-        .runtime
-        .as_ref()
-        .ok()
-        .map(|value| value.document_generation());
-    let before_math_source_draft_pending = runtime
-        .runtime
-        .as_ref()
-        .ok()
-        .is_some_and(DocumentSessionService::has_uncommitted_math_source_draft);
+    let origin = runtime.monotonic_origin;
     let result = match &mut runtime.runtime {
-        Ok(runtime) => operation(runtime.view_mut()),
+        Ok(session) => runtime.lifecycle.run_edit_command(
+            session,
+            runtime.recovery_update_gate.as_deref(),
+            operation,
+            || origin.elapsed(),
+        ),
         Err(error) => Err(error.clone()),
     };
-    let after_revision = runtime.runtime.as_ref().ok().map(|session| {
-        (
-            session.document_generation(),
-            session.recovery_id().is_some(),
-        )
-    });
-    if let (Some(before), Some((after, has_recovery))) = (before_generation, after_revision)
-        && after != before
-    {
-        document_revision_changed(runtime, before, after, has_recovery);
-    }
-    if let Ok(session) = &runtime.runtime {
-        let pending = session.has_uncommitted_math_source_draft();
-        if pending != before_math_source_draft_pending {
-            runtime
-                .lifecycle
-                .set_math_source_draft_pending(pending, session.is_dirty());
-        }
-    }
     result.unwrap_or_else(|error| format!("error:{error}"))
 }
 
-fn document_revision_wrapped(before: u64, after: u64) -> bool {
-    after < before
-}
-
-pub(super) fn document_revision_changed(
-    runtime: &mut DocumentRuntime,
-    before: u64,
-    after: u64,
-    has_recovery: bool,
-) {
-    if document_revision_wrapped(before, after)
-        && let Ok(session) = &mut runtime.runtime
-    {
-        let next_session_generation = session.advance_session_generation();
-        let session_generation = next_session_generation.unwrap_or(session.session_generation());
-        runtime
-            .lifecycle
-            .set_session_generation(session_generation, has_recovery);
-        if has_recovery {
-            // 只原子发布目标 revision；bind_session 在恢复更新 worker 中执行。
-            mark_recovery_rebind_pending(runtime, after);
-        }
-    } else if has_recovery {
-        advance_pending_recovery_revision(runtime, after);
+#[cfg(test)]
+pub(super) fn document_revision_changed(runtime: &mut DocumentRuntime, before: u64, after: u64) {
+    let origin = runtime.monotonic_origin;
+    if let Ok(session) = &mut runtime.runtime {
+        runtime.lifecycle.edit_command_revision_changed(
+            session,
+            runtime.recovery_update_gate.as_deref(),
+            before,
+            after,
+            || origin.elapsed(),
+        );
     }
-    runtime
-        .lifecycle
-        .edited(after, has_recovery, runtime.monotonic_origin.elapsed());
 }
 
 /// 将 Rust 页面布局和 glyph 栅格结果转换为紧凑 CXX 二进制 DTO。
@@ -657,14 +618,6 @@ mod tests {
     use super::*;
 
     #[test]
-    fn document_revision_rollover_is_a_new_lifecycle_epoch() {
-        assert!(document_revision_wrapped(u64::MAX, 0));
-        assert!(!document_revision_wrapped(0, 1));
-        assert!(!document_revision_wrapped(41, 42));
-        assert!(!document_revision_wrapped(42, 42));
-    }
-
-    #[test]
     fn revision_rollover_restarts_deadline_epoch_and_saves_revision_zero()
     -> Result<(), Box<dyn std::error::Error>> {
         let mut runtime = new_blank_document_runtime();
@@ -704,7 +657,7 @@ mod tests {
                 .is_ok_and(DocumentSessionService::is_dirty)
         );
 
-        document_revision_changed(&mut runtime, u64::MAX - 1, 0, false);
+        document_revision_changed(&mut runtime, u64::MAX - 1, 0);
 
         let deadline_json = auto_save_deadline_json(&runtime);
         let deadline: serde_json::Value = serde_json::from_str(&deadline_json)?;

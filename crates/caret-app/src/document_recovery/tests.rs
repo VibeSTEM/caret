@@ -618,7 +618,7 @@ fn recovery_coordinator_serializes_binding_revision_and_rejects_expired_updates(
     let (_, payload) = storage.load(&id)?;
     assert_eq!(payload, b"current");
 
-    coordinator.mark_rebind_pending(&gate, 3);
+    gate.mark_rebind_pending(3);
     let stale = coordinator.update_snapshot(
         &storage,
         &gate,
@@ -652,7 +652,7 @@ fn recovery_completion_rejects_replaced_session_and_accepts_failed_rebind()
     let gate = coordinator.gate("completion-test", 0)?;
     let mut lifecycle = DocumentLifecycleService::new(session_generation);
     lifecycle.set_recovery_enabled(true);
-    coordinator.mark_rebind_pending(&gate, 5);
+    gate.mark_rebind_pending(5);
     let mut runtime_binding_generation = 0;
 
     assert_eq!(

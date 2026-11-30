@@ -24,21 +24,6 @@ fn existing_recovery_update_gate(id: &str) -> Result<std::sync::Arc<RecoveryUpda
     RECOVERY_COORDINATOR.existing_gate(id)
 }
 
-pub(super) fn mark_recovery_rebind_pending(runtime: &DocumentRuntime, document_generation: u64) {
-    if let Some(gate) = runtime.recovery_update_gate.as_ref() {
-        RECOVERY_COORDINATOR.mark_rebind_pending(gate, document_generation);
-    }
-}
-
-pub(super) fn advance_pending_recovery_revision(
-    runtime: &DocumentRuntime,
-    document_generation: u64,
-) {
-    if let Some(gate) = runtime.recovery_update_gate.as_ref() {
-        RECOVERY_COORDINATOR.advance_pending_revision(gate, document_generation);
-    }
-}
-
 pub(super) fn configured_recovery_storage()
 -> Result<caret_app::document_recovery::DocumentRecoveryStorage, String> {
     RECOVERY_COORDINATOR.configured_startup_storage()
@@ -838,7 +823,7 @@ mod tests {
             .is_empty()
         );
 
-        document_revision_changed(&mut rollover_runtime, u64::MAX - 1, 0, true);
+        document_revision_changed(&mut rollover_runtime, u64::MAX - 1, 0);
         let new_session_generation =
             crate::document::document_session_generation(&rollover_runtime);
         assert_ne!(new_session_generation, rollover_initial.session_generation);
@@ -1049,7 +1034,7 @@ mod tests {
         let (runtime_tx, runtime_rx) = std::sync::mpsc::channel();
         let edit_thread = std::thread::spawn(move || {
             let mut runtime = retry_runtime;
-            document_revision_changed(&mut runtime, u64::MAX - 1, 0, true);
+            document_revision_changed(&mut runtime, u64::MAX - 1, 0);
             edit_done_tx
                 .send(())
                 .unwrap_or_else(|_| panic!("main thread is waiting"));
@@ -1319,7 +1304,7 @@ mod tests {
         );
         let before_conflict_write = std::fs::read(&conflict_envelope_path).unwrap_or_default();
         assert!(std::fs::write(&conflict_path, b"external replacement").is_ok());
-        document_revision_changed(&mut conflict_runtime, u64::MAX - 1, 0, true);
+        document_revision_changed(&mut conflict_runtime, u64::MAX - 1, 0);
         let conflict_batch = new_document_write_batch();
         let rejected_conflict = write_document_file_checked_in_batch(
             &conflict_batch,

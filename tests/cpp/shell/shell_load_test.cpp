@@ -160,21 +160,32 @@ void ShellLoadTest::autoScrollTextMovesOnlyWhenActiveAndOverflowing() {
                  qPrintable(QStringLiteral("Missing candidate text role: %1").arg(role)));
         scroll_texts.push_back(text);
     }
-    for (QQuickItem* text : scroll_texts) {
-        QTRY_VERIFY(text->property("overflowDistance").toReal() > 0);
-        QVERIFY(!text->property("shouldScroll").toBool());
+    for (qsizetype index = 0; index < scroll_texts.size(); ++index) {
+        QQuickItem* viewport = scroll_texts.at(index);
+        QVERIFY(viewport->clip());
+        QVERIFY2(
+            viewport->property("contentWidth").toReal() > viewport->width(),
+            qPrintable(
+                QStringLiteral("Candidate role is not clipped: %1").arg(text_roles.at(index))));
     }
 
-    QTest::qWait(250);
+    QSignalSpy alias_scroll_spy(scroll_texts.at(0), SIGNAL(contentXChanged()));
+    QSignalSpy title_scroll_spy(scroll_texts.at(1), SIGNAL(contentXChanged()));
+    QVERIFY(alias_scroll_spy.isValid());
+    QVERIFY(title_scroll_spy.isValid());
+    QTest::qWait(300);
     for (QQuickItem* text : scroll_texts) {
         QCOMPARE(text->property("contentX").toReal(), 0.0);
     }
+    QCOMPARE(alias_scroll_spy.count(), 0);
+    QCOMPARE(title_scroll_spy.count(), 0);
 
     QVERIFY(candidate_row->setProperty("selected", true));
     for (QQuickItem* text : scroll_texts) {
-        QTRY_VERIFY(text->property("shouldScroll").toBool());
         QTRY_VERIFY_WITH_TIMEOUT(text->property("contentX").toReal() > 0, 1500);
     }
+    QVERIFY(alias_scroll_spy.count() > 0);
+    QVERIFY(title_scroll_spy.count() > 0);
 
     QVERIFY(candidate_row->setProperty("selected", false));
     for (QQuickItem* text : scroll_texts) {

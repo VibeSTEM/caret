@@ -239,6 +239,65 @@ fn earlier_recovery_deadline_wins() {
     ));
 }
 
+#[cfg_attr(miri, ignore = "Miri 不支持文档视图初始化调用的系统字体 FFI")]
+#[test]
+fn edit_command_coordinates_revision_scheduling_after_the_operation() -> Result<(), String> {
+    use std::cell::Cell;
+
+    let mut session = DocumentSessionService::new_blank()?;
+    let mut lifecycle = DocumentLifecycleService::new(session.session_generation());
+    lifecycle.set_auto_save_enabled(true, None, Duration::ZERO);
+    let before = session.document_generation();
+    let operation_finished = Cell::new(false);
+    let now_sampled = Cell::new(false);
+
+    let result: Result<String, String> = lifecycle.run_edit_command(
+        &mut session,
+        None,
+        |view| {
+            view.insert_text_delta_json("a".to_owned())?;
+            operation_finished.set(true);
+            Err("projection failed after command commit".to_owned())
+        },
+        || {
+            assert!(operation_finished.get());
+            now_sampled.set(true);
+            Duration::from_secs(7)
+        },
+    );
+
+    assert_eq!(
+        result,
+        Err("projection failed after command commit".to_owned())
+    );
+    assert!(now_sampled.get());
+    assert!(session.document_generation() > before);
+    let deadline = lifecycle
+        .next_deadline(Duration::from_secs(7))
+        .ok_or("changed edit did not schedule AutoSave")?;
+    assert_eq!(deadline.delay(), Duration::from_secs(1));
+    Ok(())
+}
+
+#[cfg_attr(miri, ignore = "Miri 不支持文档视图初始化调用的系统字体 FFI")]
+#[test]
+fn no_op_command_does_not_sample_time_or_schedule_a_revision() -> Result<(), String> {
+    let mut session = DocumentSessionService::new_blank()?;
+    let mut lifecycle = DocumentLifecycleService::new(session.session_generation());
+    lifecycle.set_auto_save_enabled(true, None, Duration::ZERO);
+
+    let result = lifecycle.run_edit_command(
+        &mut session,
+        None,
+        |_| Ok("unchanged".to_owned()),
+        || panic!("clock should only be sampled for a changed revision"),
+    );
+
+    assert_eq!(result?, "unchanged");
+    assert_eq!(lifecycle.next_deadline(Duration::ZERO), None);
+    Ok(())
+}
+
 #[test]
 fn session_replacement_invalidates_old_deadlines_and_keeps_autosave_enabled() {
     let mut lifecycle = DocumentLifecycleService::new(1);

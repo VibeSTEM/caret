@@ -4,6 +4,9 @@
 // 署名：Yuki Lu
 
 use crate::autosave::{AutoSaveDeadline, AutoSavePolicy};
+use crate::document_recovery::RecoveryUpdateGate;
+use crate::document_session::DocumentSessionService;
+use crate::document_view::DocumentViewRuntime;
 use std::time::Duration;
 
 mod auto_save_preference;
@@ -108,6 +111,60 @@ impl DocumentLifecycleService {
         if has_recovery {
             let _ = self.recovery_update.edited(revision, now);
         }
+    }
+
+    /// 执行一条编辑命令，并根据命令后的会话状态推进保存与恢复策略。
+    ///
+    /// 时间源只在文档修订改变后、命令已返回时读取；命令返回错误但确已改变文档时仍会排期。
+    pub fn run_edit_command<T>(
+        &mut self,
+        session: &mut DocumentSessionService,
+        recovery_gate: Option<&RecoveryUpdateGate>,
+        operation: impl FnOnce(&mut DocumentViewRuntime) -> Result<T, String>,
+        now: impl FnOnce() -> Duration,
+    ) -> Result<T, String> {
+        let before_revision = session.document_generation();
+        let before_draft_pending = session.has_uncommitted_math_source_draft();
+        let result = operation(session.view_mut());
+        let after_revision = session.document_generation();
+        if after_revision != before_revision {
+            self.edit_command_revision_changed(
+                session,
+                recovery_gate,
+                before_revision,
+                after_revision,
+                now,
+            );
+        }
+        let pending = session.has_uncommitted_math_source_draft();
+        if pending != before_draft_pending {
+            self.set_math_source_draft_pending(pending, session.is_dirty());
+        }
+        result
+    }
+
+    /// 处理编辑命令完成后的修订事件；可用于验证代际回绕边界。
+    pub fn edit_command_revision_changed(
+        &mut self,
+        session: &mut DocumentSessionService,
+        recovery_gate: Option<&RecoveryUpdateGate>,
+        before_revision: u64,
+        after_revision: u64,
+        now: impl FnOnce() -> Duration,
+    ) {
+        let has_recovery = session.recovery_id().is_some();
+        if after_revision < before_revision {
+            let next_session_generation = session.advance_session_generation();
+            let session_generation =
+                next_session_generation.unwrap_or(session.session_generation());
+            self.set_session_generation(session_generation, has_recovery);
+            if has_recovery && let Some(gate) = recovery_gate {
+                gate.mark_rebind_pending(after_revision);
+            }
+        } else if has_recovery && let Some(gate) = recovery_gate {
+            gate.advance_pending_revision(after_revision);
+        }
+        self.edited(after_revision, has_recovery, now());
     }
 
     /// 草稿期间隐藏 deadline 并使旧 timer 身份失效；底层排期保留到草稿结束。
