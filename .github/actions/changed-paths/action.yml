@@ -39,6 +39,10 @@ outputs:
     value: ${{ steps.filter.outputs.qml }}
   qml_lint:
     value: ${{ steps.filter.outputs.qml_lint }}
+  miri:
+    value: ${{ steps.filter.outputs.miri }}
+  sanitize_asan:
+    value: ${{ steps.filter.outputs.sanitize_asan }}
   runner_tests:
     value: ${{ steps.filter.outputs.runner_tests }}
   rust_lint_packages:

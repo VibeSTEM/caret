@@ -80,30 +80,102 @@ fn unknown_modules_and_shared_test_support_fail_closed() -> Result<(), Box<dyn E
 }
 
 #[test]
-fn native_analysis_follows_build_and_generated_header_inputs() {
+fn native_analysis_follows_build_and_generated_header_inputs() -> Result<(), Box<dyn Error>> {
+    let root = repository_root()?;
     for input in [
         "qml/CMakeLists.txt",
         "tools/sdk/toolchain.cmake",
-        "native/removed_header.hpp",
-        "crates/caret-ffi/src/lib.rs",
         "crates/caret-ffi/Cargo.toml",
+        "crates/caret-ffi/build.rs",
         "crates/launcher/build.rs",
         "crates/caret-build/src/assets.rs",
     ] {
-        let scope = native_scope_for_paths(&[input.into()]);
+        let scope = native_scope_for_paths(&[input.into()], &root);
         if is_cmake_path(input) || input.ends_with(".cmake") {
             assert!(scope.is_empty(), "CMake-only input must skip C++ lint");
         } else {
-            assert_eq!(scope, NativeLintScope::All, "{input}");
+            assert!(
+                matches!(scope, NativeLintScope::All { .. }),
+                "{input}: {scope:?}"
+            );
         }
     }
-    let source = "native/adapters/window_chrome_metrics_mac.mm";
-    assert_eq!(
-        native_scope_for_paths(&[source.into()]),
-        NativeLintScope::Sources(BTreeSet::from([source.into()]))
+    let bridge = native_scope_for_paths(&["crates/caret-ffi/src/lib.rs".into()], &root);
+    match bridge {
+        NativeLintScope::Targeted {
+            sources,
+            headers,
+            bridge_headers,
+            ..
+        } => {
+            assert!(sources.is_empty());
+            assert!(headers.is_empty());
+            assert_eq!(
+                bridge_headers,
+                BTreeSet::from(["caret_ffi.h".into(), "lib.rs.h".into()])
+            );
+        }
+        other => panic!("caret-ffi bridge 应收敛到生成的 FFI 头文件消费端：{other:?}"),
+    }
+    let ffi_pure_rust = native_scope_for_paths(&["crates/caret-ffi/src/settings.rs".into()], &root);
+    assert!(
+        ffi_pure_rust.is_empty(),
+        "caret-ffi 纯 Rust 模块不应触发 C++ clang-tidy：{ffi_pure_rust:?}"
     );
-    assert!(native_scope_for_paths(&["crates/caret-app/src/settings/theme.rs".into()]).is_empty());
-    assert!(native_scope_for_paths(&["qml/App.qml".into()]).is_empty());
+    let header_scope = native_scope_for_paths(&["native/adapters/icon_provider.hpp".into()], &root);
+    assert!(matches!(
+        header_scope,
+        NativeLintScope::Targeted { ref headers, .. } if headers.contains("native/adapters/icon_provider.hpp")
+    ));
+    let source = "native/adapters/window_chrome_metrics_mac.mm";
+    match native_scope_for_paths(&[source.into()], &root) {
+        NativeLintScope::Targeted {
+            sources,
+            headers,
+            bridge_headers,
+            ..
+        } => {
+            assert_eq!(sources, BTreeSet::from([source.into()]));
+            assert!(headers.is_empty());
+            assert!(bridge_headers.is_empty());
+        }
+        other => panic!("单源码应仅命中自身：{other:?}"),
+    }
+    assert!(
+        native_scope_for_paths(&["crates/caret-app/src/settings/theme.rs".into()], &root)
+            .is_empty()
+    );
+    assert!(native_scope_for_paths(&["qml/App.qml".into()], &root).is_empty());
+
+    // 混合 PR：Rust 实现 + 非 bridge FFI Rust + 单个 C++ 测试，应仅选择该 .cpp，不触发全量。
+    let mixed = [
+        "crates/caret-app/src/document_storage.rs".to_owned(),
+        "crates/caret-ffi/src/settings.rs".to_owned(),
+        "tests/cpp/i18n/qm_load_test.cpp".to_owned(),
+    ];
+    let mixed_plan = make_plan(&mixed, &root)?;
+    assert!(mixed_plan.cpp_lint && !mixed_plan.cpp_lint_all);
+    assert!(
+        !make_plan(&["crates/caret-ffi/src/settings.rs".into()], &root)?.cpp_lint,
+        "仅改 caret-ffi/src/settings.rs 时无需启动 cpp_lint"
+    );
+    match native_scope_for_paths(&mixed, &root) {
+        NativeLintScope::Targeted {
+            sources,
+            headers,
+            bridge_headers,
+            ..
+        } => {
+            assert_eq!(
+                sources,
+                BTreeSet::from(["tests/cpp/i18n/qm_load_test.cpp".into()])
+            );
+            assert!(headers.is_empty());
+            assert!(bridge_headers.is_empty());
+        }
+        other => panic!("混合 PR 不应升级为全量 C++ 扫描：{other:?}"),
+    }
+    Ok(())
 }
 
 #[test]
@@ -267,38 +339,40 @@ fn rust_dispatch_runs_document_integration_target_for_selected_packages()
     };
     assert_eq!(
         rust_test_invocations(&selected),
-        vec![
-            args(&[
-                "test",
-                "--locked",
-                "--package",
-                "caret-app",
-                "--package",
-                "caret-ffi"
-            ]),
-            args(&[
-                "test",
-                "--locked",
-                "--package",
-                "caret-tests",
-                "--bin",
-                "caret-tests",
-                "--test",
-                "document"
-            ])
-        ]
+        vec![args(&[
+            "nextest",
+            "run",
+            "--locked",
+            "--package",
+            "caret-app",
+            "--package",
+            "caret-ffi",
+            "--package",
+            "caret-tests",
+            "-E",
+            "not (package(caret-tests) & binary(native))",
+        ])]
     );
     assert_eq!(
         rust_test_invocations(&document.packages()),
         vec![args(&[
-            "test",
+            "nextest",
+            "run",
             "--locked",
             "--package",
             "caret-tests",
-            "--bin",
-            "caret-tests",
-            "--test",
-            "document",
+            "-E",
+            "not (package(caret-tests) & binary(native))",
+        ])]
+    );
+    assert_eq!(
+        rust_test_invocations(&BTreeSet::from(["caret-app".into()])),
+        vec![args(&[
+            "nextest",
+            "run",
+            "--locked",
+            "--package",
+            "caret-app",
         ])]
     );
     assert!(rust_test_invocations(&BTreeSet::new()).is_empty());
@@ -327,6 +401,10 @@ fn criterion_benches_select_their_registered_cargo_packages() -> Result<(), Box<
         ),
         (
             "tests/performance/rust/cpu/table_layout_criterion.rs",
+            "caret-engine",
+        ),
+        (
+            "tests/performance/rust/cpu/document_position_criterion.rs",
             "caret-engine",
         ),
         (
@@ -579,5 +657,62 @@ fn tool_configs_expand_only_their_own_lint_scope() -> Result<(), Box<dyn Error>>
         assert!(plan.rust, "{path}: {plan:?}");
         assert!(plan.rust_lint_packages.is_empty(), "{path}: {plan:?}");
     }
+    Ok(())
+}
+
+#[test]
+fn conditional_miri_and_sanitize_asan_follow_affected_domains() -> Result<(), Box<dyn Error>> {
+    let root = repository_root()?;
+
+    // 1. 纯 caret-app 或传递依赖（caret-doc）触发 Miri，不触发 ASan。
+    for path in [
+        "crates/caret-app/src/document_storage.rs",
+        "crates/caret-doc/src/lib.rs",
+    ] {
+        let plan = make_plan(&[path.into()], &root)?;
+        assert!(plan.miri, "{path}: 应触发条件 Miri: {plan:?}");
+        assert!(
+            !plan.sanitize_asan,
+            "{path}: 不应触发 native ASan: {plan:?}"
+        );
+    }
+
+    // 2. caret-dsl-core 同时被 native i18n/QML 与 Miri 检查覆盖。
+    let dsl_core = make_plan(&["crates/caret-dsl-core/src/lib.rs".into()], &root)?;
+    assert!(dsl_core.miri && dsl_core.sanitize_asan, "{dsl_core:?}");
+
+    // 3. native C++/QML/FFI 触发条件 ASan+UBSan，不触发无关的 Miri。
+    for path in [
+        "native/adapters/icon_provider.cpp",
+        "tests/cpp/i18n/qm_load_test.cpp",
+        "crates/caret-ffi/src/settings.rs",
+        "qml/App.qml",
+    ] {
+        let plan = make_plan(&[path.into()], &root)?;
+        assert!(
+            plan.sanitize_asan,
+            "{path}: 应触发条件 ASan+UBSan: {plan:?}"
+        );
+        assert!(!plan.miri, "{path}: 不应触发 Miri: {plan:?}");
+    }
+
+    // 4. 不相关改动（caret-dslc CLI、workflow）两者均跳过。
+    for path in ["crates/caret-dslc/src/main.rs", ".github/workflows/ci.yml"] {
+        let plan = make_plan(&[path.into()], &root)?;
+        assert!(!plan.miri && !plan.sanitize_asan, "{path}: {plan:?}");
+    }
+
+    // 5. main 全量 nextest 命令与单包分发保持排除 native 集成可执行目标。
+    assert_eq!(
+        workspace_rust_invocation(),
+        [
+            "nextest",
+            "run",
+            "--locked",
+            "--workspace",
+            "-E",
+            "not (package(caret-tests) & binary(native))",
+        ]
+    );
     Ok(())
 }

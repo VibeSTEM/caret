@@ -1,0 +1,37 @@
+# 恢复与保存 clang-tidy / include-cleaner 结果缓存（任务 119）。
+# 缓存目录放在 runner 临时目录并通过 CARET_CLANG_TIDY_CACHE_DIR 传给 cargo lint，
+# 避免在 Cargo 尚未写出 CACHEDIR.TAG 前预创建 target/。
+# 缓存键按 OS、架构、profile、.clang-tidy 及工具链/Qt/构建策略锁定输入隔离；
+# 仅在可信 main 事件保存，PR 只从主干缓存恢复。
+name: Cache clang-tidy results
+description: 恢复或保存 clang-tidy 与 include-cleaner 的预处理结果缓存
+inputs:
+  profile:
+    description: 缓存隔离键（如 linux、macos-objcxx）
+    required: true
+  mode:
+    description: restore 或 save
+    required: false
+    default: restore
+runs:
+  using: composite
+  steps:
+    - if: inputs.mode == 'restore'
+      shell: bash
+      run: printf 'CARET_CLANG_TIDY_CACHE_DIR=%s/caret-clang-tidy-cache\n' "$RUNNER_TEMP" >> "$GITHUB_ENV"
+
+    - if: inputs.mode == 'restore'
+      uses: actions/cache/restore@v4
+      with:
+        path: ${{ runner.temp }}/caret-clang-tidy-cache
+        key: caret-clang-tidy-v1-${{ runner.os }}-${{ runner.arch }}-${{ inputs.profile }}-${{ hashFiles('.clang-tidy', 'crates/caret-build/src/assets.rs', 'native/cmake/qt-provision.cmake', 'native/cmake/build-policy.cmake') }}-${{ github.sha }}
+        restore-keys: |
+          caret-clang-tidy-v1-${{ runner.os }}-${{ runner.arch }}-${{ inputs.profile }}-${{ hashFiles('.clang-tidy', 'crates/caret-build/src/assets.rs', 'native/cmake/qt-provision.cmake', 'native/cmake/build-policy.cmake') }}-
+          caret-clang-tidy-v1-${{ runner.os }}-${{ runner.arch }}-${{ inputs.profile }}-
+
+    - if: inputs.mode == 'save' && !cancelled() && github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'schedule' || github.event_name == 'workflow_dispatch')
+      continue-on-error: true
+      uses: actions/cache/save@v4
+      with:
+        path: ${{ runner.temp }}/caret-clang-tidy-cache
+        key: caret-clang-tidy-v1-${{ runner.os }}-${{ runner.arch }}-${{ inputs.profile }}-${{ hashFiles('.clang-tidy', 'crates/caret-build/src/assets.rs', 'native/cmake/qt-provision.cmake', 'native/cmake/build-policy.cmake') }}-${{ github.sha }}

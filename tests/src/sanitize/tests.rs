@@ -167,3 +167,53 @@ fn windows_asan_import_must_precede_qt_core() {
     ];
     assert!(validate_windows_asan_imports(&runtime_after_system_import).is_err());
 }
+
+#[test]
+fn profile_flag_narrows_to_requested_platform_sanitizer_or_keeps_matrix()
+-> Result<(), Box<dyn Error>> {
+    assert_eq!(
+        parse_sanitize_profiles(&[], SanitizerPlatform::Linux)?,
+        vec![SanitizerProfile::AddressUndefined, SanitizerProfile::Thread]
+    );
+    assert_eq!(
+        parse_sanitize_profiles(&[], SanitizerPlatform::Windows)?,
+        vec![SanitizerProfile::Address]
+    );
+    assert_eq!(
+        parse_sanitize_profiles(
+            &["--profile".into(), "asan-ubsan".into()],
+            SanitizerPlatform::Linux
+        )?,
+        vec![SanitizerProfile::AddressUndefined]
+    );
+    assert_eq!(
+        parse_sanitize_profiles(
+            &["--profile".into(), "tsan".into()],
+            SanitizerPlatform::MacOs
+        )?,
+        vec![SanitizerProfile::Thread]
+    );
+    assert_eq!(
+        parse_sanitize_profiles(
+            &["--profile".into(), "asan".into()],
+            SanitizerPlatform::Windows
+        )?,
+        vec![SanitizerProfile::Address]
+    );
+    assert!(
+        parse_sanitize_profiles(
+            &["--profile".into(), "asan-ubsan".into()],
+            SanitizerPlatform::Windows
+        )
+        .is_err()
+    );
+    assert!(
+        parse_sanitize_profiles(
+            &["--profile".into(), "unknown".into()],
+            SanitizerPlatform::Linux
+        )
+        .is_err()
+    );
+    assert!(parse_sanitize_profiles(&["--profile".into()], SanitizerPlatform::Linux).is_err());
+    Ok(())
+}

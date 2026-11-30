@@ -4,13 +4,13 @@
 # 仅 check 在 main push 保存）、caret-cargo-tool-cache（质量工具独立缓存）。
 # - changes：按变更路径拆分触发，未知路径一律保守触发全量检查并输出测试闭包；
 # - check：Ubuntu 执行 check/build/工具核验和受影响测试；
-# - lint：Ubuntu 上每个工具独立成一个矩阵检查，失败项可直接定位，按域触发；
-# - macOS / Windows 构建测试与 Objective-C++ 检查仅在 nightly 执行；
+# - lint：Ubuntu 合并 native/QML/layering 检查进 lint-native（共享单次构建且独立报错），另含 lint-machete；
+# - macOS / Windows 构建测试与 Objective-C++ 检查在 nightly 执行；
 # - math-backend：Rust 变更时单独运行公式后端测试（cargo math-backend，不构建原生端）；
 # - format：Ubuntu 上通过 cargo format --check 检查 Rust、C++/CXX、CMake、QML 和 `.pa`；
 # - dependency-audit：仅在依赖清单/审计配置变更时运行；
-# - 完整 Rust/native coverage 与长时动态检查由 nightly.yml 每日运行；
-#   PR 与 main push 都按影响范围测试；nightly 独占完整测试与 coverage。
+# - 条件 Miri（caret-app/caret-dsl-core 变更）与条件 Linux ASan+UBSan（native/cpp/native_labels 变更）随 PR 运行；
+#   main push 额外运行一次全量 workspace nextest；nightly 独占全平台完整矩阵、TSan、coverage 与性能基准。
 name: CI
 
 on:
@@ -65,10 +65,10 @@ jobs:
       native: ${{ steps.filter.outputs.native }}
       qml: ${{ steps.filter.outputs.qml }}
       qml_lint: ${{ steps.filter.outputs.qml_lint }}
+      miri: ${{ steps.filter.outputs.miri }}
+      sanitize_asan: ${{ steps.filter.outputs.sanitize_asan }}
       runner_tests: ${{ steps.filter.outputs.runner_tests }}
       test_packages: ${{ steps.filter.outputs.test_packages }}
-      test_packages_l1: ${{ steps.filter.outputs.test_packages_l1 }}
-      test_packages_l2: ${{ steps.filter.outputs.test_packages_l2 }}
       native_labels: ${{ steps.filter.outputs.native_labels }}
       full_tests: ${{ steps.filter.outputs.full_tests }}
       changed_paths: ${{ steps.filter.outputs.changed_paths }}
@@ -86,7 +86,13 @@ jobs:
 
       - uses: ./.github/actions/caret-cache-restore
         with:
+          cargo_home: "false"
           tools_deps: "false"
+
+      - uses: ./.github/actions/caret-rust-cache
+        with:
+          profile: ci-check
+          read_only: "true"
 
       - id: filter
         uses: ./.github/actions/changed-paths
@@ -140,6 +146,12 @@ jobs:
         uses: ./.github/actions/linux-gl-prereqs
 
       - uses: ./.github/actions/caret-cache-restore
+        with:
+          cargo_home: "false"
+
+      - uses: ./.github/actions/caret-rust-cache
+        with:
+          profile: ci-clippy
 
       - name: Run Clippy
         shell: bash
@@ -148,9 +160,12 @@ jobs:
         run: cargo lint clippy --changed --check
 
   lint-native:
-    name: cargo lint (clang-tidy, includes, cppcheck, ubuntu)
+    name: cargo lint (native, qmllint, layering, ubuntu)
     needs: [changes]
-    if: needs.changes.outputs.cpp_lint == 'true'
+    if: >-
+      needs.changes.outputs.cpp_lint == 'true'
+      || needs.changes.outputs.layering == 'true'
+      || needs.changes.outputs.qml_lint == 'true'
     runs-on: ubuntu-latest
     # 冷启动需供给 LLVM/Qt 并构建 native 树；上限防传输停滞拖满平台上限。
     timeout-minutes: 60
@@ -167,15 +182,65 @@ jobs:
         uses: ./.github/actions/linux-gl-prereqs
 
       - uses: ./.github/actions/caret-cache-restore
+        with:
+          cargo_home: "false"
 
-      - name: Run C++ lint tools
+      - uses: ./.github/actions/caret-rust-cache
+        with:
+          profile: ci-lint-native
+
+      - uses: ./.github/actions/caret-ccache
+        with:
+          profile: ci-native
+
+      - uses: ./.github/actions/caret-clang-tidy-cache
+        with:
+          profile: linux
+          mode: restore
+
+      - id: prepare
+        name: Build native launcher and quality database once
         shell: bash
         env:
           CARET_CHANGED_PATHS_JSON: ${{ needs.changes.outputs.changed_paths }}
-        run: |
-          cargo lint clang-tidy --changed --check
-          cargo lint includes --changed --check
-          cargo lint cppcheck --changed --check
+        run: cargo lint native-prepare --changed --check
+
+      - name: Check Rust and CMake dependency layers
+        if: ${{ !cancelled() && needs.changes.outputs.layering == 'true' }}
+        shell: bash
+        run: cargo lint layering --no-build --check
+
+      - name: Run qmllint
+        if: ${{ !cancelled() && steps.prepare.outcome == 'success' && needs.changes.outputs.qml_lint == 'true' }}
+        shell: bash
+        run: cargo lint qmllint --no-build --check
+
+      - name: Run clang-tidy
+        if: ${{ !cancelled() && steps.prepare.outcome == 'success' && needs.changes.outputs.cpp_lint == 'true' }}
+        shell: bash
+        env:
+          CARET_CHANGED_PATHS_JSON: ${{ needs.changes.outputs.changed_paths }}
+        run: cargo lint clang-tidy --changed --no-build --check
+
+      - name: Run include-cleaner
+        if: ${{ !cancelled() && steps.prepare.outcome == 'success' && needs.changes.outputs.cpp_lint == 'true' }}
+        shell: bash
+        env:
+          CARET_CHANGED_PATHS_JSON: ${{ needs.changes.outputs.changed_paths }}
+        run: cargo lint includes --changed --no-build --check
+
+      - name: Run cppcheck
+        if: ${{ !cancelled() && steps.prepare.outcome == 'success' && needs.changes.outputs.cpp_lint == 'true' }}
+        shell: bash
+        env:
+          CARET_CHANGED_PATHS_JSON: ${{ needs.changes.outputs.changed_paths }}
+        run: cargo lint cppcheck --changed --no-build --check
+
+      - uses: ./.github/actions/caret-clang-tidy-cache
+        if: ${{ !cancelled() }}
+        with:
+          profile: linux
+          mode: save
 
   # machete 只读 Rust 清单与源码，不进 native 构建图：按 rust 域触发，
   # 且不需要托管工具/依赖缓存。
@@ -234,47 +299,6 @@ jobs:
           CARET_CHANGED_PATHS_JSON: ${{ needs.changes.outputs.changed_paths }}
         run: cargo lint cmake --changed --check
 
-  lint-layering:
-    name: cargo lint (layering, ubuntu)
-    needs: [changes]
-    if: needs.changes.outputs.layering == 'true'
-    runs-on: ubuntu-latest
-    timeout-minutes: 60
-    steps:
-      - uses: actions/checkout@v7
-
-      - uses: ./.github/actions/caret-toolchain
-
-      - if: runner.os == 'Linux'
-        uses: ./.github/actions/linux-gl-prereqs
-
-      - uses: ./.github/actions/caret-cache-restore
-
-      - name: Check Rust and configured CMake dependency layers
-        shell: bash
-        run: cargo lint layering --check
-
-  # 只在 QML 源或影响 QML bridge 的变更时运行；其他 native/Rust 变更由构建和受影响测试覆盖。
-  lint-qmllint:
-    name: cargo lint (qmllint, ubuntu)
-    needs: [changes]
-    if: needs.changes.outputs.qml_lint == 'true'
-    runs-on: ubuntu-latest
-    timeout-minutes: 60
-    steps:
-      - uses: actions/checkout@v7
-
-      - uses: ./.github/actions/caret-toolchain
-
-      - if: runner.os == 'Linux'
-        uses: ./.github/actions/linux-gl-prereqs
-
-      - uses: ./.github/actions/caret-cache-restore
-
-      - name: Run qmllint
-        shell: bash
-        run: cargo lint qmllint --check
-
   format:
     name: cargo format (ubuntu)
     needs: [changes]
@@ -292,6 +316,13 @@ jobs:
         uses: ./.github/actions/linux-gl-prereqs
 
       - uses: ./.github/actions/caret-cache-restore
+        with:
+          cargo_home: "false"
+
+      - uses: ./.github/actions/caret-rust-cache
+        with:
+          profile: ci-check
+          read_only: "true"
 
       - name: Run changed-file format checks (Rust, C++/Objective-C++/CXX, CMake and QML)
         shell: bash
@@ -315,7 +346,13 @@ jobs:
 
       - uses: ./.github/actions/caret-cache-restore
         with:
+          cargo_home: "false"
           tools_deps: "false"
+
+      - uses: ./.github/actions/caret-rust-cache
+        with:
+          profile: ci-check
+          read_only: "true"
 
       - name: Test CI path selector
         shell: bash
@@ -338,7 +375,13 @@ jobs:
 
       - uses: ./.github/actions/caret-cache-restore
         with:
+          cargo_home: "false"
           tools_deps: "false"
+
+      - uses: ./.github/actions/caret-rust-cache
+        with:
+          profile: ci-check
+          read_only: "true"
 
       - name: Test math backend only
         shell: bash
@@ -363,8 +406,22 @@ jobs:
         uses: ./.github/actions/linux-gl-prereqs
 
       - uses: ./.github/actions/caret-cache-restore
+        with:
+          cargo_home: "false"
 
-      - name: Check affected Rust packages and targets
+      - uses: ./.github/actions/caret-rust-cache
+        with:
+          profile: ci-check
+
+      - uses: ./.github/actions/caret-ccache
+        with:
+          profile: ci-native
+
+      - uses: ./.github/actions/caret-cargo-tool-cache
+        with:
+          tool: cargo-nextest
+
+      - name: Check affected Rust benches
         if: needs.changes.outputs.rust == 'true'
         shell: bash
         env:
@@ -379,9 +436,17 @@ jobs:
             echo "Rust changes did not select any Cargo packages" >&2
             exit 1
           fi
-          cargo check --locked --all-targets "${selected[@]}"
+          cargo check --locked --benches "${selected[@]}"
 
-      - name: Build affected Rust packages and their native dependencies
+      - name: Test affected Rust packages
+        if: needs.changes.outputs.rust == 'true'
+        shell: bash
+        env:
+          TEST_PACKAGES: ${{ needs.changes.outputs.test_packages }}
+        run: |
+          cargo run --locked --package caret-tests -- test-rust "$TEST_PACKAGES"
+
+      - name: Build affected Rust binary targets
         if: needs.changes.outputs.rust == 'true'
         shell: bash
         env:
@@ -392,27 +457,7 @@ jobs:
             [[ -n "$package" ]] || continue
             selected+=(--package "$package")
           done < <(jq -j '.[] | ., "\u0000"' <<< "$TEST_PACKAGES")
-          if (( ${#selected[@]} == 0 )); then
-            echo "Rust changes did not select any Cargo packages" >&2
-            exit 1
-          fi
           cargo build --locked "${selected[@]}"
-
-      - name: Test L1 Rust packages
-        if: needs.changes.outputs.rust == 'true'
-        shell: bash
-        env:
-          TEST_PACKAGES: ${{ needs.changes.outputs.test_packages_l1 }}
-        run: |
-          cargo run --locked --package caret-tests -- test-rust "$TEST_PACKAGES"
-
-      - name: Test L2 Rust consumers
-        if: needs.changes.outputs.rust == 'true'
-        shell: bash
-        env:
-          TEST_PACKAGES: ${{ needs.changes.outputs.test_packages_l2 }}
-        run: |
-          cargo run --locked --package caret-tests -- test-rust "$TEST_PACKAGES"
 
       - name: Test affected C++ and native cases
         if: needs.changes.outputs.cpp == 'true' && needs.changes.outputs.native_labels != '[]'
@@ -454,3 +499,91 @@ jobs:
         run: cargo run --locked --package caret-tests -- toolchain
 
       - uses: ./.github/actions/caret-cache-save
+        with:
+          cargo_home: "false"
+
+  miri:
+    name: cargo ub-check (miri, ubuntu)
+    needs: [changes]
+    if: needs.changes.outputs.miri == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: ./.github/actions/caret-toolchain
+
+      - uses: ./.github/actions/caret-cache-restore
+        with:
+          tools_deps: "false"
+
+      - name: Run Miri UB check on affected pure Rust crates
+        shell: bash
+        run: cargo ub-check
+
+  sanitize-asan:
+    name: cargo sanitize (asan-ubsan, ubuntu)
+    needs: [changes]
+    if: needs.changes.outputs.sanitize_asan == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    env:
+      CMAKE_GENERATOR: Ninja
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: ./.github/actions/caret-toolchain
+
+      - uses: ./.github/actions/linux-gl-prereqs
+
+      - uses: ./.github/actions/caret-cache-restore
+        with:
+          cargo_home: "false"
+
+      - uses: ./.github/actions/caret-rust-cache
+        with:
+          profile: ci-sanitize-asan
+
+      - uses: ./.github/actions/caret-ccache
+        with:
+          profile: ci-sanitize-asan
+
+      - name: Build and run ASan+UBSan CTest suite
+        shell: bash
+        run: cargo sanitize --profile asan-ubsan
+
+  main-full-tests:
+    name: full workspace nextest (main, ubuntu)
+    needs: [changes]
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: ./.github/actions/caret-toolchain
+
+      - uses: ./.github/actions/linux-gl-prereqs
+
+      - uses: ./.github/actions/caret-cache-restore
+        with:
+          cargo_home: "false"
+
+      - uses: ./.github/actions/caret-rust-cache
+        with:
+          profile: ci-check
+          read_only: "true"
+
+      - uses: ./.github/actions/caret-cargo-tool-cache
+        with:
+          tool: cargo-nextest
+
+      - name: Run full workspace Rust nextest suite on main push
+        shell: bash
+        run: cargo run --locked --package caret-tests -- test-rust --workspace
+
+      - uses: ./.github/actions/caret-cargo-tool-cache
+        if: always()
+        with:
+          tool: cargo-nextest
+          mode: save

@@ -43,7 +43,7 @@ fn main() -> ExitCode {
             Some("native") => coverage::native_coverage(),
             Some(other) => Err(format!("未知 coverage 类型：{other}").into()),
         },
-        Some("sanitize") => sanitize::sanitize(),
+        Some("sanitize") => sanitize::sanitize(arguments.collect()),
         // 对外叫 ub-check：别名 `miri` 会遮蔽 cargo-miri 外部子命令。
         Some("ub-check") => miri::miri(),
         Some("toolchain") => toolchain::run(arguments.collect()),

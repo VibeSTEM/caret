@@ -8,6 +8,7 @@ use crate::paths::{repository_root, target_root};
 
 const CARGO_DENY_VERSION: &str = "0.20.2";
 const CARGO_MACHETE_VERSION: &str = "0.9.2";
+const CARGO_NEXTEST_VERSION: &str = "0.9.152";
 
 pub(super) fn cargo(
     subcommand: &str,
@@ -95,6 +96,10 @@ pub(super) fn run_scanner(description: &str, mut command: Command) -> Result<(),
         )
         .into())
     }
+}
+
+pub(super) fn ensure_cargo_nextest() -> Result<PathBuf, Box<dyn Error>> {
+    ensure_cargo_tool("cargo-nextest", CARGO_NEXTEST_VERSION)
 }
 
 pub(super) fn ensure_cargo_tool(name: &str, version: &str) -> Result<PathBuf, Box<dyn Error>> {

@@ -44,6 +44,8 @@ struct Plan {
     native: bool,
     qml: bool,
     qml_lint: bool,
+    miri: bool,
+    sanitize_asan: bool,
     rust_lint_packages: BTreeSet<String>,
     rust_format_packages: BTreeSet<String>,
     packages_l1: BTreeSet<String>,
@@ -81,6 +83,8 @@ impl Plan {
         println!("native={}", self.native);
         println!("qml={}", self.qml);
         println!("qml_lint={}", self.qml_lint);
+        println!("miri={}", self.miri);
+        println!("sanitize_asan={}", self.sanitize_asan);
         println!(
             "rust_format_packages={}",
             json_array(&self.rust_format_packages)?
@@ -103,54 +107,152 @@ struct Package {
 
 type Packages = BTreeMap<String, Package>;
 
-/// 共享头、构建或生成输入改变时扫描全部消费者；纯源文件只扫描自身。
+/// 共享配置或构建输入改变时扫描全部消费端；源文件、头文件与 CXX bridge 按依赖收敛到受影响 TU。
 #[derive(Debug, PartialEq, Eq)]
 pub(super) enum NativeLintScope {
-    All,
-    Sources(BTreeSet<String>),
+    All {
+        reason: String,
+    },
+    Targeted {
+        sources: BTreeSet<String>,
+        headers: BTreeSet<String>,
+        bridge_headers: BTreeSet<String>,
+        reason: String,
+    },
 }
 
 impl NativeLintScope {
     pub(super) fn is_empty(&self) -> bool {
-        matches!(self, Self::Sources(sources) if sources.is_empty())
+        matches!(
+            self,
+            Self::Targeted {
+                sources,
+                headers,
+                bridge_headers,
+                ..
+            } if sources.is_empty() && headers.is_empty() && bridge_headers.is_empty()
+        )
+    }
+
+    pub(super) fn reason(&self) -> &str {
+        match self {
+            Self::All { reason } | Self::Targeted { reason, .. } => reason,
+        }
     }
 }
 
 pub(super) fn native_lint_scope() -> Result<NativeLintScope, Box<dyn Error>> {
     if force_full_scope() {
-        return Ok(NativeLintScope::All);
+        return Ok(NativeLintScope::All {
+            reason: "CARET_FORCE_FULL=true 强制全量扫描".to_owned(),
+        });
     }
     let root = repository_root()?;
     let paths = changed_paths()?;
     if make_plan(&paths, &root)?.cpp_lint_all {
-        return Ok(NativeLintScope::All);
+        return Ok(NativeLintScope::All {
+            reason: "全局静态分析配置或未知全量路径触发全量扫描".to_owned(),
+        });
     }
-    Ok(native_scope_for_paths(&paths))
+    Ok(native_scope_for_paths(&paths, &root))
 }
 
-fn native_scope_for_paths(paths: &[String]) -> NativeLintScope {
-    let shared_input = paths.iter().any(|path| {
-        let source = Path::new(path);
-        caret_build::database::is_header(source)
-            || Path::new(path)
-                .file_name()
-                .is_some_and(|name| name == ".clang-tidy")
+fn native_scope_for_paths(paths: &[String], root: &Path) -> NativeLintScope {
+    for path in paths {
+        if Path::new(path)
+            .file_name()
+            .is_some_and(|name| name == ".clang-tidy")
+        {
+            return NativeLintScope::All {
+                reason: "修改了 .clang-tidy 全局规则配置".to_owned(),
+            };
+        }
+        if path == "Cargo.toml"
+            || path == "Cargo.lock"
+            || path == "rust-toolchain.toml"
+            || path.starts_with(".cargo/")
             || path.starts_with("crates/caret-build/")
             || path.starts_with("crates/launcher/")
-            || (path.starts_with("crates/caret-ffi/")
-                && (path.ends_with(".rs") || path.ends_with("/Cargo.toml")))
-    });
-    if shared_input {
-        NativeLintScope::All
-    } else {
-        NativeLintScope::Sources(
-            paths
-                .iter()
-                .filter(|path| caret_build::database::is_source(Path::new(path)))
-                .cloned()
-                .collect(),
-        )
+            || path == "crates/caret-ffi/Cargo.toml"
+            || path == "crates/caret-ffi/build.rs"
+        {
+            return NativeLintScope::All {
+                reason: format!("修改了共享构建或 FFI 清单输入 {path}"),
+            };
+        }
     }
+
+    let mut sources = BTreeSet::new();
+    let mut headers = BTreeSet::new();
+    let mut bridge_headers = BTreeSet::new();
+    let mut touched_ffi_rust = false;
+
+    for path in paths {
+        let candidate = Path::new(path);
+        if caret_build::database::is_source(candidate) {
+            sources.insert(path.clone());
+        } else if caret_build::database::is_header(candidate) {
+            headers.insert(path.clone());
+        } else if path.starts_with("crates/caret-ffi/") && path.ends_with(".rs") {
+            touched_ffi_rust = true;
+            if ffi_rust_path_affects_bridge(path, root) {
+                bridge_headers.insert("caret_ffi.h".to_owned());
+                bridge_headers.insert("lib.rs.h".to_owned());
+            }
+        }
+    }
+
+    let reason = if !sources.is_empty() && (!headers.is_empty() || !bridge_headers.is_empty()) {
+        "同时修改了 C++/Objective-C++ 源文件与头文件或 FFI bridge，合并直接与反向 include 依赖"
+            .to_owned()
+    } else if !bridge_headers.is_empty() {
+        "修改了 #[cxx::bridge] 定义，仅检查包含 caret_ffi.h / lib.rs.h 的消费端翻译单元".to_owned()
+    } else if !headers.is_empty() {
+        format!(
+            "修改了 {} 个头文件（{}），按头文件反向依赖筛选消费端翻译单元",
+            headers.len(),
+            display_set(&headers)
+        )
+    } else if !sources.is_empty() {
+        format!(
+            "仅修改了 {} 个直接 C++/Objective-C++ 源文件（跳过无关翻译单元）",
+            sources.len()
+        )
+    } else if touched_ffi_rust {
+        "caret-ffi 仅改动纯 Rust 实现（未影响桥接头或构建脚本），无需扫描 C++ 翻译单元".to_owned()
+    } else {
+        "当前变更不含 C++/Objective-C++ 或头文件输入".to_owned()
+    };
+
+    NativeLintScope::Targeted {
+        sources,
+        headers,
+        bridge_headers,
+        reason,
+    }
+}
+
+fn ffi_rust_path_affects_bridge(path: &str, root: &Path) -> bool {
+    if path == "crates/caret-ffi/src/lib.rs" || path == "crates/caret-ffi/build.rs" {
+        return true;
+    }
+    let full = root.join(path);
+    if !full.is_file() {
+        // 已删除或无法定位的文件可能曾包含 #[cxx::bridge]，保守视为影响生成头。
+        return true;
+    }
+    std::fs::read_to_string(&full)
+        .map(|content| content.contains("cxx::bridge"))
+        .unwrap_or(true)
+}
+
+fn ffi_path_requires_cpp_lint(path: &str, root: &Path) -> bool {
+    let candidate = Path::new(path);
+    path == "crates/caret-ffi/Cargo.toml"
+        || path == "crates/caret-ffi/build.rs"
+        || caret_build::database::is_header(candidate)
+        || caret_build::database::is_source(candidate)
+        || (path.ends_with(".rs") && ffi_rust_path_affects_bridge(path, root))
 }
 
 pub(super) fn is_cmake_path(path: &str) -> bool {
@@ -208,6 +310,14 @@ pub(super) fn qml_lint_needed() -> Result<bool, Box<dyn Error>> {
     }
     let root = repository_root()?;
     Ok(make_plan(&changed_paths()?, &root)?.qml_lint)
+}
+
+pub(super) fn layering_lint_needed() -> Result<bool, Box<dyn Error>> {
+    if force_full_scope() {
+        return Ok(true);
+    }
+    let root = repository_root()?;
+    Ok(make_plan(&changed_paths()?, &root)?.layering)
 }
 
 pub(super) fn cmake_lint_all() -> Result<bool, Box<dyn Error>> {
@@ -283,14 +393,16 @@ pub(super) fn run_scope(arguments: Vec<String>) -> Result<(), Box<dyn Error>> {
     run_rust_packages_set(&selected)?;
     // 全范围验证仍检查调度器自身，即使没有选中文档集成测试所在的包。
     if scope == "all" && plan.rust && !selected.contains("caret-tests") {
-        run_cargo([
-            "test",
-            "--locked",
-            "--package",
-            "caret-tests",
-            "--bin",
-            "caret-tests",
+        let mut command = cargo_nextest_command([
+            "nextest".to_owned(),
+            "run".to_owned(),
+            "--locked".to_owned(),
+            "--package".to_owned(),
+            "caret-tests".to_owned(),
+            "--bin".to_owned(),
+            "caret-tests".to_owned(),
         ])?;
+        command.status_checked("caret-tests 自测")?;
     }
 
     let run_native = scope_runs_native(&scope, &plan);
@@ -312,15 +424,19 @@ pub(super) fn run_scope(arguments: Vec<String>) -> Result<(), Box<dyn Error>> {
     Ok(())
 }
 
-/// 执行 `cargo test-plan` 输出的 package 列表；CI 传入 L1/L2 JSON，本地传入对应集合。
+/// 执行 `cargo test-plan` 输出的 package 列表；CI 传入合并后的 `test_packages` JSON 或 `--workspace`，本地传入对应集合。
 pub(super) fn run_rust_packages(arguments: Vec<String>) -> Result<(), Box<dyn Error>> {
-    let packages_json = arguments
+    let argument = arguments
         .first()
-        .ok_or("用法：cargo run -p caret-tests -- test-rust '<JSON package list>'")?;
+        .ok_or("用法：cargo run -p caret-tests -- test-rust '<JSON package list>|--workspace'")?;
     if arguments.len() != 1 {
-        return Err("test-rust 只接受一个 JSON package 列表".into());
+        return Err("test-rust 只接受一个 JSON package 列表或 --workspace".into());
     }
-    let packages: Vec<String> = serde_json::from_str(packages_json)?;
+    if argument == "--workspace" {
+        let mut command = cargo_nextest_command(workspace_rust_invocation())?;
+        return command.status_checked("全量 workspace Rust 测试");
+    }
+    let packages: Vec<String> = serde_json::from_str(argument)?;
     if packages.iter().any(String::is_empty) {
         return Err("Rust package 列表包含空名称".into());
     }
@@ -328,46 +444,59 @@ pub(super) fn run_rust_packages(arguments: Vec<String>) -> Result<(), Box<dyn Er
     run_rust_packages_set(&packages)
 }
 
+fn workspace_rust_invocation() -> Vec<String> {
+    vec![
+        "nextest".to_owned(),
+        "run".to_owned(),
+        "--locked".to_owned(),
+        "--workspace".to_owned(),
+        "-E".to_owned(),
+        "not (package(caret-tests) & binary(native))".to_owned(),
+    ]
+}
+
 fn run_rust_packages_set(packages: &BTreeSet<String>) -> Result<(), Box<dyn Error>> {
     println!("Rust 测试 package：{}", display_set(packages));
     for arguments in rust_test_invocations(packages) {
-        let mut command = cargo_command(arguments)?;
+        let mut command = cargo_nextest_command(arguments)?;
         command.status_checked("受影响的 Rust 测试")?;
     }
     Ok(())
 }
 
+fn cargo_nextest_command(
+    arguments: impl IntoIterator<Item = String>,
+) -> Result<Command, Box<dyn Error>> {
+    let nextest = crate::command::ensure_cargo_nextest()?;
+    let nextest_bin = nextest
+        .parent()
+        .ok_or("cargo-nextest 路径缺少父目录")?
+        .to_path_buf();
+    let env = caret_build::prepend_path(Vec::new(), vec![nextest_bin])?;
+    let mut command = cargo_command(arguments)?;
+    command.envs(env);
+    Ok(command)
+}
+
 fn rust_test_invocations(packages: &BTreeSet<String>) -> Vec<Vec<String>> {
-    let mut invocations = Vec::new();
-    let regular = packages
-        .iter()
-        .filter(|package| package.as_str() != "caret-tests")
-        .collect::<Vec<_>>();
-    if !regular.is_empty() {
-        let mut arguments = vec!["test".to_owned(), "--locked".to_owned()];
-        for package in regular {
-            arguments.extend(["--package".to_owned(), package.clone()]);
-        }
-        invocations.push(arguments);
+    if packages.is_empty() {
+        return Vec::new();
+    }
+    let mut arguments = vec![
+        "nextest".to_owned(),
+        "run".to_owned(),
+        "--locked".to_owned(),
+    ];
+    for package in packages {
+        arguments.extend(["--package".to_owned(), package.clone()]);
     }
     if packages.contains("caret-tests") {
-        invocations.push(
-            [
-                "test",
-                "--locked",
-                "--package",
-                "caret-tests",
-                "--bin",
-                "caret-tests",
-                "--test",
-                "document",
-            ]
-            .into_iter()
-            .map(str::to_owned)
-            .collect(),
-        );
+        arguments.extend([
+            "-E".to_owned(),
+            "not (package(caret-tests) & binary(native))".to_owned(),
+        ]);
     }
-    invocations
+    vec![arguments]
 }
 
 fn parse_scope_args(arguments: Vec<String>) -> Result<(String, String), Box<dyn Error>> {
@@ -540,16 +669,13 @@ fn make_plan(paths: &[String], root: &Path) -> Result<Plan, Box<dyn Error>> {
             plan.rust = true;
             plan.layering = true;
             if let Some(package) = package_for_path(path, &packages, root) {
-                plan.qml_lint |= package_path_affects_qml_bridge(&package, path);
-                plan.cpp |= package == "caret-ffi"
-                    || package == "caret-build"
-                    || (package == "caret-launcher" && path.ends_with("/build.rs"));
-                plan.cpp_lint |= package == "caret-ffi"
-                    || package == "caret-build"
-                    || (package == "caret-launcher" && path.ends_with("/build.rs"));
-                plan.cmake |= package == "caret-build"
-                    || (package == "caret-launcher" && path.ends_with("/build.rs"));
-                native_dependency_changed |= package_path_requires_native_tests(&package, path);
+                apply_rust_package_native_flags(
+                    &mut plan,
+                    &package,
+                    path,
+                    root,
+                    &mut native_dependency_changed,
+                );
                 rust_source_packages.insert(package.clone());
                 changed_packages.insert(package);
             } else {
@@ -567,16 +693,13 @@ fn make_plan(paths: &[String], root: &Path) -> Result<Plan, Box<dyn Error>> {
         if path.starts_with("crates/") || path.starts_with("tests/rust/") {
             plan.rust = true;
             if let Some(package) = package_for_path(path, &packages, root) {
-                plan.qml_lint |= package_path_affects_qml_bridge(&package, path);
-                plan.cpp |= package == "caret-ffi"
-                    || package == "caret-build"
-                    || (package == "caret-launcher" && path.ends_with("/build.rs"));
-                plan.cpp_lint |= package == "caret-ffi"
-                    || package == "caret-build"
-                    || (package == "caret-launcher" && path.ends_with("/build.rs"));
-                plan.cmake |= package == "caret-build"
-                    || (package == "caret-launcher" && path.ends_with("/build.rs"));
-                native_dependency_changed |= package_path_requires_native_tests(&package, path);
+                apply_rust_package_native_flags(
+                    &mut plan,
+                    &package,
+                    path,
+                    root,
+                    &mut native_dependency_changed,
+                );
                 rust_source_packages.insert(package.clone());
                 changed_packages.insert(package);
             } else {
@@ -594,16 +717,13 @@ fn make_plan(paths: &[String], root: &Path) -> Result<Plan, Box<dyn Error>> {
         if path.starts_with("tests/performance/rust/cpu/") && path.ends_with(".rs") {
             plan.rust = true;
             if let Some(package) = package_for_path(path, &packages, root) {
-                plan.qml_lint |= package_path_affects_qml_bridge(&package, path);
-                plan.cpp |= package == "caret-ffi"
-                    || package == "caret-build"
-                    || (package == "caret-launcher" && path.ends_with("/build.rs"));
-                plan.cpp_lint |= package == "caret-ffi"
-                    || package == "caret-build"
-                    || (package == "caret-launcher" && path.ends_with("/build.rs"));
-                plan.cmake |= package == "caret-build"
-                    || (package == "caret-launcher" && path.ends_with("/build.rs"));
-                native_dependency_changed |= package_path_requires_native_tests(&package, path);
+                apply_rust_package_native_flags(
+                    &mut plan,
+                    &package,
+                    path,
+                    root,
+                    &mut native_dependency_changed,
+                );
                 rust_source_packages.insert(package.clone());
                 changed_packages.insert(package);
             } else {
@@ -815,8 +935,37 @@ fn make_plan(paths: &[String], root: &Path) -> Result<Plan, Box<dyn Error>> {
     }
     plan.rust_lint_packages = rust_source_packages.clone();
     plan.rust_format_packages = rust_source_packages;
+    let packages_union = plan.packages();
+    plan.miri = plan.full
+        || packages_union.contains("caret-app")
+        || packages_union.contains("caret-dsl-core")
+        || paths.iter().any(|path| path == "tests/src/miri.rs");
+    plan.sanitize_asan = plan.full
+        || plan.native
+        || plan.cpp
+        || !plan.native_labels.is_empty()
+        || paths.iter().any(|path| path == "tests/src/sanitize.rs");
     plan.code = plan.rust || plan.cpp || plan.cmake || plan.native || plan.qml;
     Ok(plan)
+}
+
+fn apply_rust_package_native_flags(
+    plan: &mut Plan,
+    package: &str,
+    path: &str,
+    root: &Path,
+    native_dependency_changed: &mut bool,
+) {
+    plan.qml_lint |= package_path_affects_qml_bridge(package, path);
+    plan.cpp |= package == "caret-ffi"
+        || package == "caret-build"
+        || (package == "caret-launcher" && path.ends_with("/build.rs"));
+    plan.cpp_lint |= (package == "caret-ffi" && ffi_path_requires_cpp_lint(path, root))
+        || package == "caret-build"
+        || (package == "caret-launcher" && path.ends_with("/build.rs"));
+    plan.cmake |=
+        package == "caret-build" || (package == "caret-launcher" && path.ends_with("/build.rs"));
+    *native_dependency_changed |= package_path_requires_native_tests(package, path);
 }
 
 fn package_path_affects_qml_bridge(package: &str, path: &str) -> bool {
