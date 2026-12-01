@@ -526,7 +526,19 @@ fn qt_benchmark_format_signal_reaches_the_ci_format_job() -> Result<(), Box<dyn 
         let run = filter["run"]
             .as_str()
             .ok_or("the action filter script is missing")?;
-        assert_eq!(published_format_outputs(run, &outputs)?, outputs);
+        let mut selector_output = Vec::new();
+        write_plan_output(
+            &plan,
+            &[QT_FORMAT_BENCHMARK.into()],
+            true,
+            &mut selector_output,
+        )?;
+        let selector_output = String::from_utf8(selector_output)?;
+        assert_eq!(
+            published_format_outputs(run, &selector_output)?,
+            selector_output,
+            "a recognized narrow path must keep its targeted format plan"
+        );
         for broken_script in [
             r#"echo 'cargo run --package caret-tests -- test-plan --ci >> $GITHUB_OUTPUT'"#,
             r#"git diff | cargo run -p caret-tests -- test-plan --ci >/dev/null # >> "$GITHUB_OUTPUT""#,
@@ -539,6 +551,209 @@ fn qt_benchmark_format_signal_reaches_the_ci_format_job() -> Result<(), Box<dyn 
         }
     }
     Ok(())
+}
+
+#[test]
+fn empty_ci_baseline_keeps_empty_paths_and_enables_full_scope_format() -> Result<(), Box<dyn Error>>
+{
+    let action = parse_workflow_yaml(include_str!(
+        "../../../.github/actions/changed-paths/action.yml"
+    ))?;
+    let workflow = parse_workflow_yaml(include_str!("../../../.github/workflows/ci.yml"))?;
+    assert_eq!(
+        action["outputs"]["full_scope"]["value"]
+            .as_str()
+            .and_then(wrapped_expression_body),
+        Some("steps.filter.outputs.full_scope"),
+        "the action must expose a distinct full-check fallback signal"
+    );
+    assert_eq!(
+        workflow["jobs"]["changes"]["outputs"]["full_scope"]
+            .as_str()
+            .and_then(wrapped_expression_body),
+        Some("steps.filter.outputs.full_scope"),
+        "the changes job must forward the fallback signal"
+    );
+
+    let root = repository_root()?;
+    let empty_plan = make_plan(&[], &root)?;
+    assert!(empty_plan.format && empty_plan.miri && empty_plan.sanitize_asan);
+    let mut empty_outputs = Vec::new();
+    write_plan_output(&empty_plan, &[], true, &mut empty_outputs)?;
+    let empty_outputs = String::from_utf8(empty_outputs)?;
+    assert!(empty_outputs.lines().any(|line| line == "full_scope=true"));
+
+    let narrow = [QT_FORMAT_BENCHMARK.to_owned()];
+    let narrow_plan = make_plan(&narrow, &root)?;
+    let mut narrow_outputs = Vec::new();
+    write_plan_output(&narrow_plan, &narrow, true, &mut narrow_outputs)?;
+    assert!(
+        String::from_utf8(narrow_outputs)?
+            .lines()
+            .any(|line| line == "full_scope=false"),
+        "recognized CI paths keep the selector's narrow job scopes"
+    );
+
+    let mut local_outputs = Vec::new();
+    write_plan_output(&Plan::default(), &[], false, &mut local_outputs)?;
+    let local_outputs = String::from_utf8(local_outputs)?;
+    assert!(
+        !local_outputs
+            .lines()
+            .any(|line| line.starts_with("full_scope="))
+    );
+    assert!(local_outputs.lines().any(|line| line == "format=false"));
+
+    #[cfg(unix)]
+    {
+        let script = filter_step(&action["runs"])?["run"]
+            .as_str()
+            .ok_or("filter script missing")?;
+        for (before, diff_mode) in [
+            ("0000000000000000000000000000000000000000", "empty"),
+            ("abc123", "empty"),
+            ("abc123", "failure"),
+        ] {
+            let published = published_empty_baseline_outputs(script, before, diff_mode)?;
+            assert!(
+                published.lines().any(|line| line == "changed_paths=[]"),
+                "{before}/{diff_mode}: {published}"
+            );
+            assert!(
+                published.lines().any(|line| line == "full_scope=true"),
+                "{before}/{diff_mode}: {published}"
+            );
+        }
+        let unguarded = script.replace(
+            "if [ -n \"$files\" ]; then\n  printf '%s\\n' \"$files\"\nfi | cargo run --quiet --locked --package caret-tests -- test-plan --ci >> \"$GITHUB_OUTPUT\"",
+            "printf '%s\\n' \"$files\" | cargo run --quiet --locked --package caret-tests -- test-plan --ci >> \"$GITHUB_OUTPUT\"",
+        );
+        assert_ne!(unguarded, script, "the action script mutation must match");
+        assert!(
+            published_empty_baseline_outputs(&unguarded, "abc123", "empty").is_err(),
+            "the old unguarded printf must not turn an empty diff into an empty path"
+        );
+    }
+
+    let format = &workflow["jobs"]["format"];
+    assert!(is_format_gate(format["if"].as_str().unwrap_or_default()));
+    assert!(
+        format_check_is_runnable(format),
+        "format job must execute the changed format check with both scope inputs"
+    );
+    let removed = parse_workflow_yaml("runs-on: ubuntu-latest\nsteps: []\n")?;
+    assert!(
+        !format_check_is_runnable(&removed),
+        "a removed format check must fail the route assertion"
+    );
+    let skipped = parse_workflow_yaml(
+        "runs-on: ubuntu-latest\nsteps:\n  - shell: bash\n    if: ${{ false }}\n    env:\n      CARET_CHANGED_PATHS_JSON: ${{ needs.changes.outputs.changed_paths }}\n      CARET_FORCE_FULL: ${{ needs.changes.outputs.full_scope }}\n    run: cargo format --changed --check\n",
+    )?;
+    assert!(
+        !format_check_is_runnable(&skipped),
+        "a skipped format check must fail the route assertion"
+    );
+    for condition in ["false", "${{false}}", "${{ 1 == 2 }}"] {
+        let skipped = parse_workflow_yaml(&format!(
+            "runs-on: ubuntu-latest\nsteps:\n  - if: {condition}\n    env:\n      CARET_CHANGED_PATHS_JSON: ${{{{ needs.changes.outputs.changed_paths }}}}\n      CARET_FORCE_FULL: ${{{{ needs.changes.outputs.full_scope }}}}\n    run: cargo format --changed --check\n"
+        ))?;
+        assert!(
+            !format_check_is_runnable(&skipped),
+            "statically false condition must fail route assertion: {condition}"
+        );
+    }
+    let reordered = parse_workflow_yaml(
+        "runs-on: ubuntu-latest\nsteps:\n  - env:\n      CARET_CHANGED_PATHS_JSON: ${{ needs.changes.outputs.changed_paths }}\n      CARET_FORCE_FULL: ${{ needs.changes.outputs.full_scope }}\n    run: cargo   format --check --changed\n",
+    )?;
+    assert!(
+        format_check_is_runnable(&reordered),
+        "equivalent Cargo argument order and Ubuntu's default Bash shell must be accepted"
+    );
+    Ok(())
+}
+
+fn format_check_is_runnable(job: &yaml_rust2::Yaml) -> bool {
+    job["runs-on"].as_str() == Some("ubuntu-latest")
+        && job["steps"].as_vec().is_some_and(|steps| {
+            steps.iter().any(|step| {
+                is_changed_format_command(step["run"].as_str().unwrap_or_default())
+                    && (step["shell"].is_badvalue() || step["shell"].as_str() == Some("bash"))
+                    && step_runs_on_success(step)
+                    && step["env"]["CARET_CHANGED_PATHS_JSON"]
+                        .as_str()
+                        .and_then(wrapped_expression_body)
+                        == Some("needs.changes.outputs.changed_paths")
+                    && step["env"]["CARET_FORCE_FULL"]
+                        .as_str()
+                        .and_then(wrapped_expression_body)
+                        == Some("needs.changes.outputs.full_scope")
+            })
+        })
+}
+
+fn is_changed_format_command(command: &str) -> bool {
+    let mut words = command.split_whitespace();
+    if words.next() != Some("cargo") || words.next() != Some("format") {
+        return false;
+    }
+    let mut flags = words.collect::<Vec<_>>();
+    flags.sort_unstable();
+    flags == ["--changed", "--check"]
+}
+
+#[cfg(unix)]
+fn published_empty_baseline_outputs(
+    script: &str,
+    before: &str,
+    diff_mode: &str,
+) -> Result<String, Box<dyn Error>> {
+    const HARNESS: &str = r#"
+set -euo pipefail
+git() {
+  [[ $1 == diff ]] || return 20
+  if [[ $DIFF_MODE == failure ]]; then
+    printf '%s\n' 'tests/cpp/benchmark/partial.cpp'
+    return 1
+  fi
+  return 0
+}
+cargo() {
+  [[ $1 == run ]] || return 21
+  local input
+  input=$(cat; printf '\001')
+  [[ $input == $'\001' ]] || return 22
+  printf 'changed_paths=[]\nformat=true\nfull_scope=true\n'
+}
+"#;
+    let timestamp = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH)?;
+    let output_path = std::env::temp_dir().join(format!(
+        "caret-empty-ci-scope-{}-{}",
+        std::process::id(),
+        timestamp.as_nanos()
+    ));
+    std::fs::File::create_new(&output_path)?;
+    let output = std::process::Command::new("/bin/bash")
+        .args(["-c", &format!("{HARNESS}\n{script}")])
+        .env_clear()
+        .env("PATH", "/usr/bin:/bin")
+        .env("GITHUB_OUTPUT", &output_path)
+        .env("EVENT_NAME", "push")
+        .env("BASE_REF", "")
+        .env("BEFORE", before)
+        .env("DIFF_MODE", diff_mode)
+        .output();
+    let published = std::fs::read_to_string(&output_path);
+    std::fs::remove_file(output_path)?;
+    let output = output?;
+    if !output.status.success() {
+        return Err(format!(
+            "action filter script failed ({}): {}",
+            output.status,
+            String::from_utf8_lossy(&output.stderr)
+        )
+        .into());
+    }
+    Ok(published?)
 }
 
 fn parse_workflow_yaml(source: &str) -> Result<yaml_rust2::Yaml, Box<dyn Error>> {
@@ -557,18 +772,22 @@ fn filter_step(job: &yaml_rust2::Yaml) -> Result<&yaml_rust2::Yaml, Box<dyn Erro
                 .find(|step| step["id"].as_str() == Some("filter"))
         })
         .ok_or("filter step is missing")?;
-    let runs_on_success = match &step["if"] {
-        yaml_rust2::Yaml::BadValue | yaml_rust2::Yaml::Boolean(true) => true,
+    if !step_runs_on_success(step) {
+        return Err("the filter step must run on successful jobs".into());
+    }
+    Ok(step)
+}
+
+fn step_runs_on_success(step: &yaml_rust2::Yaml) -> bool {
+    match &step["if"] {
+        yaml_rust2::Yaml::BadValue => true,
+        yaml_rust2::Yaml::Boolean(true) => true,
         yaml_rust2::Yaml::String(condition) => matches!(
             wrapped_expression_body(condition).unwrap_or_else(|| condition.trim()),
             "true" | "success()"
         ),
         _ => false,
-    };
-    if !runs_on_success {
-        return Err("the filter step must run on successful jobs".into());
     }
-    Ok(step)
 }
 
 fn wrapped_expression_body(expression: &str) -> Option<&str> {
@@ -580,12 +799,12 @@ fn wrapped_expression_body(expression: &str) -> Option<&str> {
 }
 
 fn is_format_gate(expression: &str) -> bool {
-    wrapped_expression_body(expression)
-        .unwrap_or(expression)
-        .split_once("==")
-        .is_some_and(|(key, value)| {
+    let expression = wrapped_expression_body(expression).unwrap_or(expression);
+    expression.split("||").any(|condition| {
+        condition.split_once("==").is_some_and(|(key, value)| {
             key.trim() == "needs.changes.outputs.format" && value.trim() == "'true'"
         })
+    })
 }
 
 #[test]

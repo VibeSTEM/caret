@@ -1,9 +1,9 @@
 # 119 — lint-native 收窄 clang-tidy 范围与结果缓存
 
-- 状态：implemented
+- 状态：done
 - 依赖：006、116、118
 - 优先级：P1
-- 创建 / 更新：2026-11-30 / 2026-11-30
+- 创建 / 更新：2026-11-30 / 2026-12-01
 
 ## 目标与背景
 
@@ -48,3 +48,7 @@
 ## 完成摘要
 
 已落地基于 `-MM` 反向依赖的 `clang-tidy` / `include-cleaner` 范围收窄、跨配置结果缓存及按主机核数并发调度，并通过冒烟实跑与反例单测验证。
+
+## 外部验收
+
+[PR #191](https://github.com/VibeSTEM/caret/pull/191) 已合入，Windows 路径断言后续修复 `ea14240c` 在 [Nightly](https://github.com/VibeSTEM/caret/actions/runs/46601290638) 通过。后续 [main CI](https://github.com/VibeSTEM/caret/actions/runs/46651866226) 的缓存、clang-tidy 与 include-cleaner 步骤均通过，定向范围和命中数量见上文冒烟记录。

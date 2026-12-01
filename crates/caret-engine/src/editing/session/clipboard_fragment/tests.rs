@@ -8,9 +8,9 @@ use crate::editing::{
     StoryId, StructureSelection,
 };
 use caret_doc::{
-    Align, Block, BlockEnvironment, BlockEnvironmentKind, Document, InlineEnvironment,
-    InlineEnvironmentKind, InlineMath, NodeId, Paragraph, ParagraphContent, Run, Table, TableCell,
-    TableRow, TextFlow,
+    Align, Block, BlockAlignment, BlockEnvironment, BlockEnvironmentKind, Document,
+    InlineEnvironment, InlineEnvironmentKind, InlineMath, NodeId, Paragraph, ParagraphContent, Run,
+    Table, TableCell, TableRow, TextFlow,
 };
 use caret_math::{MathInputKind, ParsedMath};
 
@@ -1259,6 +1259,139 @@ fn paste_blocks_undoes_and_redoes_the_full_body_snapshot() {
 }
 
 #[test]
+fn local_block_paste_keeps_history_with_a_large_unrelated_body_block() {
+    let local_id = NodeId::generate();
+    let unrelated = "x".repeat(33 * 1024 * 1024);
+    let mut session = session_with_body(vec![
+        paragraph_with(local_id.clone(), "left right"),
+        paragraph_with(NodeId::generate(), &unrelated),
+    ]);
+
+    // Keep an earlier edit in history so this verifies history remains usable
+    // across the paste, not only that the paste itself can be undone.
+    select(&mut session, pos(&local_id, 0), pos(&local_id, 0));
+    session
+        .run(Command::InsertText("!".to_owned()))
+        .unwrap_or_else(|error| panic!("prior edit should succeed: {error}"));
+    let before_paste = session.document().clone();
+    select(&mut session, pos(&local_id, 6), pos(&local_id, 6));
+    session
+        .paste_clipboard_fragment(ClipboardFragment {
+            shape: ClipboardFragmentShape::Blocks,
+            start_clipped: true,
+            end_clipped: true,
+            blocks: vec![
+                paragraph_with(NodeId::generate(), "inserted"),
+                paragraph_with(NodeId::generate(), "tail"),
+            ],
+        })
+        .unwrap_or_else(|error| panic!("local block paste should succeed: {error}"));
+    let pasted = session.document().clone();
+    assert_ne!(pasted, before_paste);
+    assert_eq!(
+        paragraph_text_of(match &pasted.body[0] {
+            Block::Paragraph(paragraph) => paragraph,
+            _ => panic!("local paragraph should remain first"),
+        }),
+        "!left inserted"
+    );
+    assert_eq!(
+        paragraph_text_of(match &pasted.body[1] {
+            Block::Paragraph(paragraph) => paragraph,
+            _ => panic!("pasted tail should remain a paragraph"),
+        }),
+        "tailright"
+    );
+    let Block::Paragraph(unrelated_paragraph) = &pasted.body[2] else {
+        panic!("unrelated large paragraph should remain after local paste");
+    };
+    let ParagraphContent::Text(unrelated_flow) = &unrelated_paragraph.inlines[0] else {
+        panic!("large paragraph should retain text content");
+    };
+    assert_eq!(unrelated_flow.runs[0].text, unrelated);
+
+    session
+        .run(Command::Undo)
+        .unwrap_or_else(|error| panic!("undo paste should succeed: {error}"));
+    assert!(
+        session.document() == &before_paste,
+        "undo paste should restore the complete document"
+    );
+    session
+        .run(Command::Undo)
+        .unwrap_or_else(|error| panic!("undo prior edit should remain available: {error}"));
+    assert_eq!(
+        paragraph_text_of(match &session.document().body[0] {
+            Block::Paragraph(paragraph) => paragraph,
+            _ => panic!("local paragraph should remain first"),
+        }),
+        "left right"
+    );
+    session
+        .run(Command::Redo)
+        .unwrap_or_else(|error| panic!("redo prior edit should succeed: {error}"));
+    session
+        .run(Command::Redo)
+        .unwrap_or_else(|error| panic!("redo paste should succeed: {error}"));
+    assert!(
+        session.document() == &pasted,
+        "redo should restore the complete pasted document"
+    );
+}
+
+#[test]
+fn aligned_block_paste_undo_redo_uses_its_absolute_sibling_index() {
+    let aligned_paragraph = paragraph_with(NodeId::generate(), "label");
+    let Block::Paragraph(aligned_paragraph) = aligned_paragraph else {
+        unreachable!();
+    };
+    let aligned_paragraph_id = aligned_paragraph.id.clone();
+    let environment_id = NodeId::generate();
+    let mut session = session_with_body(vec![
+        paragraph_with(NodeId::generate(), "preceding"),
+        Block::Environment(BlockEnvironment {
+            id: environment_id,
+            kind: BlockEnvironmentKind::Alignment,
+            definition_id: None,
+            props: Default::default(),
+            title: None,
+            children: vec![Block::Paragraph(aligned_paragraph)],
+            alignment: Some(BlockAlignment::Center),
+            extra: Default::default(),
+        }),
+        paragraph_with(NodeId::generate(), "following"),
+    ]);
+    let original = session.document().clone();
+    select(
+        &mut session,
+        pos(&aligned_paragraph_id, 2),
+        pos(&aligned_paragraph_id, 2),
+    );
+    session
+        .paste_clipboard_fragment(ClipboardFragment {
+            shape: ClipboardFragmentShape::Blocks,
+            start_clipped: true,
+            end_clipped: true,
+            blocks: vec![
+                paragraph_with(NodeId::generate(), "first"),
+                paragraph_with(NodeId::generate(), "second"),
+            ],
+        })
+        .unwrap_or_else(|error| panic!("aligned block paste should succeed: {error}"));
+    let after = session.document().clone();
+    assert_ne!(after, original);
+
+    session
+        .run(Command::Undo)
+        .unwrap_or_else(|error| panic!("undo aligned block paste should succeed: {error}"));
+    assert_eq!(session.document(), &original);
+    session
+        .run(Command::Redo)
+        .unwrap_or_else(|error| panic!("redo aligned block paste should succeed: {error}"));
+    assert_eq!(session.document(), &after);
+}
+
+#[test]
 fn paste_blocks_over_document_structure_selection_replaces_covered_blocks() {
     let source_id = NodeId::generate();
     let mut source = session_with_body(vec![paragraph_with(source_id.clone(), "replacement")]);
@@ -1301,9 +1434,18 @@ fn paste_blocks_over_document_structure_selection_replaces_covered_blocks() {
     target
         .select_block_environment(environment_id)
         .unwrap_or_else(|error| panic!("environment selection should be accepted: {error}"));
-    target
+    let before = target.document().clone();
+    let before_selection = target.selection().clone();
+    let before_host_caret = target.host_caret_position.clone();
+    let before_anchor_affinity = target.selection_anchor_visual_affinity;
+    let before_focus_affinity = target.selection_visual_affinity;
+    let generation = target.document_generation();
+    assert!(target.has_structure_selection());
+    let effect = target
         .paste_clipboard_fragment(blocks.fragment)
         .unwrap_or_else(|error| panic!("structure selection paste should succeed: {error}"));
+    assert!(effect.document_changed && effect.selection_changed);
+    assert_eq!(target.document_generation(), generation + 1);
     target
         .document()
         .validate()
@@ -1320,6 +1462,41 @@ fn paste_blocks_over_document_structure_selection_replaces_covered_blocks() {
     assert!(texts.contains(&"one".to_owned()), "texts: {texts:?}");
     assert!(texts.contains(&"two".to_owned()), "texts: {texts:?}");
     assert!(texts.contains(&"survivor".to_owned()), "texts: {texts:?}");
+    let pasted = target.document().clone();
+    let pasted_selection = target.selection().clone();
+    let pasted_host_caret = target.host_caret_position.clone();
+    let pasted_anchor_affinity = target.selection_anchor_visual_affinity;
+    let pasted_focus_affinity = target.selection_visual_affinity;
+    assert!(!target.has_structure_selection());
+
+    target
+        .run(Command::Undo)
+        .unwrap_or_else(|error| panic!("undo should restore the covered environment: {error}"));
+    assert_eq!(target.document(), &before);
+    assert_eq!(target.selection(), &before_selection);
+    assert_eq!(target.host_caret_position, before_host_caret);
+    assert_eq!(
+        target.selection_anchor_visual_affinity,
+        before_anchor_affinity
+    );
+    assert_eq!(target.selection_visual_affinity, before_focus_affinity);
+    assert!(!target.has_structure_selection());
+    assert!(target.can_redo());
+    assert_eq!(target.document_generation(), generation + 2);
+
+    target
+        .run(Command::Redo)
+        .unwrap_or_else(|error| panic!("redo should restore the replacement: {error}"));
+    assert_eq!(target.document(), &pasted);
+    assert_eq!(target.selection(), &pasted_selection);
+    assert_eq!(target.host_caret_position, pasted_host_caret);
+    assert_eq!(
+        target.selection_anchor_visual_affinity,
+        pasted_anchor_affinity
+    );
+    assert_eq!(target.selection_visual_affinity, pasted_focus_affinity);
+    assert!(!target.has_structure_selection());
+    assert_eq!(target.document_generation(), generation + 3);
 }
 
 #[test]
@@ -1632,7 +1809,11 @@ fn block_paste_without_paragraphs_redo_restores_the_same_structure() {
     let paragraph_id = NodeId::generate();
     let mut session = session_with_body(vec![paragraph_with(paragraph_id.clone(), "abc")]);
     select(&mut session, pos(&paragraph_id, 0), pos(&paragraph_id, 3));
-    session
+    let before = session.document().clone();
+    let before_selection = session.selection().clone();
+    let before_host_caret = session.host_caret_position.clone();
+    let generation = session.document_generation();
+    let effect = session
         .paste_clipboard_fragment(ClipboardFragment {
             shape: ClipboardFragmentShape::Blocks,
             start_clipped: false,
@@ -1640,16 +1821,38 @@ fn block_paste_without_paragraphs_redo_restores_the_same_structure() {
             blocks: vec![equation_block("x")],
         })
         .unwrap_or_else(|error| panic!("equation fragment paste should succeed: {error}"));
+    assert!(effect.document_changed && effect.selection_changed);
+    assert_eq!(session.document_generation(), generation + 1);
+    assert!(session.can_undo());
+    let [Block::Equation(_), Block::Paragraph(fallback)] = session.document().body.as_slice()
+    else {
+        panic!("equation-only paste should add one empty caret paragraph");
+    };
+    assert!(paragraph_text_of(fallback).is_empty());
+    assert_eq!(session.selection().anchor, session.selection().focus);
+    assert_eq!(session.selection().focus.paragraph_id, fallback.id);
+    assert_eq!(session.selection().focus.offset, 0);
     let pasted = session.document.clone();
-    let pasted_caret = session.selection().focus.clone();
+    let pasted_selection = session.selection().clone();
+    let pasted_host_caret = session.host_caret_position.clone();
     session
         .run(Command::Undo)
         .unwrap_or_else(|error| panic!("undo should succeed: {error}"));
+    assert_eq!(session.document(), &before);
+    assert_eq!(session.selection(), &before_selection);
+    assert_eq!(session.host_caret_position, before_host_caret);
+    assert_eq!(session.document_generation(), generation + 2);
+    assert!(
+        !session.can_undo(),
+        "paste should be exactly one history edit"
+    );
     session
         .run(Command::Redo)
         .unwrap_or_else(|error| panic!("redo should succeed: {error}"));
-    assert_eq!(session.document, pasted);
-    assert_eq!(session.selection().focus, pasted_caret);
+    assert_eq!(session.document(), &pasted);
+    assert_eq!(session.selection(), &pasted_selection);
+    assert_eq!(session.host_caret_position, pasted_host_caret);
+    assert_eq!(session.document_generation(), generation + 3);
 }
 
 #[test]
@@ -1867,15 +2070,12 @@ fn external_math_paste_falls_back_to_plain_text_when_inline_target_is_unavailabl
 
 #[test]
 fn block_paste_rebuilds_enclosing_environment_prefixes_and_suffixes_with_single_undo() {
-    let inner_start = Paragraph::empty(NodeId::generate());
+    let mut inner_start = Paragraph::empty(NodeId::generate());
     let inner_start_id = inner_start.id.clone();
-    let mut inner_start = inner_start;
     inner_start.inlines.push(text_flow("innerFirst"));
-
     let mut inner_end = Paragraph::empty(NodeId::generate());
     let inner_end_id = inner_end.id.clone();
     inner_end.inlines.push(text_flow("innerSecond"));
-
     let section = Block::Environment(BlockEnvironment {
         id: NodeId::generate(),
         kind: BlockEnvironmentKind::Section,
@@ -1890,13 +2090,11 @@ fn block_paste_rebuilds_enclosing_environment_prefixes_and_suffixes_with_single_
     outer_before.inlines.push(text_flow("before"));
     let mut outer_after = Paragraph::empty(NodeId::generate());
     outer_after.inlines.push(text_flow("after"));
-
     let mut session = session_with_body(vec![
         Block::Paragraph(outer_before),
         section,
         Block::Paragraph(outer_after),
     ]);
-    // 从嵌套 section 内第一段拆前缀、到嵌套 section 内第二段拆后缀，跨越中间结构边界。
     select(&mut session, pos(&inner_start_id, 5), pos(&inner_end_id, 5));
     session
         .paste_clipboard_fragment(ClipboardFragment {
@@ -1908,16 +2106,140 @@ fn block_paste_rebuilds_enclosing_environment_prefixes_and_suffixes_with_single_
                 paragraph_with(NodeId::generate(), "MidB"),
             ],
         })
-        .unwrap_or_else(|error| panic!("nested block fragment paste should succeed: {error}"));
+        .unwrap_or_else(|error| panic!("same-section block paste should succeed: {error}"));
     assert_eq!(
         body_paragraph_texts(&session),
         vec!["before", "innerMidA", "MidBSecond", "after"]
     );
     session
         .run(Command::Undo)
-        .unwrap_or_else(|error| panic!("undo should restore section structure: {error}"));
+        .unwrap_or_else(|error| panic!("undo should restore the section structure: {error}"));
     assert_eq!(
         body_paragraph_texts(&session),
         vec!["before", "innerFirst", "innerSecond", "after"]
+    );
+}
+
+#[test]
+fn block_paste_across_nested_containers_preserves_siblings_and_history_state() {
+    let first_section_id = NodeId::generate();
+    let first_prefix_id = NodeId::generate();
+    let first_start_id = NodeId::generate();
+    let first_section = Block::Environment(BlockEnvironment {
+        id: first_section_id,
+        kind: BlockEnvironmentKind::Section,
+        definition_id: None,
+        props: Default::default(),
+        title: None,
+        children: vec![
+            paragraph_with(first_prefix_id.clone(), "inner-before"),
+            paragraph_with(first_start_id.clone(), "start rest"),
+        ],
+        alignment: None,
+        extra: Default::default(),
+    });
+    let second_section_id = NodeId::generate();
+    let second_end_id = NodeId::generate();
+    let second_suffix_id = NodeId::generate();
+    let second_section = Block::Environment(BlockEnvironment {
+        id: second_section_id,
+        kind: BlockEnvironmentKind::Section,
+        definition_id: None,
+        props: Default::default(),
+        title: None,
+        children: vec![
+            paragraph_with(second_end_id.clone(), "end text"),
+            paragraph_with(second_suffix_id.clone(), "inner-after"),
+        ],
+        alignment: None,
+        extra: Default::default(),
+    });
+    let mut session = session_with_body(vec![
+        paragraph_with(NodeId::generate(), "outer-before"),
+        first_section,
+        equation_block("x"),
+        second_section,
+        paragraph_with(NodeId::generate(), "outer-after"),
+    ]);
+    // The endpoints are in separate nested containers. Their surrounding paragraphs and
+    // the root siblings outside the selected range must survive the replacement.
+    select(
+        &mut session,
+        pos(&first_start_id, 5),
+        pos(&second_end_id, 4),
+    );
+    let before = session.document().clone();
+    let before_selection = session.selection().clone();
+    let before_host_caret = session.host_caret_position.clone();
+    let generation = session.document_generation();
+    session
+        .paste_clipboard_fragment(ClipboardFragment {
+            shape: ClipboardFragmentShape::Blocks,
+            start_clipped: true,
+            end_clipped: true,
+            blocks: vec![
+                paragraph_with(NodeId::generate(), "MidA"),
+                paragraph_with(NodeId::generate(), "MidB"),
+            ],
+        })
+        .unwrap_or_else(|error| panic!("cross-container block paste should succeed: {error}"));
+    assert_eq!(
+        body_paragraph_texts(&session),
+        vec![
+            "outer-before",
+            "inner-before",
+            "start",
+            "MidA",
+            "MidB",
+            "text",
+            "inner-after",
+            "outer-after"
+        ]
+    );
+    session
+        .document()
+        .validate()
+        .unwrap_or_else(|error| panic!("cross-container paste must validate: {error}"));
+    let pasted = session.document().clone();
+    assert!(
+        !pasted
+            .body
+            .iter()
+            .any(|block| matches!(block, Block::Equation(_))),
+        "the display formula between nested endpoint containers is covered by the paste"
+    );
+    let pasted_selection = session.selection().clone();
+    let pasted_host_caret = session.host_caret_position.clone();
+    assert_eq!(session.document_generation(), generation + 1);
+    assert!(session.can_undo());
+
+    session
+        .run(Command::Undo)
+        .unwrap_or_else(|error| panic!("undo should restore both sections: {error}"));
+    assert_eq!(session.document(), &before);
+    assert_eq!(session.selection(), &before_selection);
+    assert_eq!(session.host_caret_position, before_host_caret);
+    assert_eq!(session.document_generation(), generation + 2);
+    assert!(!session.can_undo(), "paste must undo as one history edit");
+
+    session
+        .run(Command::Redo)
+        .unwrap_or_else(|error| panic!("redo should restore both sections: {error}"));
+    assert_eq!(session.document(), &pasted);
+    assert_eq!(session.selection(), &pasted_selection);
+    assert_eq!(session.host_caret_position, pasted_host_caret);
+    assert_eq!(session.document_generation(), generation + 3);
+    assert_eq!(
+        body_paragraph_texts(&session),
+        vec![
+            "outer-before",
+            "inner-before",
+            "start",
+            "MidA",
+            "MidB",
+            "text",
+            "inner-after",
+            "outer-after"
+        ]
     );
 }

@@ -66,6 +66,7 @@ enum LocalBoundary {
 struct BodyPastePlan {
     body: Vec<Block>,
     caret: PasteCaretHint,
+    patch: DocumentPatch,
 }
 
 impl Session {
@@ -95,7 +96,7 @@ impl Session {
         {
             return Err(EditError::ClipboardHostMismatch);
         }
-        let plan = self.plan_block_paste(
+        let mut plan = self.plan_block_paste(
             blocks,
             &start,
             &end,
@@ -123,7 +124,17 @@ impl Session {
                 paragraph_id: paragraph.id.clone(),
                 offset: 0,
             };
-            candidate_document.body.push(Block::Paragraph(paragraph));
+            let sibling_index = candidate_document.body.len();
+            candidate_document
+                .body
+                .push(Block::Paragraph(paragraph.clone()));
+            let fallback_patch = DocumentPatch::BlockRange {
+                container: BlockContainerPath::default(),
+                sibling_index,
+                before: Vec::new(),
+                after: vec![Block::Paragraph(paragraph)],
+            };
+            plan.patch = DocumentPatch::Compound(vec![plan.patch, fallback_patch]);
             candidate_document
                 .validate()
                 .map_err(|error| EditError::InvalidDocument(error.to_string()))?;
@@ -133,7 +144,6 @@ impl Session {
         }
         let (caret, host_caret_position) = caret_result?;
 
-        let before_body = self.document.body.clone();
         let before_state = self.capture_paste_before_state();
         self.document = candidate_document;
         self.refresh_paragraph_topology(|_, index| *index = candidate_paragraph_index);
@@ -154,14 +164,7 @@ impl Session {
         self.clear_math_edit();
         self.pending_inline_style.clear();
         self.advance_history_merge_epoch();
-        self.commit_document_edit(
-            DocumentPatch::Body {
-                before: before_body,
-                after: self.document.body.clone(),
-            },
-            before_state,
-            DocumentEditSnapshot::Body,
-        );
+        self.commit_document_edit(plan.patch, before_state, DocumentEditSnapshot::Body);
         Ok(Effect {
             document_changed: true,
             selection_changed: true,
@@ -290,10 +293,9 @@ impl Session {
     ) -> Result<BodyPastePlan, EditError> {
         let common = common_container_path(start.container(), end.container());
         let children = caret_structure::block_list_by_container(&self.document.body, &common)
-            .ok_or(EditError::InvalidPosition)?
-            .to_vec();
+            .ok_or(EditError::InvalidPosition)?;
         let mut planned = self.rebuild_at_level(
-            &children,
+            children,
             &common,
             start,
             end,
@@ -307,11 +309,18 @@ impl Session {
             planned.caret = fallback_caret(&mut planned.blocks)?;
         }
         let mut body = self.document.body.clone();
-        if let [Block::Paragraph(original)] = children.as_slice()
+        let patch;
+        if let [Block::Paragraph(original)] = children
             && let Some(location) = self.paragraph_index.get(&original.id)
             && let Some((parent, index)) =
                 crate::editing::paragraph_ops::alignment_block_slot(&self.document.body, location)
         {
+            let original_siblings =
+                caret_structure::block_list_by_container(&self.document.body, &parent)
+                    .ok_or(EditError::InvalidPosition)?;
+            let original_aligned = original_siblings
+                .get(index)
+                .ok_or(EditError::InvalidPosition)?;
             let siblings = caret_structure::block_list_by_container_mut(&mut body, &parent)
                 .ok_or(EditError::InvalidPosition)?;
             let Some(Block::Environment(environment)) = siblings.get(index) else {
@@ -328,8 +337,15 @@ impl Session {
                 aligned.children[0] = block.clone();
                 *block = Block::Environment(aligned);
             }
+            patch = compact_block_range(
+                &parent,
+                index,
+                std::slice::from_ref(original_aligned),
+                &planned.blocks,
+            );
             siblings.splice(index..=index, planned.blocks);
         } else {
+            patch = compact_block_range(&common, 0, children, &planned.blocks);
             let target = caret_structure::block_list_by_container_mut(&mut body, &common)
                 .ok_or(EditError::InvalidPosition)?;
             *target = planned.blocks;
@@ -337,6 +353,7 @@ impl Session {
         Ok(BodyPastePlan {
             body,
             caret: planned.caret.ok_or(EditError::InvalidPosition)?,
+            patch,
         })
     }
 
@@ -1138,4 +1155,35 @@ fn common_container_path(
         common = parent;
     }
     common
+}
+
+/// 仅记录粘贴所在容器中实际变化的连续块范围。
+fn compact_block_range(
+    container: &BlockContainerPath,
+    base_sibling_index: usize,
+    before: &[Block],
+    after: &[Block],
+) -> DocumentPatch {
+    let prefix = before
+        .iter()
+        .zip(after)
+        .take_while(|(left, right)| left == right)
+        .count();
+    let before_remaining = before.len() - prefix;
+    let after_remaining = after.len() - prefix;
+    let suffix = before[prefix..]
+        .iter()
+        .rev()
+        .zip(after[prefix..].iter().rev())
+        .take(before_remaining.min(after_remaining))
+        .take_while(|(left, right)| left == right)
+        .count();
+    let before_end = before.len() - suffix;
+    let after_end = after.len() - suffix;
+    DocumentPatch::BlockRange {
+        container: container.clone(),
+        sibling_index: base_sibling_index + prefix,
+        before: before[prefix..before_end].to_vec(),
+        after: after[prefix..after_end].to_vec(),
+    }
 }

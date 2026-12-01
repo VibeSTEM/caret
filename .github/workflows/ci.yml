@@ -73,6 +73,7 @@ jobs:
       native_labels: ${{ steps.filter.outputs.native_labels }}
       full_tests: ${{ steps.filter.outputs.full_tests }}
       changed_paths: ${{ steps.filter.outputs.changed_paths }}
+      full_scope: ${{ steps.filter.outputs.full_scope }}
     steps:
       # 本地 composite action 的解析依赖工作区已有仓库，checkout 必须在
       # 调用前完成；分类需要全量历史取 merge-base/before diff。
@@ -158,6 +159,7 @@ jobs:
         shell: bash
         env:
           CARET_CHANGED_PATHS_JSON: ${{ needs.changes.outputs.changed_paths }}
+          CARET_FORCE_FULL: ${{ needs.changes.outputs.full_scope }}
         run: cargo lint clippy --changed --check
 
   lint-native:
@@ -204,6 +206,7 @@ jobs:
         shell: bash
         env:
           CARET_CHANGED_PATHS_JSON: ${{ needs.changes.outputs.changed_paths }}
+          CARET_FORCE_FULL: ${{ needs.changes.outputs.full_scope }}
         run: cargo lint native-prepare --changed --check
 
       - name: Check Rust and CMake dependency layers
@@ -221,6 +224,7 @@ jobs:
         shell: bash
         env:
           CARET_CHANGED_PATHS_JSON: ${{ needs.changes.outputs.changed_paths }}
+          CARET_FORCE_FULL: ${{ needs.changes.outputs.full_scope }}
         run: cargo lint clang-tidy --changed --no-build --check
 
       - name: Run include-cleaner
@@ -228,6 +232,7 @@ jobs:
         shell: bash
         env:
           CARET_CHANGED_PATHS_JSON: ${{ needs.changes.outputs.changed_paths }}
+          CARET_FORCE_FULL: ${{ needs.changes.outputs.full_scope }}
         run: cargo lint includes --changed --no-build --check
 
       - name: Run cppcheck
@@ -235,6 +240,7 @@ jobs:
         shell: bash
         env:
           CARET_CHANGED_PATHS_JSON: ${{ needs.changes.outputs.changed_paths }}
+          CARET_FORCE_FULL: ${{ needs.changes.outputs.full_scope }}
         run: cargo lint cppcheck --changed --no-build --check
 
       - uses: ./.github/actions/caret-clang-tidy-cache
@@ -298,6 +304,7 @@ jobs:
         shell: bash
         env:
           CARET_CHANGED_PATHS_JSON: ${{ needs.changes.outputs.changed_paths }}
+          CARET_FORCE_FULL: ${{ needs.changes.outputs.full_scope }}
         run: cargo lint cmake --changed --check
 
   format:
@@ -329,6 +336,7 @@ jobs:
         shell: bash
         env:
           CARET_CHANGED_PATHS_JSON: ${{ needs.changes.outputs.changed_paths }}
+          CARET_FORCE_FULL: ${{ needs.changes.outputs.full_scope }}
         run: cargo format --changed --check
 
   runner-tests:

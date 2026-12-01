@@ -1,6 +1,6 @@
 # 125 — CI 格式计划、FFI 错误解码与滚动验证
 
-- 状态：implemented
+- 状态：done
 - 依赖：124
 - 优先级：P1
 - 创建 / 更新：2026-12-01 / 2026-12-01
@@ -34,3 +34,7 @@
 - macOS arm64 上，`cargo test --workspace --locked --offline` 通过 2,144 项 Rust 单测、99 项 Rust 集成测试和 Native 聚合入口。1 项 Rust 测试忽略，CTest 20 项通过。`cargo format --check`、workspace Clippy、`cargo lint --changed --check`、分层检查、`actionlint` 和文档链接检查通过。
 - Rust 与 Native C++ 覆盖率门槛均通过。Rust 函数 85.59%，行 89.21%，全部 13 个受测 crate 达到各自门槛。Native C++ 产品函数 91.80%，行 87.01%。LLVM Native 报告标记了 8 个函数的统计数据不匹配。
 - Terra 分别复核 CI 路由、Qt/FFI 状态和 Qt 滚动验证。Sol 终审基于 `971d8d64` 的完整差异，复核了新增的 CI 依赖断言和恢复失败夹具。评审发现已修复并复验。
+
+## 外部验收
+
+[PR #194](https://github.com/VibeSTEM/caret/pull/194) 的[适用 CI](https://github.com/VibeSTEM/caret/actions/runs/46640363622)通过并合入 `3ad0d7d5`。`check` job 已执行受影响 Rust 测试及 C++、QML 测试，格式与相关 lint 同时通过。
