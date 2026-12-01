@@ -624,13 +624,10 @@ fn empty_ci_baseline_keeps_empty_paths_and_enables_full_scope_format() -> Result
                 "{before}/{diff_mode}: {published}"
             );
         }
-        let unguarded = script.replace(
-            "if [ -n \"$files\" ]; then\n  printf '%s\\n' \"$files\"\nfi | cargo run --quiet --locked --package caret-tests -- test-plan --ci >> \"$GITHUB_OUTPUT\"",
-            "printf '%s\\n' \"$files\" | cargo run --quiet --locked --package caret-tests -- test-plan --ci >> \"$GITHUB_OUTPUT\"",
-        );
-        assert_ne!(unguarded, script, "the action script mutation must match");
+        let unguarded = r#"files=$(git diff --name-only)
+printf '%s\n' "$files" | cargo run --quiet --locked --package caret-tests -- test-plan --ci >> "$GITHUB_OUTPUT""#;
         assert!(
-            published_empty_baseline_outputs(&unguarded, "abc123", "empty").is_err(),
+            published_empty_baseline_outputs(unguarded, "abc123", "empty").is_err(),
             "the old unguarded printf must not turn an empty diff into an empty path"
         );
     }

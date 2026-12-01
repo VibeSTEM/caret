@@ -11,7 +11,6 @@ import Caret.ViewModels
 
 Item {
     id: inputHandler
-    objectName: "documentCanvasPointerHandler"
 
     required property DocumentCanvas canvas
 
@@ -85,7 +84,6 @@ Item {
 
     DragHandler {
         id: selectionDrag
-        objectName: "documentSelectionDrag"
         target: null
         acceptedButtons: Qt.LeftButton
         grabPermissions: PointerHandler.CanTakeOverFromItems | PointerHandler.CanTakeOverFromHandlersOfSameType

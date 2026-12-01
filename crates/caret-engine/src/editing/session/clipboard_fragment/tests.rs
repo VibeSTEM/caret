@@ -402,6 +402,63 @@ fn same_cell_range_copies_paragraph_cuts_and_display_formula_then_pastes_in_cell
 }
 
 #[test]
+fn inline_fragment_pastes_into_same_cell_and_round_trips_history() {
+    let Block::Paragraph(paragraph) = paragraph_with(NodeId::generate(), "ab") else {
+        unreachable!();
+    };
+    let (table_block, ..) = table_block(vec![vec![vec![Block::Paragraph(paragraph.clone())]]]);
+    let Block::Table(table) = &table_block else {
+        unreachable!();
+    };
+    let table = table.clone();
+    let mut session = session_with_body(vec![table_block]);
+
+    select(
+        &mut session,
+        cell_position(&table, &paragraph, 0),
+        cell_position(&table, &paragraph, 1),
+    );
+    let copy = session
+        .copy_clipboard_fragment()
+        .unwrap_or_else(|error| panic!("copying one cell character should succeed: {error}"))
+        .unwrap_or_else(|| panic!("selected cell character should produce a fragment"));
+    assert_eq!(copy.fragment.shape, ClipboardFragmentShape::Inline);
+
+    let insertion = cell_position(&table, &paragraph, 2);
+    select(&mut session, insertion.clone(), insertion.clone());
+    let before = session.document().clone();
+    session
+        .paste_clipboard_fragment(copy.fragment)
+        .unwrap_or_else(|error| panic!("inline fragment should paste in its cell: {error}"));
+
+    let pasted = session.document().clone();
+    let Block::Table(table) = &pasted.body[0] else {
+        unreachable!();
+    };
+    let Block::Paragraph(paragraph) = &table.rows[0].cells[0].blocks[0] else {
+        unreachable!();
+    };
+    assert_eq!(paragraph_text_of(paragraph), "aba");
+    let selection = session.selection().clone();
+    assert_eq!(selection.anchor.story, insertion.story);
+    assert_eq!(selection.focus, selection.anchor);
+    assert_eq!(selection.focus.offset, 3);
+
+    session
+        .run(Command::Undo)
+        .unwrap_or_else(|error| panic!("cell inline paste should undo once: {error}"));
+    assert_eq!(session.document(), &before);
+    assert_eq!(session.selection().anchor, insertion);
+    assert_eq!(session.selection().focus, insertion);
+    assert!(!session.can_undo());
+    session
+        .run(Command::Redo)
+        .unwrap_or_else(|error| panic!("cell inline paste should redo: {error}"));
+    assert_eq!(session.document(), &pasted);
+    assert_eq!(session.selection(), &selection);
+}
+
+#[test]
 fn copying_only_a_cell_paragraph_break_pastes_one_shared_boundary()
 -> Result<(), Box<dyn std::error::Error>> {
     for (left, right) in [("aa", "bb"), ("", "bb"), ("aa", ""), ("", "")] {

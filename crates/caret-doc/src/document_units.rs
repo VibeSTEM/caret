@@ -17,10 +17,12 @@ impl DocumentUnits {
 
     /// 将 Rust 排版字号转回文档的 u16 百分之一 pt 表示。
     pub fn points_to_font_size_centipoints(points: f32) -> Option<u16> {
-        let centipoints = f64::from(points) * Self::CENTIPOINTS_PER_POINT;
-        if !centipoints.is_finite() || centipoints < 1.0 || centipoints > f64::from(u16::MAX) {
+        let minimum_points = Self::centipoints_to_points(1) as f32;
+        let maximum_points = Self::max_font_size_points() as f32;
+        if !(minimum_points..=maximum_points).contains(&points) {
             return None;
         }
+        let centipoints = f64::from(points) * Self::CENTIPOINTS_PER_POINT;
         #[expect(
             clippy::cast_possible_truncation,
             reason = "字号已校验并四舍五入到 u16 范围"
@@ -61,5 +63,28 @@ mod tests {
         ] {
             assert_eq!(DocumentUnits::points_to_font_size_centipoints(points), None);
         }
+    }
+
+    #[test]
+    fn font_size_conversion_preserves_document_endpoints_and_rejects_adjacent_floats() {
+        let minimum_points = DocumentUnits::centipoints_to_points(1) as f32;
+        let maximum_points = DocumentUnits::max_font_size_points() as f32;
+
+        assert_eq!(
+            DocumentUnits::points_to_font_size_centipoints(minimum_points),
+            Some(1)
+        );
+        assert_eq!(
+            DocumentUnits::points_to_font_size_centipoints(maximum_points),
+            Some(u16::MAX)
+        );
+        assert_eq!(
+            DocumentUnits::points_to_font_size_centipoints(minimum_points.next_down()),
+            None,
+        );
+        assert_eq!(
+            DocumentUnits::points_to_font_size_centipoints(maximum_points.next_up()),
+            None,
+        );
     }
 }

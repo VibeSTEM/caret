@@ -136,12 +136,13 @@ fn windows_asan_probe_binary_comes_from_the_ctest_manifest() -> Result<(), Strin
     let manifest = serde_json::json!({
         "tests": [{
             "name": "App.Version",
-            "command": ["C:/build/app/caret.exe", "--version"]
+            "command": ["cmake", "-DCARET_APP_EXECUTABLE=C:/build with spaces/app/caret.exe",
+                        "-DCARET_APP_VERSION=0.1.0", "-P", "check-cli-version.cmake"]
         }]
     });
     let binary =
         windows_asan_probe_binary_from_manifest(&manifest).map_err(|error| error.to_string())?;
-    assert_eq!(binary, Path::new("C:/build/app/caret.exe"));
+    assert_eq!(binary, Path::new("C:/build with spaces/app/caret.exe"));
     Ok(())
 }
 

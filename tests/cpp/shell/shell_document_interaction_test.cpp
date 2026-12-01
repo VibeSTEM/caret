@@ -935,8 +935,6 @@ class DocumentInteractionFixture {
     caret::DocumentCanvas* canvas = nullptr;
     caret::LayoutViewModel* layout_view_model = nullptr;
     QObject* scroller = nullptr;
-    QObject* selection_drag = nullptr;
-    QObject* pointer_handler = nullptr;
     QString error;
 };
 
@@ -1006,11 +1004,8 @@ bool DocumentInteractionFixture::initialize(QSize size, const QString& active_th
     }
     canvas = surface->findChild<caret::DocumentCanvas*>(QStringLiteral("documentCanvas"));
     scroller = surface->findChild<QObject*>(QStringLiteral("documentScroller"));
-    selection_drag = surface->findChild<QObject*>(QStringLiteral("documentSelectionDrag"));
-    pointer_handler = surface->findChild<QObject*>(QStringLiteral("documentCanvasPointerHandler"));
-    if (canvas == nullptr || scroller == nullptr || selection_drag == nullptr ||
-        pointer_handler == nullptr) {
-        error = QStringLiteral("PageSurface 缺少文档画布或指针处理子项");
+    if (canvas == nullptr || scroller == nullptr) {
+        error = QStringLiteral("PageSurface 缺少文档画布或滚动视口");
         return false;
     }
     window.resize(size);
@@ -2307,8 +2302,7 @@ void ShellDocumentInteractionTest::tableDragSelectsAcrossUnevenCells() {
     QMouseEvent move(QEvent::MouseMove, end, end, fixture.window.mapToGlobal(end.toPoint()),
                      Qt::NoButton, Qt::LeftButton, Qt::NoModifier);
     QCoreApplication::sendEvent(&fixture.window, &move);
-    QTRY_VERIFY_WITH_TIMEOUT(fixture.pointer_handler->property("selectionDragActive").toBool(),
-                             3000);
+    QTRY_VERIFY_WITH_TIMEOUT(!fixture.canvas->caretPreviewGeometry().isEmpty(), 3000);
     QTRY_COMPARE_WITH_TIMEOUT(model->selectionRects(), table_rect, 3000);
     QTest::mouseRelease(&fixture.window, Qt::LeftButton, Qt::NoModifier, end.toPoint());
     QTRY_COMPARE_WITH_TIMEOUT(fixture.canvas->selectionRects(), table_rect, 3000);
@@ -2854,8 +2848,6 @@ void ShellDocumentInteractionTest::dragSelectionCommitsSameRustSelectionProjecti
     QVERIFY(!drag_preview_start.isEmpty());
     QVERIFY(!drag_end.isEmpty());
     QVERIFY(fixture.scroller != nullptr);
-    QVERIFY(fixture.selection_drag != nullptr);
-    QVERIFY(fixture.pointer_handler != nullptr);
     const qreal drag_scroll_y = fixture.scroller->property("contentY").toReal();
     const QPointF drag_preview_start_window = documentStopWindowPoint(fixture, drag_preview_start);
     const QPointF drag_end_window = documentStopWindowPoint(fixture, drag_end);
@@ -2868,22 +2860,11 @@ void ShellDocumentInteractionTest::dragSelectionCommitsSameRustSelectionProjecti
                           fixture.window.mapToGlobal(drag_end_point), Qt::NoButton, Qt::LeftButton,
                           Qt::NoModifier);
     QCoreApplication::sendEvent(&fixture.window, &drag_move);
-    QTRY_VERIFY_WITH_TIMEOUT(fixture.selection_drag->property("active").toBool(), 3000);
-    const QVariantMap preview_anchor = fixture.pointer_handler->property("dragAnchor").toMap();
-    const QVariantMap preview_focus = fixture.pointer_handler->property("dragFocus").toMap();
-    QVERIFY(!preview_anchor.isEmpty());
-    QVERIFY(!preview_focus.isEmpty());
-    QVERIFY(preview_anchor.value(QStringLiteral("position"))
-                .toMap()
-                .value(QStringLiteral("offsetUtf8")) !=
-            preview_focus.value(QStringLiteral("position"))
-                .toMap()
-                .value(QStringLiteral("offsetUtf8")));
-    QTRY_COMPARE_WITH_TIMEOUT(
-        fixture.canvas->caretPreviewGeometry().value(QStringLiteral("xPt")).toReal(),
-        preview_focus.value(QStringLiteral("xPt")).toReal(), 3000);
+    QTRY_VERIFY_WITH_TIMEOUT(!fixture.canvas->caretPreviewGeometry().isEmpty(), 3000);
+    QCOMPARE(fixture.canvas->caretPreviewGeometry().value(QStringLiteral("xPt")).toReal(),
+             drag_end.value(QStringLiteral("xPt")).toReal());
     QCOMPARE(fixture.canvas->caretPreviewGeometry().value(QStringLiteral("pageIndex")).toInt(),
-             preview_focus.value(QStringLiteral("pageIndex")).toInt());
+             drag_end.value(QStringLiteral("pageIndex")).toInt());
     QCOMPARE(fixture.canvas->inputMethodQuery(Qt::ImCursorRectangle).toRectF(),
              ime_caret_before_drag);
     // 正文拖选在拖动中直接提交同一 Rust 选区投影；预览矩形列表保持为空，画布消费
@@ -2936,18 +2917,11 @@ void ShellDocumentInteractionTest::reverseDragMovesInputMethodCaretToFocus() {
                                   fixture.window.mapToGlobal(drag_preview_start_window.toPoint()),
                                   Qt::NoButton, Qt::LeftButton, Qt::NoModifier);
     QCoreApplication::sendEvent(&fixture.window, &reverse_drag_move);
-    QTRY_VERIFY_WITH_TIMEOUT(fixture.selection_drag->property("active").toBool(), 3000);
-    const QVariantMap reverse_focus = fixture.pointer_handler->property("dragFocus").toMap();
-    QCOMPARE(reverse_focus.value(QStringLiteral("position"))
-                 .toMap()
-                 .value(QStringLiteral("offsetUtf8"))
-                 .toString(),
-             QStringLiteral("0"));
-    QTRY_COMPARE_WITH_TIMEOUT(
-        fixture.canvas->caretPreviewGeometry().value(QStringLiteral("xPt")).toReal(),
-        reverse_focus.value(QStringLiteral("xPt")).toReal(), 3000);
+    QTRY_VERIFY_WITH_TIMEOUT(!fixture.canvas->caretPreviewGeometry().isEmpty(), 3000);
+    QCOMPARE(fixture.canvas->caretPreviewGeometry().value(QStringLiteral("xPt")).toReal(),
+             stops.preview_start.value(QStringLiteral("xPt")).toReal());
     // 正文拖选在拖动中提交选区，输入法光标随之移动到反向拖动焦点，而不是冻结在原位。
-    const QPointF reverse_focus_content = documentStopPoint(fixture, reverse_focus);
+    const QPointF reverse_focus_content = documentStopPoint(fixture, stops.preview_start);
     QTRY_COMPARE_WITH_TIMEOUT(
         qRound(fixture.canvas->inputMethodQuery(Qt::ImCursorRectangle).toRectF().x()),
         qRound(reverse_focus_content.x()), 3000);
@@ -2963,7 +2937,7 @@ void ShellDocumentInteractionTest::reverseDragMovesInputMethodCaretToFocus() {
                               0, 3000);
     QVERIFY(fixture.canvas->caretPreviewGeometry().isEmpty());
     QCOMPARE(fixture.canvas->caretGeometry().value(QStringLiteral("xPt")).toReal(),
-             reverse_focus.value(QStringLiteral("xPt")).toReal());
+             stops.preview_start.value(QStringLiteral("xPt")).toReal());
 }
 
 void ShellDocumentInteractionTest::clipboardCopyPasteUsesRustSelectionProjection() {
@@ -3007,13 +2981,11 @@ void ShellDocumentInteractionTest::selectionDragFromExistingSelectionPublishesCa
                           fixture.window.mapToGlobal(drag_end_window.toPoint()), Qt::NoButton,
                           Qt::LeftButton, Qt::NoModifier);
     QCoreApplication::sendEvent(&fixture.window, &drag_move);
-    QTRY_VERIFY_WITH_TIMEOUT(fixture.pointer_handler->property("selectionDragActive").toBool(),
-                             3000);
+    QTRY_VERIFY_WITH_TIMEOUT(!fixture.canvas->caretPreviewGeometry().isEmpty(), 3000);
     QVERIFY(!fixture.layout_view_model->selectionRects().isEmpty());
     QTRY_VERIFY_WITH_TIMEOUT(!fixture.canvas->selectionRects().isEmpty(), 3000);
     QTest::mouseRelease(&fixture.window, Qt::LeftButton, Qt::NoModifier, drag_end_window.toPoint());
-    QTRY_VERIFY_WITH_TIMEOUT(!fixture.pointer_handler->property("selectionDragActive").toBool(),
-                             3000);
+    QTRY_VERIFY_WITH_TIMEOUT(fixture.canvas->caretPreviewGeometry().isEmpty(), 3000);
     QTRY_VERIFY_WITH_TIMEOUT(!fixture.canvas->selectionRects().isEmpty(), 3000);
 }
 
@@ -3122,47 +3094,38 @@ void ShellDocumentInteractionTest::crossPageDragPreviewIncludesIntermediatePages
         fixture.layout_view_model->dragHitMap(2).value(QStringLiteral("stops")).toList();
     QVERIFY(!first_stops.isEmpty());
     QVERIFY(!third_stops.isEmpty());
-    fixture.pointer_handler->setProperty(
-        "dragSnapshot",
-        QVariantMap{
-            {QStringLiteral("documentGeneration"), fixture.layout_view_model->documentGeneration()},
-            {QStringLiteral("fontGeneration"), fixture.layout_view_model->fontGeneration()},
-            {QStringLiteral("sessionId"), fixture.layout_view_model->sessionId()},
-            {QStringLiteral("layoutRevision"),
-             QString::number(fixture.layout_view_model->layoutRevision())}});
-    const QVariant first_point =
-        QVariant::fromValue(documentStopPoint(fixture, first_stops.first().toMap()));
+    const QPointF first = documentStopWindowPoint(fixture, first_stops.first().toMap());
     const QVariantMap third_stop = third_stops.first().toMap();
-    const QVariant third_point = QVariant::fromValue(fixture.canvas->documentToContent(
+    const QPointF third_content = fixture.canvas->documentToContent(
         2, QPointF(third_stop.value(QStringLiteral("xPt")).toReal(),
-                   third_stop.value(QStringLiteral("y0Pt")).toReal() + 3.0)));
-    QCOMPARE(fixture.canvas->hitTestPage(third_point.toPointF())
-                 .value(QStringLiteral("pageIndex"))
-                 .toInt(),
-             2);
-    QVERIFY(QMetaObject::invokeMethod(fixture.pointer_handler, "updateDragPreview",
-                                      Q_ARG(QVariant, first_point),
-                                      Q_ARG(QVariant, QVariant(true))));
-    QVERIFY(QMetaObject::invokeMethod(fixture.pointer_handler, "updateDragPreview",
-                                      Q_ARG(QVariant, third_point),
-                                      Q_ARG(QVariant, QVariant(false))));
-    QVERIFY(!fixture.pointer_handler->property("dragAnchor").toMap().isEmpty());
-    // 正文拖选在拖动中提交同一选区投影；跨页范围直接来自 LayoutViewModel.selectionRects。
-    const QVariantList cross_page_preview = fixture.layout_view_model->selectionRects();
-    QVERIFY(std::any_of(
-        cross_page_preview.cbegin(), cross_page_preview.cend(), [](const QVariant& rectangle) {
-            return rectangle.toMap().value(QStringLiteral("pageIndex")).toInt() == 1;
-        }));
-    fixture.pointer_handler->setProperty("selectionDragActive", true);
-    QTRY_VERIFY_WITH_TIMEOUT(!fixture.canvas->selectionRects().isEmpty(), 3000);
-    QVERIFY(!fixture.canvas->caretPreviewGeometry().isEmpty());
+                   third_stop.value(QStringLiteral("y0Pt")).toReal() + 3.0));
+    QTest::mousePress(&fixture.window, Qt::LeftButton, Qt::NoModifier, first.toPoint());
+    const QPointF first_move =
+        first + QPointF(QGuiApplication::styleHints()->startDragDistance() + 1, 0);
+    QMouseEvent start_move(QEvent::MouseMove, first_move, first_move,
+                           fixture.window.mapToGlobal(first_move.toPoint()), Qt::NoButton,
+                           Qt::LeftButton, Qt::NoModifier);
+    QCoreApplication::sendEvent(&fixture.window, &start_move);
+    QTRY_VERIFY_WITH_TIMEOUT(!fixture.canvas->caretPreviewGeometry().isEmpty(), 3000);
+    QVERIFY(fixture.scroller->setProperty("contentY",
+                                          third_content.y() - fixture.window.height() / 2.0));
+    const QPointF third = fixture.canvas->mapToItem(fixture.window.contentItem(), third_content);
+    QVERIFY(fixture.window.contentItem()->contains(third));
+    QMouseEvent move(QEvent::MouseMove, third, third, fixture.window.mapToGlobal(third.toPoint()),
+                     Qt::NoButton, Qt::LeftButton, Qt::NoModifier);
+    QCoreApplication::sendEvent(&fixture.window, &move);
+    QTRY_VERIFY_WITH_TIMEOUT(!fixture.canvas->caretPreviewGeometry().isEmpty(), 3000);
+    const QVariantList rectangles = fixture.canvas->selectionRects();
+    QVERIFY(std::any_of(rectangles.cbegin(), rectangles.cend(), [](const QVariant& rectangle) {
+        return rectangle.toMap().value(QStringLiteral("pageIndex")).toInt() == 1;
+    }));
     QVERIFY(fixture.layout_view_model->insertText(QStringLiteral("x"))
                 .value(QStringLiteral("valid"))
                 .toBool());
-    QTRY_VERIFY_WITH_TIMEOUT(fixture.pointer_handler->property("dragFocus").toMap().isEmpty(),
-                             3000);
+    QTRY_VERIFY_WITH_TIMEOUT(fixture.canvas->caretPreviewGeometry().isEmpty(), 3000);
+    QTest::mouseRelease(&fixture.window, Qt::LeftButton, Qt::NoModifier, third.toPoint());
     QVERIFY(fixture.canvas->selectionPreviewRects().isEmpty());
-    QVERIFY(fixture.canvas->caretPreviewGeometry().isEmpty());
+    QVERIFY(fixture.canvas->selectionRects().isEmpty());
 }
 
 void ShellDocumentInteractionTest::mathTextDragUsesSharedPreviewAndCommitProtocol() {
@@ -3237,8 +3200,6 @@ void ShellDocumentInteractionTest::mathTextDragUsesSharedPreviewAndCommitProtoco
     window.requestActivate();
     canvas->forceActiveFocus(Qt::OtherFocusReason);
     QTRY_VERIFY_WITH_TIMEOUT(canvas->hasActiveFocus(), 3000);
-    QObject* selection_drag = fixture.selection_drag;
-    QObject* pointer_handler = fixture.pointer_handler;
 
     const QVariantMap hit_map = view_model->dragHitMap(0);
     QVERIFY2(hit_map.value(QStringLiteral("valid")).toBool(),
@@ -3482,13 +3443,7 @@ void ShellDocumentInteractionTest::mathTextDragUsesSharedPreviewAndCommitProtoco
     QMouseEvent drag_move(QEvent::MouseMove, end_window, end_window, window.mapToGlobal(end_point),
                           Qt::NoButton, Qt::LeftButton, Qt::NoModifier);
     QCoreApplication::sendEvent(&window, &drag_move);
-    QTRY_VERIFY_WITH_TIMEOUT(selection_drag->property("active").toBool(), 3000);
-    const QVariantMap drag_anchor = pointer_handler->property("dragAnchor").toMap();
-    const QVariantMap drag_focus = pointer_handler->property("dragFocus").toMap();
-    QVERIFY(!drag_anchor.isEmpty());
-    QVERIFY(!drag_focus.isEmpty());
-    QCOMPARE(drag_anchor.value(QStringLiteral("domainId")).toString(),
-             start.value(QStringLiteral("domainId")).toString());
+    QTRY_VERIFY_WITH_TIMEOUT(!canvas->caretPreviewGeometry().isEmpty(), 3000);
     QTRY_VERIFY_WITH_TIMEOUT(!view_model->selectionRects().isEmpty(), 3000);
     QVERIFY(canvas->selectionPreviewRects().isEmpty());
     QTest::mouseRelease(&window, Qt::LeftButton, Qt::NoModifier, end_window.toPoint());
@@ -3513,14 +3468,7 @@ void ShellDocumentInteractionTest::mathTextDragUsesSharedPreviewAndCommitProtoco
                                   window.mapToGlobal(start_window.toPoint()), Qt::NoButton,
                                   Qt::LeftButton, Qt::NoModifier);
     QCoreApplication::sendEvent(&window, &body_to_math_move);
-    QTRY_VERIFY_WITH_TIMEOUT(selection_drag->property("active").toBool(), 3000);
-    QCOMPARE(pointer_handler->property("dragFocus")
-                 .toMap()
-                 .value(QStringLiteral("position"))
-                 .toMap()
-                 .value(QStringLiteral("kind"))
-                 .toString(),
-             QStringLiteral("math"));
+    QTRY_VERIFY_WITH_TIMEOUT(!canvas->caretPreviewGeometry().isEmpty(), 3000);
     QTRY_VERIFY_WITH_TIMEOUT(!view_model->selectionRects().isEmpty(), 3000);
     QTest::mouseRelease(&window, Qt::LeftButton, Qt::NoModifier, start_window.toPoint());
     // 跨正文与行内公式内部的结构选区同样不能生成完整片段，复制失败保留剪贴板。
@@ -3562,16 +3510,7 @@ void ShellDocumentInteractionTest::mathTextDragUsesSharedPreviewAndCommitProtoco
                                         window.mapToGlobal(body_window.toPoint()), Qt::NoButton,
                                         Qt::LeftButton, Qt::NoModifier);
     QCoreApplication::sendEvent(&window, &structural_to_text_move);
-    QTRY_VERIFY_WITH_TIMEOUT(selection_drag->property("active").toBool(), 3000);
-    const QVariantMap structural_anchor = pointer_handler->property("dragAnchor").toMap();
-    QVERIFY(!structural_anchor.isEmpty());
-    QCOMPARE(structural_anchor.value(QStringLiteral("domainId")).toString(),
-             QStringLiteral("body"));
-    QCOMPARE(structural_anchor.value(QStringLiteral("position"))
-                 .toMap()
-                 .value(QStringLiteral("kind"))
-                 .toString(),
-             QStringLiteral("mathTree"));
+    QTRY_VERIFY_WITH_TIMEOUT(!canvas->caretPreviewGeometry().isEmpty(), 3000);
     QVERIFY(canvas->selectionPreviewRects().isEmpty());
     QTRY_VERIFY_WITH_TIMEOUT(!view_model->selectionRects().isEmpty(), 3000);
     QTest::mouseRelease(&window, Qt::LeftButton, Qt::NoModifier, body_window.toPoint());
@@ -3582,35 +3521,38 @@ void ShellDocumentInteractionTest::mathTextDragUsesSharedPreviewAndCommitProtoco
     QCOMPARE(QGuiApplication::clipboard()->text(), clipboard_before_tree_copy);
     QCOMPARE(view_model->documentGeneration(), QStringLiteral("0"));
 
-    QTest::mouseClick(&window, Qt::LeftButton, Qt::NoModifier, start_window.toPoint());
+    QTest::mouseClick(&window, Qt::LeftButton, Qt::NoModifier, body_left_window.toPoint());
     QInputMethodEvent preedit(QStringLiteral("ni"), {});
     QCoreApplication::sendEvent(canvas, &preedit);
     QTRY_VERIFY_WITH_TIMEOUT(!view_model->compositionRects().isEmpty(), 3000);
-    QTest::mousePress(&window, Qt::LeftButton, Qt::NoModifier, start_window.toPoint());
-    QMouseEvent preedit_drag(QEvent::MouseMove, end_window, end_window,
-                             window.mapToGlobal(end_window.toPoint()), Qt::NoButton, Qt::LeftButton,
-                             Qt::NoModifier);
-    QCoreApplication::sendEvent(&window, &preedit_drag);
-    QTRY_VERIFY_WITH_TIMEOUT(selection_drag->property("active").toBool(), 3000);
-    QTRY_VERIFY_WITH_TIMEOUT(!pointer_handler->property("dragAnchor").toMap().isEmpty(), 3000);
-    QTest::mouseRelease(&window, Qt::LeftButton, Qt::NoModifier, end_window.toPoint());
-    QTRY_VERIFY_WITH_TIMEOUT(!view_model->selectionRects().isEmpty(), 3000);
-    pointer_handler->setProperty("selectionDragActive", true);
-    pointer_handler->setProperty("dragRebasePending", true);
-    pointer_handler->setProperty(
-        "dragRebaseIdentity",
-        QVariantMap{
-            {QStringLiteral("documentGeneration"), view_model->documentGeneration()},
-            {QStringLiteral("fontGeneration"), view_model->fontGeneration()},
-            {QStringLiteral("sessionId"), view_model->sessionId()},
-            {QStringLiteral("layoutRevision"), QString::number(view_model->layoutRevision())}});
+    QTest::mousePress(&window, Qt::LeftButton, Qt::NoModifier, body_left_window.toPoint());
+    // 在打开操作结束忙碌状态的同步通知中触发拖选。安装新会话前不让事件循环
+    // 消费预编辑取消排入的延迟回调，以覆盖旧选区随后被恢复的时序。
+    bool dragged = false;
+    QObject drag_context;
+    QObject::connect(view_model, &caret::LayoutViewModel::documentFileChanged, &drag_context, [&] {
+        if (view_model->documentFileBusy() || dragged)
+            return;
+        dragged = true;
+        QVERIFY(!view_model->compositionRects().isEmpty());
+        QMouseEvent preedit_drag(QEvent::MouseMove, body_right_window, body_right_window,
+                                 window.mapToGlobal(body_right_window.toPoint()), Qt::NoButton,
+                                 Qt::LeftButton, Qt::NoModifier);
+        QCoreApplication::sendEvent(&window, &preedit_drag);
+        QVERIFY(view_model->compositionRects().isEmpty());
+        QVERIFY(!canvas->caretPreviewGeometry().isEmpty());
+    });
     const QVariantMap replacement_open_result = view_model->openDocument(path);
     QVERIFY2(replacement_open_result.value(QStringLiteral("valid")).toBool(),
              qPrintable(replacement_open_result.value(QStringLiteral("error")).toString()));
     QTRY_COMPARE_WITH_TIMEOUT(open_finished.size(), 2, 5000);
     QVERIFY(open_finished.last().at(0).toBool());
-    QVERIFY(!pointer_handler->property("dragRebasePending").toBool());
-    QVERIFY(pointer_handler->property("dragAnchor").toMap().isEmpty());
+    QVERIFY(dragged);
+    QCoreApplication::processEvents();
+    QVERIFY(canvas->caretPreviewGeometry().isEmpty());
+    QVERIFY(view_model->selectionRects().isEmpty());
+    QTest::mouseRelease(&window, Qt::LeftButton, Qt::NoModifier, body_right_window.toPoint());
+    QVERIFY(view_model->selectionRects().isEmpty());
 }
 
 void ShellDocumentInteractionTest::emptyInlineMathFocusRendersInsertionSlotAcrossZoom() {

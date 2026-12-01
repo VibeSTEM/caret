@@ -220,8 +220,15 @@ fn windows_asan_probe_binary_from_manifest(
         })
         .and_then(|test| test.get("command"))
         .and_then(serde_json::Value::as_array)
-        .and_then(|command| command.first())
-        .and_then(serde_json::Value::as_str)
+        .and_then(|command| {
+            command
+                .iter()
+                .filter_map(serde_json::Value::as_str)
+                .find_map(|arg| {
+                    arg.strip_prefix("-DCARET_APP_EXECUTABLE=")
+                        .filter(|path| !path.is_empty())
+                })
+        })
         .ok_or("CTest 未注册 App.Version executable")?;
     Ok(binary.into())
 }
