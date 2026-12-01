@@ -53,6 +53,7 @@ jobs:
     timeout-minutes: 30
     outputs:
       code: ${{ steps.filter.outputs.code }}
+      format: ${{ steps.filter.outputs.format }}
       cargo_deps: ${{ steps.filter.outputs.cargo_deps }}
       rust: ${{ steps.filter.outputs.rust }}
       rust_lint_packages: ${{ steps.filter.outputs.rust_lint_packages }}
@@ -302,7 +303,7 @@ jobs:
   format:
     name: cargo format (ubuntu)
     needs: [changes]
-    if: needs.changes.outputs.code == 'true'
+    if: needs.changes.outputs.format == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:

@@ -1,6 +1,6 @@
 # Task 索引
 
-更新日期：2026-11-30。非平凡改动先从[模板](task/_template.md)建 task，在本索引登记，然后再动代码。行为规格在[架构](architecture/README.md)和[规范](standards/README.md)。2026-10-25 删去未执行的旧队列，现行任务从 001 重新编号。
+更新日期：2026-12-01。非平凡改动先从[模板](task/_template.md)建 task，在本索引登记，然后再动代码。行为规格在[架构](architecture/README.md)和[规范](standards/README.md)。2026-10-25 删去未执行的旧队列，现行任务从 001 重新编号。
 
 ## 使用方式
 
@@ -155,5 +155,6 @@
 | 121 | CI | [CI 前移条件 Miri、条件 Linux ASan/UBSan 与 main 全量 nextest](task/121-ci-pr-miri-asan-and-main-nextest.md) | P1 | 117、118、120 | M | implemented |
 | 122 | 性能 | [Nightly Rust CPU 基准准备成本优化、3 分片并行与 cron 错峰](task/122-nightly-rust-cpu-perf-optimization.md) | P2 | 034、041 | M | implemented |
 | 123 | 覆盖率与发布 | [覆盖率逐 crate 门槛、纳入 caret-build、补测与每周打包演练](task/123-coverage-ratchet-and-package-schedule.md) | P1 | 006 | M | implemented |
+| 124 | 质量清理 | [主题切换验证、格式路由与保存完成](task/124-health-followup.md) | P1 | 115 | S | done |
 
 分类描述任务主题；里程碑和实施边界写在对应任务中。任务拆分、状态变更及执行记录以各任务文档为准。
