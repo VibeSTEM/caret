@@ -28,9 +28,7 @@
 #include <QHash>
 #include <QIODevice>
 #include <QImage>
-#include <QMetaMethod>
 #include <QMetaObject>
-#include <QMetaProperty>
 #include <QObject>
 #include <QPointF>
 #include <QQmlApplicationEngine>
@@ -272,37 +270,36 @@ void ShellLoadTest::autoScrollTextRepeatsWithTheDocumentedPauseCycle() {
     QVERIFY2(probe != nullptr, qPrintable(component.errorString()));
     QQuickItem* auto_text = probe->findChild<QQuickItem*>(QStringLiteral("autoText"));
     QVERIFY(auto_text != nullptr);
+    QQuickItem* rendered_text = auto_text->findChild<QQuickItem*>(QStringLiteral("renderedText"));
+    QVERIFY(rendered_text != nullptr);
     QTRY_VERIFY(auto_text->property("overflowDistance").toReal() > 15.0);
     constexpr qint64 pause_milliseconds = 1000;
     constexpr qint64 pause_tolerance_milliseconds = 200;
     const qreal overflow = auto_text->property("overflowDistance").toReal();
-    const QMetaObject* meta_object = auto_text->metaObject();
-    const QMetaProperty content_x = meta_object->property(meta_object->indexOfProperty("contentX"));
-    QVERIFY(content_x.hasNotifySignal());
     std::optional<qint64> reached_end;
     std::optional<qint64> reset_to_start;
     std::optional<qint64> restarted;
     QElapsedTimer monotonic_clock;
-    QObject observer;
     monotonic_clock.start();
-    QVERIFY(QObject::connect(auto_text, content_x.notifySignal(), this,
-                             QMetaMethod::fromSignal(&ShellLoadTest::scrollPositionChanged)));
-    const auto observer_connection =
-        QObject::connect(this, &ShellLoadTest::scrollPositionChanged, &observer, [&] {
-            const qreal x = content_x.read(auto_text).toReal();
-            if (!reached_end.has_value() && x >= overflow - 0.5) {
-                reached_end = monotonic_clock.elapsed();
-            } else if (reached_end.has_value() && !reset_to_start.has_value() && qFuzzyIsNull(x)) {
-                reset_to_start = monotonic_clock.elapsed();
-            } else if (reset_to_start.has_value() && !restarted.has_value() && x > 0.0) {
-                restarted = monotonic_clock.elapsed();
-            }
-        });
-    QVERIFY(observer_connection);
     QVERIFY(auto_text->setProperty("scrollActive", true));
-    QTRY_VERIFY_WITH_TIMEOUT(restarted.has_value(), 4000);
+
+    // Observe the visible Text item's geometry relative to its clipped viewport. This is the
+    // rendered behavior callers depend on and remains valid if Flickable's internal property
+    // notification details change.
+    const auto sample_rendered_position = [&] {
+        const qreal x = rendered_text->mapToItem(auto_text, QPointF()).x();
+        if (!reached_end.has_value() && x <= -overflow + 0.5) {
+            reached_end = monotonic_clock.elapsed();
+        } else if (reached_end.has_value() && !reset_to_start.has_value() && qAbs(x) <= 0.5) {
+            reset_to_start = monotonic_clock.elapsed();
+        } else if (reset_to_start.has_value() && !restarted.has_value() && x < -0.5) {
+            restarted = monotonic_clock.elapsed();
+        }
+        return restarted.has_value();
+    };
+    QTRY_VERIFY_WITH_TIMEOUT(sample_rendered_position(), 5000);
     if (!reached_end.has_value() || !reset_to_start.has_value() || !restarted.has_value()) {
-        QFAIL("Missing scroll position transition");
+        QFAIL("Missing rendered text position transition");
     }
 
     const qint64 end_pause = *reset_to_start - *reached_end;

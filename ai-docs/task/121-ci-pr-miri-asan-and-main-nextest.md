@@ -1,9 +1,9 @@
 # 121 — CI 前移条件 Miri、条件 Linux ASan/UBSan 与 main 全量 nextest
 
-- 状态：implemented
+- 状态：done
 - 依赖：117、118、120
 - 优先级：P1
-- 创建 / 更新：2026-11-30 / 2026-11-30
+- 创建 / 更新：2026-11-30 / 2026-12-01
 
 ## 目标与背景
 
@@ -45,3 +45,7 @@
 ## 完成摘要
 
 已在 `ci.yml` 增加条件 `miri`、条件 `sanitize-asan` 并行 job 及 `main` push 全量 `nextest`，同时完善 `cargo sanitize --profile` 与对应选择器单测。
+
+## 外部验收
+
+[PR #195 CI](https://github.com/VibeSTEM/caret/actions/runs/46650337463) 的 Miri 与 Linux ASan+UBSan 均实际执行并通过。合入后的 [main CI](https://github.com/VibeSTEM/caret/actions/runs/46651866226) 全量 workspace nextest 通过。无关路径的选择边界由调度单测覆盖。

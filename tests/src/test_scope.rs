@@ -320,8 +320,7 @@ pub(super) fn print_plan(arguments: Vec<String>) -> Result<(), Box<dyn Error>> {
     } else {
         make_plan(&paths, &root)?
     };
-    plan.write_github_outputs(io::stdout().lock())?;
-    println!("changed_paths={}", serde_json::to_string(&paths)?);
+    write_plan_output(&plan, &paths, ci_input, io::stdout().lock())?;
     eprintln!(
         "测试选择：L1={}；L2={}；CTest labels={}；完整回退={}",
         display_set(&plan.packages_l1),
@@ -329,6 +328,20 @@ pub(super) fn print_plan(arguments: Vec<String>) -> Result<(), Box<dyn Error>> {
         display_set(&plan.native_labels),
         plan.full
     );
+    Ok(())
+}
+
+fn write_plan_output(
+    plan: &Plan,
+    paths: &[String],
+    ci_input: bool,
+    mut output: impl Write,
+) -> Result<(), Box<dyn Error>> {
+    plan.write_github_outputs(&mut output)?;
+    if ci_input {
+        writeln!(output, "full_scope={}", paths.is_empty())?;
+    }
+    writeln!(output, "changed_paths={}", serde_json::to_string(paths)?)?;
     Ok(())
 }
 

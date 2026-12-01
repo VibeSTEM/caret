@@ -1,9 +1,9 @@
 # 120 — ThemeService Miri 替身与 Miri ignore 审查
 
-- 状态：implemented
+- 状态：done
 - 依赖：113
 - 优先级：P1
-- 创建 / 更新：2026-11-30 / 2026-11-30
+- 创建 / 更新：2026-11-30 / 2026-12-01
 
 ## 目标与背景
 
@@ -46,3 +46,7 @@
 ## 完成摘要
 
 已实现仅在 `cfg(miri)` 生效的编译期内置主题替身并完成全部 320 项 Miri ignore 审查与防回涨门禁（基线降至 306）。
+
+## 外部验收
+
+[PR #191](https://github.com/VibeSTEM/caret/pull/191) 合入前的 Ubuntu Miri 检查通过，包含同一实现的 [Nightly Miri](https://github.com/VibeSTEM/caret/actions/runs/46601290638) 再次通过。

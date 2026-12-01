@@ -1,9 +1,9 @@
 # 116 — qmllint、layering 并入 lint-native 共用构建
 
-- 状态：implemented
+- 状态：done
 - 依赖：006
 - 优先级：P1
-- 创建 / 更新：2026-11-30 / 2026-11-30
+- 创建 / 更新：2026-11-30 / 2026-12-01
 
 ## 目标与背景
 
@@ -51,3 +51,7 @@
 ## 完成摘要
 
 已合并 `lint-qmllint`、`lint-layering` 至 `lint-native`，实现共享单次构建且互不阻塞的诊断报告；同步更新 `ai-docs/standards/ci.md` 与 `testing.md`。
+
+## 外部验收
+
+[PR #191](https://github.com/VibeSTEM/caret/pull/191) 的合并门禁通过。后续 [main CI](https://github.com/VibeSTEM/caret/actions/runs/46651866226) 的 `lint-native` 在一次构建准备后分别通过分层、qmllint、clang-tidy、include-cleaner 与 cppcheck。

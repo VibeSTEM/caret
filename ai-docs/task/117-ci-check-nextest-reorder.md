@@ -1,9 +1,9 @@
 # 117 — check 编译重排与单次 nextest 调用
 
-- 状态：implemented
+- 状态：done
 - 依赖：006
 - 优先级：P1
-- 创建 / 更新：2026-11-30 / 2026-11-30
+- 创建 / 更新：2026-11-30 / 2026-12-01
 
 ## 目标与背景
 
@@ -44,3 +44,7 @@
 ## 完成摘要
 
 已完成 `check` job 的 `cargo check --benches` 前置、单次 `cargo nextest run` 聚合调度及后置复用的 `cargo build`，并补充 `command` / `test_scope` 单测与文档更新。
+
+## 外部验收
+
+[PR #191](https://github.com/VibeSTEM/caret/pull/191) 已合入。后续 [main CI](https://github.com/VibeSTEM/caret/actions/runs/46651866226) 的 `check` job 中，benches 检查、选中包的 nextest 调度、Rust 构建与独立的 Native 测试步骤均执行成功。

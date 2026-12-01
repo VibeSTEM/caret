@@ -90,7 +90,7 @@ Math 形状（公式内部连续 MathFlow/MathText 局部选区裁切与粘贴�
 
 片段裁切、节点身份重映射或新旧版本解释不完整会导致结构损失或目标文档 ID 冲突。实现遇到不能完整验证的节点时在写文档前拒绝；纯文本回退供非 Caret 应用读取，不能用于掩盖 Caret 专用载荷的失败。
 
-已记录的 v1 边界：公式内部局部选区暂不生成 Math 片段（显式 `clipboard.host_mismatch`）；携带源主题模板引用的片段粘贴到不同主题文档会被整文档校验拒绝（不静默丢字段）；`validate_for_safe_preview` 跳过主题模板解析是片段跨主题传输的必要取舍；空定界符（如 `\(\)`）会被识别为空公式片段；`ExplicitBreak` 在 Blocks 纯文本投影中仅作为块分隔，不生成页断占位。Blocks 全量 body 补丁使撤销校验依赖 before/after 快照全等，若未来编辑路径改写 body 形态需同步维护。
+已记录的 v1 边界：公式内部局部选区暂不生成 Math 片段（显式 `clipboard.host_mismatch`）；携带源主题模板引用的片段粘贴到不同主题文档会被整文档校验拒绝（不静默丢字段）；`validate_for_safe_preview` 跳过主题模板解析是片段跨主题传输的必要取舍；空定界符（如 `\(\)`）会被识别为空公式片段；`ExplicitBreak` 在 Blocks 纯文本投影中仅作为块分隔，不生成页断占位。[127](127-clipboard-ci-followup.md) 将 Blocks 撤销校验收窄到实际替换的块范围及必要的补位段落。
 
 ## 决策与工作记录
 

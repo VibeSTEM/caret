@@ -1,9 +1,9 @@
 # 118 — CI 引入 rust-cache 与 ccache 编译缓存
 
-- 状态：implemented
+- 状态：done
 - 依赖：006
 - 优先级：P1
-- 创建 / 更新：2026-11-30 / 2026-11-30
+- 创建 / 更新：2026-11-30 / 2026-12-01
 
 ## 目标与背景
 
@@ -43,3 +43,7 @@
 ## 完成摘要
 
 已接入外部依赖只读/main-save 的 `Swatinem/rust-cache@v2` 与按需开启的 `ccache`（保留托管 LLVM 校验与 `CACHEDIR.TAG` 契约），并完成跨平台 Windows/Unix 分词与 `CMP0141` 修正。
+
+## 外部验收
+
+[PR #191](https://github.com/VibeSTEM/caret/pull/191) 已合入。[main CI](https://github.com/VibeSTEM/caret/actions/runs/46651866226) 中 Ubuntu 的 rust-cache、ccache 及构建步骤成功，[Nightly](https://github.com/VibeSTEM/caret/actions/runs/46601290638) 的 Windows、Linux 和 macOS 工作区构建及测试均通过。

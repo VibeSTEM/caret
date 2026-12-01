@@ -115,11 +115,11 @@
 | 081 | 编辑交互 | [Block/Inline 共享三态焦点仲裁](task/081-host-three-state-caret-arbitration.md) | P0 | 071、074、077 | M | done |
 | 082 | 架构 | [共享文档位置、全序与宿主定位](task/082-shared-document-position-and-order.md) | P1 | 071、074、077、081 | M | done |
 | 083 | 编辑交互 | [跨宿主选区、编辑事务与几何投影](task/083-cross-host-selection-and-transactions.md) | P1 | 071、074、077、081、082 | L | done |
-| 084 | 文档模型 | [行内与数学内容形状及容器边界](task/084-document-content-shapes-and-boundaries.md) | P1 | 025、032、081、082 | L | implemented |
+| 084 | 文档模型 | [行内与数学内容形状及容器边界](task/084-document-content-shapes-and-boundaries.md) | P1 | 025、032、081、082 | L | done |
 | 085 | 文档存储 | [已知节点严格字段与消费者校验](task/085-strict-document-schema-validation.md) | P1 | 093 | L | done |
 | 086 | 画布几何 | [行内对象边界选区几何修正](task/086-inline-box-selection-geometry.md) | P1 | 030、044、068 | S | done |
 | 087 | 数学排版 | [空 InlineMath 行内推进与聚焦高亮契约](task/087-empty-inline-math-advance-and-highlight.md) | P1 | 044、072、074 | M | done |
-| 088 | 数学排版 | [收敛空 InlineMath 插入槽与正文命中优先级](task/088-unify-empty-inline-math-hit-slot.md) | P2 | 087、069 | S | implemented |
+| 088 | 数学排版 | [收敛空 InlineMath 插入槽与正文命中优先级](task/088-unify-empty-inline-math-hit-slot.md) | P2 | 087、069 | S | done |
 | 089 | 行内格式 | [InlineEnvironment 普通 Backspace 清理语义](task/089-inline-environment-backspace-cleanup.md) | P1 | 031、044、075 | S | done |
 | 090 | 画布交互 | [拖选跨公式块/块环境的实时预览](task/090-drag-selection-live-preview.md) | P1 | 027、031、044、083 | M | done |
 | 091 | 剪贴板 | [富剪贴板与数学片段接入](task/091-rich-clipboard-integration.md) | P1 | 083、092 | M | done |
@@ -138,7 +138,7 @@
 | 104 | 工具链 | [Rust 1.100 与质量清理的后续项](task/104-rust-1-100-followups.md) | P2 | 103 | M | done |
 | 105 | 剪贴板 | [剪贴板 Math 形状、错误呈现与跨平台验证](task/105-clipboard-math-range-and-platform.md) | P2 | 091 | M | planned |
 | 106 | 表格 | [表格接入共享宿主交互与编辑几何](task/106-table-shared-host-interaction.md) | P1 | 045、046、076、080、082、083、027 | L | done |
-| 107 | 排版 | [共享块对齐与公式对齐点](task/107-shared-block-alignment.md) | P2 | 021、026、044、062、068、080、106 | L | implemented |
+| 107 | 排版 | [共享块对齐与公式对齐点](task/107-shared-block-alignment.md) | P2 | 021、026、044、062、068、080、106 | L | done |
 | 108 | 质量清理 | [保存替换、拖选与历史的质量整改](task/108-brooks-health-fixes.md) | P1 | 083、099、106 | M | done |
 | 109 | 质量清理 | [恢复准备、拖选安装与撤销回归](task/109-recovery-selection-history.md) | P1 | 085、108 | M | done |
 | 110 | 质量清理 | [已知节点 ID 与保存恢复边界](task/110-known-node-ids-and-save-recovery.md) | P1 | 085、099、109 | M | done |
@@ -147,16 +147,17 @@
 | 113 | 质量清理 | [Nightly Miri 与编辑器边界清理](task/113-nightly-miri-and-editor-cleanup.md) | P1 | 085、112 | M | done |
 | 114 | 质量清理 | [恢复会话事务与定向测试调度](task/114-recovery-and-test-routing.md) | P1 | 006、109、113 | S | done |
 | 115 | 质量清理 | [编辑排期、保存基线与候选行滚动测试](task/115-edit-lifecycle-and-test-cleanup.md) | P1 | 037、099、114 | S | done |
-| 116 | CI | [qmllint、layering 并入 lint-native 共用构建](task/116-ci-merge-lint-jobs.md) | P1 | 006 | S | implemented |
-| 117 | CI | [check 编译重排与单次 nextest 调用](task/117-ci-check-nextest-reorder.md) | P1 | 006 | S | implemented |
-| 118 | CI | [CI 引入 rust-cache 与 ccache 编译缓存](task/118-ci-rust-ccache-cache.md) | P1 | 006 | M | implemented |
-| 119 | CI/Lint | [lint-native 收窄 clang-tidy 范围与结果缓存](task/119-lint-native-clang-tidy-scope-cache.md) | P1 | 006、116、118 | M | implemented |
-| 120 | Miri | [ThemeService Miri 替身与 Miri ignore 审查](task/120-miri-theme-stub-and-ignore-audit.md) | P1 | 113 | M | implemented |
-| 121 | CI | [CI 前移条件 Miri、条件 Linux ASan/UBSan 与 main 全量 nextest](task/121-ci-pr-miri-asan-and-main-nextest.md) | P1 | 117、118、120 | M | implemented |
-| 122 | 性能 | [Nightly Rust CPU 基准准备成本优化、3 分片并行与 cron 错峰](task/122-nightly-rust-cpu-perf-optimization.md) | P2 | 034、041 | M | implemented |
+| 116 | CI | [qmllint、layering 并入 lint-native 共用构建](task/116-ci-merge-lint-jobs.md) | P1 | 006 | S | done |
+| 117 | CI | [check 编译重排与单次 nextest 调用](task/117-ci-check-nextest-reorder.md) | P1 | 006 | S | done |
+| 118 | CI | [CI 引入 rust-cache 与 ccache 编译缓存](task/118-ci-rust-ccache-cache.md) | P1 | 006 | M | done |
+| 119 | CI/Lint | [lint-native 收窄 clang-tidy 范围与结果缓存](task/119-lint-native-clang-tidy-scope-cache.md) | P1 | 006、116、118 | M | done |
+| 120 | Miri | [ThemeService Miri 替身与 Miri ignore 审查](task/120-miri-theme-stub-and-ignore-audit.md) | P1 | 113 | M | done |
+| 121 | CI | [CI 前移条件 Miri、条件 Linux ASan/UBSan 与 main 全量 nextest](task/121-ci-pr-miri-asan-and-main-nextest.md) | P1 | 117、118、120 | M | done |
+| 122 | 性能 | [Nightly Rust CPU 基准准备成本优化、3 分片并行与 cron 错峰](task/122-nightly-rust-cpu-perf-optimization.md) | P2 | 034、041 | M | done |
 | 123 | 覆盖率与发布 | [覆盖率逐 crate 门槛、纳入 caret-build、补测与每周打包演练](task/123-coverage-ratchet-and-package-schedule.md) | P1 | 006 | M | implemented |
 | 124 | 质量清理 | [主题切换验证、格式路由与保存完成](task/124-health-followup.md) | P1 | 115 | S | done |
-| 125 | 质量清理 | [CI 格式计划、FFI 错误解码与滚动验证](task/125-health-followup.md) | P1 | 124 | S | implemented |
+| 125 | 质量清理 | [CI 格式计划、FFI 错误解码与滚动验证](task/125-health-followup.md) | P1 | 124 | S | done |
 | 126 | 质量清理 | [公式删除、增量 lint 与行为测试](task/126-health-followup.md) | P1 | 106、125 | M | done |
+| 127 | 质量清理 | [块粘贴历史、CI 全量回退与滚动验证](task/127-clipboard-ci-followup.md) | P1 | 006、018、091、126 | M | done |
 
 分类描述任务主题；里程碑和实施边界写在对应任务中。任务拆分、状态变更及执行记录以各任务文档为准。

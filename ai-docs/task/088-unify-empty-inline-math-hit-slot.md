@@ -1,9 +1,9 @@
 # 088 — 收敛空 InlineMath 插入槽与正文命中优先级
 
-- 状态：implemented
+- 状态：done
 - 依赖：087、069
 - 优先级：P2
-- 创建 / 更新：2026-11-12 / 2026-11-12
+- 创建 / 更新：2026-11-12 / 2026-12-01
 
 ## 目标与背景
 
@@ -71,4 +71,8 @@
 
 ## 完成摘要
 
-空公式点击与焦点高亮共用 engine 解析的实际树光标、字号和页面可见槽。普通空格式复用同一套槽位投影，正文优先与垂直结构命中容差保持。跨平台窗口验收由 [069](069-math-interaction-and-platform-acceptance.md) 跟进，本轮 PR CI 待执行。
+空公式点击与焦点高亮共用 engine 解析的实际树光标、字号和页面可见槽。普通空格式复用同一套槽位投影，正文优先与垂直结构命中容差保持。跨平台窗口验收由 [069](069-math-interaction-and-platform-acceptance.md) 跟进。
+
+## 外部验收
+
+[PR #171](https://github.com/VibeSTEM/caret/pull/171) 的适用 CI 已通过并合入 `6008ceb2`，空 InlineMath 实窗复验见 [106](106-table-shared-host-interaction.md#brooks-health-后续优化)。[069](069-math-interaction-and-platform-acceptance.md) 继续负责跨平台交互验收。
