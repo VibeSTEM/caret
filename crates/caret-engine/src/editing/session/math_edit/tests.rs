@@ -7,7 +7,7 @@ use super::text_branch::{text_source_boundary_from_map, text_source_range_from_m
 use super::*;
 use crate::editing::{
     DocumentCaretPosition, HostCaretKind, HostCaretLocalPosition, HostCaretPosition,
-    MathCaretCoordinate, SessionCaretSnapshot,
+    MathCaretCoordinate, SessionCaretSnapshot, StoryId,
 };
 
 fn test_error(error: impl std::fmt::Display) -> EditError {

@@ -136,10 +136,9 @@ impl Session {
         let before_body = self.document.body.clone();
         let before_state = self.capture_paste_before_state();
         self.document = candidate_document;
-        self.paragraph_index = candidate_paragraph_index;
+        self.refresh_paragraph_topology(|_, index| *index = candidate_paragraph_index);
         self.structure_index =
             std::sync::Arc::new(caret_structure::StructureIndex::build(&self.document));
-        self.text_map_cache.clear();
         let affinity = match caret.affinity {
             Affinity::Upstream => crate::VisualAffinity::Upstream,
             Affinity::Downstream => crate::VisualAffinity::Downstream,

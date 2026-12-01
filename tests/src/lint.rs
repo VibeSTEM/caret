@@ -12,7 +12,7 @@ use crate::build::{build_benchmark_moc, build_launcher, run_qmllint};
 use crate::command::{cargo, cargo_scanner, run, run_scanner};
 use crate::format::run_cmake_tool;
 use crate::paths::{native_build_dir, repository_root, target_root};
-use crate::test_scope::{NativeLintScope, is_cmake_path};
+use crate::test_scope::{ChangedLintAction, NativeLintScope};
 
 pub(super) fn lint(
     tool: Option<&str>,
@@ -111,7 +111,7 @@ pub(super) fn lint(
             lint(Some("clippy"), true, false, &[])
         }
         Some("machete") => cargo_scanner("machete", []),
-        Some("cmake") if changed => run_changed_cmake_lint(),
+        Some("cmake") if changed => run_selected_changed_cmake_lint(),
         Some("cmake") => run_cmake_lint(),
         Some("native-prepare") => run_native_prepare(changed),
         Some("layering") if no_build => crate::layering::check(),
@@ -162,15 +162,17 @@ fn lint_changed(check: bool) -> Result<(), Box<dyn Error>> {
         println!("变更 lint：没有变更路径");
         return Ok(());
     }
-    let rust_packages = crate::test_scope::changed_lint_packages()?;
-    if !rust_packages.is_empty() {
+    let lint_plan = crate::test_scope::changed_lint_plan(&paths, repository_root()?)?;
+    if !lint_plan.rust_packages.is_empty() {
         run_changed_clippy(check)?;
         lint(Some("machete"), check, false, &[])?;
     }
 
-    if paths.iter().any(|path| is_layering_path(path)) {
-        run_changed_cmake_lint()?;
-        crate::layering::check()?;
+    for action in lint_plan.actions() {
+        match action {
+            ChangedLintAction::CMake { all } => run_changed_cmake_lint(&paths, all)?,
+            ChangedLintAction::Layering => crate::layering::check()?,
+        }
     }
 
     let native_scope = active_native_scope(crate::test_scope::native_lint_scope()?, false);
@@ -192,13 +194,6 @@ fn lint_changed(check: bool) -> Result<(), Box<dyn Error>> {
         run_qmllint()?;
     }
     Ok(())
-}
-
-fn is_layering_path(path: &str) -> bool {
-    is_cmake_path(path)
-        || path == "Cargo.toml"
-        || path.ends_with("/Cargo.toml")
-        || path == "Cargo.lock"
 }
 
 fn run_changed_clippy(check: bool) -> Result<(), Box<dyn Error>> {
@@ -232,12 +227,18 @@ fn run_cmake_lint() -> Result<(), Box<dyn Error>> {
     run_cmake_tool("cmake-lint", &[])
 }
 
-fn run_changed_cmake_lint() -> Result<(), Box<dyn Error>> {
-    if crate::test_scope::force_full_scope() || crate::test_scope::cmake_lint_all()? {
+fn run_selected_changed_cmake_lint() -> Result<(), Box<dyn Error>> {
+    let paths = crate::test_scope::changed_paths()?;
+    let plan = crate::test_scope::changed_lint_plan(&paths, repository_root()?)?;
+    run_changed_cmake_lint(&paths, plan.cmake_all)
+}
+
+fn run_changed_cmake_lint(paths: &[String], cmake_all: bool) -> Result<(), Box<dyn Error>> {
+    if crate::test_scope::force_full_scope() || cmake_all {
         return run_cmake_lint();
     }
     let root = repository_root()?;
-    let files = crate::test_scope::changed_paths()?
+    let files = paths
         .iter()
         .map(|path| root.join(path))
         .filter(|path| {

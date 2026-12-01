@@ -52,6 +52,8 @@ Flickable {
 
     Text {
         id: displayText
+        // 稳定的可见文本角色，供调用方观察实际渲染位置。
+        objectName: "renderedText"
         height: root.height
         color: root.textColor
         font.pixelSize: root.fontPixelSize

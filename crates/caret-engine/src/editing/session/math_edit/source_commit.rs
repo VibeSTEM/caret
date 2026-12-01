@@ -31,182 +31,188 @@ impl Session {
             MathEditTarget::Inline {
                 paragraph_id,
                 math_id,
-            } => {
-                let story = self
-                    .story_for_paragraph(&paragraph_id)
-                    .ok_or_else(|| EditError::UnknownParagraph(paragraph_id.to_string()))?;
-                let position = Pos {
-                    story,
-                    paragraph_id: paragraph_id.clone(),
-                    offset: 0,
-                    affinity: Affinity::Downstream,
-                };
-                let mut paragraph = self.paragraph_for(&position)?.clone();
-                let start = inline_math_slots(&paragraph)?
-                    .into_iter()
-                    .find(|(_, id)| *id == math_id)
-                    .map(|(start, _)| start)
-                    .ok_or(EditError::InvalidPosition)?;
-                let before_selection = self.selection.clone();
-                let before_visual_affinity = self.selection_visual_affinity;
-                let before_states = history::paragraph_states_for_ids(
-                    &self.document,
-                    &self.paragraph_index,
-                    [paragraph_id.clone()],
-                );
-                TextMap::new(&paragraph)?.delete_range(
-                    &mut paragraph,
-                    start,
-                    start + OBJECT_REPLACEMENT.len_utf8(),
-                )?;
-                let result_map = TextMap::new(&paragraph)?;
-                let caret_affinity = if result_map.grapheme_boundaries.binary_search(&start).is_ok()
-                {
-                    Affinity::Downstream
-                } else {
-                    Affinity::Upstream
-                };
-                let caret_offset = result_map.snap_to_grapheme_boundary(start, caret_affinity);
-                let result_boundaries = result_map.grapheme_boundaries.clone();
-                self.replace_paragraph(&position, paragraph)?;
-                self.text_map_cache.clear();
-                let caret = Pos {
-                    offset: caret_offset,
-                    affinity: caret_affinity,
-                    ..position
-                };
-                self.selection = Selection {
-                    anchor: caret.clone(),
-                    focus: caret.clone(),
-                };
-                self.selection_visual_affinity = match caret.affinity {
-                    Affinity::Upstream => VisualAffinity::Upstream,
-                    Affinity::Downstream => VisualAffinity::Downstream,
-                };
-                let after_visual_affinity = self.selection_visual_affinity;
-                self.clear_math_edit();
-                let after_states = history::paragraph_states_for_ids(
-                    &self.document,
-                    &self.paragraph_index,
-                    [paragraph_id.clone()],
-                );
-                self.record_math_history(
-                    DocumentPatch::Paragraphs {
-                        before: before_states,
-                        after: after_states,
-                        merge_group: None,
-                        merge_epoch: self.history_merge_epoch,
-                    },
-                    (before_selection, before_visual_affinity),
-                    (self.selection.clone(), after_visual_affinity),
-                    Some(before_math_position),
-                    None,
-                );
-                Ok(Effect {
-                    document_changed: true,
-                    selection_changed: true,
-                    changed_paragraph_id: Some(paragraph_id.clone()),
-                    position_map: Some(PositionMap::TextEdit {
-                        paragraph_id,
-                        start,
-                        end: start + OBJECT_REPLACEMENT.len_utf8(),
-                        inserted_len: 0,
-                        snap_graphemes: true,
-                        result_boundaries,
-                    }),
-                    ..Effect::default()
-                })
-            }
+            } => self.delete_inline_math_object(paragraph_id, math_id, before_math_position),
             MathEditTarget::Block { block_id, .. } => {
-                let target =
-                    match self.paragraph_beside_math_chain(&block_id, Direction::Backward)? {
-                        Some(position) => position,
-                        None => self
-                            .paragraph_beside_math_chain(&block_id, Direction::Forward)?
-                            .ok_or(EditError::InvalidPosition)?,
-                    };
-                let (container, index) = find_block_container_path(&self.document.body, &block_id)
-                    .ok_or(EditError::InvalidPosition)?;
-                let before_selection = self.selection.clone();
-                let before_visual_affinity = self.selection_visual_affinity;
-                let before_state_id = self.history_state_id;
-                let blocks = caret_structure::block_list_by_container_mut(
-                    &mut self.document.body,
-                    &container,
-                )
-                .ok_or(EditError::InvalidPosition)?;
-                let removed = blocks.remove(index);
-                let mut after = Vec::new();
-                if blocks.is_empty()
-                    && let Some(cell) = container.innermost_cell()
-                {
-                    // 单元格不能为空：删除唯一的公式对象时补一个空段落，避免发布空单元格。
-                    let fallback = Paragraph::empty(NodeId::generate());
-                    let fallback_id = fallback.id.clone();
-                    blocks.push(Block::Paragraph(fallback.clone()));
-                    after.push(Block::Paragraph(fallback));
-                    let story = StoryId::TableCell {
-                        table_id: cell.table_id.clone(),
-                        row_id: cell.row_id.clone(),
-                        cell_id: cell.cell_id.clone(),
-                    };
-                    let position = Pos {
-                        story,
-                        paragraph_id: fallback_id,
-                        offset: 0,
-                        affinity: Affinity::Upstream,
-                    };
-                    self.selection = Selection {
-                        anchor: position.clone(),
-                        focus: position,
-                    };
-                }
-                self.clear_math_edit();
-                if after.is_empty() {
-                    self.selection = Selection {
-                        anchor: target.clone(),
-                        focus: target,
-                    };
-                }
-                self.selection_visual_affinity = match self.selection.focus.affinity {
-                    Affinity::Upstream => VisualAffinity::Upstream,
-                    Affinity::Downstream => VisualAffinity::Downstream,
-                };
-                let paragraph_index = build_paragraph_index(&self.document.body);
-                self.paragraph_index = paragraph_index;
-                self.structure_index = Arc::new(StructureIndex::build(&self.document));
-                self.text_map_cache.clear();
-                self.advance_history_merge_epoch();
-                let before_state = SessionHistoryState::new(
-                    before_selection,
-                    before_visual_affinity,
-                    self.pending_inline_style.clone(),
-                    before_state_id,
-                )
-                .with_math_edit(Some(before_math_position));
-                let after_state = SessionHistoryState::new(
-                    self.selection.clone(),
-                    self.selection_visual_affinity,
-                    self.pending_inline_style.clone(),
-                    before_state_id,
-                );
-                self.commit_document_edit(
-                    DocumentPatch::BlockRange {
-                        container,
-                        sibling_index: index,
-                        before: vec![removed],
-                        after,
-                    },
-                    before_state,
-                    DocumentEditSnapshot::Explicit(Box::new(after_state)),
-                );
-                Ok(Effect {
-                    document_changed: true,
-                    selection_changed: true,
-                    ..Effect::default()
-                })
+                self.delete_block_math_object(block_id, before_math_position)
             }
         }
+    }
+
+    fn delete_inline_math_object(
+        &mut self,
+        paragraph_id: NodeId,
+        math_id: NodeId,
+        before_math_position: MathEditPosition,
+    ) -> Result<Effect, EditError> {
+        let story = self
+            .story_for_paragraph(&paragraph_id)
+            .ok_or_else(|| EditError::UnknownParagraph(paragraph_id.to_string()))?;
+        let position = Pos {
+            story,
+            paragraph_id: paragraph_id.clone(),
+            offset: 0,
+            affinity: Affinity::Downstream,
+        };
+        let mut paragraph = self.paragraph_for(&position)?.clone();
+        let start = inline_math_slots(&paragraph)?
+            .into_iter()
+            .find(|(_, id)| *id == math_id)
+            .map(|(start, _)| start)
+            .ok_or(EditError::InvalidPosition)?;
+        let before_selection = self.selection.clone();
+        let before_visual_affinity = self.selection_visual_affinity;
+        let before_states = history::paragraph_states_for_ids(
+            &self.document,
+            &self.paragraph_index,
+            [paragraph_id.clone()],
+        );
+        TextMap::new(&paragraph)?.delete_range(
+            &mut paragraph,
+            start,
+            start + OBJECT_REPLACEMENT.len_utf8(),
+        )?;
+        let result_map = TextMap::new(&paragraph)?;
+        let caret_affinity = if result_map.grapheme_boundaries.binary_search(&start).is_ok() {
+            Affinity::Downstream
+        } else {
+            Affinity::Upstream
+        };
+        let caret_offset = result_map.snap_to_grapheme_boundary(start, caret_affinity);
+        let result_boundaries = result_map.grapheme_boundaries.clone();
+        self.replace_paragraph(&position, paragraph)?;
+        self.text_map_cache.clear();
+        let caret = Pos {
+            offset: caret_offset,
+            affinity: caret_affinity,
+            ..position
+        };
+        self.selection = Selection {
+            anchor: caret.clone(),
+            focus: caret.clone(),
+        };
+        self.selection_visual_affinity = match caret.affinity {
+            Affinity::Upstream => VisualAffinity::Upstream,
+            Affinity::Downstream => VisualAffinity::Downstream,
+        };
+        let after_visual_affinity = self.selection_visual_affinity;
+        self.clear_math_edit();
+        let after_states = history::paragraph_states_for_ids(
+            &self.document,
+            &self.paragraph_index,
+            [paragraph_id.clone()],
+        );
+        self.record_math_history(
+            DocumentPatch::Paragraphs {
+                before: before_states,
+                after: after_states,
+                merge_group: None,
+                merge_epoch: self.history_merge_epoch,
+            },
+            (before_selection, before_visual_affinity),
+            (self.selection.clone(), after_visual_affinity),
+            Some(before_math_position),
+            None,
+        );
+        Ok(Effect {
+            document_changed: true,
+            selection_changed: true,
+            changed_paragraph_id: Some(paragraph_id.clone()),
+            position_map: Some(PositionMap::TextEdit {
+                paragraph_id,
+                start,
+                end: start + OBJECT_REPLACEMENT.len_utf8(),
+                inserted_len: 0,
+                snap_graphemes: true,
+                result_boundaries,
+            }),
+            ..Effect::default()
+        })
+    }
+
+    fn delete_block_math_object(
+        &mut self,
+        block_id: NodeId,
+        before_math_position: MathEditPosition,
+    ) -> Result<Effect, EditError> {
+        let (container, index) = find_block_container_path(&self.document.body, &block_id)
+            .ok_or(EditError::InvalidPosition)?;
+        let siblings = caret_structure::block_list_by_container(&self.document.body, &container)
+            .ok_or(EditError::InvalidPosition)?;
+        // 单元格内唯一块是公式时，预先生成回退段落并跳过邻居扫描。
+        let (target, after) = if siblings.len() == 1
+            && matches!(
+                container.last_step(),
+                Some(caret_structure::ContainerStep::TableCell(_))
+            ) {
+            let paragraph = Paragraph::empty(NodeId::generate());
+            let position = Pos {
+                story: super::super::super::paragraph_ops::story_for_container(&container),
+                paragraph_id: paragraph.id.clone(),
+                offset: 0,
+                affinity: Affinity::Upstream,
+            };
+            (position, vec![Block::Paragraph(paragraph)])
+        } else {
+            let target = match self.paragraph_beside_math_chain(&block_id, Direction::Backward)? {
+                Some(position) => position,
+                None => self
+                    .paragraph_beside_math_chain(&block_id, Direction::Forward)?
+                    .ok_or(EditError::InvalidPosition)?,
+            };
+            (target, Vec::new())
+        };
+        let before_selection = self.selection.clone();
+        let before_visual_affinity = self.selection_visual_affinity;
+        let before_anchor_visual_affinity = self.selection_anchor_visual_affinity;
+        let before_state_id = self.history_state_id;
+        let blocks =
+            caret_structure::block_list_by_container_mut(&mut self.document.body, &container)
+                .ok_or(EditError::InvalidPosition)?;
+        let removed = blocks.remove(index);
+        blocks.extend(after.iter().cloned());
+        self.clear_math_edit();
+        self.selection = Selection {
+            anchor: target.clone(),
+            focus: target,
+        };
+        self.selection_visual_affinity = match self.selection.focus.affinity {
+            Affinity::Upstream => VisualAffinity::Upstream,
+            Affinity::Downstream => VisualAffinity::Downstream,
+        };
+        self.selection_anchor_visual_affinity = self.selection_visual_affinity;
+        self.rebuild_paragraph_topology();
+        self.structure_index = Arc::new(StructureIndex::build(&self.document));
+        self.advance_history_merge_epoch();
+        let before_state = SessionHistoryState::new(
+            before_selection,
+            before_visual_affinity,
+            self.pending_inline_style.clone(),
+            before_state_id,
+        )
+        .with_anchor_visual_affinity(before_anchor_visual_affinity)
+        .with_math_edit(Some(before_math_position));
+        let after_state = SessionHistoryState::new(
+            self.selection.clone(),
+            self.selection_visual_affinity,
+            self.pending_inline_style.clone(),
+            before_state_id,
+        )
+        .with_anchor_visual_affinity(self.selection_anchor_visual_affinity);
+        self.commit_document_edit(
+            DocumentPatch::BlockRange {
+                container,
+                sibling_index: index,
+                before: vec![removed],
+                after,
+            },
+            before_state,
+            DocumentEditSnapshot::Explicit(Box::new(after_state)),
+        );
+        Ok(Effect {
+            document_changed: true,
+            selection_changed: true,
+            ..Effect::default()
+        })
     }
 
     /// 解析候选源码并提交结构树；可继续输入的失败保留为独立草稿。

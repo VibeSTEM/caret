@@ -110,6 +110,22 @@ pub struct Session {
 }
 
 impl Session {
+    /// 统一更新段落拓扑索引并清除其派生的文本映射。
+    pub(super) fn refresh_paragraph_topology(
+        &mut self,
+        update: impl FnOnce(&Document, &mut ParagraphIndex),
+    ) {
+        update(&self.document, &mut self.paragraph_index);
+        self.text_map_cache.clear();
+    }
+
+    /// 从当前文档重建段落索引，并清除段落拓扑派生的文本映射。
+    pub(super) fn rebuild_paragraph_topology(&mut self) {
+        self.refresh_paragraph_topology(|document, index| {
+            *index = build_paragraph_index(&document.body);
+        });
+    }
+
     fn clone_preserving_identity(&self) -> Self {
         Self {
             document: self.document.clone(),

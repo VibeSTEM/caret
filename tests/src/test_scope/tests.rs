@@ -457,74 +457,262 @@ fn qt_performance_sources_do_not_select_performance_or_native_tests() -> Result<
     Ok(())
 }
 
+const QT_FORMAT_BENCHMARK: &str = "tests/performance/qt/cpu/software_canvas_benchmark.cpp";
+
 #[test]
 fn qt_benchmark_format_signal_reaches_the_ci_format_job() -> Result<(), Box<dyn Error>> {
-    let root = repository_root()?;
-    let plan = make_plan(
-        &["tests/performance/qt/cpu/software_canvas_benchmark.cpp".into()],
-        &root,
-    )?;
+    let plan = make_plan(&[QT_FORMAT_BENCHMARK.into()], &repository_root()?)?;
     let mut outputs = Vec::new();
     plan.write_github_outputs(&mut outputs)?;
     let outputs = String::from_utf8(outputs)?;
     assert!(outputs.lines().any(|line| line == "format=true"));
     assert!(outputs.lines().any(|line| line == "code=false"));
 
-    let action: Vec<_> = include_str!("../../../.github/actions/changed-paths/action.yml")
-        .lines()
-        .collect();
-    let action_format = ci_mapping(ci_mapping(&action, "outputs:")?, "  format:")?;
-    assert!(action_format.contains(&"    value: ${{ steps.filter.outputs.format }}"));
-    let steps = ci_mapping(ci_mapping(&action, "runs:")?, "  steps:")?;
-    let filter = ci_mapping(steps, "    - id: filter")?;
-    assert!(
-        ci_mapping(filter, "      run: |")?.iter().any(|line| line.trim() ==
-            r#"printf '%s\n' "$files" | cargo run --quiet --locked --package caret-tests -- test-plan --ci >> "$GITHUB_OUTPUT""#),
-        "the filter must publish the selector's outputs"
-    );
-
-    let workflow: Vec<_> = include_str!("../../../.github/workflows/ci.yml")
-        .lines()
-        .collect();
-    let jobs = ci_mapping(&workflow, "jobs:")?;
-    let changes = ci_mapping(jobs, "  changes:")?;
-    assert!(
-        ci_mapping(changes, "    outputs:")?
-            .contains(&"      format: ${{ steps.filter.outputs.format }}")
-    );
-    assert!(changes.windows(2).any(|step| step
-        == [
-            "      - id: filter",
-            "        uses: ./.github/actions/changed-paths",
-        ]));
-    let format_job = ci_mapping(jobs, "  format:")?;
-    assert!(format_job.contains(&"    needs: [changes]"));
+    let action = parse_workflow_yaml(include_str!(
+        "../../../.github/actions/changed-paths/action.yml"
+    ))?;
+    let workflow = parse_workflow_yaml(include_str!("../../../.github/workflows/ci.yml"))?;
+    let changes = &workflow["jobs"]["changes"];
+    let format_job = &workflow["jobs"]["format"];
+    for output in [
+        &action["outputs"]["format"]["value"],
+        &changes["outputs"]["format"],
+    ] {
+        assert_eq!(
+            output.as_str().and_then(wrapped_expression_body),
+            Some("steps.filter.outputs.format"),
+            "the changed-path action and job must forward the format output"
+        );
+    }
     assert_eq!(
-        format_job
-            .iter()
-            .find_map(|line| line.strip_prefix("    if: ")),
-        Some("needs.changes.outputs.format == 'true'"),
+        filter_step(changes)?["uses"].as_str(),
+        Some("./.github/actions/changed-paths")
+    );
+    let needs = &format_job["needs"];
+    assert!(
+        needs.as_str() == Some("changes")
+            || needs
+                .as_vec()
+                .is_some_and(|jobs| jobs.iter().any(|job| job.as_str() == Some("changes"))),
+        "the format job must depend on changes"
+    );
+    assert!(
+        is_format_gate(format_job["if"].as_str().unwrap_or_default()),
         "the format-only path must use the format output to enable the job"
     );
+    let filter = filter_step(&action["runs"])?;
+    for (name, context) in [
+        ("EVENT_NAME", "github.event_name"),
+        ("BASE_REF", "github.base_ref"),
+        ("BEFORE", "github.event.before"),
+    ] {
+        assert_eq!(
+            filter["env"][name]
+                .as_str()
+                .and_then(wrapped_expression_body),
+            Some(context),
+            "the action filter must receive {name} from the GitHub event"
+        );
+    }
+    assert!(
+        filter["run"].as_str().is_some(),
+        "the filter step must have a script"
+    );
+    assert_eq!(filter["shell"].as_str(), Some("bash"));
+
+    // The Bash action runs on Ubuntu. Other hosts still check the YAML wiring.
+    #[cfg(unix)]
+    {
+        let run = filter["run"]
+            .as_str()
+            .ok_or("the action filter script is missing")?;
+        assert_eq!(published_format_outputs(run, &outputs)?, outputs);
+        for broken_script in [
+            r#"echo 'cargo run --package caret-tests -- test-plan --ci >> $GITHUB_OUTPUT'"#,
+            r#"git diff | cargo run -p caret-tests -- test-plan --ci >/dev/null # >> "$GITHUB_OUTPUT""#,
+            r#"git diff | cargo run -p caret-tests -- test-plan --wrong >> "$GITHUB_OUTPUT""#,
+        ] {
+            assert!(
+                !matches!(published_format_outputs(broken_script, &outputs), Ok(published) if published == outputs),
+                "invalid filter script published the selector outputs: {broken_script}"
+            );
+        }
+    }
     Ok(())
 }
 
-// 按现有 YAML 缩进限定检查范围，避免匹配其他任务或 action 输出中的同名字段。
-fn ci_mapping<'a>(lines: &'a [&'a str], heading: &str) -> Result<&'a [&'a str], String> {
-    let start = lines
-        .iter()
-        .position(|line| line.trim_end() == heading)
-        .ok_or_else(|| format!("Missing CI mapping: {heading}"))?;
-    let indent = heading.len() - heading.trim_start().len();
-    let rest = &lines[start + 1..];
-    let end = rest
-        .iter()
-        .position(|line| {
-            let trimmed = line.trim_start();
-            !trimmed.is_empty() && !trimmed.starts_with('#') && line.len() - trimmed.len() <= indent
+fn parse_workflow_yaml(source: &str) -> Result<yaml_rust2::Yaml, Box<dyn Error>> {
+    yaml_rust2::YamlLoader::load_from_str(source)?
+        .into_iter()
+        .next()
+        .ok_or_else(|| "workflow YAML has no document".into())
+}
+
+fn filter_step(job: &yaml_rust2::Yaml) -> Result<&yaml_rust2::Yaml, Box<dyn Error>> {
+    let step = job["steps"]
+        .as_vec()
+        .and_then(|steps| {
+            steps
+                .iter()
+                .find(|step| step["id"].as_str() == Some("filter"))
         })
-        .unwrap_or(rest.len());
-    Ok(&rest[..end])
+        .ok_or("filter step is missing")?;
+    let runs_on_success = match &step["if"] {
+        yaml_rust2::Yaml::BadValue | yaml_rust2::Yaml::Boolean(true) => true,
+        yaml_rust2::Yaml::String(condition) => matches!(
+            wrapped_expression_body(condition).unwrap_or_else(|| condition.trim()),
+            "true" | "success()"
+        ),
+        _ => false,
+    };
+    if !runs_on_success {
+        return Err("the filter step must run on successful jobs".into());
+    }
+    Ok(step)
+}
+
+fn wrapped_expression_body(expression: &str) -> Option<&str> {
+    expression
+        .trim()
+        .strip_prefix("${{")
+        .and_then(|inner| inner.strip_suffix("}}"))
+        .map(str::trim)
+}
+
+fn is_format_gate(expression: &str) -> bool {
+    wrapped_expression_body(expression)
+        .unwrap_or(expression)
+        .split_once("==")
+        .is_some_and(|(key, value)| {
+            key.trim() == "needs.changes.outputs.format" && value.trim() == "'true'"
+        })
+}
+
+#[test]
+fn format_route_accepts_expression_spacing_and_rejects_invalid_outputs()
+-> Result<(), Box<dyn Error>> {
+    assert!(is_format_gate("${{needs.changes.outputs.format=='true'}}"));
+    assert_eq!(
+        wrapped_expression_body("${{steps.filter.outputs.format}}"),
+        Some("steps.filter.outputs.format")
+    );
+    assert_eq!(wrapped_expression_body("steps.filter.outputs.format"), None);
+    assert!(!is_format_gate("needs.changes.outputs.code == 'true'"));
+    assert!(!is_format_gate("needs.changes.outputs.format == 't rue'"));
+    let disabled_step = parse_workflow_yaml("steps:\n  - id: filter\n    if: ${{ false }}\n")?;
+    assert!(filter_step(&disabled_step).is_err());
+    Ok(())
+}
+
+#[cfg(unix)]
+fn published_format_outputs(
+    script: &str,
+    expected_outputs: &str,
+) -> Result<String, Box<dyn Error>> {
+    const HARNESS: &str = r#"
+set -euo pipefail
+
+git() {
+  [[ $1 == diff ]] || return 20
+  printf '%s\n' "$BENCHMARK"
+}
+
+cargo() {
+  [[ $1 == run ]] || return 21
+  shift
+  local package=""
+  while (($#)); do
+    case "$1" in
+      -p|--package) package=$2; shift ;;
+      --package=*) package=${1#*=} ;;
+      --) shift; break ;;
+    esac
+    shift
+  done
+  [[ "$package" == caret-tests && $# == 2 && $1 == test-plan && $2 == --ci ]] || return 22
+  local changed_path
+  IFS= read -r changed_path
+  [[ $changed_path == "$BENCHMARK" ]] || return 23
+  printf '%s' "$SELECTOR_OUTPUTS"
+}
+"#;
+    let timestamp = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH)?;
+    let output_path = std::env::temp_dir().join(format!(
+        "caret-format-route-{}-{}",
+        std::process::id(),
+        timestamp.as_nanos()
+    ));
+    std::fs::File::create_new(&output_path)?;
+    let output = std::process::Command::new("/bin/bash")
+        .args(["-c", &format!("{HARNESS}\n{script}")])
+        .env_clear()
+        .env("PATH", "/nonexistent")
+        .env("GITHUB_OUTPUT", &output_path)
+        .env("EVENT_NAME", "pull_request")
+        .env("BASE_REF", "main")
+        .env("BEFORE", "")
+        .env("BENCHMARK", QT_FORMAT_BENCHMARK)
+        .env("SELECTOR_OUTPUTS", expected_outputs)
+        .output();
+    let published = std::fs::read_to_string(&output_path);
+    std::fs::remove_file(output_path)?;
+    let output = output?;
+    if !output.status.success() {
+        return Err(format!(
+            "action filter script failed ({}): {}",
+            output.status,
+            String::from_utf8_lossy(&output.stderr)
+        )
+        .into());
+    }
+    Ok(published?)
+}
+
+#[test]
+fn changed_lint_dispatch_follows_the_shared_selector_plan() -> Result<(), Box<dyn Error>> {
+    let root = repository_root()?;
+    let cmake_style = changed_lint_plan(&[".cmake-format.py".into()], &root)?;
+    assert_eq!(
+        cmake_style.actions(),
+        [
+            ChangedLintAction::CMake { all: true },
+            ChangedLintAction::Layering
+        ],
+        "CMake style configuration must dispatch both CMake and layering lint"
+    );
+
+    let cmake_file = changed_lint_plan(&["native/adapters/CMakeLists.txt".into()], &root)?;
+    assert_eq!(
+        cmake_file.actions(),
+        [
+            ChangedLintAction::CMake { all: false },
+            ChangedLintAction::Layering
+        ],
+        "single CMake file changes retain targeted cmake-lint plus layering"
+    );
+
+    let rust_only = changed_lint_plan(&["crates/caret-doc/src/lib.rs".into()], &root)?;
+    assert!(
+        rust_only.rust_packages.contains("caret-doc"),
+        "Rust changes must preserve the selected package scope: {rust_only:?}"
+    );
+    assert!(rust_only.actions().is_empty(), "{rust_only:?}");
+
+    let unknown = changed_lint_plan(&["unregistered/lint-input.txt".into()], &root)?;
+    assert_eq!(
+        unknown.rust_packages,
+        cargo_packages(&root)?.into_keys().collect(),
+        "unknown inputs must retain the full Rust lint fallback"
+    );
+    assert_eq!(
+        unknown.actions(),
+        [
+            ChangedLintAction::CMake { all: true },
+            ChangedLintAction::Layering
+        ],
+        "unknown inputs must retain the full CMake/layering fallback"
+    );
+    Ok(())
 }
 
 #[test]
