@@ -37,9 +37,8 @@ QVariantMap LayoutViewModel::commandLineCommand(const QString& action, const QSt
         rust::String(
             std::string(text_utf8.constData(), static_cast<std::size_t>(text_utf8.size()))));
     const QByteArray response_bytes(response.data(), static_cast<qsizetype>(response.size()));
-    if (response_bytes.startsWith("error:")) {
-        return {{QStringLiteral("valid"), false},
-                {QStringLiteral("error"), QString::fromUtf8(response_bytes.mid(6))}};
+    if (const auto error = layout_view_model_support::response_error(response_bytes)) {
+        return {{QStringLiteral("valid"), false}, {QStringLiteral("error"), *error}};
     }
     return installCommandLineResponse(response_bytes);
 #else
@@ -52,10 +51,8 @@ QVariantMap LayoutViewModel::commandLineCommand(const QString& action, const QSt
 
 QVariantMap LayoutViewModel::installCommandLineResponse(const QByteArray& response_bytes) {
 #ifdef CARET_ENABLE_APP
-    if (response_bytes.startsWith("error:")) {
-        return {{QStringLiteral("valid"), false},
-                {QStringLiteral("error"),
-                 QString::fromUtf8(response_bytes.constData(), response_bytes.size())}};
+    if (const auto error = layout_view_model_support::response_error(response_bytes, true)) {
+        return {{QStringLiteral("valid"), false}, {QStringLiteral("error"), *error}};
     }
     QJsonParseError parse_error;
     const QJsonDocument response = QJsonDocument::fromJson(response_bytes, &parse_error);

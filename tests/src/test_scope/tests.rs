@@ -458,6 +458,107 @@ fn qt_performance_sources_do_not_select_performance_or_native_tests() -> Result<
 }
 
 #[test]
+fn qt_benchmark_format_signal_reaches_the_ci_format_job() -> Result<(), Box<dyn Error>> {
+    let root = repository_root()?;
+    let plan = make_plan(
+        &["tests/performance/qt/cpu/software_canvas_benchmark.cpp".into()],
+        &root,
+    )?;
+    let mut outputs = Vec::new();
+    plan.write_github_outputs(&mut outputs)?;
+    let outputs = String::from_utf8(outputs)?;
+    assert!(outputs.lines().any(|line| line == "format=true"));
+    assert!(outputs.lines().any(|line| line == "code=false"));
+
+    let action: Vec<_> = include_str!("../../../.github/actions/changed-paths/action.yml")
+        .lines()
+        .collect();
+    let action_format = ci_mapping(ci_mapping(&action, "outputs:")?, "  format:")?;
+    assert!(action_format.contains(&"    value: ${{ steps.filter.outputs.format }}"));
+    let steps = ci_mapping(ci_mapping(&action, "runs:")?, "  steps:")?;
+    let filter = ci_mapping(steps, "    - id: filter")?;
+    assert!(
+        ci_mapping(filter, "      run: |")?.iter().any(|line| line.trim() ==
+            r#"printf '%s\n' "$files" | cargo run --quiet --locked --package caret-tests -- test-plan --ci >> "$GITHUB_OUTPUT""#),
+        "the filter must publish the selector's outputs"
+    );
+
+    let workflow: Vec<_> = include_str!("../../../.github/workflows/ci.yml")
+        .lines()
+        .collect();
+    let jobs = ci_mapping(&workflow, "jobs:")?;
+    let changes = ci_mapping(jobs, "  changes:")?;
+    assert!(
+        ci_mapping(changes, "    outputs:")?
+            .contains(&"      format: ${{ steps.filter.outputs.format }}")
+    );
+    assert!(changes.windows(2).any(|step| step
+        == [
+            "      - id: filter",
+            "        uses: ./.github/actions/changed-paths",
+        ]));
+    let format_job = ci_mapping(jobs, "  format:")?;
+    assert!(format_job.contains(&"    needs: [changes]"));
+    assert_eq!(
+        format_job
+            .iter()
+            .find_map(|line| line.strip_prefix("    if: ")),
+        Some("needs.changes.outputs.format == 'true'"),
+        "the format-only path must use the format output to enable the job"
+    );
+    Ok(())
+}
+
+// 按现有 YAML 缩进限定检查范围，避免匹配其他任务或 action 输出中的同名字段。
+fn ci_mapping<'a>(lines: &'a [&'a str], heading: &str) -> Result<&'a [&'a str], String> {
+    let start = lines
+        .iter()
+        .position(|line| line.trim_end() == heading)
+        .ok_or_else(|| format!("Missing CI mapping: {heading}"))?;
+    let indent = heading.len() - heading.trim_start().len();
+    let rest = &lines[start + 1..];
+    let end = rest
+        .iter()
+        .position(|line| {
+            let trimmed = line.trim_start();
+            !trimmed.is_empty() && !trimmed.starts_with('#') && line.len() - trimmed.len() <= indent
+        })
+        .unwrap_or(rest.len());
+    Ok(&rest[..end])
+}
+
+#[test]
+fn changed_format_plan_keeps_rust_and_native_format_scopes() -> Result<(), Box<dyn Error>> {
+    let root = repository_root()?;
+    let benchmark = "tests/performance/qt/cpu/software_canvas_benchmark.cpp";
+    for path in [benchmark, "ai-docs/task/124-health-followup.md"] {
+        let plan = changed_format_plan(&[path.into()], &root)?;
+        assert!(
+            plan.rust_packages.is_empty() && !plan.cpp_all && !plan.cmake_all,
+            "{path}: {plan:?}"
+        );
+    }
+
+    let mixed = changed_format_plan(
+        &[benchmark.into(), "crates/caret-doc/src/lib.rs".into()],
+        &root,
+    )?;
+    assert_eq!(
+        mixed.rust_packages,
+        BTreeSet::from(["caret-doc".to_owned()])
+    );
+    assert!(!mixed.cpp_all && !mixed.cmake_all, "{mixed:?}");
+
+    let full = changed_format_plan(&["unregistered-build-input.txt".into()], &root)?;
+    assert_eq!(
+        full.rust_packages,
+        cargo_packages(&root)?.into_keys().collect()
+    );
+    assert!(full.cpp_all && full.cmake_all, "{full:?}");
+    Ok(())
+}
+
+#[test]
 fn workspace_and_test_harness_changes_skip_qml_lint() -> Result<(), Box<dyn Error>> {
     let root = repository_root()?;
     for path in [

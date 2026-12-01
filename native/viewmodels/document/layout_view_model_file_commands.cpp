@@ -118,9 +118,9 @@ QVariantMap LayoutViewModel::beginPreparedDocumentInstall(PreparedDocumentSource
                 layout_view_model_support::response_bytes(install_response);
             if (!install_bytes.isEmpty()) {
                 // Rust 使用 error: 标记失败响应；打开和恢复向 UI 暴露相同的错误文本。
-                const QByteArray error_bytes =
-                    install_bytes.startsWith("error:") ? install_bytes.sliced(6) : install_bytes;
-                reportFileOperation(operation, false, QString::fromUtf8(error_bytes));
+                const auto error = layout_view_model_support::response_error(install_bytes);
+                reportFileOperation(operation, false,
+                                    error.value_or(QString::fromUtf8(install_bytes)));
                 refresh_recovery_after_failure();
                 return;
             }
@@ -271,10 +271,7 @@ std::optional<QString> mark_document_save_snapshot(quint64 session_generation,
         layout_view_model_support::to_rust_string(path),
         layout_view_model_support::to_rust_string(content_digest));
     const QByteArray status_bytes = layout_view_model_support::response_bytes(status);
-    if (status_bytes.startsWith("error:")) {
-        return QString::fromUtf8(status_bytes.sliced(6));
-    }
-    return std::nullopt;
+    return layout_view_model_support::response_error(status_bytes);
 }
 } // namespace
 

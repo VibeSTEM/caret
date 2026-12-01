@@ -11,6 +11,7 @@
 #ifdef CARET_ENABLE_APP
 #include "caret_ffi.h"
 #include "document_runtime_bridge.hpp"
+#include "layout_view_model_support.hpp"
 #include "theme_catalog.hpp"
 #endif
 #include <QByteArray>
@@ -1651,6 +1652,10 @@ void ShellDocumentInteractionTest::documentHitTestReturnsRustPosition() {
         page_hit.value(QStringLiteral("yPt")).toReal());
     QVERIFY2(rust_hit.value(QStringLiteral("valid")).toBool(),
              qPrintable(rust_hit.value(QStringLiteral("error")).toString()));
+    const QVariantMap invalid_drag_map = fixture.layout_view_model->dragHitMap(-1);
+    QVERIFY(!invalid_drag_map.value(QStringLiteral("valid")).toBool());
+    QCOMPARE(invalid_drag_map.value(QStringLiteral("error")).toString(),
+             QStringLiteral("selection.invalid_page_index"));
 }
 
 void ShellDocumentInteractionTest::documentCanvasClickAndTypingPublishRustSnapshot() {
@@ -3902,6 +3907,19 @@ void ShellDocumentInteractionTest::invalidDocumentFileStatusPreservesThePublishe
 }
 
 void ShellDocumentInteractionTest::interactionResponseErrorsRefreshAutoSaveDeadline() {
+    const QByteArray utf8_error = QStringLiteral("error:layout.test_failure:状态").toUtf8();
+    const auto stripped_error = caret::layout_view_model_support::response_error(utf8_error);
+    QCOMPARE(stripped_error.value_or(QString{}), QStringLiteral("layout.test_failure:状态"));
+    const auto wire_error = caret::layout_view_model_support::response_error(utf8_error, true);
+    QCOMPARE(wire_error.value_or(QString{}), QStringLiteral("error:layout.test_failure:状态"));
+    QVERIFY(!caret::layout_view_model_support::response_error(QByteArrayLiteral("{}")));
+    QVERIFY(caret::layout_view_model_support::response_error_code_starts_with(
+        QByteArrayLiteral("error:document.stale_recovery_completion:late"),
+        QByteArrayLiteral("document.stale_recovery_completion")));
+    QVERIFY(!caret::layout_view_model_support::response_error_code_starts_with(
+        QByteArrayLiteral("document.stale_recovery_completion"),
+        QByteArrayLiteral("document.stale_recovery_completion")));
+
     auto runtime = caret::ffi::new_blank_document_runtime();
     QVERIFY(caret::install_document_runtime(std::move(runtime)));
     caret::LayoutViewModel view_model;
@@ -3922,11 +3940,11 @@ void ShellDocumentInteractionTest::interactionResponseErrorsRefreshAutoSaveDeadl
     QVERIFY(caret::LayoutViewModelTestProbe::autoSaveTimerActive(view_model));
 
     caret::LayoutViewModelTestProbe::stopAutoSaveTimer(view_model);
-    const QVariantMap failed = caret::LayoutViewModelTestProbe::installInteractionResponse(
-        view_model, QByteArrayLiteral("error:layout.test_failure"));
+    const QVariantMap failed =
+        caret::LayoutViewModelTestProbe::installInteractionResponse(view_model, utf8_error);
     QVERIFY(!failed.value(QStringLiteral("valid")).toBool());
     QCOMPARE(failed.value(QStringLiteral("error")).toString(),
-             QStringLiteral("error:layout.test_failure"));
+             QStringLiteral("error:layout.test_failure:状态"));
     QVERIFY(caret::LayoutViewModelTestProbe::autoSaveTimerActive(view_model));
 
     caret::LayoutViewModelTestProbe::stopAutoSaveTimer(view_model);

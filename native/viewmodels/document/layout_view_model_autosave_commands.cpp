@@ -285,7 +285,9 @@ void LayoutViewModel::runAutoSaveDeadline() {
                     layout_view_model_support::response_bytes(completion);
                 refreshAutoSaveDeadline();
                 if (worker_result.superseded ||
-                    completion_bytes.startsWith("error:document.stale_recovery_completion")) {
+                    layout_view_model_support::response_error_code_starts_with(
+                        completion_bytes,
+                        QByteArrayLiteral("document.stale_recovery_completion"))) {
                     emit documentFileActivityFinished(RecoveryUpdate);
                     return;
                 }

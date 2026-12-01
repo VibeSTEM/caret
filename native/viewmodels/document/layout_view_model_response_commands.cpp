@@ -7,6 +7,7 @@
 #ifdef CARET_ENABLE_APP
 #include "caret_ffi.h"
 #include "document_runtime_bridge.hpp"
+#include "layout_view_model_support.hpp"
 #endif
 #include <QByteArray>
 #include <QJsonDocument>
@@ -25,12 +26,10 @@ QVariantMap LayoutViewModel::installEditResponse(const QByteArray& response_byte
         return {{QStringLiteral("valid"), false},
                 {QStringLiteral("error"), QStringLiteral("layout.runtime_unavailable")}};
     }
-    if (response_bytes.startsWith("error:")) {
+    if (const auto error = layout_view_model_support::response_error(response_bytes, true)) {
         refreshDocumentFileStatus();
         refreshAutoSaveDeadline();
-        return {{QStringLiteral("valid"), false},
-                {QStringLiteral("error"),
-                 QString::fromUtf8(response_bytes.constData(), response_bytes.size())}};
+        return {{QStringLiteral("valid"), false}, {QStringLiteral("error"), *error}};
     }
     QJsonParseError parse_error;
     const QJsonDocument snapshot_document = QJsonDocument::fromJson(response_bytes, &parse_error);
@@ -64,11 +63,11 @@ QVariantMap LayoutViewModel::installEditResponse(const QJsonDocument& snapshot_d
         const rust::String full_snapshot = ffi::layout_snapshot_json(*runtime);
         const QByteArray full_snapshot_bytes(full_snapshot.data(),
                                              static_cast<qsizetype>(full_snapshot.size()));
-        if (full_snapshot_bytes.startsWith("error:")) {
+        if (const auto error =
+                layout_view_model_support::response_error(full_snapshot_bytes, true)) {
             refreshDocumentFileStatus();
             refreshAutoSaveDeadline();
-            return {{QStringLiteral("valid"), false},
-                    {QStringLiteral("error"), QString::fromUtf8(full_snapshot_bytes)}};
+            return {{QStringLiteral("valid"), false}, {QStringLiteral("error"), *error}};
         }
         if (!installSnapshot(QString::fromUtf8(full_snapshot_bytes))) {
             refreshDocumentFileStatus();
@@ -79,12 +78,10 @@ QVariantMap LayoutViewModel::installEditResponse(const QJsonDocument& snapshot_d
     const rust::String caret_response = ffi::current_caret_json(*runtime);
     const QByteArray caret_bytes(caret_response.data(),
                                  static_cast<qsizetype>(caret_response.size()));
-    if (caret_bytes.startsWith("error:")) {
+    if (const auto error = layout_view_model_support::response_error(caret_bytes, true)) {
         refreshDocumentFileStatus();
         refreshAutoSaveDeadline();
-        return {{QStringLiteral("valid"), false},
-                {QStringLiteral("error"),
-                 QString::fromUtf8(caret_bytes.constData(), caret_bytes.size())}};
+        return {{QStringLiteral("valid"), false}, {QStringLiteral("error"), *error}};
     }
     QJsonParseError parse_error;
     const QJsonDocument caret_document = QJsonDocument::fromJson(caret_bytes, &parse_error);
@@ -116,12 +113,10 @@ QVariantMap LayoutViewModel::installEditResponse(const QJsonDocument& snapshot_d
 
 QVariantMap LayoutViewModel::installInteractionResponse(const QByteArray& response_bytes) {
 #ifdef CARET_ENABLE_APP
-    if (response_bytes.startsWith("error:")) {
+    if (const auto error = layout_view_model_support::response_error(response_bytes, true)) {
         refreshDocumentFileStatus();
         refreshAutoSaveDeadline();
-        return {{QStringLiteral("valid"), false},
-                {QStringLiteral("error"),
-                 QString::fromUtf8(response_bytes.constData(), response_bytes.size())}};
+        return {{QStringLiteral("valid"), false}, {QStringLiteral("error"), *error}};
     }
     QJsonParseError parse_error;
     const QJsonDocument document = QJsonDocument::fromJson(response_bytes, &parse_error);

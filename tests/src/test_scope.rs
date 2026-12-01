@@ -3,7 +3,7 @@
 
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::error::Error;
-use std::io::{self, Read};
+use std::io::{self, Read, Write};
 use std::path::{Component, Path, PathBuf};
 use std::process::Command;
 
@@ -55,47 +55,56 @@ struct Plan {
     full: bool,
 }
 
+#[derive(Debug, Default)]
+pub(super) struct FormatPlan {
+    pub(super) rust_packages: BTreeSet<String>,
+    pub(super) cpp_all: bool,
+    pub(super) cmake_all: bool,
+}
+
 impl Plan {
     fn packages(&self) -> BTreeSet<String> {
         self.packages_l1.union(&self.packages_l2).cloned().collect()
     }
 
-    fn print_github_outputs(&self) -> Result<(), serde_json::Error> {
+    fn write_github_outputs(&self, mut output: impl Write) -> Result<(), Box<dyn Error>> {
         let packages = json_array(&self.packages())?;
         let packages_l1 = json_array(&self.packages_l1)?;
         let packages_l2 = json_array(&self.packages_l2)?;
         let native_labels = json_array(&self.native_labels)?;
-        println!("code={}", self.code);
-        println!("format={}", self.format);
-        println!("cargo_deps={}", self.cargo_deps);
-        println!("rust={}", self.rust);
-        println!(
+        writeln!(output, "code={}", self.code)?;
+        writeln!(output, "format={}", self.format)?;
+        writeln!(output, "cargo_deps={}", self.cargo_deps)?;
+        writeln!(output, "rust={}", self.rust)?;
+        writeln!(
+            output,
             "rust_lint_packages={}",
             json_array(&self.rust_lint_packages)?
-        );
-        println!("runner_tests={}", self.runner_tests);
-        println!("cpp={}", self.cpp);
-        println!("cpp_lint={}", self.cpp_lint);
-        println!("cpp_lint_all={}", self.cpp_lint_all);
-        println!("cpp_format_all={}", self.cpp_format_all);
-        println!("cmake={}", self.cmake);
-        println!("cmake_lint_all={}", self.cmake_lint_all);
-        println!("cmake_format_all={}", self.cmake_format_all);
-        println!("layering={}", self.layering);
-        println!("native={}", self.native);
-        println!("qml={}", self.qml);
-        println!("qml_lint={}", self.qml_lint);
-        println!("miri={}", self.miri);
-        println!("sanitize_asan={}", self.sanitize_asan);
-        println!(
+        )?;
+        writeln!(output, "runner_tests={}", self.runner_tests)?;
+        writeln!(output, "cpp={}", self.cpp)?;
+        writeln!(output, "cpp_lint={}", self.cpp_lint)?;
+        writeln!(output, "cpp_lint_all={}", self.cpp_lint_all)?;
+        writeln!(output, "cpp_format_all={}", self.cpp_format_all)?;
+        writeln!(output, "cmake={}", self.cmake)?;
+        writeln!(output, "cmake_lint_all={}", self.cmake_lint_all)?;
+        writeln!(output, "cmake_format_all={}", self.cmake_format_all)?;
+        writeln!(output, "layering={}", self.layering)?;
+        writeln!(output, "native={}", self.native)?;
+        writeln!(output, "qml={}", self.qml)?;
+        writeln!(output, "qml_lint={}", self.qml_lint)?;
+        writeln!(output, "miri={}", self.miri)?;
+        writeln!(output, "sanitize_asan={}", self.sanitize_asan)?;
+        writeln!(
+            output,
             "rust_format_packages={}",
             json_array(&self.rust_format_packages)?
-        );
-        println!("test_packages={packages}");
-        println!("test_packages_l1={packages_l1}");
-        println!("test_packages_l2={packages_l2}");
-        println!("native_labels={native_labels}");
-        println!("full_tests={}", self.full);
+        )?;
+        writeln!(output, "test_packages={packages}")?;
+        writeln!(output, "test_packages_l1={packages_l1}")?;
+        writeln!(output, "test_packages_l2={packages_l2}")?;
+        writeln!(output, "native_labels={native_labels}")?;
+        writeln!(output, "full_tests={}", self.full)?;
         Ok(())
     }
 }
@@ -282,7 +291,7 @@ pub(super) fn print_plan(arguments: Vec<String>) -> Result<(), Box<dyn Error>> {
     } else {
         make_plan(&paths, &root)?
     };
-    plan.print_github_outputs()?;
+    plan.write_github_outputs(io::stdout().lock())?;
     println!("changed_paths={}", serde_json::to_string(&paths)?);
     eprintln!(
         "测试选择：L1={}；L2={}；CTest labels={}；完整回退={}",
@@ -327,16 +336,6 @@ pub(super) fn cmake_lint_all() -> Result<bool, Box<dyn Error>> {
     Ok(make_plan(&changed_paths()?, &root)?.cmake_lint_all)
 }
 
-pub(super) fn cpp_format_all() -> Result<bool, Box<dyn Error>> {
-    let root = repository_root()?;
-    Ok(make_plan(&changed_paths()?, &root)?.cpp_format_all)
-}
-
-pub(super) fn cmake_format_all() -> Result<bool, Box<dyn Error>> {
-    let root = repository_root()?;
-    Ok(make_plan(&changed_paths()?, &root)?.cmake_format_all)
-}
-
 pub(super) fn force_full_scope() -> bool {
     std::env::var("CARET_FORCE_FULL").is_ok_and(|value| value.eq_ignore_ascii_case("true"))
 }
@@ -351,17 +350,20 @@ pub(super) fn changed_lint_packages() -> Result<BTreeSet<String>, Box<dyn Error>
     Ok(make_plan(&paths, &root)?.rust_lint_packages)
 }
 
-/// Returns directly changed Cargo packages for source-only formatting.
-pub(super) fn changed_format_packages() -> Result<BTreeSet<String>, Box<dyn Error>> {
-    let root = repository_root()?;
-    let paths = changed_paths()?;
-    if force_full_scope() {
-        return Ok(cargo_packages(&root)?.keys().cloned().collect());
-    }
+/// 从同一批路径生成一次计划，供各格式检查共用。
+pub(super) fn changed_format_plan(
+    paths: &[String],
+    root: &Path,
+) -> Result<FormatPlan, Box<dyn Error>> {
     if paths.is_empty() {
-        return Ok(BTreeSet::new());
+        return Ok(FormatPlan::default());
     }
-    Ok(make_plan(&paths, &root)?.rust_format_packages)
+    let plan = make_plan(paths, root)?;
+    Ok(FormatPlan {
+        rust_packages: plan.rust_format_packages,
+        cpp_all: plan.cpp_format_all,
+        cmake_all: plan.cmake_format_all,
+    })
 }
 
 #[cfg(test)]
@@ -389,7 +391,7 @@ pub(super) fn run_scope(arguments: Vec<String>) -> Result<(), Box<dyn Error>> {
     }
     let plan = make_plan(&paths, &root)?;
     println!("本地测试范围：{scope}\n变更路径：{}", paths.len());
-    plan.print_github_outputs()?;
+    plan.write_github_outputs(io::stdout().lock())?;
 
     let selected = selected_packages(&scope, &plan)?;
     run_rust_packages_set(&selected)?;
@@ -568,6 +570,7 @@ fn make_plan(paths: &[String], root: &Path) -> Result<Plan, Box<dyn Error>> {
         return Ok(plan);
     }
 
+    // 先分类路径的直接影响，再扩展依赖并推导任务开关。
     let packages = cargo_packages(root)?;
     let all_packages = packages.keys().cloned().collect::<BTreeSet<_>>();
     let reverse = reverse_dependencies(&packages);
@@ -883,12 +886,34 @@ fn make_plan(paths: &[String], root: &Path) -> Result<Plan, Box<dyn Error>> {
         plan.native_labels.extend(all_native_labels.iter().cloned());
     }
 
+    expand_dependency_impacts(
+        &mut plan,
+        paths,
+        &changed_packages,
+        &all_packages,
+        &reverse,
+        native_dependency_changed,
+    );
+    derive_ci_flags(&mut plan, paths, all_packages, rust_source_packages);
+    Ok(plan)
+}
+
+/// 根据 Cargo 反向依赖扩展受影响的包与 Native 消费者。
+fn expand_dependency_impacts(
+    plan: &mut Plan,
+    paths: &[String],
+    changed_packages: &BTreeSet<String>,
+    all_packages: &BTreeSet<String>,
+    reverse: &BTreeMap<String, BTreeSet<String>>,
+    native_dependency_changed: bool,
+) {
+    let all_native_labels = all_native_labels();
     if plan.full {
         plan.packages_l2 = all_packages.clone();
         plan.native_labels = all_native_labels;
     } else {
         plan.packages_l1 = changed_packages.clone();
-        let mut affected = dependency_closure(changed_packages.clone(), &reverse);
+        let mut affected = dependency_closure(changed_packages.clone(), reverse);
         if !native_dependency_changed && !changed_packages.contains("caret-launcher") {
             // 纯 Rust 改动无需构建 launcher 的 Qt/CMake 树；仍编译其他直接消费者。
             affected.remove("caret-launcher");
@@ -925,6 +950,15 @@ fn make_plan(paths: &[String], root: &Path) -> Result<Plan, Box<dyn Error>> {
             plan.packages_l2 = affected.difference(&plan.packages_l1).cloned().collect();
         }
     }
+}
+
+/// 根据直接变更与依赖影响推导 CI 开关和包清单。
+fn derive_ci_flags(
+    plan: &mut Plan,
+    paths: &[String],
+    all_packages: BTreeSet<String>,
+    mut rust_source_packages: BTreeSet<String>,
+) {
     if plan.full {
         // 完整回退必须同步唤起每个域对应的 CI job，不能只扩大测试列表。
         plan.cargo_deps = true;
@@ -952,7 +986,6 @@ fn make_plan(paths: &[String], root: &Path) -> Result<Plan, Box<dyn Error>> {
         || paths.iter().any(|path| path == "tests/src/sanitize.rs");
     plan.code = plan.rust || plan.cpp || plan.cmake || plan.native || plan.qml;
     plan.format |= plan.code;
-    Ok(plan)
 }
 
 fn apply_rust_package_native_flags(

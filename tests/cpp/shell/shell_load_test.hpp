@@ -6,6 +6,9 @@
 class ShellLoadTest final : public ShellTestBase {
     Q_OBJECT
 
+  private:
+    Q_SIGNAL void scrollPositionChanged();
+
   private slots:
     void moduleImportsAndThemeBindingTracksSnapshot();
     void builtinCodeFontIsAvailableToQt();
