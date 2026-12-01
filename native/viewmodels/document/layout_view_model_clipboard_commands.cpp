@@ -53,9 +53,8 @@ QVariantMap LayoutViewModel::copySelectionToClipboard() {
     }
     const rust::String response = ffi::clipboard_copy_json(*runtime);
     const QByteArray json = layout_view_model_support::response_bytes(response);
-    if (json.startsWith("error:")) {
-        return {{QStringLiteral("valid"), false},
-                {QStringLiteral("error"), QString::fromUtf8(json.sliced(6))}};
+    if (const auto error = layout_view_model_support::response_error(json)) {
+        return {{QStringLiteral("valid"), false}, {QStringLiteral("error"), *error}};
     }
     QJsonParseError parse_error;
     const QJsonDocument document = QJsonDocument::fromJson(json, &parse_error);

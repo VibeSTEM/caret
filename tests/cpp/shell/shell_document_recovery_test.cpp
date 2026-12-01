@@ -206,6 +206,23 @@ void ShellDocumentRecoveryTest::recoveryEntriesCanBeRestoredExportedAndDiscarded
     QVERIFY(exported_file.open(QIODevice::ReadOnly));
     QCOMPARE(exported_file.readAll(), external_bytes);
 
+    const QVariantList entries_before_failed_scan = restored_view_model.recoveryEntries();
+    QCOMPARE(entries_before_failed_scan.size(), 1);
+    const QString blocked_root = directory.filePath(QStringLiteral("blocked-scan"));
+    QVERIFY(QDir().mkpath(blocked_root));
+    QFile blocker(QDir(blocked_root).filePath(QStringLiteral("recovery")));
+    QVERIFY(blocker.open(QIODevice::WriteOnly));
+    blocker.close();
+    QVERIFY(configureDocumentRecovery(blocked_root));
+    QVERIFY(restored_view_model.refreshRecoveryEntries().value(QStringLiteral("pending")).toBool());
+    const QList<QVariant> scan_failure = wait_for_operation(restored_operations);
+    QVERIFY(configureDocumentRecovery(directory.path()));
+    QVERIFY(!scan_failure.isEmpty());
+    QVERIFY(!scan_failure.at(0).toBool());
+    QVERIFY(scan_failure.at(1).toString().startsWith(QStringLiteral("recovery.io_error:")));
+    QCOMPARE(scan_failure.at(5).toInt(), caret::LayoutViewModel::RecoveryScan);
+    QCOMPARE(restored_view_model.recoveryEntries(), entries_before_failed_scan);
+
     const QVariantMap discarded = restored_view_model.discardRecovery(external_id);
     QVERIFY2(discarded.value(QStringLiteral("valid")).toBool(),
              qPrintable(discarded.value(QStringLiteral("error")).toString()));

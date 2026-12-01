@@ -31,20 +31,20 @@ QVariantMap LayoutViewModel::refreshRecoveryEntries() {
     ++m_pending_file_operations;
     setDocumentFileBusy(true);
     emit documentFileChanged();
-    auto* watcher = new QFutureWatcher<QString>(this);
-    connect(watcher, &QFutureWatcher<QString>::finished, this, [this, watcher] {
-        const QString response = watcher->result();
+    auto* watcher = new QFutureWatcher<QByteArray>(this);
+    connect(watcher, &QFutureWatcher<QByteArray>::finished, this, [this, watcher] {
+        const QByteArray response = watcher->result();
         watcher->deleteLater();
         m_recovery_operation_busy = false;
         --m_pending_file_operations;
         setDocumentFileBusy(m_pending_file_operations != 0);
-        if (response.startsWith(QStringLiteral("error:"))) {
+        if (const auto error = layout_view_model_support::response_error(response)) {
             emit documentFileChanged();
-            reportFileOperation(RecoveryScan, false, response.sliced(6));
+            reportFileOperation(RecoveryScan, false, *error);
             return;
         }
         QJsonParseError parse_error;
-        const QJsonDocument document = QJsonDocument::fromJson(response.toUtf8(), &parse_error);
+        const QJsonDocument document = QJsonDocument::fromJson(response, &parse_error);
         if (parse_error.error != QJsonParseError::NoError || !document.isArray()) {
             emit documentFileChanged();
             reportFileOperation(RecoveryScan, false, QStringLiteral("recovery.invalid_entries"));
@@ -61,7 +61,7 @@ QVariantMap LayoutViewModel::refreshRecoveryEntries() {
     });
     watcher->setFuture(QtConcurrent::run(&m_document_io_pool, [] {
         const rust::String response = ffi::recovery_entries_json();
-        return QString::fromUtf8(response.data(), static_cast<qsizetype>(response.size()));
+        return layout_view_model_support::response_bytes(response);
     }));
     return {{QStringLiteral("valid"), true}, {QStringLiteral("pending"), true}};
 #else

@@ -51,8 +51,8 @@ fn format_changed(check: bool) -> Result<(), Box<dyn Error>> {
         return Ok(());
     }
 
-    let rust_packages = crate::test_scope::changed_format_packages()?;
-    for package in rust_packages {
+    let plan = crate::test_scope::changed_format_plan(&paths, root)?;
+    for package in plan.rust_packages {
         let mut command = Command::new("cargo");
         command.arg("fmt").arg("--package").arg(&package);
         if check {
@@ -62,12 +62,10 @@ fn format_changed(check: bool) -> Result<(), Box<dyn Error>> {
         run(&format!("cargo fmt ({package})"), command)?;
     }
 
-    let cpp_format_all = crate::test_scope::cpp_format_all()?;
-    if cpp_format_all {
+    if plan.cpp_all {
         check_cpp_format(check)?;
     }
-    let cmake_format_all = crate::test_scope::cmake_format_all()?;
-    if cmake_format_all {
+    if plan.cmake_all {
         run_cmake_format(check)?;
     }
 
@@ -103,7 +101,7 @@ fn format_changed(check: bool) -> Result<(), Box<dyn Error>> {
         })
         .cloned()
         .collect::<Vec<_>>();
-    if !cpp_format_all && !cpp_files.is_empty() {
+    if !plan.cpp_all && !cpp_files.is_empty() {
         format_cpp_files(check, &cpp_files)?;
     }
     let cmake_files = changed_files
@@ -122,7 +120,7 @@ fn format_changed(check: bool) -> Result<(), Box<dyn Error>> {
         })
         .cloned()
         .collect::<Vec<_>>();
-    if !cmake_format_all && !cmake_files.is_empty() {
+    if !plan.cmake_all && !cmake_files.is_empty() {
         let mut command = caret_build::python::command(root, "cmake-format")?;
         if check {
             command.args(["--check"]);

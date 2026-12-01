@@ -22,9 +22,8 @@ namespace caret {
 namespace {
 QMap<QString, QVariant> hit_result_from_json(const rust::String& response) {
     const QByteArray json = layout_view_model_support::response_bytes(response);
-    if (json.startsWith("error:")) {
-        return {{QStringLiteral("valid"), false},
-                {QStringLiteral("error"), QString::fromUtf8(json.sliced(6))}};
+    if (const auto error = layout_view_model_support::response_error(json)) {
+        return {{QStringLiteral("valid"), false}, {QStringLiteral("error"), *error}};
     }
     if (json == "null") {
         return {{QStringLiteral("valid"), false}};
@@ -74,9 +73,8 @@ QVariantMap LayoutViewModel::placeCaretAtPage(int page_index, qreal x_pt, qreal 
         const rust::String snapshot_response = ffi::interaction_state_json(*runtime);
         const QByteArray snapshot_bytes =
             layout_view_model_support::response_bytes(snapshot_response);
-        if (snapshot_bytes.startsWith("error:")) {
-            return {{QStringLiteral("valid"), false},
-                    {QStringLiteral("error"), QString::fromUtf8(snapshot_bytes.sliced(6))}};
+        if (const auto error = layout_view_model_support::response_error(snapshot_bytes)) {
+            return {{QStringLiteral("valid"), false}, {QStringLiteral("error"), *error}};
         }
         if (!installInteraction(QString::fromUtf8(snapshot_bytes))) {
             return {{QStringLiteral("valid"), false}, {QStringLiteral("error"), m_error}};

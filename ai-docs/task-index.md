@@ -156,5 +156,6 @@
 | 122 | 性能 | [Nightly Rust CPU 基准准备成本优化、3 分片并行与 cron 错峰](task/122-nightly-rust-cpu-perf-optimization.md) | P2 | 034、041 | M | implemented |
 | 123 | 覆盖率与发布 | [覆盖率逐 crate 门槛、纳入 caret-build、补测与每周打包演练](task/123-coverage-ratchet-and-package-schedule.md) | P1 | 006 | M | implemented |
 | 124 | 质量清理 | [主题切换验证、格式路由与保存完成](task/124-health-followup.md) | P1 | 115 | S | done |
+| 125 | 质量清理 | [CI 格式计划、FFI 错误解码与滚动验证](task/125-health-followup.md) | P1 | 124 | S | implemented |
 
 分类描述任务主题；里程碑和实施边界写在对应任务中。任务拆分、状态变更及执行记录以各任务文档为准。

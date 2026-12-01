@@ -21,13 +21,16 @@
 #include <QColor>
 #include <QCoreApplication>
 #include <QDir>
+#include <QElapsedTimer>
 #include <QFile>
 #include <QFontDatabase>
 #include <QGuiApplication>
 #include <QHash>
 #include <QIODevice>
 #include <QImage>
+#include <QMetaMethod>
 #include <QMetaObject>
+#include <QMetaProperty>
 #include <QObject>
 #include <QQmlApplicationEngine>
 #include <QQmlComponent>
@@ -54,6 +57,7 @@
 #include <QtTest/qtestmouse.h>
 #include <limits>
 #include <memory>
+#include <optional>
 #include <qcontainerfwd.h>
 #include <utility>
 
@@ -210,27 +214,54 @@ void ShellLoadTest::autoScrollTextRepeatsWithTheDocumentedPauseCycle() {
                                         "        text: \"Long scrolling text\"\n"
                                         "        textColor: \"black\"\n"
                                         "        fontPixelSize: 16\n"
-                                        "        scrollActive: true\n"
+                                        "        scrollActive: false\n"
                                         "    }\n"
                                         "}\n"),
                       QUrl());
     QVERIFY2(component.isReady(), qPrintable(component.errorString()));
-    QObject* probe = component.create();
+    std::unique_ptr<QObject> probe(component.create());
     QVERIFY2(probe != nullptr, qPrintable(component.errorString()));
     QQuickItem* auto_text = probe->findChild<QQuickItem*>(QStringLiteral("autoText"));
     QVERIFY(auto_text != nullptr);
     QTRY_VERIFY(auto_text->property("overflowDistance").toReal() > 15.0);
-    QCOMPARE(auto_text->property("pauseDurationMilliseconds").toInt(), 1000);
-
+    constexpr qint64 pause_milliseconds = 1000;
+    constexpr qint64 pause_tolerance_milliseconds = 200;
     const qreal overflow = auto_text->property("overflowDistance").toReal();
-    QTRY_VERIFY_WITH_TIMEOUT(auto_text->property("contentX").toReal() >= overflow - 0.5, 1500);
-    QTest::qWait(500);
-    QVERIFY(auto_text->property("contentX").toReal() >= overflow - 0.5);
-    QTRY_COMPARE_WITH_TIMEOUT(auto_text->property("contentX").toReal(), 0.0, 1500);
-    QTest::qWait(500);
-    QCOMPARE(auto_text->property("contentX").toReal(), 0.0);
-    QTRY_VERIFY_WITH_TIMEOUT(auto_text->property("contentX").toReal() > 0.0, 1500);
-    delete probe;
+    const QMetaObject* meta_object = auto_text->metaObject();
+    const QMetaProperty content_x = meta_object->property(meta_object->indexOfProperty("contentX"));
+    QVERIFY(content_x.hasNotifySignal());
+    std::optional<qint64> reached_end;
+    std::optional<qint64> reset_to_start;
+    std::optional<qint64> restarted;
+    QElapsedTimer monotonic_clock;
+    QObject observer;
+    monotonic_clock.start();
+    QVERIFY(QObject::connect(auto_text, content_x.notifySignal(), this,
+                             QMetaMethod::fromSignal(&ShellLoadTest::scrollPositionChanged)));
+    const auto observer_connection =
+        QObject::connect(this, &ShellLoadTest::scrollPositionChanged, &observer, [&] {
+            const qreal x = content_x.read(auto_text).toReal();
+            if (!reached_end.has_value() && x >= overflow - 0.5) {
+                reached_end = monotonic_clock.elapsed();
+            } else if (reached_end.has_value() && !reset_to_start.has_value() && qFuzzyIsNull(x)) {
+                reset_to_start = monotonic_clock.elapsed();
+            } else if (reset_to_start.has_value() && !restarted.has_value() && x > 0.0) {
+                restarted = monotonic_clock.elapsed();
+            }
+        });
+    QVERIFY(observer_connection);
+    QVERIFY(auto_text->setProperty("scrollActive", true));
+    QTRY_VERIFY_WITH_TIMEOUT(restarted.has_value(), 4000);
+    if (!reached_end.has_value() || !reset_to_start.has_value() || !restarted.has_value()) {
+        QFAIL("Missing scroll position transition");
+    }
+
+    const qint64 end_pause = *reset_to_start - *reached_end;
+    const qint64 reset_pause = *restarted - *reset_to_start;
+    QVERIFY2(qAbs(end_pause - pause_milliseconds) <= pause_tolerance_milliseconds,
+             qPrintable(QStringLiteral("End pause: %1 ms").arg(end_pause)));
+    QVERIFY2(qAbs(reset_pause - pause_milliseconds) <= pause_tolerance_milliseconds,
+             qPrintable(QStringLiteral("Reset pause: %1 ms").arg(reset_pause)));
 }
 
 void ShellLoadTest::settingsDialogDraftCancelAndFailure() {
