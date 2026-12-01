@@ -53,7 +53,15 @@ set_target_properties(
 qt_finalize_executable(caret_native_app)
 
 if(BUILD_TESTING)
-  add_test(NAME App.Version COMMAND "$<TARGET_FILE:caret_native_app>" --version)
+  set(CARET_APP_VERSION
+      "${PROJECT_VERSION}"
+      CACHE STRING "Cargo workspace 传入的桌面应用版本")
+  add_test(
+    NAME App.Version
+    COMMAND
+      "${CMAKE_COMMAND}" "-DCARET_APP_EXECUTABLE=$<TARGET_FILE:caret_native_app>"
+      "-DCARET_APP_VERSION=${CARET_APP_VERSION}" -P
+      "${CMAKE_CURRENT_SOURCE_DIR}/../cmake/tests/check-cli-version.cmake")
   add_test(NAME App.InvalidArgument
            COMMAND "${CMAKE_COMMAND}" "-DCARET_APP_EXECUTABLE=$<TARGET_FILE:caret_native_app>" -P
                    "${CMAKE_CURRENT_SOURCE_DIR}/../cmake/tests/check-invalid-cli-argument.cmake")

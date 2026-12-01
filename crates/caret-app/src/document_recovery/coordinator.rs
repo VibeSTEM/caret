@@ -229,6 +229,35 @@ pub struct RecoverySaveCompletion {
     pub history_state_id: u64,
 }
 
+/// 已完成的文档文件写入类型；手动保存会取消被覆盖的待自动保存修订。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DocumentWriteKind {
+    Manual,
+    AutoSave,
+}
+
+/// 保存完成时应用层仲裁所需的稳定输入。
+pub struct DocumentWriteCompletion<'a> {
+    pub session: &'a mut DocumentSessionService,
+    pub lifecycle: &'a mut crate::document_lifecycle::DocumentLifecycleService,
+    pub storage: Option<&'a DocumentRecoveryStorage>,
+    pub binding: RecoverySessionBinding<'a>,
+    pub kind: DocumentWriteKind,
+    pub save: RecoverySaveCompletion,
+    pub path: &'a Path,
+    pub content_digest: &'a str,
+    pub succeeded: bool,
+    pub now: std::time::Duration,
+}
+
+/// 应用层决定完成后 FFI 应呈现的状态或唤醒。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DocumentWriteCompletionDisposition {
+    Status,
+    Deadline(Option<crate::document_lifecycle::DocumentLifecycleDeadline>),
+    Stale,
+}
+
 /// Worker 完成时用于裁决恢复快照是否仍属于当前会话的输入。
 pub struct RecoveryUpdateCompletion<'a> {
     pub session: &'a DocumentSessionService,
@@ -282,6 +311,63 @@ fn pending_leases() -> &'static Mutex<std::collections::HashMap<String, Recovery
 
 /// 恢复条目的应用层异步协调操作。
 impl DocumentRecoveryCoordinator {
+    /// 接收手动或自动文件写入结果，推进保存点、生命周期并按条件清理恢复绑定。
+    pub fn document_write_finished(
+        &self,
+        completion: DocumentWriteCompletion<'_>,
+    ) -> DocumentWriteCompletionDisposition {
+        let DocumentWriteCompletion {
+            session,
+            lifecycle,
+            storage,
+            mut binding,
+            kind,
+            save,
+            path,
+            content_digest,
+            succeeded,
+            now,
+        } = completion;
+        if session.session_generation() != save.session_generation {
+            return DocumentWriteCompletionDisposition::Stale;
+        }
+        if !succeeded {
+            if kind == DocumentWriteKind::AutoSave {
+                let _ = lifecycle.auto_save_finished(save.document_revision, false, now);
+                if session.document_generation() != save.document_revision {
+                    return DocumentWriteCompletionDisposition::Deadline(
+                        lifecycle.next_deadline(now),
+                    );
+                }
+            }
+            return DocumentWriteCompletionDisposition::Status;
+        }
+        if !session.mark_saved(
+            save.session_generation,
+            save.document_revision,
+            save.history_state_id,
+            path,
+            content_digest,
+        ) {
+            return DocumentWriteCompletionDisposition::Stale;
+        }
+        match kind {
+            DocumentWriteKind::Manual => lifecycle.manually_saved(save.document_revision),
+            DocumentWriteKind::AutoSave => {
+                let _ = lifecycle.auto_save_finished(save.document_revision, true, now);
+            }
+        }
+        // 清理失败不会回滚已经写入的用户文件；协调器会保留仍有效的恢复绑定。
+        let _ = self.cleanup_recovery_after_saved(storage, session, lifecycle, &mut binding, save);
+        let current_revision = session.document_generation() == save.document_revision;
+        let needs_deadline = kind == DocumentWriteKind::AutoSave && !current_revision;
+        if needs_deadline {
+            DocumentWriteCompletionDisposition::Deadline(lifecycle.next_deadline(now))
+        } else {
+            DocumentWriteCompletionDisposition::Status
+        }
+    }
+
     /// 配置应用恢复目录并使旧目录的进程租约随配置一起失效。
     pub fn configure_startup_storage(&self, directory: std::path::PathBuf) -> Result<(), String> {
         let _operation = startup_recovery_operation()

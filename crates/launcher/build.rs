@@ -145,6 +145,7 @@ fn orchestrate() -> Result<(PathBuf, PathBuf), String> {
         .arg("Ninja")
         .arg(format!("-DCMAKE_BUILD_TYPE={build_type}"))
         .arg("-DCARET_ENABLE_APP=ON")
+        .arg(concat!("-DCARET_APP_VERSION=", env!("CARGO_PKG_VERSION")))
         .arg(format!(
             "-DCARET_TOOLCHAIN_ROOT={}",
             provision::toolchain_root()?.display()

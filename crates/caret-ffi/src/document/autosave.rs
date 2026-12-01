@@ -3,14 +3,15 @@
 // SPDX-License-Identifier: Apache-2.0
 // 署名：Yuki Lu
 
+use super::recovery::{DocumentWriteResult, document_write_finished};
 use super::{
-    DocumentRuntime, bridge, clear_recovery_after_saved, document_save_snapshot,
-    document_status_json, empty_save_snapshot, stale_deadline_snapshot,
+    DocumentRuntime, bridge, document_save_snapshot, empty_save_snapshot, stale_deadline_snapshot,
 };
 use crate::settings::SettingsRuntime;
 use caret_app::document_lifecycle::{
     AutoSavePreferenceIntent, AutoSavePreferenceOutcome, DocumentLifecycleDeadline,
 };
+use caret_app::document_recovery::DocumentWriteKind;
 use caret_app::document_session::DocumentSessionService;
 use std::path::Path;
 
@@ -117,7 +118,7 @@ pub(crate) fn auto_save_deadline_json(runtime: &DocumentRuntime) -> String {
     }
 }
 
-fn format_lifecycle_deadline(deadline: DocumentLifecycleDeadline) -> String {
+pub(super) fn format_lifecycle_deadline(deadline: DocumentLifecycleDeadline) -> String {
     format_deadline(
         caret_app::autosave::AutoSaveDeadline {
             session_generation: deadline.session_generation(),
@@ -262,41 +263,16 @@ pub(crate) fn auto_save_write_finished(
     content_digest: String,
     succeeded: bool,
 ) -> String {
-    let now = runtime.monotonic_origin.elapsed();
-    let current = match &mut runtime.runtime {
-        Ok(session) => {
-            if session.session_generation() != session_generation {
-                return "error:document.stale_save_completion".to_owned();
-            }
-            if succeeded
-                && !session.mark_saved(
-                    session_generation,
-                    document_generation,
-                    history_state_id,
-                    Path::new(&path),
-                    &content_digest,
-                )
-            {
-                return "error:document.stale_save_completion".to_owned();
-            }
-            session.document_generation()
-        }
-        Err(error) => return format!("error:{error}"),
-    };
-    let _ = runtime
-        .lifecycle
-        .auto_save_finished(document_generation, succeeded, now);
-    if succeeded {
-        clear_recovery_after_saved(
-            runtime,
+    document_write_finished(
+        runtime,
+        DocumentWriteResult {
+            kind: DocumentWriteKind::AutoSave,
             session_generation,
-            document_generation,
+            document_revision: document_generation,
             history_state_id,
-        );
-    }
-    if current == document_generation {
-        document_status_json(runtime)
-    } else {
-        auto_save_deadline_json(runtime)
-    }
+            path: &path,
+            content_digest: &content_digest,
+            succeeded,
+        },
+    )
 }

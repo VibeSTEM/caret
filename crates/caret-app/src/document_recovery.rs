@@ -344,20 +344,11 @@ impl DocumentRecoveryStorage {
         source: &RecoveryEnvelope,
         payload: &[u8],
     ) -> Result<(String, RecoverySessionLease), RecoveryError> {
-        let _operation_lock = self.lock_operations()?;
-        let session_id = self.store(
-            RecoveryKind::LocalDocument,
+        self.store_for_session(
             Path::new(&source.original_path),
             source.baseline_digest.clone(),
             payload,
-        )?;
-        match self.acquire_entry_lease(&session_id) {
-            Ok(lease) => Ok((session_id, lease)),
-            Err(error) => {
-                let _ = fs::remove_file(self.directory.join(format!("{session_id}.json")));
-                Err(error)
-            }
-        }
+        )
     }
 
     /// 仅允许持有该条目租约的会话删除自己的恢复副本。

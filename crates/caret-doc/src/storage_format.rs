@@ -15,6 +15,10 @@ pub const CURRENT_FORMAT_VERSION: u32 = 1;
 pub const CURRENT_THEME_FORMAT_VERSION: u32 = 1;
 const MAX_MEDIA_BYTES: usize = 32 * 1024 * 1024;
 const MAX_MEDIA_BASE64_BYTES: usize = MAX_MEDIA_BYTES.div_ceil(3) * 4;
+// 模型校验限制文档嵌套深度为 64、数学树深度为 32。JSON 每层需多个容器，
+// 因此采用独立的更大上限，同时约束不透明载荷在 serde 中的递归深度。
+const MAX_CDOC_JSON_NESTING_DEPTH: usize = 512;
+const DEEP_JSON_STACK_BYTES: usize = 8 * 1024 * 1024;
 
 // 数学内容的可编辑性由必需能力声明和对应布局能力共同决定。
 const KNOWN_FEATURES: &[&str] = &[
@@ -160,8 +164,11 @@ impl CdocFile {
         let mut candidate = self.clone();
         candidate.refresh_required_features();
         candidate.validate()?;
-        serde_json::to_vec_pretty(&CdocFileRaw::from(&candidate))
-            .map_err(|error| DocumentError::Serialization(error.to_string()))
+        let bytes = serde_json::to_vec_pretty(&CdocFileRaw::from(&candidate))
+            .map_err(|error| DocumentError::Serialization(error.to_string()))?;
+        validate_json_nesting_depth(&bytes)
+            .map_err(|error| DocumentError::Serialization(error.to_string()))?;
+        Ok(bytes)
     }
 
     fn refresh_required_features(&mut self) {
@@ -299,8 +306,80 @@ impl From<ModelError> for DocumentError {
 }
 
 pub fn open(bytes: &[u8]) -> Result<OpenedDocument, DocumentError> {
-    let raw: Value = serde_json::from_slice(bytes)
+    match serde_json::from_slice(bytes) {
+        Ok(raw) => return open_raw(raw),
+        Err(error) if error.classify() != serde_json::error::Category::Syntax => {
+            return Err(DocumentError::InvalidJson(error.to_string()));
+        }
+        Err(error) => {
+            let depth = validate_json_nesting_depth(bytes)?;
+            if depth < 128 {
+                return Err(DocumentError::InvalidJson(error.to_string()));
+            }
+        }
+    }
+
+    // 模型合法的深层文档可能超过 serde_json 默认递归限制；仅在此例外路径使用
+    // 有界的独立栈，避免消耗调用方线程的栈空间。
+    std::thread::scope(|scope| {
+        std::thread::Builder::new()
+            .name("caret-cdoc-decode".to_owned())
+            .stack_size(DEEP_JSON_STACK_BYTES)
+            .spawn_scoped(scope, || open_bounded_json(bytes))
+            .map_err(|error| {
+                DocumentError::InvalidJson(format!("could not start bounded decoder: {error}"))
+            })?
+            .join()
+            .map_err(|_| DocumentError::InvalidJson("bounded decoder panicked".to_owned()))?
+    })
+}
+
+fn validate_json_nesting_depth(bytes: &[u8]) -> Result<usize, DocumentError> {
+    let mut depth = 0usize;
+    let mut max_depth = 0usize;
+    let mut in_string = false;
+    let mut escaped = false;
+    for byte in bytes {
+        if in_string {
+            if escaped {
+                escaped = false;
+            } else if *byte == b'\\' {
+                escaped = true;
+            } else if *byte == b'"' {
+                in_string = false;
+            }
+            continue;
+        }
+        match *byte {
+            b'"' => in_string = true,
+            b'{' | b'[' => {
+                depth = depth.saturating_add(1);
+                max_depth = max_depth.max(depth);
+                if max_depth > MAX_CDOC_JSON_NESTING_DEPTH {
+                    return Err(DocumentError::InvalidJson(format!(
+                        "JSON nesting limit exceeded (maximum {MAX_CDOC_JSON_NESTING_DEPTH})"
+                    )));
+                }
+            }
+            b'}' | b']' => depth = depth.saturating_sub(1),
+            _ => {}
+        }
+    }
+    Ok(max_depth)
+}
+
+fn open_bounded_json(bytes: &[u8]) -> Result<OpenedDocument, DocumentError> {
+    let mut deserializer = serde_json::Deserializer::from_slice(bytes);
+    deserializer.disable_recursion_limit();
+    let raw = Value::deserialize(&mut deserializer)
         .map_err(|error| DocumentError::InvalidJson(error.to_string()))?;
+    deserializer
+        .end()
+        .map_err(|error| DocumentError::InvalidJson(error.to_string()))?;
+    open_raw(raw)
+}
+
+fn open_raw(raw: Value) -> Result<OpenedDocument, DocumentError> {
     let object = raw
         .as_object()
         .ok_or_else(|| DocumentError::InvalidDocument("envelope must be an object".to_owned()))?;

@@ -5,10 +5,11 @@
 
 use super::{DocumentRuntime, DocumentWriteBatch, bridge, register_prepared_document};
 use caret_app::document_recovery::DocumentRecoveryCoordinator;
-use caret_app::document_recovery::RecoverySaveCompletion;
-use caret_app::document_recovery::RecoverySessionBinding;
 pub(crate) use caret_app::document_recovery::RecoveryUpdateGate;
-use caret_app::document_session::DocumentSessionService;
+use caret_app::document_recovery::{
+    DocumentWriteCompletion, DocumentWriteCompletionDisposition, DocumentWriteKind,
+    RecoverySaveCompletion, RecoverySessionBinding,
+};
 use caret_app::document_storage::DocumentStorage;
 use std::path::Path;
 #[cfg(test)]
@@ -29,31 +30,63 @@ pub(super) fn configured_recovery_storage()
     RECOVERY_COORDINATOR.configured_startup_storage()
 }
 
-/// 通过应用层校验保存身份并清理绑定；删除失败时保留绑定供下一次编辑刷新。
-pub(super) fn clear_recovery_after_saved(
+/// 将写入结果交由应用层仲裁，再把有类型的结果投影为 FFI 返回值。
+pub(super) struct DocumentWriteResult<'a> {
+    pub(super) kind: DocumentWriteKind,
+    pub(super) session_generation: u64,
+    pub(super) document_revision: u64,
+    pub(super) history_state_id: u64,
+    pub(super) path: &'a str,
+    pub(super) content_digest: &'a str,
+    pub(super) succeeded: bool,
+}
+
+pub(super) fn document_write_finished(
     runtime: &mut DocumentRuntime,
-    session_generation: u64,
-    document_revision: u64,
-    history_state_id: u64,
-) {
+    result: DocumentWriteResult<'_>,
+) -> String {
+    let DocumentWriteResult {
+        kind,
+        session_generation,
+        document_revision,
+        history_state_id,
+        path,
+        content_digest,
+        succeeded,
+    } = result;
+    let now = runtime.monotonic_origin.elapsed();
     let storage = configured_recovery_storage().ok();
-    if let Ok(session) = &mut runtime.runtime {
-        let mut binding = RecoverySessionBinding {
-            lease: &mut runtime.recovery_lease,
-            generation: &mut runtime.recovery_binding_generation,
-            update_gate: &mut runtime.recovery_update_gate,
-        };
-        let _ = RECOVERY_COORDINATOR.cleanup_recovery_after_saved(
-            storage.as_ref(),
+    let disposition = match &mut runtime.runtime {
+        Ok(session) => RECOVERY_COORDINATOR.document_write_finished(DocumentWriteCompletion {
             session,
-            &mut runtime.lifecycle,
-            &mut binding,
-            RecoverySaveCompletion {
+            lifecycle: &mut runtime.lifecycle,
+            storage: storage.as_ref(),
+            binding: RecoverySessionBinding {
+                lease: &mut runtime.recovery_lease,
+                generation: &mut runtime.recovery_binding_generation,
+                update_gate: &mut runtime.recovery_update_gate,
+            },
+            kind,
+            save: RecoverySaveCompletion {
                 session_generation,
                 document_revision,
                 history_state_id,
             },
-        );
+            path: Path::new(path),
+            content_digest,
+            succeeded,
+            now,
+        }),
+        Err(error) => return format!("error:{error}"),
+    };
+    match disposition {
+        DocumentWriteCompletionDisposition::Stale => {
+            "error:document.stale_save_completion".to_owned()
+        }
+        DocumentWriteCompletionDisposition::Deadline(deadline) => deadline
+            .map(super::autosave::format_lifecycle_deadline)
+            .unwrap_or_default(),
+        DocumentWriteCompletionDisposition::Status => super::document_status_json(runtime),
     }
 }
 
@@ -404,29 +437,17 @@ pub(crate) fn mark_document_saved_json(
     path: String,
     content_digest: String,
 ) -> String {
-    let accepted = match &mut runtime.runtime {
-        Ok(session) => session.mark_saved(
-            session_generation,
-            document_generation,
-            history_state_id,
-            Path::new(&path),
-            &content_digest,
-        ),
-        Err(error) => return format!("error:{error}"),
-    };
-    if !accepted {
-        return "error:document.stale_save_completion".to_owned();
-    }
-    runtime.lifecycle.manually_saved(document_generation);
-    clear_recovery_after_saved(
+    document_write_finished(
         runtime,
-        session_generation,
-        document_generation,
-        history_state_id,
-    );
-    runtime.runtime.as_ref().map_or_else(
-        |error| format!("error:{error}"),
-        DocumentSessionService::status_json,
+        DocumentWriteResult {
+            kind: DocumentWriteKind::Manual,
+            session_generation,
+            document_revision: document_generation,
+            history_state_id,
+            path: &path,
+            content_digest: &content_digest,
+            succeeded: true,
+        },
     )
 }
 

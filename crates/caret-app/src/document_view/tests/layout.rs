@@ -2776,9 +2776,29 @@ fn focus_empty_inline_math(
 #[test]
 fn empty_inline_math_focus_publishes_the_shared_insertion_slot()
 -> Result<(), Box<dyn std::error::Error>> {
-    // 0.9pt 的 0.5em 低于 4pt，用于验证插入槽宽度下限；9/12/20pt 覆盖常规字号。
-    for font_size_centipoints in [90u16, 900, 1200, 2000] {
+    // 0.01/0.9pt 覆盖合法下端点与插入槽宽度下限；9/12/20pt 覆盖常规字号。
+    for font_size_centipoints in [1u16, 90, 900, 1200, 2000] {
         let (mut runtime, paragraph_id) = empty_inline_math_runtime(font_size_centipoints)?;
+        let body_caret = caret_engine::Pos {
+            story: caret_engine::StoryId::Body,
+            paragraph_id: paragraph_id.clone(),
+            offset: 0,
+            affinity: caret_engine::Affinity::Downstream,
+        };
+        runtime
+            .session
+            .run(caret_engine::Command::SetSelection(Some(
+                caret_engine::Selection {
+                    anchor: body_caret.clone(),
+                    focus: body_caret,
+                },
+            )))?;
+        let body_interaction: Value = serde_json::from_str(&runtime.interaction_state_json()?)?;
+        assert_eq!(
+            body_interaction["caretGeometry"]["fontSizeCentipoints"],
+            font_size_centipoints
+        );
+
         focus_empty_inline_math(&mut runtime, &paragraph_id)?;
         let interaction: Value = serde_json::from_str(&runtime.interaction_state_json()?)?;
         let caret_x = interaction["caretGeometry"]["xPt"]

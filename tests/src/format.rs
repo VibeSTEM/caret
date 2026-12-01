@@ -243,8 +243,8 @@ fn format_qml_files(check: bool, files: &[PathBuf]) -> Result<(), Box<dyn Error>
 fn run_pa_format(check: bool) -> Result<(), Box<dyn Error>> {
     let root = repository_root()?;
     let mut files = Vec::new();
-    for directory in pa_source_roots(root) {
-        files.extend(pa_sources(&directory)?);
+    for directory in PA_SOURCE_ROOTS {
+        files.extend(pa_sources(root, &root.join(directory))?);
     }
     if files.is_empty() {
         return Err(".pa 源文件清单为空".into());
@@ -254,27 +254,27 @@ fn run_pa_format(check: bool) -> Result<(), Box<dyn Error>> {
     run_pa_formatter(check, &files)
 }
 
-fn pa_source_roots(root: &Path) -> [PathBuf; 3] {
-    [
-        root.join("crates"),
-        root.join("resources"),
-        root.join("qml/Themes"),
-    ]
-}
+const PA_SOURCE_ROOTS: [&str; 3] = ["crates", "resources", "qml/Themes"];
 
 fn is_pa_source_path(root: &Path, path: &Path) -> bool {
-    pa_source_roots(root)
-        .iter()
-        .any(|directory| path.starts_with(directory))
+    path.strip_prefix(root).is_ok_and(|relative| {
+        PA_SOURCE_ROOTS.iter().any(|dir| relative.starts_with(dir))
+            && relative
+                .components()
+                .all(|part| part.as_os_str() != "fixtures")
+    })
 }
 
-fn pa_sources(directory: &Path) -> std::io::Result<Vec<PathBuf>> {
+fn pa_sources(root: &Path, directory: &Path) -> std::io::Result<Vec<PathBuf>> {
     let mut files = Vec::new();
     for entry in fs::read_dir(directory)? {
         let entry = entry?;
         let path = entry.path();
-        if entry.file_type()?.is_dir() && entry.file_name() != "fixtures" {
-            files.extend(pa_sources(&path)?);
+        if !is_pa_source_path(root, &path) {
+            continue;
+        }
+        if entry.file_type()?.is_dir() {
+            files.extend(pa_sources(root, &path)?);
         } else if path.extension().is_some_and(|extension| extension == "pa") {
             files.push(path);
         }
@@ -444,12 +444,15 @@ mod tests {
     use super::*;
 
     #[test]
-    fn theme_sources_are_included_in_changed_and_full_pa_format_scopes()
+    fn changed_and_full_pa_format_scopes_exclude_fixtures_and_include_production()
     -> Result<(), Box<dyn Error>> {
         let root = repository_root()?;
         let theme_file = root.join("qml/Themes/gui-default.pa");
+        let fixture = root.join("crates/caret-dsl-core/tests/fixtures/caret-cn.pa");
         assert!(is_pa_source_path(root, &theme_file));
-        assert!(pa_sources(&root.join("qml/Themes"))?.contains(&theme_file));
+        assert!(pa_sources(root, &root.join("qml/Themes"))?.contains(&theme_file));
+        assert!(!is_pa_source_path(root, &fixture));
+        assert!(!pa_sources(root, &root.join("crates/caret-dsl-core"))?.contains(&fixture));
         assert!(!is_pa_source_path(root, &root.join("qml/Other.qml")));
         Ok(())
     }

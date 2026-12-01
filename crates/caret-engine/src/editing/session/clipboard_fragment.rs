@@ -270,14 +270,16 @@ impl Session {
         }
         let anchor = self.selection.anchor.clone();
         let focus = self.selection.focus.clone();
-        if anchor.story != StoryId::Body || focus.story != StoryId::Body {
+        if anchor.story != focus.story
+            || !matches!(anchor.story, StoryId::Body | StoryId::TableCell { .. })
+        {
             return None;
         }
         if anchor.paragraph_id != focus.paragraph_id {
             return None;
         }
         let location = self.paragraph_index.get(&anchor.paragraph_id)?.clone();
-        if location.is_title || location.story != StoryId::Body {
+        if location.is_title || location.story != anchor.story {
             return None;
         }
         let paragraph = self.paragraph_for(&anchor).ok()?;
@@ -351,7 +353,7 @@ impl Session {
         let caret_offset =
             result_map.snap_to_grapheme_boundary(start + inserted_len, Affinity::Downstream);
         let caret = Pos {
-            story: StoryId::Body,
+            story: anchor.story.clone(),
             paragraph_id: updated.id.clone(),
             offset: caret_offset,
             affinity: Affinity::Downstream,

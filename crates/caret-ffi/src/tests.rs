@@ -329,6 +329,16 @@ fn ffi_auto_save_captures_and_marks_only_the_written_revision() {
         .join("caret-ffi-autosave.cdoc")
         .to_string_lossy()
         .into_owned();
+    let stale_failed = auto_save_write_finished(
+        &mut runtime,
+        snapshot.session_generation + 1,
+        snapshot.document_generation,
+        snapshot.history_state_id,
+        path.clone(),
+        snapshot.content_digest.clone(),
+        false,
+    );
+    assert_eq!(stale_failed, "error:document.stale_save_completion");
     let follow_up = auto_save_write_finished(
         &mut runtime,
         snapshot.session_generation,
@@ -344,6 +354,42 @@ fn ffi_auto_save_captures_and_marks_only_the_written_revision() {
     assert!(status_result.is_ok(), "document status should be JSON");
     let status = status_result.unwrap_or_default();
     assert_eq!(status["dirty"], true);
+
+    let mut failed_runtime = new_blank_document_runtime();
+    assert!(
+        !insert_text_json(&mut failed_runtime, "written revision".to_owned()).starts_with("error:")
+    );
+    set_document_auto_save_enabled(&mut failed_runtime, true);
+    let deadline: serde_json::Value =
+        serde_json::from_str(&auto_save_deadline_json(&failed_runtime)).unwrap_or_default();
+    let session_generation = deadline["sessionGeneration"]
+        .as_str()
+        .and_then(|value| value.parse::<u64>().ok())
+        .unwrap_or_default();
+    let generation = deadline["generation"]
+        .as_str()
+        .and_then(|value| value.parse::<u64>().ok())
+        .unwrap_or_default();
+    failed_runtime.monotonic_origin = Instant::now() - Duration::from_secs(2);
+    let failed_snapshot =
+        auto_save_deadline_fired(&mut failed_runtime, session_generation, generation);
+    assert!(failed_snapshot.error.is_empty());
+    assert!(
+        !insert_text_json(&mut failed_runtime, "newer revision".to_owned()).starts_with("error:")
+    );
+    let failed_late_result = auto_save_write_finished(
+        &mut failed_runtime,
+        failed_snapshot.session_generation,
+        failed_snapshot.document_generation,
+        failed_snapshot.history_state_id,
+        "failed-late-autosave.cdoc".to_owned(),
+        failed_snapshot.content_digest,
+        false,
+    );
+    assert!(failed_late_result.is_empty());
+    let failed_status: serde_json::Value =
+        serde_json::from_str(&document_status_json(&mut failed_runtime)).unwrap_or_default();
+    assert_eq!(failed_status["dirty"], true);
 }
 
 #[test]
