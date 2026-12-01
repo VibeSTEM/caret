@@ -19,6 +19,7 @@
 #include <QtQml/qqmlregistration.h>
 #include <cstdint>
 #include <memory>
+#include <optional>
 
 namespace caret {
 
@@ -269,6 +270,11 @@ class LayoutViewModel final : public QObject {
     bool applyAutoSavePreference(const ffi::AutoSavePreferenceResult& result);
     std::shared_ptr<layout_view_model_support::DocumentWriteBatch> queueDocumentWrite();
     void documentWriteFinished();
+    bool finishDocumentSaveWrite(quint64 session_generation);
+    void finishWrittenDocumentSave(const QString& path, quint64 session_generation,
+                                   quint64 document_generation, quint64 history_state_id,
+                                   const QString& content_digest,
+                                   std::optional<quint64> manual_auto_save_attempt);
 #endif
     void refreshAutoSaveDeadline();
     void runAutoSaveDeadline();

@@ -1,5 +1,6 @@
 # 变更路径分类（任务 006）。输出：
 #   code       —— rust/cpp/qml 任一命中即 true（纯文档为 false）
+#   format     —— 是否需要格式检查；Qt 性能基准源码可以单独触发此项
 #   cargo_deps —— Cargo 清单或 deny.toml 变更
 #   rust / cpp / cpp_lint / cmake / native / qml —— 对应源码或测试域是否有变更
 #   qml_lint —— 是否需要静态 QML 检查；独立于全量 native 测试闭包
@@ -17,6 +18,8 @@ description: 按变更路径输出代码域、测试范围和变更文件清单
 outputs:
   code:
     value: ${{ steps.filter.outputs.code }}
+  format:
+    value: ${{ steps.filter.outputs.format }}
   cargo_deps:
     value: ${{ steps.filter.outputs.cargo_deps }}
   rust:

@@ -393,8 +393,10 @@ void ShellLoadTest::settingsSelectionUpdatesThemeLanguageAndPersistsAtomically()
     QQmlComponent translation_component(&translation_engine);
     translation_component.setData(
         QByteArrayLiteral(
-            "import QtQml\n"
+            "import QtQuick\n"
+            "import Caret.Shell\n"
             "QtObject {\n"
+            "    property color panelColor: Theme.colorPanel\n"
             "    property string settingsTitle: qsTranslate(\"SettingsDialog\", \"Settings\")\n"
             "    property string languageLabel: qsTranslate(\"SettingsLanguagePage\", "
             "\"Application language\")\n"
@@ -453,16 +455,21 @@ void ShellLoadTest::settingsSelectionUpdatesThemeLanguageAndPersistsAtomically()
     const qreal draft_dialog_height = close_dialog->property("height").toReal();
 
     caret::SettingsViewModel settings;
-    caret::ThemeViewModel theme_projection;
-    QSignalSpy theme_changes(&theme_projection, &caret::ThemeViewModel::tokensChanged);
+    auto* theme_projection = translation_engine.singletonInstance<caret::ThemeViewModel*>(
+        "Caret.ViewModels", "ThemeViewModel");
+    QVERIFY(theme_projection != nullptr);
+    QSignalSpy theme_changes(theme_projection, &caret::ThemeViewModel::tokensChanged);
     QVERIFY(theme_changes.isValid());
+    QCOMPARE(translation_probe->property("panelColor").value<QColor>(),
+             QColor(QStringLiteral("#ffffff")));
+
     QCOMPARE(settings.availableLanguages().size(), 4);
     QVERIFY(settings.availableThemes().contains(QStringLiteral("dark")));
     QVERIFY(settings.availableThemes().contains(QStringLiteral("light")));
     QCOMPARE(settings.activeTheme(), QStringLiteral("light"));
     QCOMPARE(settings.language(), QStringLiteral("en"));
     const QVariant initial_panel_color =
-        theme_projection.tokens().value(QStringLiteral("colorPanel"));
+        theme_projection->tokens().value(QStringLiteral("colorPanel"));
 
     caret::PreferencesViewModel preferences;
     caret::SettingsDialogController controller;
@@ -477,6 +484,8 @@ void ShellLoadTest::settingsSelectionUpdatesThemeLanguageAndPersistsAtomically()
     QTRY_COMPARE(controller.state(), caret::SettingsDialogController::Closed);
     QCOMPARE(settings.activeTheme(), QStringLiteral("light"));
     QCOMPARE(settings.language(), QStringLiteral("en"));
+    QCOMPARE(translation_probe->property("panelColor").value<QColor>(),
+             QColor(QStringLiteral("#ffffff")));
     QVERIFY(preferences.caretBlinkEnabled());
 
     controller.open();
@@ -488,6 +497,8 @@ void ShellLoadTest::settingsSelectionUpdatesThemeLanguageAndPersistsAtomically()
     QTRY_COMPARE(controller.state(), caret::SettingsDialogController::Closed);
     QCOMPARE(settings.activeTheme(), QStringLiteral("dark"));
     QCOMPARE(settings.language(), QStringLiteral("ja"));
+    QTRY_COMPARE(translation_probe->property("panelColor").value<QColor>(),
+                 QColor(QStringLiteral("#292a2d")));
     QCOMPARE(translation_probe->property("settingsTitle").toString(), QStringLiteral("設定"));
     QCOMPARE(translation_probe->property("languageLabel").toString(),
              QStringLiteral("アプリケーションの言語"));
@@ -510,8 +521,8 @@ void ShellLoadTest::settingsSelectionUpdatesThemeLanguageAndPersistsAtomically()
         QStringLiteral(
             "この文書を置き換える前に、未完了の数式編集を完了するかキャンセルしてください。"));
     QVERIFY(!preferences.caretBlinkEnabled());
-    QCOMPARE(theme_projection.activeTheme(), QStringLiteral("dark"));
-    QVERIFY(theme_projection.tokens().value(QStringLiteral("colorPanel")) != initial_panel_color);
+    QCOMPARE(theme_projection->activeTheme(), QStringLiteral("dark"));
+    QVERIFY(theme_projection->tokens().value(QStringLiteral("colorPanel")) != initial_panel_color);
     QVERIFY(theme_changes.count() > 0);
     QCOMPARE(QCoreApplication::translate("SettingsDialog", "Settings"), QStringLiteral("設定"));
     const caret::ffi::SettingsSnapshot committed =

@@ -246,6 +246,64 @@ void LayoutViewModel::documentWriteFinished() {
     setDocumentFileBusy(m_pending_file_operations != 0);
     emit documentFileChanged();
 }
+
+bool LayoutViewModel::finishDocumentSaveWrite(quint64 session_generation) {
+    documentWriteFinished();
+    if (layout_view_model_support::current_session(document_runtime(), session_generation)) {
+        return true;
+    }
+    emit documentSaveFinished(false);
+    emit documentFileActivityFinished(FileSave);
+    return false;
+}
+
+namespace {
+std::optional<QString> mark_document_save_snapshot(quint64 session_generation,
+                                                   quint64 document_generation,
+                                                   quint64 history_state_id, const QString& path,
+                                                   const QString& content_digest) {
+    ffi::DocumentRuntime* runtime = document_runtime();
+    if (runtime == nullptr) {
+        return QStringLiteral("layout.runtime_unavailable");
+    }
+    const rust::String status = ffi::mark_document_saved_json(
+        *runtime, session_generation, document_generation, history_state_id,
+        layout_view_model_support::to_rust_string(path),
+        layout_view_model_support::to_rust_string(content_digest));
+    const QByteArray status_bytes = layout_view_model_support::response_bytes(status);
+    if (status_bytes.startsWith("error:")) {
+        return QString::fromUtf8(status_bytes.sliced(6));
+    }
+    return std::nullopt;
+}
+} // namespace
+
+void LayoutViewModel::finishWrittenDocumentSave(const QString& path, quint64 session_generation,
+                                                quint64 document_generation,
+                                                quint64 history_state_id,
+                                                const QString& content_digest,
+                                                std::optional<quint64> manual_auto_save_attempt) {
+    // 手动保存用 0 表示无需完成另存路径事务，确认替换不推进 AutoSave 偏好。
+    const quint64 auto_save_attempt = manual_auto_save_attempt.value_or(0);
+    if (const auto error = mark_document_save_snapshot(session_generation, document_generation,
+                                                       history_state_id, path, content_digest)) {
+        if (auto_save_attempt != 0) {
+            finishAutoSavePath(auto_save_attempt, {});
+        }
+        emit documentSaveFinished(false);
+        reportFileOperation(FileSave, false, *error);
+        return;
+    }
+    clearSaveConflict();
+    refreshDocumentFileStatus();
+    if (auto_save_attempt != 0) {
+        finishAutoSavePath(auto_save_attempt, path);
+    } else if (manual_auto_save_attempt.has_value()) {
+        runAutoSavePreference(ffi::AutoSavePreferenceIntent::Sync);
+    }
+    emit documentSaveFinished(true);
+    reportFileOperation(FileSave, true, QString{});
+}
 #endif
 
 QVariantMap LayoutViewModel::saveDocument(const QString& requested_path,
@@ -319,11 +377,7 @@ QVariantMap LayoutViewModel::saveDocument(const QString& requested_path,
             const auto result = watcher->result();
             QString error = result->error;
             watcher->deleteLater();
-            documentWriteFinished();
-            if (!layout_view_model_support::current_session(document_runtime(),
-                                                            session_generation)) {
-                emit documentSaveFinished(false);
-                emit documentFileActivityFinished(FileSave);
+            if (!finishDocumentSaveWrite(session_generation)) {
                 return;
             }
             const auto finish_failed_path = [this, auto_save_attempt] {
@@ -361,33 +415,8 @@ QVariantMap LayoutViewModel::saveDocument(const QString& requested_path,
                 reportFileOperation(FileSave, false, error);
                 return;
             }
-            ffi::DocumentRuntime* active_runtime = document_runtime();
-            if (active_runtime == nullptr) {
-                finish_failed_path();
-                emit documentSaveFinished(false);
-                reportFileOperation(FileSave, false, QStringLiteral("layout.runtime_unavailable"));
-                return;
-            }
-            const rust::String status = ffi::mark_document_saved_json(
-                *active_runtime, session_generation, document_generation, history_state_id,
-                layout_view_model_support::to_rust_string(path),
-                layout_view_model_support::to_rust_string(content_digest));
-            const QByteArray status_bytes = layout_view_model_support::response_bytes(status);
-            if (status_bytes.startsWith("error:")) {
-                finish_failed_path();
-                emit documentSaveFinished(false);
-                reportFileOperation(FileSave, false, QString::fromUtf8(status_bytes.sliced(6)));
-                return;
-            }
-            clearSaveConflict();
-            refreshDocumentFileStatus();
-            if (auto_save_attempt != 0) {
-                finishAutoSavePath(auto_save_attempt, path);
-            } else {
-                runAutoSavePreference(ffi::AutoSavePreferenceIntent::Sync);
-            }
-            emit documentSaveFinished(true);
-            reportFileOperation(FileSave, true, QString{});
+            finishWrittenDocumentSave(path, session_generation, document_generation,
+                                      history_state_id, content_digest, auto_save_attempt);
         });
     watcher->setFuture(QtConcurrent::run(
         &m_document_io_pool,
@@ -541,11 +570,7 @@ QVariantMap LayoutViewModel::replaceExternalVersion() {
         [this, watcher, path, digest, session_generation, document_generation, history_state_id] {
             const QString error = watcher->result();
             watcher->deleteLater();
-            documentWriteFinished();
-            if (!layout_view_model_support::current_session(document_runtime(),
-                                                            session_generation)) {
-                emit documentSaveFinished(false);
-                emit documentFileActivityFinished(FileSave);
+            if (!finishDocumentSaveWrite(session_generation)) {
                 return;
             }
             if (!error.isEmpty()) {
@@ -553,26 +578,8 @@ QVariantMap LayoutViewModel::replaceExternalVersion() {
                 reportFileOperation(FileSave, false, error);
                 return;
             }
-            ffi::DocumentRuntime* active_runtime = document_runtime();
-            if (active_runtime == nullptr) {
-                emit documentSaveFinished(false);
-                reportFileOperation(FileSave, false, QStringLiteral("layout.runtime_unavailable"));
-                return;
-            }
-            const rust::String status = ffi::mark_document_saved_json(
-                *active_runtime, session_generation, document_generation, history_state_id,
-                layout_view_model_support::to_rust_string(path),
-                layout_view_model_support::to_rust_string(digest));
-            const QByteArray status_bytes = layout_view_model_support::response_bytes(status);
-            if (status_bytes.startsWith("error:")) {
-                emit documentSaveFinished(false);
-                reportFileOperation(FileSave, false, QString::fromUtf8(status_bytes.sliced(6)));
-                return;
-            }
-            clearSaveConflict();
-            refreshDocumentFileStatus();
-            emit documentSaveFinished(true);
-            reportFileOperation(FileSave, true, QString{});
+            finishWrittenDocumentSave(path, session_generation, document_generation,
+                                      history_state_id, digest, std::nullopt);
         });
     watcher->setFuture(
         QtConcurrent::run(&m_document_io_pool, [save_batch, path, bytes = std::move(bytes)] {

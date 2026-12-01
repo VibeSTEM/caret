@@ -30,6 +30,7 @@ const RUST_NATIVE_LABELS: &[(&str, &[&str])] = &[
 #[derive(Debug, Default)]
 struct Plan {
     code: bool,
+    format: bool,
     cargo_deps: bool,
     rust: bool,
     runner_tests: bool,
@@ -65,6 +66,7 @@ impl Plan {
         let packages_l2 = json_array(&self.packages_l2)?;
         let native_labels = json_array(&self.native_labels)?;
         println!("code={}", self.code);
+        println!("format={}", self.format);
         println!("cargo_deps={}", self.cargo_deps);
         println!("rust={}", self.rust);
         println!(
@@ -741,6 +743,9 @@ fn make_plan(paths: &[String], root: &Path) -> Result<Plan, Box<dyn Error>> {
         }
         if path.starts_with("tests/performance/qt/") {
             // Qt 基准目标在 nightly 手动构建；日常 PR 仅格式化源码，不运行基准或 native 测试。
+            let source = Path::new(path);
+            plan.format |= caret_build::database::is_source(source)
+                || caret_build::database::is_header(source);
             continue;
         }
         if path.starts_with("tests/src/") {
@@ -946,6 +951,7 @@ fn make_plan(paths: &[String], root: &Path) -> Result<Plan, Box<dyn Error>> {
         || !plan.native_labels.is_empty()
         || paths.iter().any(|path| path == "tests/src/sanitize.rs");
     plan.code = plan.rust || plan.cpp || plan.cmake || plan.native || plan.qml;
+    plan.format |= plan.code;
     Ok(plan)
 }
 

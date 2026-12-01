@@ -47,10 +47,13 @@ fn prototype_input_runs_qml_tests_and_unknown_document_inputs_fail_closed()
     let root = repository_root()?;
     let prototype = make_plan(&["prototypes/shell/shell.js".into()], &root)?;
     assert!(prototype.code && prototype.native && prototype.qml);
+    assert!(prototype.format, "{prototype:?}");
     assert!(prototype.native_labels.contains("qml"));
     assert!(!prototype.full);
     let unknown = make_plan(&["ai-docs/unregistered-input.js".into()], &root)?;
     assert!(unknown.full);
+    let docs = make_plan(&["ai-docs/task/120.md".into()], &root)?;
+    assert!(!docs.format && !docs.code, "{docs:?}");
     Ok(())
 }
 
@@ -442,10 +445,14 @@ fn qt_performance_sources_do_not_select_performance_or_native_tests() -> Result<
         "tests/performance/qt/canvas_fixture.hpp",
     ] {
         let plan = make_plan(&[path.into()], &root)?;
+        assert!(plan.format, "{path} must schedule format checks");
+        assert!(!plan.code, "{path} must not schedule general code checks");
         assert!(!plan.full, "{path}");
         assert!(!plan.native, "{path}");
         assert!(!plan.cpp, "{path}");
         assert!(!plan.qml, "{path}");
+        assert!(!plan.sanitize_asan && !plan.miri, "{path}: {plan:?}");
+        assert!(!plan.qml_lint && !plan.runner_tests, "{path}: {plan:?}");
     }
     Ok(())
 }
@@ -612,6 +619,7 @@ fn tool_configs_expand_only_their_own_lint_scope() -> Result<(), Box<dyn Error>>
     let root = repository_root()?;
     let clang_format = make_plan(&[".clang-format".into()], &root)?;
     assert!(!clang_format.full);
+    assert!(clang_format.format, "{clang_format:?}");
     assert!(clang_format.cpp_format_all);
     assert!(!clang_format.cpp_lint && !clang_format.qml_lint);
 
@@ -637,6 +645,7 @@ fn tool_configs_expand_only_their_own_lint_scope() -> Result<(), Box<dyn Error>>
     let ci = make_plan(&[".github/workflows/ci.yml".into()], &root)?;
     assert!(!ci.full, "{ci:?}");
     assert!(ci.runner_tests, "{ci:?}");
+    assert!(!ci.format, "{ci:?}");
     assert!(!ci.rust && !ci.code, "{ci:?}");
     assert!(ci.rust_lint_packages.is_empty(), "{ci:?}");
     assert!(!ci.cpp_lint, "{ci:?}");
