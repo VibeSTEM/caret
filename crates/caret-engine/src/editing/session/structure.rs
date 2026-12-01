@@ -105,9 +105,8 @@ impl Session {
         patch: DocumentPatch,
         before: StructureEditBeforeState,
     ) {
-        self.paragraph_index = updated_paragraph_index;
+        self.refresh_paragraph_topology(|_, index| *index = updated_paragraph_index);
         self.structure_index = Arc::new(StructureIndex::build(&self.document));
-        self.text_map_cache.clear();
         self.advance_history_merge_epoch();
 
         let mut before_state = SessionHistoryState::new(

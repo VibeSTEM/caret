@@ -62,6 +62,35 @@ pub(super) struct FormatPlan {
     pub(super) cmake_all: bool,
 }
 
+#[derive(Debug, Default)]
+pub(super) struct ChangedLintPlan {
+    pub(super) rust_packages: BTreeSet<String>,
+    pub(super) cmake: bool,
+    pub(super) cmake_all: bool,
+    pub(super) layering: bool,
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub(super) enum ChangedLintAction {
+    CMake { all: bool },
+    Layering,
+}
+
+impl ChangedLintPlan {
+    pub(super) fn actions(&self) -> Vec<ChangedLintAction> {
+        let mut actions = Vec::new();
+        if self.cmake {
+            actions.push(ChangedLintAction::CMake {
+                all: self.cmake_all,
+            });
+        }
+        if self.layering {
+            actions.push(ChangedLintAction::Layering);
+        }
+        actions
+    }
+}
+
 impl Plan {
     fn packages(&self) -> BTreeSet<String> {
         self.packages_l1.union(&self.packages_l2).cloned().collect()
@@ -331,11 +360,6 @@ pub(super) fn layering_lint_needed() -> Result<bool, Box<dyn Error>> {
     Ok(make_plan(&changed_paths()?, &root)?.layering)
 }
 
-pub(super) fn cmake_lint_all() -> Result<bool, Box<dyn Error>> {
-    let root = repository_root()?;
-    Ok(make_plan(&changed_paths()?, &root)?.cmake_lint_all)
-}
-
 pub(super) fn force_full_scope() -> bool {
     std::env::var("CARET_FORCE_FULL").is_ok_and(|value| value.eq_ignore_ascii_case("true"))
 }
@@ -348,6 +372,20 @@ pub(super) fn changed_lint_packages() -> Result<BTreeSet<String>, Box<dyn Error>
         return Ok(cargo_packages(&root)?.keys().cloned().collect());
     }
     Ok(make_plan(&paths, &root)?.rust_lint_packages)
+}
+
+/// 本地增量 lint 与 CI 共用同一份 selector 计划，避免某个域只在 CI 执行。
+pub(super) fn changed_lint_plan(
+    paths: &[String],
+    root: &Path,
+) -> Result<ChangedLintPlan, Box<dyn Error>> {
+    let plan = make_plan(paths, root)?;
+    Ok(ChangedLintPlan {
+        rust_packages: plan.rust_lint_packages,
+        cmake: plan.cmake,
+        cmake_all: plan.cmake_lint_all,
+        layering: plan.layering,
+    })
 }
 
 /// 从同一批路径生成一次计划，供各格式检查共用。

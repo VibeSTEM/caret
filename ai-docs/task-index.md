@@ -157,5 +157,6 @@
 | 123 | 覆盖率与发布 | [覆盖率逐 crate 门槛、纳入 caret-build、补测与每周打包演练](task/123-coverage-ratchet-and-package-schedule.md) | P1 | 006 | M | implemented |
 | 124 | 质量清理 | [主题切换验证、格式路由与保存完成](task/124-health-followup.md) | P1 | 115 | S | done |
 | 125 | 质量清理 | [CI 格式计划、FFI 错误解码与滚动验证](task/125-health-followup.md) | P1 | 124 | S | implemented |
+| 126 | 质量清理 | [公式删除、增量 lint 与行为测试](task/126-health-followup.md) | P1 | 106、125 | M | done |
 
 分类描述任务主题；里程碑和实施边界写在对应任务中。任务拆分、状态变更及执行记录以各任务文档为准。

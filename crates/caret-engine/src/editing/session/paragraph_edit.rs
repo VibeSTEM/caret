@@ -64,8 +64,7 @@ impl Session {
             if !replace_paragraph_with_many(&mut self.document.body, &location, &mut replacements) {
                 return Err(EditError::UnknownParagraph(result.paragraph_id.to_string()));
             }
-            self.paragraph_index = build_paragraph_index(&self.document.body);
-            self.text_map_cache.clear();
+            self.rebuild_paragraph_topology();
             let right_story = split_right_story(&start.story, &location);
             let position = Pos {
                 story: right_story.clone(),
@@ -177,17 +176,13 @@ impl Session {
                 }
             }
         }
-        self.text_map_cache.clear();
-        if alignment_block.is_some() {
-            self.paragraph_index = build_paragraph_index(&self.document.body);
-        } else {
-            update_index_after_split(
-                &self.document.body,
-                &mut self.paragraph_index,
-                &right_id,
-                &location,
-            );
-        }
+        self.refresh_paragraph_topology(|document, index| {
+            if alignment_block.is_some() {
+                *index = build_paragraph_index(&document.body);
+            } else {
+                update_index_after_split(&document.body, index, &right_id, &location);
+            }
+        });
         let pos = Pos {
             story: right_story.clone(),
             paragraph_id: right_id.clone(),

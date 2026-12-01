@@ -4,7 +4,7 @@
 // 署名：Yuki Lu
 
 use super::super::paragraph_ops::{
-    ParagraphLocation, ParagraphRangeMergeResult, build_paragraph_index, merge_paragraph_range,
+    ParagraphLocation, ParagraphRangeMergeResult, merge_paragraph_range,
 };
 use super::super::text_map::TextMap;
 use super::super::{Affinity, EditError, Effect, Pos, PositionMap, Selection, StoryId};
@@ -191,8 +191,7 @@ impl Session {
             &end_location,
             end.offset,
         )?;
-        self.paragraph_index = build_paragraph_index(&self.document.body);
-        self.text_map_cache.clear();
+        self.rebuild_paragraph_topology();
         Ok(MergedCrossParagraphRange { start, end, result })
     }
 }

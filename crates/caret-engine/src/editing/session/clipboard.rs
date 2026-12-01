@@ -3,9 +3,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // 署名：Yuki Lu
 
-use super::super::paragraph_ops::{
-    build_paragraph_index, replace_paragraph_with_many, take_paragraph_alignment,
-};
+use super::super::paragraph_ops::{replace_paragraph_with_many, take_paragraph_alignment};
 use super::super::text_map::{TextMap, split_inline_nodes};
 use super::super::{Affinity, EditError, Effect, Pos, PositionMap, Selection, StoryId};
 use super::Session;
@@ -145,8 +143,7 @@ impl Session {
         if !replace_paragraph_with_many(&mut self.document.body, &location, &mut paragraphs) {
             return Err(EditError::UnknownParagraph(anchor.paragraph_id.to_string()));
         }
-        self.paragraph_index = build_paragraph_index(&self.document.body);
-        self.text_map_cache.clear();
+        self.rebuild_paragraph_topology();
         let position = Pos {
             story: StoryId::Body,
             paragraph_id: last_id,

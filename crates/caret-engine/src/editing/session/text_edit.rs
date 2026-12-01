@@ -56,9 +56,7 @@ impl Session {
             };
             if let Some(result) = title_merge {
                 let merge = result.merge;
-                self.paragraph_index =
-                    super::super::paragraph_ops::build_paragraph_index(&self.document.body);
-                self.text_map_cache.clear();
+                self.rebuild_paragraph_topology();
                 let title_id = merge.left_id;
                 let position_map = PositionMap::Composite(vec![
                     PositionMap::ParagraphMerge {
@@ -99,12 +97,9 @@ impl Session {
                     Direction::Backward,
                 )?
             {
-                update_index_after_merge(
-                    &self.document.body,
-                    &mut self.paragraph_index,
-                    &left_id,
-                    &right_id,
-                );
+                self.refresh_paragraph_topology(|document, index| {
+                    update_index_after_merge(&document.body, index, &left_id, &right_id);
+                });
                 let position_map = PositionMap::ParagraphMerge {
                     left_id,
                     right_id,
@@ -116,7 +111,6 @@ impl Session {
                     anchor: pos.clone(),
                     focus: pos,
                 };
-                self.text_map_cache.clear();
                 return Ok(Effect {
                     document_changed: true,
                     selection_changed: true,
@@ -141,12 +135,9 @@ impl Session {
                     Direction::Forward,
                 )?
             {
-                update_index_after_merge(
-                    &self.document.body,
-                    &mut self.paragraph_index,
-                    &left_id,
-                    &right_id,
-                );
+                self.refresh_paragraph_topology(|document, index| {
+                    update_index_after_merge(&document.body, index, &left_id, &right_id);
+                });
                 let position_map = PositionMap::ParagraphMerge {
                     left_id,
                     right_id,
@@ -158,7 +149,6 @@ impl Session {
                     anchor: pos.clone(),
                     focus: pos,
                 };
-                self.text_map_cache.clear();
                 return Ok(Effect {
                     document_changed: true,
                     selection_changed: true,

@@ -32,6 +32,7 @@
 #include <QMetaObject>
 #include <QMetaProperty>
 #include <QObject>
+#include <QPointF>
 #include <QQmlApplicationEngine>
 #include <QQmlComponent>
 #include <QQmlEngine>
@@ -157,7 +158,10 @@ void ShellLoadTest::autoScrollTextMovesOnlyWhenActiveAndOverflowing() {
     QVERIFY(candidate_row != nullptr);
     const QStringList text_roles{QStringLiteral("candidateAliasText"),
                                  QStringLiteral("candidateTitleText")};
+    const QStringList rendered_values{QStringLiteral("\\section"),
+                                      QStringLiteral("A long localized candidate label")};
     QList<QQuickItem*> scroll_texts;
+    QList<QQuickItem*> rendered_texts;
     for (const QString& role : text_roles) {
         QQuickItem* text = candidate_row->findChild<QQuickItem*>(role);
         QVERIFY2(text != nullptr,
@@ -166,34 +170,79 @@ void ShellLoadTest::autoScrollTextMovesOnlyWhenActiveAndOverflowing() {
     }
     for (qsizetype index = 0; index < scroll_texts.size(); ++index) {
         QQuickItem* viewport = scroll_texts.at(index);
-        QVERIFY(viewport->clip());
+        QQuickItem* rendered_text =
+            viewport->findChild<QQuickItem*>(QStringLiteral("renderedText"));
         QVERIFY2(
-            viewport->property("contentWidth").toReal() > viewport->width(),
+            rendered_text != nullptr,
             qPrintable(
-                QStringLiteral("Candidate role is not clipped: %1").arg(text_roles.at(index))));
+                QStringLiteral("Missing rendered candidate text: %1").arg(text_roles.at(index))));
+        QVERIFY2(
+            rendered_text->isVisible(),
+            qPrintable(QStringLiteral("Candidate text is hidden: %1").arg(text_roles.at(index))));
+        QVERIFY2(rendered_text->property("text").toString() == rendered_values.at(index),
+                 qPrintable(QStringLiteral("Candidate text role has unexpected value: %1")
+                                .arg(text_roles.at(index))));
+        QVERIFY2(
+            rendered_text->implicitWidth() > viewport->width(),
+            qPrintable(
+                QStringLiteral("Candidate text does not overflow: %1").arg(text_roles.at(index))));
+        rendered_texts.push_back(rendered_text);
     }
 
-    QSignalSpy alias_scroll_spy(scroll_texts.at(0), SIGNAL(contentXChanged()));
-    QSignalSpy title_scroll_spy(scroll_texts.at(1), SIGNAL(contentXChanged()));
-    QVERIFY(alias_scroll_spy.isValid());
-    QVERIFY(title_scroll_spy.isValid());
-    QTest::qWait(300);
-    for (QQuickItem* text : scroll_texts) {
-        QCOMPARE(text->property("contentX").toReal(), 0.0);
+    const auto rendered_text_x = [&scroll_texts, &rendered_texts](qsizetype index) {
+        return rendered_texts.at(index)->mapToItem(scroll_texts.at(index), QPointF()).x();
+    };
+    constexpr qreal position_tolerance = 0.5;
+    const auto clips_to_column = [&](qsizetype index) {
+        const QQuickItem* viewport = scroll_texts.at(index);
+        // The clip may belong to the viewport or any enclosing item within the row.
+        for (const QQuickItem* item = rendered_texts.at(index); item != nullptr;
+             item = item->parentItem()) {
+            if (item->clip()) {
+                const QRectF bounds =
+                    item->mapRectToItem(viewport, QRectF(0, 0, item->width(), item->height()));
+                if (qAbs(bounds.left()) <= position_tolerance &&
+                    qAbs(bounds.right() - viewport->width()) <= position_tolerance) {
+                    return true;
+                }
+            }
+            if (item == candidate_row) {
+                break;
+            }
+        }
+        return false;
+    };
+    QList<qreal> resting_positions;
+    for (qsizetype index = 0; index < scroll_texts.size(); ++index) {
+        QVERIFY2(clips_to_column(index), qPrintable(text_roles.at(index)));
+        const qreal start = rendered_text_x(index);
+        QVERIFY2(start >= -position_tolerance && start < scroll_texts.at(index)->width(),
+                 qPrintable(text_roles.at(index)));
+        resting_positions.push_back(start);
     }
-    QCOMPARE(alias_scroll_spy.count(), 0);
-    QCOMPARE(title_scroll_spy.count(), 0);
+    // Sample throughout the inactive interval to catch motion before a possible reset.
+    QElapsedTimer unselected_time;
+    unselected_time.start();
+    while (unselected_time.elapsed() < 300) {
+        QTest::qWait(10);
+        for (qsizetype index = 0; index < scroll_texts.size(); ++index) {
+            QVERIFY2(qAbs(rendered_text_x(index) - resting_positions.at(index)) <
+                         position_tolerance,
+                     qPrintable(text_roles.at(index)));
+        }
+    }
 
     QVERIFY(candidate_row->setProperty("selected", true));
-    for (QQuickItem* text : scroll_texts) {
-        QTRY_VERIFY_WITH_TIMEOUT(text->property("contentX").toReal() > 0, 1500);
+    for (qsizetype index = 0; index < scroll_texts.size(); ++index) {
+        QTRY_VERIFY_WITH_TIMEOUT(
+            rendered_text_x(index) < resting_positions.at(index) - position_tolerance, 1500);
+        QVERIFY2(clips_to_column(index), qPrintable(text_roles.at(index)));
     }
-    QVERIFY(alias_scroll_spy.count() > 0);
-    QVERIFY(title_scroll_spy.count() > 0);
 
     QVERIFY(candidate_row->setProperty("selected", false));
-    for (QQuickItem* text : scroll_texts) {
-        QTRY_COMPARE_WITH_TIMEOUT(text->property("contentX").toReal(), 0.0, 1000);
+    for (qsizetype index = 0; index < scroll_texts.size(); ++index) {
+        QTRY_VERIFY_WITH_TIMEOUT(
+            qAbs(rendered_text_x(index) - resting_positions.at(index)) < position_tolerance, 1000);
     }
     QVERIFY2(candidate_warnings.isEmpty(), qPrintable(candidate_warnings.join(QLatin1Char('\n'))));
 }

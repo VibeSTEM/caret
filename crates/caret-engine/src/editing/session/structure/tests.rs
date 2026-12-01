@@ -2,10 +2,15 @@
 
 use super::*;
 use crate::editing::{DocumentRangeEndpoint, EditorKey, StructureSelection};
+use crate::{
+    MathEditTarget, MathPositionAffinity, MathPositionHost, MathSequencePath, MathTreePosition,
+    PageCaretGeometry, PageMathStructureHit,
+};
 use caret_doc::{
-    Align, Block, BlockEnvironment, BlockEnvironmentKind, Document, Equation, MathAlignRow,
-    MathContent, MathFlow, MathNode, MathNodeKind, MathTree, NodeId, Paragraph, ParagraphContent,
-    Run, SoftBreak, Table, TableCell, TableRow, TextFlow,
+    Align, Block, BlockEnvironment, BlockEnvironmentKind, Document, Equation,
+    MATH_TREE_SCHEMA_VERSION, MathAlignRow, MathContent, MathFlow, MathNode, MathNodeKind,
+    MathTree, NodeId, Paragraph, ParagraphContent, Run, SoftBreak, Table, TableCell, TableRow,
+    TextFlow,
 };
 use std::collections::BTreeMap;
 
@@ -113,6 +118,356 @@ fn text_flow(run: Run) -> ParagraphContent {
         runs: vec![run],
         extra: Default::default(),
     })
+}
+
+fn empty_display_formula(align: bool) -> (Block, MathEditTarget, MathPositionHost) {
+    let formula_id = NodeId::generate();
+    let row_id = NodeId::generate();
+    let math_tree = MathTree {
+        schema_version: MATH_TREE_SCHEMA_VERSION,
+        root: MathFlow {
+            id: NodeId::generate(),
+            content: Vec::new(),
+            extra: BTreeMap::new(),
+        },
+        extra: BTreeMap::new(),
+    };
+    if align {
+        let host = MathPositionHost::AlignCell {
+            row_id: row_id.clone(),
+            cell_id: math_tree.root.id.clone(),
+        };
+        (
+            Block::Align(Align {
+                id: formula_id.clone(),
+                rows: vec![MathAlignRow {
+                    id: row_id,
+                    cells: vec![math_tree],
+                    extra: BTreeMap::new(),
+                }],
+                extra: BTreeMap::new(),
+            }),
+            MathEditTarget::Block {
+                block_id: formula_id,
+                align: true,
+            },
+            host,
+        )
+    } else {
+        let host = MathPositionHost::Equation {
+            owner_id: formula_id.clone(),
+        };
+        (
+            Block::Equation(Equation {
+                id: formula_id.clone(),
+                math_tree,
+                extra: BTreeMap::new(),
+            }),
+            MathEditTarget::Block {
+                block_id: formula_id,
+                align: false,
+            },
+            host,
+        )
+    }
+}
+
+#[test]
+fn backspace_deletes_sole_empty_block_math_in_table_cell_and_round_trips()
+-> Result<(), Box<dyn std::error::Error>> {
+    for align in [false, true] {
+        let formula_id = NodeId::generate();
+        let row_id = NodeId::generate();
+        let cell_id = NodeId::generate();
+        let table_id = NodeId::generate();
+        let table_row_id = NodeId::generate();
+        let math_tree = MathTree {
+            schema_version: MATH_TREE_SCHEMA_VERSION,
+            root: MathFlow {
+                id: NodeId::generate(),
+                content: Vec::new(),
+                extra: BTreeMap::new(),
+            },
+            extra: BTreeMap::new(),
+        };
+        let (formula, target, host) = if align {
+            let host = MathPositionHost::AlignCell {
+                row_id: row_id.clone(),
+                cell_id: math_tree.root.id.clone(),
+            };
+            (
+                Block::Align(Align {
+                    id: formula_id.clone(),
+                    rows: vec![MathAlignRow {
+                        id: row_id,
+                        cells: vec![math_tree],
+                        extra: BTreeMap::new(),
+                    }],
+                    extra: BTreeMap::new(),
+                }),
+                MathEditTarget::Block {
+                    block_id: formula_id,
+                    align: true,
+                },
+                host,
+            )
+        } else {
+            let host = MathPositionHost::Equation {
+                owner_id: formula_id.clone(),
+            };
+            (
+                Block::Equation(Equation {
+                    id: formula_id.clone(),
+                    math_tree,
+                    extra: BTreeMap::new(),
+                }),
+                MathEditTarget::Block {
+                    block_id: formula_id,
+                    align: false,
+                },
+                host,
+            )
+        };
+        let table = Block::Table(Table {
+            id: table_id.clone(),
+            rows: vec![TableRow {
+                id: table_row_id.clone(),
+                cells: vec![TableCell {
+                    id: cell_id.clone(),
+                    alignment: None,
+                    blocks: vec![formula],
+                }],
+            }],
+            alignment_ranges: Vec::new(),
+        });
+        let mut original_document = Document::blank();
+        original_document.body.insert(0, table);
+        original_document.validate()?;
+        let mut session = Session::new(original_document.clone())?;
+        let mut parked_selection = session.selection().clone();
+        parked_selection.anchor.affinity = Affinity::Upstream;
+        parked_selection.focus = parked_selection.anchor.clone();
+        session.set_selection_with_visual_affinities(
+            Some(parked_selection),
+            crate::VisualAffinity::Upstream,
+            crate::VisualAffinity::Upstream,
+        )?;
+        let focus_effect = session.focus_math_structure_hit(
+            &PageMathStructureHit {
+                session_id: Some(session.session_id().clone()),
+                document_generation: session.document_generation(),
+                font_generation: 0,
+                target,
+                position: MathTreePosition {
+                    host,
+                    path: MathSequencePath::root(),
+                    offset: 0,
+                    affinity: MathPositionAffinity::Downstream,
+                },
+                caret: PageCaretGeometry {
+                    page_index: 0,
+                    x_pt: 0.0,
+                    y0_pt: 0.0,
+                    y1_pt: 1.0,
+                },
+            },
+            0,
+        )?;
+        assert!(focus_effect.selection_changed, "align={align}");
+        assert!(
+            matches!(
+                session.math_edit().map(|edit| &edit.branch),
+                Some(crate::MathEditBranch::Tree { path, anchor })
+                    if path == &MathSequencePath::root() && anchor.offset == 0
+            ),
+            "math hit should focus the empty root position"
+        );
+        let focused_math_edit = session
+            .math_edit()
+            .cloned()
+            .ok_or(EditError::InvalidPosition)?;
+        let focused_selection = session.selection().clone();
+        let focused_visual_affinity = session.selection_visual_affinity();
+        let focused_anchor_visual_affinity = session.selection_anchor_visual_affinity();
+        let focused_history_state = session.history_state_id();
+        assert_eq!(
+            focused_anchor_visual_affinity,
+            crate::VisualAffinity::Upstream
+        );
+        assert_eq!(focused_visual_affinity, crate::VisualAffinity::Upstream);
+
+        let effect = session
+            .run(Command::EditorKey(EditorKey::Backspace))
+            .unwrap_or_else(|error| panic!("Backspace failed align={align}: {error}"));
+        assert!(effect.document_changed, "align={align}");
+        assert!(session.math_edit().is_none(), "align={align}");
+        assert_eq!(session.selection().anchor, session.selection().focus);
+        assert_eq!(
+            session.selection().focus.story,
+            StoryId::TableCell {
+                table_id: table_id.clone(),
+                row_id: table_row_id.clone(),
+                cell_id: cell_id.clone(),
+            }
+        );
+        let [Block::Table(table), _] = session.document().body.as_slice() else {
+            panic!("table should remain before the blank body paragraph");
+        };
+        let [row] = table.rows.as_slice() else {
+            panic!("table row should remain");
+        };
+        let [cell] = row.cells.as_slice() else {
+            panic!("table cell should remain");
+        };
+        let [Block::Paragraph(paragraph)] = cell.blocks.as_slice() else {
+            panic!("sole formula should be replaced with one empty paragraph");
+        };
+        assert!(paragraph.inlines.is_empty(), "align={align}");
+        assert_eq!(session.selection().focus.paragraph_id, paragraph.id);
+        let deleted_document = session.document().clone();
+        let deleted_selection = session.selection().clone();
+        let deleted_visual_affinity = session.selection_visual_affinity();
+        let deleted_anchor_visual_affinity = session.selection_anchor_visual_affinity();
+        let deleted_history_state = session.history_state_id();
+
+        session.run(Command::Undo)?;
+        assert_eq!(session.document(), &original_document, "align={align}");
+        assert_eq!(
+            session.math_edit(),
+            Some(&focused_math_edit),
+            "align={align}"
+        );
+        assert_eq!(session.selection(), &focused_selection, "align={align}");
+        assert_eq!(
+            session.selection_visual_affinity(),
+            focused_visual_affinity,
+            "align={align}"
+        );
+        assert_eq!(
+            session.selection_anchor_visual_affinity(),
+            focused_anchor_visual_affinity,
+            "align={align}"
+        );
+        assert_eq!(
+            session.history_state_id(),
+            focused_history_state,
+            "align={align}"
+        );
+        session.run(Command::Redo)?;
+        assert!(session.math_edit().is_none(), "align={align}");
+        assert_eq!(session.document(), &deleted_document, "align={align}");
+        assert_eq!(session.selection(), &deleted_selection, "align={align}");
+        assert_eq!(
+            session.selection_visual_affinity(),
+            deleted_visual_affinity,
+            "align={align}"
+        );
+        assert_eq!(
+            session.selection_anchor_visual_affinity(),
+            deleted_anchor_visual_affinity,
+            "align={align}"
+        );
+        assert_eq!(
+            session.history_state_id(),
+            deleted_history_state,
+            "align={align}"
+        );
+    }
+    Ok(())
+}
+
+#[test]
+fn backspace_without_a_cell_fallback_preserves_empty_formula_state()
+-> Result<(), Box<dyn std::error::Error>> {
+    for align in [false, true] {
+        let (formula, target, host) = empty_display_formula(align);
+        let (neighbor, _, _) = empty_display_formula(align);
+        let table_id = NodeId::generate();
+        let row_id = NodeId::generate();
+        let cell_id = NodeId::generate();
+        let mut document = Document::blank();
+        document.body.insert(
+            0,
+            Block::Table(Table {
+                id: table_id.clone(),
+                rows: vec![TableRow {
+                    id: row_id.clone(),
+                    cells: vec![TableCell {
+                        id: cell_id.clone(),
+                        alignment: None,
+                        blocks: vec![formula, neighbor],
+                    }],
+                }],
+                alignment_ranges: Vec::new(),
+            }),
+        );
+        document.validate()?;
+        let mut session = Session::new(document)?;
+        session.focus_math_structure_hit(
+            &PageMathStructureHit {
+                session_id: Some(session.session_id().clone()),
+                document_generation: session.document_generation(),
+                font_generation: 0,
+                target,
+                position: MathTreePosition {
+                    host,
+                    path: MathSequencePath::root(),
+                    offset: 0,
+                    affinity: MathPositionAffinity::Downstream,
+                },
+                caret: PageCaretGeometry {
+                    page_index: 0,
+                    x_pt: 0.0,
+                    y0_pt: 0.0,
+                    y1_pt: 1.0,
+                },
+            },
+            0,
+        )?;
+
+        let document_before = session.document().clone();
+        let math_edit_before = session
+            .math_edit()
+            .cloned()
+            .ok_or(EditError::InvalidPosition)?;
+        let selection_before = session.selection().clone();
+        let visual_affinity_before = session.selection_visual_affinity();
+        let anchor_visual_affinity_before = session.selection_anchor_visual_affinity();
+        let history_state_before = session.history_state_id();
+        let generation_before = session.document_generation();
+        assert!(matches!(
+            session.run(Command::EditorKey(EditorKey::Backspace)),
+            Err(EditError::InvalidPosition)
+        ));
+        assert_eq!(session.document(), &document_before, "align={align}");
+        assert_eq!(
+            session.math_edit(),
+            Some(&math_edit_before),
+            "align={align}"
+        );
+        assert_eq!(session.selection(), &selection_before, "align={align}");
+        assert_eq!(
+            session.selection_visual_affinity(),
+            visual_affinity_before,
+            "align={align}"
+        );
+        assert_eq!(
+            session.selection_anchor_visual_affinity(),
+            anchor_visual_affinity_before,
+            "align={align}"
+        );
+        assert_eq!(
+            session.history_state_id(),
+            history_state_before,
+            "align={align}"
+        );
+        assert_eq!(
+            session.document_generation(),
+            generation_before,
+            "align={align}"
+        );
+    }
+    Ok(())
 }
 
 #[test]

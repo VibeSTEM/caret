@@ -38,7 +38,7 @@ mod tree_position;
 use super::super::text_map::{OBJECT_REPLACEMENT, TextMap, inline_length, split_inline_nodes};
 use super::super::{
     Affinity, Command, CommandLine, Direction, EditError, Effect, HostCaretKind, HostCaretPosition,
-    Pos, PositionMap, Selection, StoryId,
+    Pos, PositionMap, Selection,
 };
 use super::Session;
 use super::block_navigation::{find_block_by_id, find_block_container_path};
