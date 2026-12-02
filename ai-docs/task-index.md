@@ -170,7 +170,7 @@
 | 136 | CI | [按实测耗时平衡 Nightly 基准分片](task/136-weighted-nightly-performance-shards.md) | P2 | 122 | S | done |
 | 137 | 性能 | [格式命令复用没改动的段落布局](task/137-formatting-layout-reuse.md) | P1 | 041 | M | done |
 | 138 | 依赖 | [运行时使用构建期主题目录](task/138-build-time-theme-catalog.md) | P1 | 120 | M | done |
-| 139 | 架构 | [移除已知节点构造器里的空扩展映射](task/139-strict-known-fields-without-extra.md) | P1 | 085 | L | implemented |
+| 139 | 架构 | [移除已知节点构造器里的空扩展映射](task/139-strict-known-fields-without-extra.md) | P1 | 085 | L | done |
 | 140 | 架构 | [主题目录使用结构化 FFI 错误](task/140-structured-theme-ffi.md) | P1 | 125 | M | done |
 | 141 | 性能 | [定位大量系统字体下的长文档排版耗时](task/141-macos-large-font-profile.md) | P1 | 041 | L | done |
 | 142 | 架构 | [封装会话历史的状态和生命周期](task/142-session-history-state.md) | P1 | 095 | M | done |
