@@ -557,41 +557,17 @@ impl DocumentLayoutService {
         }
         let default_paragraph_style = resolve_paragraph_style(&document.global_settings, None)
             .map_err(|error| DocumentLayoutError::Paragraph(error.to_string()))?;
-        let default_line_spacing = default_paragraph_style.line_spacing;
-        let line_grid_metrics = self.resolve_line_grid_metrics(
+        let ordered_inputs = self.collect_layout_inputs(
+            document,
             catalog,
-            &text_settings,
-            base_style,
-            text_settings.default_language(),
-        )?;
-        let default_caret_metrics =
-            calculate_line_metrics_with_grid(line_grid_metrics, &[], &[], default_line_spacing)
-                .map_err(|error| DocumentLayoutError::Paragraph(error.to_string()))?;
-        let mut ordered_inputs = Vec::new();
-        {
-            let mut math_context = MathLayoutContext {
-                engine: self.math_layout_engine.as_ref(),
-                catalog,
-                settings: &text_settings,
+            ParagraphShapingSettings {
                 base_style,
-                text_layouter: &mut self.layouter,
-                font_size_centipoints: base_style.font_size_centipoints,
+                text_settings: &text_settings,
                 content_width_pt: content_width_pt as f32,
-                line_grid_metrics,
-                line_spacing: default_line_spacing,
-                space_before_pt: default_paragraph_style.space_before_pt,
-                space_after_pt: default_paragraph_style.space_after_pt,
-                caret_metrics: default_caret_metrics,
-            };
-            collect_blocks(
-                &document.body,
-                &mut ordered_inputs,
-                &mut BlockContainerPath::default(),
-                None,
-                &mut math_context,
-                reuse.map(|(previous, _)| previous),
-            )?;
-        }
+            },
+            default_paragraph_style,
+            reuse.map(|(previous, _)| previous),
+        )?;
 
         let (mut paragraphs, resolved_styles, shaped_tables) = self.shape_paragraphs(
             document,
@@ -622,70 +598,20 @@ impl DocumentLayoutService {
                 content_height_pt,
             },
         )?;
-        // 消费布局输入，单次派生全部块级公式映射；值字段直接移动，只有三张映射的键
-        // 需要克隆两次。
-        let mut math_blocks = HashMap::new();
-        let mut math_block_text_layouts = HashMap::new();
-        let mut math_block_sources = HashMap::new();
-        for item in ordered_inputs {
-            let LayoutInput::MathBlock {
-                math_id,
-                source,
-                layout,
-                text_layouts,
-                ..
-            } = item
-            else {
-                continue;
-            };
-            math_blocks.insert(math_id.clone(), layout);
-            math_block_text_layouts.insert(math_id.clone(), text_layouts);
-            math_block_sources.insert(math_id, *source);
-        }
-        for table in &shaped_tables {
-            for row in &table.rows {
-                for cell in &row.cells {
-                    for math in &cell.math_blocks {
-                        math_blocks
-                            .entry(math.math_id.clone())
-                            .or_insert_with(|| std::sync::Arc::clone(&math.layout));
-                        math_block_text_layouts
-                            .entry(math.math_id.clone())
-                            .or_insert_with(|| math.text_layouts.clone());
-                        math_block_sources
-                            .entry(math.math_id.clone())
-                            .or_insert_with(|| math.source.clone());
-                    }
-                }
-            }
-        }
-        let mut math_hosts = HashMap::new();
-        collect_math_hosts(&document.body, &mut math_hosts);
-        let math_projections = collect_math_projections(
-            &page_geometries.pages,
+
+        let indexes = build_layout_indexes(
+            document,
+            ordered_inputs,
             &paragraphs,
-            &page_geometries.paragraph_lookup,
-            &math_blocks,
+            &shaped_tables,
+            &page_geometries,
         );
-        let math_projection_index = MathProjectionIndex::new(math_projections);
-        let text_diagnostics = collect_text_layout_diagnostics(&paragraphs, &math_blocks);
-        let table_layouts = shaped_tables
-            .iter()
-            .map(|table| (table.table_id.clone(), std::sync::Arc::clone(&table.grid)))
-            .collect();
-        let table_math_ids = shaped_tables
-            .iter()
-            .flat_map(|table| &table.rows)
-            .flat_map(|row| &row.cells)
-            .flat_map(|cell| &cell.math_blocks)
-            .map(|math| math.math_id.clone())
-            .collect();
         Ok(DocumentLayoutSnapshot {
             session_id: None,
             document_generation,
             font_generation: catalog.generation(),
             math_font_diagnostic,
-            text_diagnostics,
+            text_diagnostics: indexes.text_diagnostics,
             default_font_size_centipoints: base_style.font_size_centipoints,
             content_width_pt: content_width_pt as f32,
             resolved_text_settings: text_settings,
@@ -694,14 +620,67 @@ impl DocumentLayoutService {
             paragraphs,
             pages: page_geometries.pages,
             environment_ranges: page_geometries.environment_ranges,
-            math_blocks,
-            table_layouts,
-            table_math_ids,
-            math_block_text_layouts,
-            math_block_sources,
-            math_hosts,
-            math_projection_index,
+            math_blocks: indexes.math_blocks,
+            table_layouts: indexes.table_layouts,
+            table_math_ids: indexes.table_math_ids,
+            math_block_text_layouts: indexes.math_block_text_layouts,
+            math_block_sources: indexes.math_block_sources,
+            math_hosts: indexes.math_hosts,
+            math_projection_index: indexes.math_projection_index,
         })
+    }
+
+    /// 在正文塑形前按文档顺序收集排版输入及可复用的块级公式。
+    fn collect_layout_inputs<'doc>(
+        &mut self,
+        document: &'doc Document,
+        catalog: &mut FontCatalog,
+        settings: ParagraphShapingSettings<'_>,
+        default_paragraph_style: ResolvedParagraphStyle,
+        reuse: Option<&DocumentLayoutSnapshot>,
+    ) -> Result<Vec<LayoutInput<'doc>>, DocumentLayoutError> {
+        let ParagraphShapingSettings {
+            base_style,
+            text_settings,
+            content_width_pt,
+        } = settings;
+        let line_grid_metrics = self.resolve_line_grid_metrics(
+            catalog,
+            text_settings,
+            base_style,
+            text_settings.default_language(),
+        )?;
+        let default_caret_metrics = calculate_line_metrics_with_grid(
+            line_grid_metrics,
+            &[],
+            &[],
+            default_paragraph_style.line_spacing,
+        )
+        .map_err(|error| DocumentLayoutError::Paragraph(error.to_string()))?;
+        let mut ordered_inputs = Vec::new();
+        let mut math_context = MathLayoutContext {
+            engine: self.math_layout_engine.as_ref(),
+            catalog,
+            settings: text_settings,
+            base_style,
+            text_layouter: &mut self.layouter,
+            font_size_centipoints: base_style.font_size_centipoints,
+            content_width_pt,
+            line_grid_metrics,
+            line_spacing: default_paragraph_style.line_spacing,
+            space_before_pt: default_paragraph_style.space_before_pt,
+            space_after_pt: default_paragraph_style.space_after_pt,
+            caret_metrics: default_caret_metrics,
+        };
+        collect_blocks(
+            &document.body,
+            &mut ordered_inputs,
+            &mut BlockContainerPath::default(),
+            None,
+            &mut math_context,
+            reuse,
+        )?;
+        Ok(ordered_inputs)
     }
 }
 
@@ -710,6 +689,94 @@ struct PaginationGeometry {
     page_height_pt: f64,
     margins_pt: [f64; 4],
     content_height_pt: f64,
+}
+
+struct LayoutIndexes {
+    math_blocks: HashMap<NodeId, std::sync::Arc<caret_math::layout::MathLayout>>,
+    table_layouts: HashMap<NodeId, std::sync::Arc<caret_layout::TableGridLayout>>,
+    table_math_ids: HashSet<NodeId>,
+    math_block_text_layouts: HashMap<NodeId, HashMap<u64, MathTextSidecar>>,
+    math_block_sources: HashMap<NodeId, MathBlockSource>,
+    math_hosts: HashMap<NodeId, MathTextLayoutHost>,
+    math_projection_index: MathProjectionIndex,
+    text_diagnostics: Vec<TextLayoutDiagnostic>,
+}
+
+/// 在分页完成后构建布局查询所需的索引。
+fn build_layout_indexes(
+    document: &Document,
+    ordered_inputs: Vec<LayoutInput<'_>>,
+    paragraphs: &[LaidOutParagraph],
+    shaped_tables: &[ShapedTable],
+    page_geometries: &PageGeometries,
+) -> LayoutIndexes {
+    // 按原顺序消费排版输入，建立块级公式映射。
+    let mut math_blocks = HashMap::new();
+    let mut math_block_text_layouts = HashMap::new();
+    let mut math_block_sources = HashMap::new();
+    for item in ordered_inputs {
+        let LayoutInput::MathBlock {
+            math_id,
+            source,
+            layout,
+            text_layouts,
+            ..
+        } = item
+        else {
+            continue;
+        };
+        math_blocks.insert(math_id.clone(), layout);
+        math_block_text_layouts.insert(math_id.clone(), text_layouts);
+        math_block_sources.insert(math_id, *source);
+    }
+    for table in shaped_tables {
+        for row in &table.rows {
+            for cell in &row.cells {
+                for math in &cell.math_blocks {
+                    math_blocks
+                        .entry(math.math_id.clone())
+                        .or_insert_with(|| std::sync::Arc::clone(&math.layout));
+                    math_block_text_layouts
+                        .entry(math.math_id.clone())
+                        .or_insert_with(|| math.text_layouts.clone());
+                    math_block_sources
+                        .entry(math.math_id.clone())
+                        .or_insert_with(|| math.source.clone());
+                }
+            }
+        }
+    }
+    let mut math_hosts = HashMap::new();
+    collect_math_hosts(&document.body, &mut math_hosts);
+    let math_projections = collect_math_projections(
+        &page_geometries.pages,
+        paragraphs,
+        &page_geometries.paragraph_lookup,
+        &math_blocks,
+    );
+    let math_projection_index = MathProjectionIndex::new(math_projections);
+    let text_diagnostics = collect_text_layout_diagnostics(paragraphs, &math_blocks);
+    let table_layouts = shaped_tables
+        .iter()
+        .map(|table| (table.table_id.clone(), std::sync::Arc::clone(&table.grid)))
+        .collect();
+    let table_math_ids = shaped_tables
+        .iter()
+        .flat_map(|table| &table.rows)
+        .flat_map(|row| &row.cells)
+        .flat_map(|cell| &cell.math_blocks)
+        .map(|math| math.math_id.clone())
+        .collect();
+    LayoutIndexes {
+        math_blocks,
+        table_layouts,
+        table_math_ids,
+        math_block_text_layouts,
+        math_block_sources,
+        math_hosts,
+        math_projection_index,
+        text_diagnostics,
+    }
 }
 
 impl PageGeometries {
