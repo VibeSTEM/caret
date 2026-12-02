@@ -1,6 +1,6 @@
 # 137 — 格式命令复用没改动的段落布局
 
-- 状态：implemented
+- 状态：done
 - 依赖：041
 - 优先级：P1
 - 创建 / 更新：2026-12-03 / 2026-12-03
@@ -26,7 +26,7 @@
 ## 验收标准
 
 - [x] 实现符合上述范围，现有调用方行为有验证证据。
-- [ ] 发布路径回归测试、100k 下划线 Criterion 前后对照、workspace Clippy。
+- [x] 发布路径回归测试、100k 下划线 Criterion 前后对照、workspace Clippy。
 
 ## 验证计划与结果
 
@@ -34,8 +34,7 @@
 | --- | --- | --- | --- |
 | 2026-12-03 | Apple M4 / 24 GB，macOS 27.2.1，Rust 1.100，release Criterion 100k 字单段下划线，10 样本 / 1 s warm-up / 3 s measurement | 同机显著提速 | 174.51 ms [153.55, 198.86] → 2.7295 ms [2.6496, 2.9016]，估计耗时减少 98.37%。 |
 | 2026-12-03 | `cargo test -p caret-app --lib formatting_commands_reshape_the_selection_and_reuse_other_paragraphs` | 仅变化段落重新塑形 | 旧路径在下划线失败，修复后下划线、加粗、斜体均通过，撤销/重做恢复正文及选区并保留未变化段落的塑形。 |
-
-Workspace Clippy 随集成验证。
+| 2026-12-03 | `cargo clippy --offline --locked --workspace --all-targets -- -D warnings` | 跨 crate 检查 | 通过。 |
 
 ## 风险与回退
 
