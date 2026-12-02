@@ -163,6 +163,7 @@
 | 129 | 性能 | [长文档保存与输入法性能](task/129-editor-save-and-ime-performance.md) | P2 | 030、041、128 | S | done |
 | 130 | 质量清理 | [关窗保存、交互测试代际与 IME 复制](task/130-health-followup.md) | P1 | 030、094、129 | M | done |
 | 131 | 依赖 | [标准库文件锁与传递依赖审计](task/131-standard-file-locks.md) | P1 | — | S | done |
+| 132 | 基准 | [收窄 Criterion 默认依赖](task/132-criterion-minimal-features.md) | P2 | 041 | S | done |
 | 136 | CI | [按实测耗时平衡 Nightly 基准分片](task/136-weighted-nightly-performance-shards.md) | P2 | 122 | S | implemented |
 
 分类描述任务主题；里程碑和实施边界写在对应任务中。任务拆分、状态变更及执行记录以各任务文档为准。

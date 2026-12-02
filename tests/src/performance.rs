@@ -162,9 +162,10 @@ fn run_rust_cpu(samples: Option<u32>, shard: Option<Shard>) -> Result<(), Box<dy
     command
         .arg("--target-dir")
         .arg(crate::paths::target_root())
-        .current_dir(crate::paths::repository_root()?);
+        .current_dir(crate::paths::repository_root()?)
+        .args(["--", "--noplot"]);
     if let Some(samples) = samples {
-        command.args(["--", "--sample-size", &samples.to_string()]);
+        command.args(["--sample-size", &samples.to_string()]);
     }
     crate::command::run("Rust CPU Criterion benchmarks", command)
 }
