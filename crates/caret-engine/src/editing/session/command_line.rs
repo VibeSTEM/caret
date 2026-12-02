@@ -226,7 +226,7 @@ impl Session {
         {
             return false;
         }
-        let mut document = self.document.clone();
+        let mut document = self.document.as_ref().clone();
         let Some(location) = self.paragraph_index.get(&line.at.paragraph_id) else {
             return false;
         };

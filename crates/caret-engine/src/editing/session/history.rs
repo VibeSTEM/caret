@@ -428,14 +428,6 @@ impl SessionHistoryEdit {
                 .map_or(0, |position| node_id_bytes(position.host_id()))
     }
 
-    fn apply_before(&self, document: &mut Document) -> bool {
-        self.patch.undo(document)
-    }
-
-    fn apply_after(&self, document: &mut Document) -> bool {
-        self.patch.redo(document)
-    }
-
     fn before_transition(&self) -> HistoryTransition {
         HistoryTransition {
             selection: self.before.selection.clone(),
@@ -472,23 +464,23 @@ impl SessionHistoryEdit {
 }
 
 impl Edit for SessionHistoryEdit {
-    type Target = Document;
+    type Target = Arc<Document>;
     type Output = HistoryTransition;
 
     // 首次记录时命令已修改文档；只登记历史，不能重复执行补丁。
-    fn edit(&mut self, _: &mut Document) -> Self::Output {
+    fn edit(&mut self, _: &mut Arc<Document>) -> Self::Output {
         self.after_transition()
     }
 
-    fn undo(&mut self, document: &mut Document) -> Self::Output {
+    fn undo(&mut self, document: &mut Arc<Document>) -> Self::Output {
         let mut transition = self.before_transition();
-        transition.valid = self.apply_before(document);
+        transition.valid = !transition.document_changed || self.patch.undo(Arc::make_mut(document));
         transition
     }
 
-    fn redo(&mut self, document: &mut Document) -> Self::Output {
+    fn redo(&mut self, document: &mut Arc<Document>) -> Self::Output {
         let mut transition = self.after_transition();
-        transition.valid = self.apply_after(document);
+        transition.valid = !transition.document_changed || self.patch.redo(Arc::make_mut(document));
         transition
     }
 

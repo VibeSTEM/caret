@@ -126,7 +126,7 @@ impl Session {
             before: before_alignment,
             after: Some(alignment),
         };
-        if !patch.redo(&mut self.document) {
+        if !patch.redo(std::sync::Arc::make_mut(&mut self.document)) {
             return Err(EditError::InvalidPosition);
         }
         self.commit_document_edit(patch, before_state, DocumentEditSnapshot::Body);

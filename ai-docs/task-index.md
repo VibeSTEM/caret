@@ -161,5 +161,6 @@
 | 127 | 质量清理 | [块粘贴历史、CI 全量回退与滚动验证](task/127-clipboard-ci-followup.md) | P1 | 006、018、091、126 | M | done |
 | 128 | 质量清理 | [文档往返、格内粘贴与保存完成协议](task/128-health-followup.md) | P1 | 021、037、085、106、127 | M | done |
 | 129 | 性能 | [长文档保存与输入法性能](task/129-editor-save-and-ime-performance.md) | P2 | 030、041、128 | S | done |
+| 130 | 质量清理 | [关窗保存、交互测试代际与 IME 复制](task/130-health-followup.md) | P1 | 030、094、129 | M | done |
 
 分类描述任务主题；里程碑和实施边界写在对应任务中。任务拆分、状态变更及执行记录以各任务文档为准。

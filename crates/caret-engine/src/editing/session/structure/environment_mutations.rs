@@ -69,7 +69,7 @@ impl Session {
             alignment,
         ));
         if !paragraph_ops::replace_block_at_location(
-            &mut self.document.body,
+            &mut std::sync::Arc::make_mut(&mut self.document).body,
             &location,
             replacement.clone(),
         ) {
@@ -79,7 +79,7 @@ impl Session {
         }
         if let Err(error) = self.document.validate() {
             paragraph_ops::replace_block_at_location(
-                &mut self.document.body,
+                &mut std::sync::Arc::make_mut(&mut self.document).body,
                 &location,
                 Block::Paragraph(paragraph.clone()),
             );
@@ -155,9 +155,10 @@ impl Session {
             alignment: None,
             extra: BTreeMap::new(),
         };
-        let Some(siblings) =
-            paragraph_ops::block_list_in_container_mut(&mut self.document.body, &container)
-        else {
+        let Some(siblings) = paragraph_ops::block_list_in_container_mut(
+            &mut std::sync::Arc::make_mut(&mut self.document).body,
+            &container,
+        ) else {
             return Err(EditError::InvalidPosition);
         };
         if sibling_index > siblings.len() {
@@ -165,9 +166,10 @@ impl Session {
         }
         siblings.insert(sibling_index, Block::Environment(environment.clone()));
         if let Err(error) = self.document.validate() {
-            if let Some(siblings) =
-                paragraph_ops::block_list_in_container_mut(&mut self.document.body, &container)
-            {
+            if let Some(siblings) = paragraph_ops::block_list_in_container_mut(
+                &mut std::sync::Arc::make_mut(&mut self.document).body,
+                &container,
+            ) {
                 siblings.remove(sibling_index);
             }
             return Err(EditError::InvalidDocument(error.to_string()));
@@ -250,9 +252,10 @@ impl Session {
         let environment = environment.clone();
         let environment_estimated_bytes = history::environment_estimated_bytes(&environment);
         let title_id = environment.title.as_ref().map(|title| title.id.clone());
-        let Some(siblings) =
-            paragraph_ops::block_list_in_container_mut(&mut self.document.body, &container)
-        else {
+        let Some(siblings) = paragraph_ops::block_list_in_container_mut(
+            &mut std::sync::Arc::make_mut(&mut self.document).body,
+            &container,
+        ) else {
             return Err(EditError::InvalidPosition);
         };
         let mut promoted = Vec::with_capacity(environment.children.len() + 1);

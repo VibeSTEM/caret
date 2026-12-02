@@ -4,7 +4,7 @@
 // 署名：Yuki Lu
 
 use super::super::paragraph_ops::{
-    ParagraphLocation, alignment_block_slot, build_paragraph_index, insert_paragraph_after,
+    ParagraphLocation, alignment_block_slot, insert_paragraph_after,
     replace_alignment_block_paragraph, replace_paragraph_with_many, split_environment_title,
     take_paragraph_alignment, update_index_after_split,
 };
@@ -61,7 +61,11 @@ impl Session {
                 .cloned()
                 .ok_or_else(|| EditError::UnknownParagraph(result.paragraph_id.to_string()))?;
             let mut replacements = vec![left_paragraph, right_paragraph];
-            if !replace_paragraph_with_many(&mut self.document.body, &location, &mut replacements) {
+            if !replace_paragraph_with_many(
+                &mut std::sync::Arc::make_mut(&mut self.document).body,
+                &location,
+                &mut replacements,
+            ) {
                 return Err(EditError::UnknownParagraph(result.paragraph_id.to_string()));
             }
             self.rebuild_paragraph_topology();
@@ -145,7 +149,7 @@ impl Session {
             let left = left_paragraph.take().ok_or(EditError::InvalidPosition)?;
             let right = right_paragraph.take().ok_or(EditError::InvalidPosition)?;
             if !replace_alignment_block_paragraph(
-                &mut self.document.body,
+                &mut std::sync::Arc::make_mut(&mut self.document).body,
                 container,
                 *index,
                 &mut vec![left, right],
@@ -156,7 +160,7 @@ impl Session {
             match &anchor.story {
                 StoryId::Body | StoryId::TableCell { .. } => {
                     if !insert_paragraph_after(
-                        &mut self.document.body,
+                        &mut std::sync::Arc::make_mut(&mut self.document).body,
                         &location,
                         &mut left_paragraph,
                         &mut right_paragraph,
@@ -166,7 +170,7 @@ impl Session {
                 }
                 StoryId::EnvironmentTitle(_) => {
                     if !split_environment_title(
-                        &mut self.document.body,
+                        &mut std::sync::Arc::make_mut(&mut self.document).body,
                         &location,
                         &mut left_paragraph,
                         &mut right_paragraph,
@@ -176,13 +180,13 @@ impl Session {
                 }
             }
         }
-        self.refresh_paragraph_topology(|document, index| {
-            if alignment_block.is_some() {
-                *index = build_paragraph_index(&document.body);
-            } else {
+        if alignment_block.is_some() {
+            self.rebuild_paragraph_topology();
+        } else {
+            self.refresh_paragraph_topology(|document, index| {
                 update_index_after_split(&document.body, index, &right_id, &location);
-            }
-        });
+            });
+        }
         let pos = Pos {
             story: right_story.clone(),
             paragraph_id: right_id.clone(),

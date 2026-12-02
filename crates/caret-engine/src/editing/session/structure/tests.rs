@@ -1723,7 +1723,7 @@ fn formulas_keep_empty_block_environments_from_backspace_cleanup()
             let generation = session.document_generation();
             let effect = session.run(Command::Delete(Direction::Backward))?;
             assert!(!effect.document_changed);
-            assert_eq!(session.document, document);
+            assert_eq!(session.document.as_ref(), &document);
             assert_eq!(*session.selection(), selection);
             assert_eq!(session.document_generation(), generation);
 
@@ -1747,7 +1747,7 @@ fn formulas_keep_empty_block_environments_from_backspace_cleanup()
             let generation = adjacent_session.document_generation();
             let effect = adjacent_session.run(Command::Delete(Direction::Backward))?;
             assert!(!effect.document_changed);
-            assert_eq!(adjacent_session.document, adjacent_document);
+            assert_eq!(adjacent_session.document.as_ref(), &adjacent_document);
             assert_eq!(*adjacent_session.selection(), selection);
             assert_eq!(adjacent_session.document_generation(), generation);
 
@@ -1760,7 +1760,7 @@ fn formulas_keep_empty_block_environments_from_backspace_cleanup()
             let generation = exit_session.document_generation();
             let effect = exit_session.run(Command::Delete(Direction::Forward))?;
             assert!(!effect.document_changed);
-            assert_eq!(exit_session.document, document);
+            assert_eq!(exit_session.document.as_ref(), &document);
             assert_eq!(*exit_session.selection(), selection);
             assert_eq!(exit_session.block_boundary_exit(), exit);
             assert_eq!(exit_session.document_generation(), generation);
@@ -1899,7 +1899,8 @@ fn unsupported_inline_content_keeps_backspace_failure_atomic()
 
     // Inject content unsupported by TextMap after Session built its position indexes, so
     // the failure occurs inside the cleanup transaction rather than during initialization.
-    let Block::Environment(section) = &mut session.document.body[0] else {
+    let Block::Environment(section) = &mut std::sync::Arc::make_mut(&mut session.document).body[0]
+    else {
         unreachable!();
     };
     let Block::Paragraph(paragraph) = &mut section.children[0] else {
@@ -1918,7 +1919,7 @@ fn unsupported_inline_content_keeps_backspace_failure_atomic()
         session.run(Command::Delete(Direction::Backward)),
         Err(EditError::UnsupportedOpaqueContent)
     ));
-    assert_eq!(session.document, document);
+    assert_eq!(session.document.as_ref(), document.as_ref());
     assert_eq!(*session.selection(), selection);
     assert_eq!(session.document_generation(), generation);
     Ok(())
@@ -2386,7 +2387,7 @@ fn enter_at_block_boundary_stop_materializes_outside_paragraphs()
             );
             session.run(Command::Undo)?;
             session.run(Command::Undo)?;
-            assert_eq!(session.document, original_document);
+            assert_eq!(session.document.as_ref(), &original_document);
         }
     }
     Ok(())

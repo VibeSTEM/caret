@@ -185,7 +185,7 @@ impl Session {
         let (start, start_location, end, end_location) =
             self.ordered_cross_paragraph_range(anchor, focus)?;
         let result = merge_paragraph_range(
-            &mut self.document.body,
+            &mut std::sync::Arc::make_mut(&mut self.document).body,
             &start_location,
             start.offset,
             &end_location,

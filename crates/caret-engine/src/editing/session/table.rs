@@ -638,7 +638,7 @@ impl Session {
         let Some(target_position) = target_position else {
             return Err(EditError::UnsupportedTableContent);
         };
-        let mut candidate = self.document.clone();
+        let mut candidate = self.document.as_ref().clone();
         {
             let Some(blocks) = block_list_in_container_mut(&mut candidate.body, &container) else {
                 return Err(EditError::InvalidPosition);
@@ -662,7 +662,7 @@ impl Session {
             return Err(EditError::WrongStory);
         }
         let before_state = self.capture_structure_edit_before_state();
-        self.document = candidate;
+        self.document = candidate.into();
         self.clear_host_caret_position();
         let visual_affinity = visual_affinity_for(target_position.affinity);
         self.selection_visual_affinity = visual_affinity;

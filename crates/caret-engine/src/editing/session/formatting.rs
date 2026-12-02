@@ -486,7 +486,7 @@ impl Session {
         if self.document.global_settings.font_family(&target) == family.as_deref() {
             return Ok(Effect::default());
         }
-        self.document
+        std::sync::Arc::make_mut(&mut self.document)
             .global_settings
             .set_font_family(&target, family)
             .map_err(|_| EditError::InvalidFontFamily)?;

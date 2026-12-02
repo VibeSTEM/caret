@@ -96,7 +96,7 @@ impl Session {
         }
         let before = self.capture_structure_edit_before_state();
         self.park_structure_range_caret(&plan.caret);
-        self.document = plan.document;
+        self.document = plan.document.into();
         self.install_structure_range_edit(patches, before);
         Effect {
             document_changed: true,
@@ -158,8 +158,8 @@ impl Session {
 
         let before = self.capture_structure_edit_before_state();
         let restore = self.capture_structure_edit_restore_point();
-        self.document = plan.document.clone();
-        self.paragraph_index = build_paragraph_index(&self.document.body);
+        self.document = plan.document.clone().into();
+        self.paragraph_index = build_paragraph_index(&self.document.body).into();
         self.structure_index = Arc::new(StructureIndex::build(&self.document));
         self.park_structure_range_caret(&plan.caret);
 
@@ -175,7 +175,7 @@ impl Session {
             history::state_ids_from_position_map(map, &mut after_ids);
         }
         // 插入入口可能重建段落索引；这里按最终文档重新取一遍快照。
-        self.paragraph_index = build_paragraph_index(&self.document.body);
+        self.paragraph_index = build_paragraph_index(&self.document.body).into();
         let after_paragraphs =
             history::paragraph_states_for_ids(&self.document, &self.paragraph_index, after_ids);
         let mut patches = plan.node_patches;
@@ -298,7 +298,7 @@ impl Session {
             );
             let mut node_patches =
                 self.structure_node_deletion_patches(&environments, &atomic_blocks)?;
-            let mut document_after_nodes = self.document.clone();
+            let mut document_after_nodes = self.document.as_ref().clone();
             for patch in &node_patches {
                 if !patch.redo(&mut document_after_nodes) {
                     return Err(EditError::InvalidPosition);
@@ -427,7 +427,7 @@ impl Session {
         text_bounds: Option<(Pos, Pos, usize, usize)>,
     ) -> Result<Option<StructureRangeDeletion>, EditError> {
         let mut node_patches = self.structure_node_deletion_patches(environments, atomic_blocks)?;
-        let mut document_after_nodes = self.document.clone();
+        let mut document_after_nodes = self.document.as_ref().clone();
         for patch in &node_patches {
             if !patch.redo(&mut document_after_nodes) {
                 return Err(EditError::InvalidPosition);
@@ -1004,8 +1004,8 @@ impl Session {
 
 /// 替换事务失败时恢复的文档与交互快照。
 struct StructureEditRestorePoint {
-    document: Document,
-    paragraph_index: ParagraphIndex,
+    document: Arc<Document>,
+    paragraph_index: Arc<ParagraphIndex>,
     structure_index: Arc<StructureIndex>,
     text_map_cache: VecDeque<(NodeId, StoryId, TextMap)>,
     selection: Selection,

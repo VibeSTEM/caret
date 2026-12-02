@@ -463,9 +463,11 @@ impl Session {
         let before_anchor_visual_affinity = self.selection_anchor_visual_affinity;
         let before_visual_affinity = self.selection_visual_affinity;
         let before_state_id = self.history_state_id;
-        let blocks =
-            paragraph_ops::block_list_in_container_mut(&mut self.document.body, &plan.container)
-                .ok_or(EditError::InvalidPosition)?;
+        let blocks = paragraph_ops::block_list_in_container_mut(
+            &mut std::sync::Arc::make_mut(&mut self.document).body,
+            &plan.container,
+        )
+        .ok_or(EditError::InvalidPosition)?;
         blocks.splice(
             plan.sibling_index..=plan.sibling_index,
             plan.after.iter().cloned(),
@@ -619,7 +621,7 @@ impl Session {
                 position,
             )
         };
-        let mut candidate_document = self.document.clone();
+        let mut candidate_document = self.document.as_ref().clone();
         let blocks =
             paragraph_ops::block_list_in_container_mut(&mut candidate_document.body, &container)
                 .ok_or(EditError::InvalidPosition)?;

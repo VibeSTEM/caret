@@ -7,6 +7,7 @@
 #include "layout_view_model.hpp"
 #include "shell_test_support.hpp"
 #include "theme_view_model.hpp"
+#include <cstdint>
 #include <tuple>
 #ifdef CARET_ENABLE_APP
 #include "caret_ffi.h"
@@ -1033,13 +1034,37 @@ bool prepareDocumentInteractionFixture(DocumentInteractionFixture& fixture, QSiz
     return fixture.initialize(size, active_theme, sentinel_theme_colors);
 }
 
-bool waitForDocumentGeneration(DocumentInteractionFixture& fixture, const QString& generation) {
+bool waitForDocumentChange(DocumentInteractionFixture& fixture,
+                           const QString& previous_generation) {
     QElapsedTimer timer;
     timer.start();
-    while (fixture.layout_view_model->documentGeneration() != generation) {
+    while (fixture.layout_view_model->documentGeneration() == previous_generation) {
         if (timer.elapsed() >= 3000) {
-            fixture.error = QStringLiteral("文档代际未在 3000ms 内到达 %1（当前 %2）")
-                                .arg(generation, fixture.layout_view_model->documentGeneration());
+            fixture.error = QStringLiteral("文档代际在 3000ms 内未发生变化（仍为 %1）")
+                                .arg(previous_generation);
+            return false;
+        }
+        QTest::qWait(10);
+    }
+    return true;
+}
+
+QStringList visibleParagraphTexts(const DocumentInteractionFixture& fixture) {
+    QStringList texts;
+    const QVariantList paragraphs = fixture.layout_view_model->paragraphLayouts();
+    texts.reserve(paragraphs.size());
+    for (const QVariant& paragraph : paragraphs) {
+        texts.push_back(paragraph.toMap().value(QStringLiteral("text")).toString());
+    }
+    return texts;
+}
+
+bool waitForParagraphTexts(DocumentInteractionFixture& fixture, const QStringList& expected) {
+    QElapsedTimer timer;
+    timer.start();
+    while (visibleParagraphTexts(fixture) != expected) {
+        if (timer.elapsed() >= 3000) {
+            fixture.error = QStringLiteral("文档正文未在 3000ms 内到达预期段落内容");
             return false;
         }
         QTest::qWait(10);
@@ -1298,8 +1323,7 @@ bool waitForGlyphFrame(DocumentInteractionFixture& fixture, const QString& gener
     }
 }
 
-// 通过画布键盘/公开 ViewModel 命令把空白文档重放到目标文档代际，供各行为契约
-// slot 建立独立前置状态；重放步骤本身不重复断言，由拥有该行为的 slot 断言。
+// 通过公开交互把 fixture 准备到可读的场景状态；具体 slot 继续断言其行为契约。
 bool clickDocumentForTyping(DocumentInteractionFixture& fixture) {
     if (fixture.canvas->hasActiveFocus()) {
         return true;
@@ -1307,70 +1331,96 @@ bool clickDocumentForTyping(DocumentInteractionFixture& fixture) {
     return clickDocumentPageCenter(fixture);
 }
 
-bool replayDocumentToGeneration(DocumentInteractionFixture& fixture, int generation) {
-    if (generation <= 0) {
+enum class DocumentInteractionState : std::uint8_t {
+    EmptyDocument,
+    LatinText,
+    TextWithFallbackGlyph,
+    SplitParagraph,
+    EmptyParagraph,
+    SoftBreakOnly,
+    TextAfterSoftBreak,
+    EquivalentClipboardReplacement,
+};
+
+bool replayDocumentToState(DocumentInteractionFixture& fixture, DocumentInteractionState state) {
+    if (state == DocumentInteractionState::EmptyDocument) {
         return true;
     }
     if (!clickDocumentForTyping(fixture)) {
         return false;
     }
+    QString previous_generation = fixture.layout_view_model->documentGeneration();
     QTest::keyClick(&fixture.window, Qt::Key_X);
-    if (!waitForDocumentGeneration(fixture, QStringLiteral("1"))) {
+    if (!waitForDocumentChange(fixture, previous_generation) ||
+        !waitForParagraphTexts(fixture, {QStringLiteral("x")})) {
         return false;
     }
-    if (generation == 1) {
+    if (state == DocumentInteractionState::LatinText) {
         return true;
     }
+    previous_generation = fixture.layout_view_model->documentGeneration();
     if (!requireValidInteractionResult(fixture.layout_view_model->insertText(QStringLiteral("！")),
                                        QStringLiteral("插入全角叹号"), fixture)) {
         return false;
     }
-    if (!waitForDocumentGeneration(fixture, QStringLiteral("2"))) {
+    if (!waitForDocumentChange(fixture, previous_generation) ||
+        !waitForParagraphTexts(fixture, {QStringLiteral("x！")})) {
         return false;
     }
-    if (generation == 2) {
+    if (state == DocumentInteractionState::TextWithFallbackGlyph) {
         return true;
     }
+    previous_generation = fixture.layout_view_model->documentGeneration();
     QTest::keyClick(&fixture.window, Qt::Key_Return);
-    if (!waitForDocumentGeneration(fixture, QStringLiteral("3"))) {
+    if (!waitForDocumentChange(fixture, previous_generation) ||
+        !waitForParagraphTexts(fixture, {QStringLiteral("x！"), QString()})) {
         return false;
     }
-    if (generation == 3) {
+    if (state == DocumentInteractionState::SplitParagraph) {
         return true;
     }
+    previous_generation = fixture.layout_view_model->documentGeneration();
     QTest::keyClick(&fixture.window, Qt::Key_Backspace);
-    if (!waitForDocumentGeneration(fixture, QStringLiteral("4"))) {
+    if (!waitForDocumentChange(fixture, previous_generation) ||
+        !waitForParagraphTexts(fixture, {QStringLiteral("x！")})) {
         return false;
     }
+    previous_generation = fixture.layout_view_model->documentGeneration();
     QTest::keyClick(&fixture.window, Qt::Key_Backspace);
-    if (!waitForDocumentGeneration(fixture, QStringLiteral("5"))) {
+    if (!waitForDocumentChange(fixture, previous_generation) ||
+        !waitForParagraphTexts(fixture, {QStringLiteral("x")})) {
         return false;
     }
+    previous_generation = fixture.layout_view_model->documentGeneration();
     QTest::keyClick(&fixture.window, Qt::Key_Backspace);
-    if (!waitForDocumentGeneration(fixture, QStringLiteral("6"))) {
+    if (!waitForDocumentChange(fixture, previous_generation) ||
+        !waitForParagraphTexts(fixture, {QString()})) {
         return false;
     }
-    if (generation == 6) {
+    if (state == DocumentInteractionState::EmptyParagraph) {
         return true;
     }
+    previous_generation = fixture.layout_view_model->documentGeneration();
     QTest::keyClick(&fixture.window, Qt::Key_Return, Qt::ShiftModifier);
-    if (!waitForDocumentGeneration(fixture, QStringLiteral("7"))) {
+    if (!waitForDocumentChange(fixture, previous_generation)) {
         return false;
     }
-    if (generation == 7) {
+    if (state == DocumentInteractionState::SoftBreakOnly) {
         return true;
     }
+    previous_generation = fixture.layout_view_model->documentGeneration();
     if (!requireValidInteractionResult(fixture.layout_view_model->insertText(QStringLiteral("abc")),
                                        QStringLiteral("插入 abc"), fixture)) {
         return false;
     }
-    if (!waitForDocumentGeneration(fixture, QStringLiteral("8"))) {
+    if (!waitForDocumentChange(fixture, previous_generation) ||
+        !waitForParagraphTexts(fixture, {QStringLiteral("\nabc")})) {
         return false;
     }
-    if (generation == 8) {
+    if (state == DocumentInteractionState::TextAfterSoftBreak) {
         return true;
     }
-    DocumentDragStops stops = findDocumentDragStops(fixture);
+    const DocumentDragStops stops = findDocumentDragStops(fixture);
     if (!stops.valid) {
         return false;
     }
@@ -1380,35 +1430,18 @@ bool replayDocumentToGeneration(DocumentInteractionFixture& fixture, int generat
         return false;
     }
     QGuiApplication::clipboard()->setText(QStringLiteral("abc"));
+    previous_generation = fixture.layout_view_model->documentGeneration();
     QTest::keyClick(&fixture.window, Qt::Key_V, Qt::ControlModifier);
-    if (!waitForDocumentGeneration(fixture, QStringLiteral("9"))) {
-        return false;
-    }
-    if (generation == 9) {
-        return true;
-    }
-    stops = findDocumentDragStops(fixture);
-    if (!stops.valid) {
-        return false;
-    }
-    if (!requireValidInteractionResult(
-            fixture.layout_view_model->setSelection(stops.start, stops.end),
-            QStringLiteral("重新设置 1..4 字节选区"), fixture)) {
-        return false;
-    }
-    QGuiApplication::clipboard()->setText(QStringLiteral("left\nright"));
-    QTest::keyClick(&fixture.window, Qt::Key_V, Qt::ControlModifier);
-    if (!waitForDocumentGeneration(fixture, QStringLiteral("10"))) {
-        return false;
-    }
-    return true;
+    return waitForDocumentChange(fixture, previous_generation) &&
+           waitForParagraphTexts(fixture, {QStringLiteral("\nabc")});
 }
 
-bool prepareDocumentInteractionAt(DocumentInteractionFixture& fixture, int generation) {
+bool prepareDocumentInteraction(DocumentInteractionFixture& fixture,
+                                DocumentInteractionState state) {
     if (!prepareDocumentInteractionFixture(fixture)) {
         return false;
     }
-    return replayDocumentToGeneration(fixture, generation);
+    return replayDocumentToState(fixture, state);
 }
 
 // 富剪贴板 slot 的固定文档：正文文本 + InlineMath、Equation、Align 与尾段落。
@@ -1599,6 +1632,7 @@ void set_clipboard_fragment_payload(const QByteArray& fragment_utf8, const QStri
 void ShellDocumentInteractionTest::documentHitTestReturnsRustPosition() {
     DocumentInteractionFixture fixture;
     QVERIFY2(prepareDocumentInteractionFixture(fixture), qPrintable(fixture.error));
+    const QString initial_generation = fixture.layout_view_model->documentGeneration();
     QVERIFY2(fixture.surface_component->isReady(),
              qPrintable(fixture.surface_component->errorString()));
     QVERIFY(fixture.surface != nullptr);
@@ -1619,7 +1653,7 @@ void ShellDocumentInteractionTest::documentHitTestReturnsRustPosition() {
     const QVariantMap hit = probe->property("hit").toMap();
     QVERIFY(hit.value(QStringLiteral("valid")).toBool());
     QVERIFY(!probe->property("miss").toMap().value(QStringLiteral("valid")).toBool());
-    QCOMPARE(hit.value(QStringLiteral("documentGeneration")).toString(), QStringLiteral("0"));
+    QCOMPARE(hit.value(QStringLiteral("documentGeneration")).toString(), initial_generation);
     const QVariantMap position = hit.value(QStringLiteral("position")).toMap();
     QCOMPARE(position.value(QStringLiteral("paragraphId")).toString().isEmpty(), false);
     QCOMPARE(position.value(QStringLiteral("offsetUtf8")).toString(), QStringLiteral("0"));
@@ -1655,7 +1689,9 @@ void ShellDocumentInteractionTest::documentHitTestReturnsRustPosition() {
 
 void ShellDocumentInteractionTest::documentCanvasClickAndTypingPublishRustSnapshot() {
     DocumentInteractionFixture fixture;
-    QVERIFY2(prepareDocumentInteractionAt(fixture, 0), qPrintable(fixture.error));
+    QVERIFY2(prepareDocumentInteraction(fixture, DocumentInteractionState::EmptyDocument),
+             qPrintable(fixture.error));
+    const QString initial_generation = fixture.layout_view_model->documentGeneration();
     const QSizeF page_size = fixture.canvas->pageSizesPt().front().toSizeF();
     const QPointF page_center(std::min(100.0, page_size.width()), 140.0);
     const QPointF content_point = fixture.canvas->documentToContent(0, page_center);
@@ -1669,18 +1705,18 @@ void ShellDocumentInteractionTest::documentCanvasClickAndTypingPublishRustSnapsh
     const QVariantMap clicked_hit = position_spy.takeFirst().at(0).toMap();
     QVERIFY(clicked_hit.value(QStringLiteral("valid")).toBool());
     QCOMPARE(clicked_hit.value(QStringLiteral("documentGeneration")).toString(),
-             QStringLiteral("0"));
+             initial_generation);
     const qreal initial_caret_x =
         fixture.canvas->caretGeometry().value(QStringLiteral("xPt")).toReal();
     QSignalSpy text_input_spy(fixture.canvas, &caret::DocumentCanvas::textInputRequested);
     QVERIFY(text_input_spy.isValid());
     QSignalSpy editor_key_spy(fixture.canvas, &caret::DocumentCanvas::editorKeyRequested);
     QVERIFY(editor_key_spy.isValid());
+    const QString generation_before_typing = fixture.layout_view_model->documentGeneration();
     QTest::keyClick(&fixture.window, Qt::Key_X);
     QTRY_COMPARE_WITH_TIMEOUT(text_input_spy.size(), 1, 3000);
     QCOMPARE(text_input_spy.takeFirst().at(0).toString(), QStringLiteral("x"));
-    QTRY_COMPARE_WITH_TIMEOUT(fixture.layout_view_model->documentGeneration(), QStringLiteral("1"),
-                              3000);
+    QVERIFY2(waitForDocumentChange(fixture, generation_before_typing), qPrintable(fixture.error));
     QCOMPARE(fixture.layout_view_model->paragraphLayouts()
                  .first()
                  .toMap()
@@ -1695,7 +1731,8 @@ void ShellDocumentInteractionTest::documentCanvasClickAndTypingPublishRustSnapsh
                                          .first()
                                          .toMap()
                                          .value(QStringLiteral("documentGeneration"))
-                                         .toString() == QStringLiteral("1") &&
+                                         .toString() ==
+                                     fixture.layout_view_model->documentGeneration() &&
                                  !fixture.canvas->glyphFrames()
                                       .first()
                                       .toMap()
@@ -1705,17 +1742,19 @@ void ShellDocumentInteractionTest::documentCanvasClickAndTypingPublishRustSnapsh
                              3000);
     const QVariantMap updated_glyph_frame = fixture.canvas->glyphFrames().first().toMap();
     QCOMPARE(updated_glyph_frame.value(QStringLiteral("documentGeneration")).toString(),
-             QStringLiteral("1"));
+             fixture.layout_view_model->documentGeneration());
     QVERIFY(!updated_glyph_frame.value(QStringLiteral("placements")).toList().isEmpty());
 }
 
 void ShellDocumentInteractionTest::tableGuidelinesRefreshForArrowAndCellClick() {
     DocumentInteractionFixture fixture;
     QVERIFY2(prepareDocumentInteractionFixture(fixture), qPrintable(fixture.error));
+    const QString generation_before_insert = fixture.layout_view_model->documentGeneration();
     const QVariantMap inserted =
         fixture.layout_view_model->handleEditorKey(QStringLiteral("insert-table"));
     QVERIFY2(inserted.value(QStringLiteral("valid")).toBool(),
              qPrintable(inserted.value(QStringLiteral("error")).toString()));
+    QVERIFY2(waitForDocumentChange(fixture, generation_before_insert), qPrintable(fixture.error));
     QTRY_COMPARE_WITH_TIMEOUT(fixture.layout_view_model->tableGuidelines().size(), 1, 3000);
     const QVariantMap first_cell = fixture.layout_view_model->tableGuidelines().front().toMap();
     const QVariantMap first_caret = fixture.canvas->caretGeometry();
@@ -1765,7 +1804,7 @@ void ShellDocumentInteractionTest::tableGuidelinesRefreshForArrowAndCellClick() 
         QJsonDocument::fromJson(QByteArray(current_interaction.data(),
                                            static_cast<qsizetype>(current_interaction.size())))
             .object();
-    stale_interaction.insert(QStringLiteral("documentGeneration"), QStringLiteral("0"));
+    stale_interaction.insert(QStringLiteral("documentGeneration"), generation_before_insert);
     QVERIFY(!caret::LayoutViewModelTestProbe::installInteraction(*fixture.layout_view_model,
                                                                  stale_interaction));
     QCOMPARE(fixture.layout_view_model->tableGuidelines(), focused_guidelines);
@@ -2521,15 +2560,19 @@ void ShellDocumentInteractionTest::tableShapeShortcutsMutateThroughTheFocusedVie
 
 void ShellDocumentInteractionTest::documentCanvasRasterizesTypedGlyphWithInk() {
     DocumentInteractionFixture fixture;
-    QVERIFY2(prepareDocumentInteractionAt(fixture, 1), qPrintable(fixture.error));
-    QVERIFY2(waitForGlyphFrame(fixture, QStringLiteral("1")), qPrintable(fixture.error));
+    QVERIFY2(prepareDocumentInteraction(fixture, DocumentInteractionState::LatinText),
+             qPrintable(fixture.error));
+    QVERIFY2(waitForGlyphFrame(fixture, fixture.layout_view_model->documentGeneration()),
+             qPrintable(fixture.error));
     QTRY_VERIFY_WITH_TIMEOUT(renderedGlyphHasInk(fixture, 0), 3000);
 }
 
 void ShellDocumentInteractionTest::documentFontFallbackPreservesLatinBaseline() {
     DocumentInteractionFixture fixture;
-    QVERIFY2(prepareDocumentInteractionAt(fixture, 1), qPrintable(fixture.error));
-    QVERIFY2(waitForGlyphFrame(fixture, QStringLiteral("1")), qPrintable(fixture.error));
+    QVERIFY2(prepareDocumentInteraction(fixture, DocumentInteractionState::LatinText),
+             qPrintable(fixture.error));
+    QVERIFY2(waitForGlyphFrame(fixture, fixture.layout_view_model->documentGeneration()),
+             qPrintable(fixture.error));
     const QVariantMap latin_glyph_frame = fixture.canvas->glyphFrames().first().toMap();
     const qreal latin_baseline_before_fallback =
         latin_glyph_frame.value(QStringLiteral("placements"))
@@ -2542,14 +2585,16 @@ void ShellDocumentInteractionTest::documentFontFallbackPreservesLatinBaseline() 
         fixture.layout_view_model->insertText(QStringLiteral("！"));
     QVERIFY2(fullwidth_insert.value(QStringLiteral("valid")).toBool(),
              qPrintable(fullwidth_insert.value(QStringLiteral("error")).toString()));
-    QTRY_COMPARE_WITH_TIMEOUT(fixture.layout_view_model->documentGeneration(), QStringLiteral("2"),
-                              3000);
+    const QString latin_generation =
+        latin_glyph_frame.value(QStringLiteral("documentGeneration")).toString();
+    QVERIFY2(waitForDocumentChange(fixture, latin_generation), qPrintable(fixture.error));
     QTRY_VERIFY_WITH_TIMEOUT(!fixture.canvas->glyphFrames().isEmpty() &&
                                  fixture.canvas->glyphFrames()
                                          .first()
                                          .toMap()
                                          .value(QStringLiteral("documentGeneration"))
-                                         .toString() == QStringLiteral("2") &&
+                                         .toString() ==
+                                     fixture.layout_view_model->documentGeneration() &&
                                  fixture.canvas->glyphFrames()
                                          .first()
                                          .toMap()
@@ -2571,14 +2616,15 @@ void ShellDocumentInteractionTest::documentFontFallbackPreservesLatinBaseline() 
 
 void ShellDocumentInteractionTest::returnSplitsParagraphAndForwardsEditorKey() {
     DocumentInteractionFixture fixture;
-    QVERIFY2(prepareDocumentInteractionAt(fixture, 2), qPrintable(fixture.error));
+    QVERIFY2(prepareDocumentInteraction(fixture, DocumentInteractionState::TextWithFallbackGlyph),
+             qPrintable(fixture.error));
     QSignalSpy editor_key_spy(fixture.canvas, &caret::DocumentCanvas::editorKeyRequested);
     QVERIFY(editor_key_spy.isValid());
+    const QString previous_generation = fixture.layout_view_model->documentGeneration();
     QTest::keyClick(&fixture.window, Qt::Key_Return);
     QTRY_COMPARE_WITH_TIMEOUT(editor_key_spy.size(), 1, 3000);
     QCOMPARE(editor_key_spy.takeFirst().at(0).toString(), QStringLiteral("enter"));
-    QTRY_COMPARE_WITH_TIMEOUT(fixture.layout_view_model->documentGeneration(), QStringLiteral("3"),
-                              3000);
+    QVERIFY2(waitForDocumentChange(fixture, previous_generation), qPrintable(fixture.error));
     QCOMPARE(fixture.layout_view_model->paragraphLayouts().size(), 2);
     QCOMPARE(fixture.layout_view_model->paragraphLayouts()
                  .at(0)
@@ -2596,7 +2642,8 @@ void ShellDocumentInteractionTest::returnSplitsParagraphAndForwardsEditorKey() {
 
 void ShellDocumentInteractionTest::inputMethodCompositionUnderlineTracksPageTransforms() {
     DocumentInteractionFixture fixture;
-    QVERIFY2(prepareDocumentInteractionAt(fixture, 3), qPrintable(fixture.error));
+    QVERIFY2(prepareDocumentInteraction(fixture, DocumentInteractionState::SplitParagraph),
+             qPrintable(fixture.error));
     const qulonglong composition_revision = fixture.layout_view_model->layoutRevision();
     QList<QInputMethodEvent::Attribute> composition_attributes;
     composition_attributes.push_back(
@@ -2648,7 +2695,8 @@ void ShellDocumentInteractionTest::inputMethodCompositionUnderlineTracksPageTran
 
 void ShellDocumentInteractionTest::mixedCompositionPublishesOneUnderlinePerRect() {
     DocumentInteractionFixture fixture;
-    QVERIFY2(prepareDocumentInteractionAt(fixture, 3), qPrintable(fixture.error));
+    QVERIFY2(prepareDocumentInteraction(fixture, DocumentInteractionState::SplitParagraph),
+             qPrintable(fixture.error));
     const qulonglong composition_revision = fixture.layout_view_model->layoutRevision();
     QInputMethodEvent first_composition(QStringLiteral("ni hao"), {});
     QCoreApplication::sendEvent(fixture.canvas, &first_composition);
@@ -2678,7 +2726,9 @@ void ShellDocumentInteractionTest::mixedCompositionPublishesOneUnderlinePerRect(
 
 void ShellDocumentInteractionTest::cancelledCompositionClearsPreeditAndCompositionRects() {
     DocumentInteractionFixture fixture;
-    QVERIFY2(prepareDocumentInteractionAt(fixture, 3), qPrintable(fixture.error));
+    QVERIFY2(prepareDocumentInteraction(fixture, DocumentInteractionState::SplitParagraph),
+             qPrintable(fixture.error));
+    const QString document_generation = fixture.layout_view_model->documentGeneration();
     QSignalSpy editor_key_spy(fixture.canvas, &caret::DocumentCanvas::editorKeyRequested);
     QVERIFY(editor_key_spy.isValid());
     const qulonglong composition_revision = fixture.layout_view_model->layoutRevision();
@@ -2703,12 +2753,14 @@ void ShellDocumentInteractionTest::cancelledCompositionClearsPreeditAndCompositi
         fixture.layout_view_model->inputMethodEvent(QString(), QString(), 0, 0, 0);
     QVERIFY2(idle_ime_response.value(QStringLiteral("valid")).toBool(),
              qPrintable(idle_ime_response.value(QStringLiteral("error")).toString()));
-    QCOMPARE(fixture.layout_view_model->documentGeneration(), QStringLiteral("3"));
+    QCOMPARE(fixture.layout_view_model->documentGeneration(), document_generation);
 }
 
 void ShellDocumentInteractionTest::escapeClosesCommandLineWithoutEditingTheDocument() {
     DocumentInteractionFixture fixture;
-    QVERIFY2(prepareDocumentInteractionAt(fixture, 3), qPrintable(fixture.error));
+    QVERIFY2(prepareDocumentInteraction(fixture, DocumentInteractionState::SplitParagraph),
+             qPrintable(fixture.error));
+    const QString document_generation = fixture.layout_view_model->documentGeneration();
     QSignalSpy editor_key_spy(fixture.canvas, &caret::DocumentCanvas::editorKeyRequested);
     QVERIFY(editor_key_spy.isValid());
     QKeyEvent command_start(QEvent::KeyPress, Qt::Key_Backslash, Qt::NoModifier,
@@ -2721,12 +2773,13 @@ void ShellDocumentInteractionTest::escapeClosesCommandLineWithoutEditingTheDocum
         !fixture.layout_view_model->commandLine().value(QStringLiteral("active")).toBool(), 3000);
     QTRY_COMPARE_WITH_TIMEOUT(editor_key_spy.size(), 1, 3000);
     QCOMPARE(editor_key_spy.takeFirst().at(0).toString(), QStringLiteral("escape"));
-    QCOMPARE(fixture.layout_view_model->documentGeneration(), QStringLiteral("3"));
+    QCOMPARE(fixture.layout_view_model->documentGeneration(), document_generation);
 }
 
 void ShellDocumentInteractionTest::inputMethodContextTracksCaretNavigation() {
     DocumentInteractionFixture fixture;
-    QVERIFY2(prepareDocumentInteractionAt(fixture, 3), qPrintable(fixture.error));
+    QVERIFY2(prepareDocumentInteraction(fixture, DocumentInteractionState::SplitParagraph),
+             qPrintable(fixture.error));
     QTest::keyClick(&fixture.window, Qt::Key_Left);
     QTRY_COMPARE_WITH_TIMEOUT(fixture.layout_view_model->inputMethodContext()
                                   .value(QStringLiteral("surroundingText"))
@@ -2745,14 +2798,15 @@ void ShellDocumentInteractionTest::inputMethodContextTracksCaretNavigation() {
 
 void ShellDocumentInteractionTest::backspaceMergesParagraphsAndDeletesText() {
     DocumentInteractionFixture fixture;
-    QVERIFY2(prepareDocumentInteractionAt(fixture, 3), qPrintable(fixture.error));
+    QVERIFY2(prepareDocumentInteraction(fixture, DocumentInteractionState::SplitParagraph),
+             qPrintable(fixture.error));
     QSignalSpy editor_key_spy(fixture.canvas, &caret::DocumentCanvas::editorKeyRequested);
     QVERIFY(editor_key_spy.isValid());
+    QString previous_generation = fixture.layout_view_model->documentGeneration();
     QTest::keyClick(&fixture.window, Qt::Key_Backspace);
     QTRY_COMPARE_WITH_TIMEOUT(editor_key_spy.size(), 1, 3000);
     QCOMPARE(editor_key_spy.takeFirst().at(0).toString(), QStringLiteral("backspace"));
-    QTRY_COMPARE_WITH_TIMEOUT(fixture.layout_view_model->documentGeneration(), QStringLiteral("4"),
-                              3000);
+    QVERIFY2(waitForDocumentChange(fixture, previous_generation), qPrintable(fixture.error));
     QCOMPARE(fixture.layout_view_model->paragraphLayouts().size(), 1);
     QCOMPARE(fixture.layout_view_model->paragraphLayouts()
                  .first()
@@ -2760,22 +2814,22 @@ void ShellDocumentInteractionTest::backspaceMergesParagraphsAndDeletesText() {
                  .value(QStringLiteral("text"))
                  .toString(),
              QStringLiteral("x！"));
+    previous_generation = fixture.layout_view_model->documentGeneration();
     QTest::keyClick(&fixture.window, Qt::Key_Backspace);
     QTRY_COMPARE_WITH_TIMEOUT(editor_key_spy.size(), 1, 3000);
     QCOMPARE(editor_key_spy.takeFirst().at(0).toString(), QStringLiteral("backspace"));
-    QTRY_COMPARE_WITH_TIMEOUT(fixture.layout_view_model->documentGeneration(), QStringLiteral("5"),
-                              3000);
+    QVERIFY2(waitForDocumentChange(fixture, previous_generation), qPrintable(fixture.error));
     QCOMPARE(fixture.layout_view_model->paragraphLayouts()
                  .first()
                  .toMap()
                  .value(QStringLiteral("text"))
                  .toString(),
              QStringLiteral("x"));
+    previous_generation = fixture.layout_view_model->documentGeneration();
     QTest::keyClick(&fixture.window, Qt::Key_Backspace);
     QTRY_COMPARE_WITH_TIMEOUT(editor_key_spy.size(), 1, 3000);
     QCOMPARE(editor_key_spy.takeFirst().at(0).toString(), QStringLiteral("backspace"));
-    QTRY_COMPARE_WITH_TIMEOUT(fixture.layout_view_model->documentGeneration(), QStringLiteral("6"),
-                              3000);
+    QVERIFY2(waitForDocumentChange(fixture, previous_generation), qPrintable(fixture.error));
     QCOMPARE(fixture.layout_view_model->paragraphLayouts()
                  .first()
                  .toMap()
@@ -2786,23 +2840,28 @@ void ShellDocumentInteractionTest::backspaceMergesParagraphsAndDeletesText() {
 
 void ShellDocumentInteractionTest::shiftEnterInsertsSoftBreakWithoutSplittingParagraph() {
     DocumentInteractionFixture fixture;
-    QVERIFY2(prepareDocumentInteractionAt(fixture, 6), qPrintable(fixture.error));
+    QVERIFY2(prepareDocumentInteraction(fixture, DocumentInteractionState::EmptyParagraph),
+             qPrintable(fixture.error));
+    const QString previous_generation = fixture.layout_view_model->documentGeneration();
     QSignalSpy editor_key_spy(fixture.canvas, &caret::DocumentCanvas::editorKeyRequested);
     QVERIFY(editor_key_spy.isValid());
     QTest::keyClick(&fixture.window, Qt::Key_Return, Qt::ShiftModifier);
     QTRY_COMPARE_WITH_TIMEOUT(editor_key_spy.size(), 1, 3000);
     QCOMPARE(editor_key_spy.takeFirst().at(0).toString(), QStringLiteral("shift-enter"));
-    QTRY_COMPARE_WITH_TIMEOUT(fixture.layout_view_model->documentGeneration(), QStringLiteral("7"),
-                              3000);
+    QVERIFY2(waitForDocumentChange(fixture, previous_generation), qPrintable(fixture.error));
+    QCOMPARE(fixture.layout_view_model->paragraphLayouts().size(), 1);
 }
 
 void ShellDocumentInteractionTest::shiftNavigationProjectsSelectionRects() {
     DocumentInteractionFixture fixture;
-    QVERIFY2(prepareDocumentInteractionAt(fixture, 7), qPrintable(fixture.error));
+    QVERIFY2(prepareDocumentInteraction(fixture, DocumentInteractionState::SoftBreakOnly),
+             qPrintable(fixture.error));
+    const QString previous_generation = fixture.layout_view_model->documentGeneration();
     const QVariantMap drag_text = fixture.layout_view_model->insertText(QStringLiteral("abc"));
     QVERIFY2(drag_text.value(QStringLiteral("valid")).toBool(),
              qPrintable(drag_text.value(QStringLiteral("error")).toString()));
-    QCOMPARE(fixture.layout_view_model->documentGeneration(), QStringLiteral("8"));
+    QVERIFY2(waitForDocumentChange(fixture, previous_generation), qPrintable(fixture.error));
+    QVERIFY2(waitForParagraphTexts(fixture, {QStringLiteral("\nabc")}), qPrintable(fixture.error));
     QTest::keyClick(&fixture.window, Qt::Key_Left, Qt::ShiftModifier);
     QTRY_COMPARE_WITH_TIMEOUT(fixture.layout_view_model->inputMethodContext()
                                   .value(QStringLiteral("anchorPosition"))
@@ -2823,7 +2882,9 @@ void ShellDocumentInteractionTest::shiftNavigationProjectsSelectionRects() {
 
 void ShellDocumentInteractionTest::dragSelectionCommitsSameRustSelectionProjection() {
     DocumentInteractionFixture fixture;
-    QVERIFY2(prepareDocumentInteractionAt(fixture, 8), qPrintable(fixture.error));
+    QVERIFY2(prepareDocumentInteraction(fixture, DocumentInteractionState::TextAfterSoftBreak),
+             qPrintable(fixture.error));
+    const QString document_generation = fixture.layout_view_model->documentGeneration();
     const QVariantMap hit_map = fixture.layout_view_model->dragHitMap(0);
     QVERIFY2(hit_map.value(QStringLiteral("valid")).toBool(),
              qPrintable(hit_map.value(QStringLiteral("error")).toString()));
@@ -2893,7 +2954,7 @@ void ShellDocumentInteractionTest::dragSelectionCommitsSameRustSelectionProjecti
     QVERIFY(fixture.canvas->selectionPreviewRects().isEmpty());
     QVERIFY(fixture.canvas->caretPreviewGeometry().isEmpty());
     QCOMPARE(fixture.scroller->property("contentY").toReal(), drag_scroll_y);
-    QCOMPARE(fixture.layout_view_model->documentGeneration(), QStringLiteral("8"));
+    QCOMPARE(fixture.layout_view_model->documentGeneration(), document_generation);
     QCOMPARE(fixture.layout_view_model->inputMethodContext()
                  .value(QStringLiteral("anchorPosition"))
                  .toInt(),
@@ -2906,7 +2967,8 @@ void ShellDocumentInteractionTest::dragSelectionCommitsSameRustSelectionProjecti
 
 void ShellDocumentInteractionTest::reverseDragMovesInputMethodCaretToFocus() {
     DocumentInteractionFixture fixture;
-    QVERIFY2(prepareDocumentInteractionAt(fixture, 8), qPrintable(fixture.error));
+    QVERIFY2(prepareDocumentInteraction(fixture, DocumentInteractionState::TextAfterSoftBreak),
+             qPrintable(fixture.error));
     const DocumentDragStops stops = findDocumentDragStops(fixture);
     QVERIFY2(stops.valid, qPrintable(fixture.error));
     const QPointF drag_preview_start_window = documentStopWindowPoint(fixture, stops.preview_start);
@@ -2942,7 +3004,9 @@ void ShellDocumentInteractionTest::reverseDragMovesInputMethodCaretToFocus() {
 
 void ShellDocumentInteractionTest::clipboardCopyPasteUsesRustSelectionProjection() {
     DocumentInteractionFixture fixture;
-    QVERIFY2(prepareDocumentInteractionAt(fixture, 8), qPrintable(fixture.error));
+    QVERIFY2(prepareDocumentInteraction(fixture, DocumentInteractionState::TextAfterSoftBreak),
+             qPrintable(fixture.error));
+    const QString previous_generation = fixture.layout_view_model->documentGeneration();
     const DocumentDragStops stops = findDocumentDragStops(fixture);
     QVERIFY2(stops.valid, qPrintable(fixture.error));
     QVERIFY(fixture.layout_view_model->setSelection(stops.preview_start, stops.end)
@@ -2962,13 +3026,14 @@ void ShellDocumentInteractionTest::clipboardCopyPasteUsesRustSelectionProjection
     QCOMPARE(copy_key_spy.takeFirst().at(0).toString(), QStringLiteral("mod-c"));
     QCOMPARE(QGuiApplication::clipboard()->text(), QStringLiteral("abc"));
     QTest::keyClick(&fixture.window, Qt::Key_V, Qt::ControlModifier);
-    QTRY_COMPARE_WITH_TIMEOUT(fixture.layout_view_model->documentGeneration(), QStringLiteral("9"),
-                              3000);
+    QVERIFY2(waitForDocumentChange(fixture, previous_generation), qPrintable(fixture.error));
+    QVERIFY2(waitForParagraphTexts(fixture, {QStringLiteral("\nabc")}), qPrintable(fixture.error));
 }
 
 void ShellDocumentInteractionTest::selectionDragFromExistingSelectionPublishesCanvasRects() {
     DocumentInteractionFixture fixture;
-    QVERIFY2(prepareDocumentInteractionAt(fixture, 8), qPrintable(fixture.error));
+    QVERIFY2(prepareDocumentInteraction(fixture, DocumentInteractionState::TextAfterSoftBreak),
+             qPrintable(fixture.error));
     const DocumentDragStops stops = findDocumentDragStops(fixture);
     QVERIFY2(stops.valid, qPrintable(fixture.error));
     const QPointF drag_start_window = documentStopWindowPoint(fixture, stops.start);
@@ -2991,7 +3056,8 @@ void ShellDocumentInteractionTest::selectionDragFromExistingSelectionPublishesCa
 
 void ShellDocumentInteractionTest::mouseClickClearsSelectionInsideAndOutsideText() {
     DocumentInteractionFixture fixture;
-    QVERIFY2(prepareDocumentInteractionAt(fixture, 8), qPrintable(fixture.error));
+    QVERIFY2(prepareDocumentInteraction(fixture, DocumentInteractionState::TextAfterSoftBreak),
+             qPrintable(fixture.error));
     const DocumentDragStops stops = findDocumentDragStops(fixture);
     QVERIFY2(stops.valid, qPrintable(fixture.error));
     const QPointF drag_start_window = documentStopWindowPoint(fixture, stops.start);
@@ -3009,7 +3075,9 @@ void ShellDocumentInteractionTest::mouseClickClearsSelectionInsideAndOutsideText
 
 void ShellDocumentInteractionTest::multilinePasteSplitsParagraphs() {
     DocumentInteractionFixture fixture;
-    QVERIFY2(prepareDocumentInteractionAt(fixture, 9), qPrintable(fixture.error));
+    QVERIFY2(prepareDocumentInteraction(fixture,
+                                        DocumentInteractionState::EquivalentClipboardReplacement),
+             qPrintable(fixture.error));
     const DocumentDragStops stops = findDocumentDragStops(fixture);
     QVERIFY2(stops.valid, qPrintable(fixture.error));
     QVERIFY(fixture.layout_view_model->setSelection(stops.start, stops.end)
@@ -3029,9 +3097,9 @@ void ShellDocumentInteractionTest::multilinePasteSplitsParagraphs() {
         QString::fromUtf8(text_before_multiline_paste.toUtf8().first(drag_start_offset)) +
         QStringLiteral("left");
     QGuiApplication::clipboard()->setText(QStringLiteral("left\nright"));
+    const QString previous_generation = fixture.layout_view_model->documentGeneration();
     QTest::keyClick(&fixture.window, Qt::Key_V, Qt::ControlModifier);
-    QTRY_COMPARE_WITH_TIMEOUT(fixture.layout_view_model->documentGeneration(), QStringLiteral("10"),
-                              3000);
+    QVERIFY2(waitForDocumentChange(fixture, previous_generation), qPrintable(fixture.error));
     QTRY_COMPARE_WITH_TIMEOUT(fixture.layout_view_model->paragraphLayouts().size(), 2, 3000);
     QCOMPARE(fixture.layout_view_model->paragraphLayouts()
                  .at(0)
@@ -3083,7 +3151,8 @@ void ShellDocumentInteractionTest::insertReplacementClearsSelectionAndPublishesI
 
 void ShellDocumentInteractionTest::crossPageDragPreviewIncludesIntermediatePages() {
     DocumentInteractionFixture fixture;
-    QVERIFY2(prepareDocumentInteractionAt(fixture, 0), qPrintable(fixture.error));
+    QVERIFY2(prepareDocumentInteraction(fixture, DocumentInteractionState::EmptyDocument),
+             qPrintable(fixture.error));
     QVERIFY(fixture.layout_view_model->insertText(QStringLiteral("word ").repeated(4000))
                 .value(QStringLiteral("valid"))
                 .toBool());

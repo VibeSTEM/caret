@@ -53,7 +53,7 @@ pub(in crate::editing::session) fn math_text_split_is_available(session: &Sessio
     let Ok((edit, tree, commit)) = session.prepare_math_text_enter_math_at("", 0) else {
         return false;
     };
-    let mut document = session.document.clone();
+    let mut document = session.document.as_ref().clone();
     match edit.target {
         MathEditTarget::Inline {
             paragraph_id,
@@ -323,7 +323,7 @@ impl Session {
                 let document_before = self.document.clone();
                 let paragraph_index_before = self.paragraph_index.clone();
                 self.replace_paragraph(&position, paragraph)?;
-                if let Err(error) = caret_doc::CdocFile::new(self.document.clone()) {
+                if let Err(error) = caret_doc::CdocFile::new(self.document.as_ref().clone()) {
                     self.document = document_before;
                     self.paragraph_index = paragraph_index_before;
                     self.text_map_cache.clear();
@@ -358,7 +358,7 @@ impl Session {
                     super::find_block_container_path(&self.document.body, block_id)
                         .ok_or(EditError::InvalidPosition)?;
                 let blocks = caret_structure::block_list_by_container_mut(
-                    &mut self.document.body,
+                    &mut std::sync::Arc::make_mut(&mut self.document).body,
                     &container,
                 )
                 .ok_or(EditError::InvalidPosition)?;
@@ -380,7 +380,7 @@ impl Session {
                     _ => return Err(EditError::InvalidPosition),
                 }
                 *slot = after.clone();
-                if let Err(error) = caret_doc::CdocFile::new(self.document.clone()) {
+                if let Err(error) = caret_doc::CdocFile::new(self.document.as_ref().clone()) {
                     self.document = document_before;
                     return Err(EditError::InvalidDocument(error.to_string()));
                 }

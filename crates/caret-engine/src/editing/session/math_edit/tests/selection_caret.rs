@@ -256,8 +256,7 @@ fn mod_backspace_is_a_noop_for_oversized_equation_text_focus() -> Result<(), Edi
         return Err(EditError::InvalidPosition);
     };
     let block_id = block_id.clone();
-    let Some(Block::Equation(equation)) = session
-        .document
+    let Some(Block::Equation(equation)) = std::sync::Arc::make_mut(&mut session.document)
         .body
         .iter_mut()
         .find(|block| matches!(block, Block::Equation(value) if value.id == block_id))
@@ -524,8 +523,7 @@ fn math_text_insertion_at_run_boundary_uses_the_focused_affinity() -> Result<(),
         else {
             return Err(EditError::InvalidPosition);
         };
-        let Block::Equation(equation) = session
-            .document
+        let Block::Equation(equation) = std::sync::Arc::make_mut(&mut session.document)
             .body
             .iter_mut()
             .find(|block| matches!(block, Block::Equation(value) if value.id == block_id))
@@ -1925,7 +1923,10 @@ fn math_text_format_shifts_later_flows_after_a_preserved_leading_empty_run() -> 
         return Err(EditError::InvalidPosition);
     };
     let math_id = math_id.clone();
-    let Some(Block::Paragraph(paragraph)) = session.document.body.first_mut() else {
+    let Some(Block::Paragraph(paragraph)) = std::sync::Arc::make_mut(&mut session.document)
+        .body
+        .first_mut()
+    else {
         return Err(EditError::InvalidPosition);
     };
     let math =
@@ -2576,8 +2577,7 @@ fn failed_cross_textflow_replacement_preserves_document_selection_and_history()
     let MathEditTarget::Inline { math_id, .. } = edit.target else {
         return Err(EditError::InvalidPosition.into());
     };
-    let Block::Paragraph(paragraph) = session
-        .document
+    let Block::Paragraph(paragraph) = std::sync::Arc::make_mut(&mut session.document)
         .body
         .iter_mut()
         .find(|block| matches!(block, Block::Paragraph(paragraph) if find_inline_math(&paragraph.inlines, &math_id).is_some()))

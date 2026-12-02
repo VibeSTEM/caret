@@ -84,7 +84,8 @@ pub struct MathTextInputContext {
 
 #[derive(Debug)]
 pub struct Session {
-    pub(super) document: Document,
+    // 候选会话和回滚点共享正文，获取可变正文时分离副本。
+    pub(super) document: Arc<Document>,
     pub(super) selection: Selection,
     selection_anchor_visual_affinity: VisualAffinity,
     selection_visual_affinity: VisualAffinity,
@@ -100,7 +101,7 @@ pub struct Session {
     structure_selection: Option<StructureSelection>,
     last_committed_composition: Option<u64>,
     text_map_cache: VecDeque<(NodeId, StoryId, TextMap)>,
-    paragraph_index: ParagraphIndex,
+    paragraph_index: Arc<ParagraphIndex>,
     structure_index: Arc<StructureIndex>,
     edit_history: History<SessionHistoryEdit>,
     history_state_id: u64,
@@ -110,20 +111,24 @@ pub struct Session {
 }
 
 impl Session {
-    /// 统一更新段落拓扑索引并清除其派生的文本映射。
+    /// 增量更新段落拓扑索引并清除其派生的文本映射。
     pub(super) fn refresh_paragraph_topology(
         &mut self,
         update: impl FnOnce(&Document, &mut ParagraphIndex),
     ) {
-        update(&self.document, &mut self.paragraph_index);
+        update(&self.document, Arc::make_mut(&mut self.paragraph_index));
+        self.text_map_cache.clear();
+    }
+
+    /// 安装已构建的段落拓扑，并清除其派生的文本映射。
+    fn install_paragraph_topology(&mut self, index: ParagraphIndex) {
+        self.paragraph_index = Arc::new(index);
         self.text_map_cache.clear();
     }
 
     /// 从当前文档重建段落索引，并清除段落拓扑派生的文本映射。
     pub(super) fn rebuild_paragraph_topology(&mut self) {
-        self.refresh_paragraph_topology(|document, index| {
-            *index = build_paragraph_index(&document.body);
-        });
+        self.install_paragraph_topology(build_paragraph_index(&self.document.body));
     }
 
     fn clone_preserving_identity(&self) -> Self {
@@ -168,9 +173,9 @@ impl Session {
         };
         let structure_index = Arc::new(StructureIndex::build(&document));
         Ok(Self {
-            paragraph_index: build_paragraph_index(&document.body),
+            paragraph_index: Arc::new(build_paragraph_index(&document.body)),
             structure_index,
-            document,
+            document: Arc::new(document),
             selection: Selection {
                 anchor: pos.clone(),
                 focus: pos,
@@ -1596,7 +1601,7 @@ impl Session {
         if redo && !self.edit_history.can_redo() || !redo && !self.edit_history.can_undo() {
             return Ok(Effect::default());
         }
-        let mut next_document = self.document.clone();
+        let mut next_document = Arc::clone(&self.document);
         let head = self.edit_history.head().index;
         let edit_index = if redo {
             head
@@ -1632,7 +1637,7 @@ impl Session {
         if !valid {
             return Err(EditError::InvalidPosition);
         }
-        if document_changed && next_document == self.document {
+        if document_changed && next_document.as_ref() == self.document() {
             return Err(EditError::InvalidPosition);
         }
         let next_paragraph_index = build_paragraph_index(&next_document.body);
@@ -1733,11 +1738,12 @@ impl Session {
                 }
             }
         }
+        let next_paragraph_index = Arc::new(next_paragraph_index);
         let restored_inline_coverage = if let Some(range) = inline_range.as_deref() {
             // 历史切口按目标文档重建的 Session 验证，确保 Math/BlockEdge 与当前比较器同义。
             let mut candidate = self.clone_preserving_identity();
-            candidate.document = next_document.clone();
-            candidate.paragraph_index = next_paragraph_index.clone();
+            candidate.document = Arc::clone(&next_document);
+            candidate.paragraph_index = Arc::clone(&next_paragraph_index);
             candidate.structure_index = Arc::new(StructureIndex::build(&next_document));
             let parts = candidate
                 .resolve_inline_math_parts(range)?
@@ -1783,7 +1789,7 @@ impl Session {
         self.history_state_id = state_id;
         self.advance_history_merge_epoch();
         if document_changed {
-            self.paragraph_index = build_paragraph_index(&self.document.body);
+            self.paragraph_index = next_paragraph_index;
             self.structure_index = Arc::new(StructureIndex::build(&self.document));
             self.text_map_cache.clear();
             if let Some(next) = self.document_generation.checked_add(1) {
@@ -1835,7 +1841,7 @@ impl Session {
             .validate()
             .map_err(|error| EditError::InvalidPageGeometry(error.to_string()))?;
         let section =
-            self.document.page_sections.first_mut().ok_or_else(|| {
+            self.document.page_sections.first().ok_or_else(|| {
                 EditError::InvalidDocument("document has no PageSection".to_owned())
             })?;
         let current = section
@@ -1844,7 +1850,7 @@ impl Session {
         if current == geometry {
             return Ok(Effect::default());
         }
-        section
+        Arc::make_mut(&mut self.document).page_sections[0]
             .set_geometry(geometry)
             .map_err(|error| EditError::InvalidPageGeometry(error.to_string()))?;
         Ok(Effect {
@@ -1877,8 +1883,9 @@ impl Session {
         if location.story != pos.story {
             return Err(EditError::WrongStory);
         }
-        let paragraph = paragraph_at_location_mut(&mut self.document.body, location)
-            .ok_or_else(|| EditError::UnknownParagraph(pos.paragraph_id.to_string()))?;
+        let paragraph =
+            paragraph_at_location_mut(&mut Arc::make_mut(&mut self.document).body, location)
+                .ok_or_else(|| EditError::UnknownParagraph(pos.paragraph_id.to_string()))?;
         if paragraph.id != pos.paragraph_id {
             return Err(EditError::UnknownParagraph(pos.paragraph_id.to_string()));
         }
@@ -1931,7 +1938,7 @@ impl Session {
         if location.paragraph_id != pos.paragraph_id || paragraph.id != pos.paragraph_id {
             return Err(EditError::UnknownParagraph(pos.paragraph_id.to_string()));
         }
-        *paragraph_at_location_mut(&mut self.document.body, location)
+        *paragraph_at_location_mut(&mut Arc::make_mut(&mut self.document).body, location)
             .ok_or_else(|| EditError::UnknownParagraph(pos.paragraph_id.to_string()))? = paragraph;
         Ok(())
     }

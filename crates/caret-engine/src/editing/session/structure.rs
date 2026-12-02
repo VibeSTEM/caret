@@ -105,7 +105,7 @@ impl Session {
         patch: DocumentPatch,
         before: StructureEditBeforeState,
     ) {
-        self.refresh_paragraph_topology(|_, index| *index = updated_paragraph_index);
+        self.install_paragraph_topology(updated_paragraph_index);
         self.structure_index = Arc::new(StructureIndex::build(&self.document));
         self.advance_history_merge_epoch();
 
@@ -152,9 +152,10 @@ impl Session {
         }
         let environment = environment.clone();
         let environment_estimated_bytes = history::environment_estimated_bytes(&environment);
-        let Some(siblings) =
-            block_list_by_parent_ids_mut(&mut self.document.body, &parent_environment_ids)
-        else {
+        let Some(siblings) = block_list_by_parent_ids_mut(
+            &mut std::sync::Arc::make_mut(&mut self.document).body,
+            &parent_environment_ids,
+        ) else {
             return Err(EditError::InvalidPosition);
         };
         siblings.remove(environment_index);
@@ -296,8 +297,10 @@ impl Session {
                     },
                 }
             };
-        let Some(siblings) = block_list_by_parent_ids_mut(&mut self.document.body, &parent_ids)
-        else {
+        let Some(siblings) = block_list_by_parent_ids_mut(
+            &mut std::sync::Arc::make_mut(&mut self.document).body,
+            &parent_ids,
+        ) else {
             return Err(EditError::InvalidPosition);
         };
         let removed = siblings.remove(paragraph_index);
@@ -305,9 +308,10 @@ impl Session {
             return Err(EditError::InvalidPosition);
         };
         if let Err(error) = self.document.validate() {
-            if let Some(siblings) =
-                block_list_by_parent_ids_mut(&mut self.document.body, &parent_ids)
-            {
+            if let Some(siblings) = block_list_by_parent_ids_mut(
+                &mut std::sync::Arc::make_mut(&mut self.document).body,
+                &parent_ids,
+            ) {
                 siblings.insert(paragraph_index, Block::Paragraph(removed_paragraph));
             }
             return Err(EditError::InvalidDocument(error.to_string()));
@@ -441,9 +445,10 @@ impl Session {
         };
         let final_offset = TextMap::new(last_paragraph)?.text.len();
         let final_paragraph_id = last_paragraph.id.clone();
-        let Some(siblings) =
-            caret_structure::block_list_by_container_mut(&mut self.document.body, &container)
-        else {
+        let Some(siblings) = caret_structure::block_list_by_container_mut(
+            &mut std::sync::Arc::make_mut(&mut self.document).body,
+            &container,
+        ) else {
             return Err(EditError::InvalidPosition);
         };
         if sibling_index > siblings.len() {
@@ -454,9 +459,10 @@ impl Session {
             paragraphs.iter().cloned().map(Block::Paragraph),
         );
         if let Err(error) = self.document.validate() {
-            if let Some(siblings) =
-                caret_structure::block_list_by_container_mut(&mut self.document.body, &container)
-            {
+            if let Some(siblings) = caret_structure::block_list_by_container_mut(
+                &mut std::sync::Arc::make_mut(&mut self.document).body,
+                &container,
+            ) {
                 siblings.drain(sibling_index..sibling_index + paragraphs.len());
             }
             return Err(EditError::InvalidDocument(error.to_string()));
@@ -786,9 +792,10 @@ impl Session {
         else {
             return Err(EditError::InvalidPosition);
         };
-        let Some(siblings) =
-            block_list_by_parent_ids_mut(&mut self.document.body, &parent_environment_ids)
-        else {
+        let Some(siblings) = block_list_by_parent_ids_mut(
+            &mut std::sync::Arc::make_mut(&mut self.document).body,
+            &parent_environment_ids,
+        ) else {
             return Err(EditError::InvalidPosition);
         };
         let insert_at = match direction {
@@ -798,9 +805,10 @@ impl Session {
         let paragraph = Paragraph::empty(NodeId::generate());
         siblings.insert(insert_at, Block::Paragraph(paragraph.clone()));
         if let Err(error) = self.document.validate() {
-            if let Some(siblings) =
-                block_list_by_parent_ids_mut(&mut self.document.body, &parent_environment_ids)
-            {
+            if let Some(siblings) = block_list_by_parent_ids_mut(
+                &mut std::sync::Arc::make_mut(&mut self.document).body,
+                &parent_environment_ids,
+            ) {
                 siblings.remove(insert_at);
             }
             return Err(EditError::InvalidDocument(error.to_string()));
@@ -811,9 +819,10 @@ impl Session {
         let Some(state) =
             history::ParagraphState::capture(&self.document, &paragraph_index, &paragraph.id)
         else {
-            if let Some(siblings) =
-                block_list_by_parent_ids_mut(&mut self.document.body, &parent_environment_ids)
-            {
+            if let Some(siblings) = block_list_by_parent_ids_mut(
+                &mut std::sync::Arc::make_mut(&mut self.document).body,
+                &parent_environment_ids,
+            ) {
                 siblings.remove(insert_at);
             }
             return Err(EditError::InvalidPosition);

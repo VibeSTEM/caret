@@ -355,7 +355,10 @@ fn math_text_input_preserves_run_boundaries_and_language() -> Result<(), EditErr
     let MathEditTarget::Inline { math_id, .. } = edit.target else {
         return Err(EditError::InvalidPosition);
     };
-    let Some(Block::Paragraph(paragraph)) = session.document.body.first_mut() else {
+    let Some(Block::Paragraph(paragraph)) = std::sync::Arc::make_mut(&mut session.document)
+        .body
+        .first_mut()
+    else {
         return Err(EditError::InvalidPosition);
     };
     let math =
@@ -553,7 +556,10 @@ fn cross_flow_grapheme_format_rejects_unknown_run_metadata_without_partial_commi
     let path = path::root_text_flow_path(session.math_tree_for_edit(&edit, None)?, false, None)
         .ok_or(EditError::InvalidPosition)?;
     session.enter_math_text_branch(path, 0);
-    let Some(Block::Equation(equation)) = session.document.body.first_mut() else {
+    let Some(Block::Equation(equation)) = std::sync::Arc::make_mut(&mut session.document)
+        .body
+        .first_mut()
+    else {
         return Err(EditError::InvalidPosition.into());
     };
     let adjacent = MathTextFlowPath::new(vec![MathTextFlowPathStep::Content(0)], None);
@@ -1095,8 +1101,7 @@ fn regional_indicator_resegmentation_rejects_opaque_node_changes_atomically()
         };
         (paragraph_id.clone(), math_id.clone())
     };
-    let paragraph = insertion
-        .document
+    let paragraph = std::sync::Arc::make_mut(&mut insertion.document)
         .body
         .iter_mut()
         .find_map(|block| match block {
@@ -1143,8 +1148,7 @@ fn regional_indicator_resegmentation_rejects_opaque_node_changes_atomically()
         };
         (paragraph_id.clone(), math_id.clone())
     };
-    let paragraph = deletion
-        .document
+    let paragraph = std::sync::Arc::make_mut(&mut deletion.document)
         .body
         .iter_mut()
         .find_map(|block| match block {
@@ -1264,8 +1268,7 @@ fn tree_symbol_deletion_rejects_opaque_resegmentation_atomically() -> Result<(),
         };
         (paragraph_id.clone(), math_id.clone())
     };
-    let paragraph = session
-        .document
+    let paragraph = std::sync::Arc::make_mut(&mut session.document)
         .body
         .iter_mut()
         .find_map(|block| match block {
@@ -1347,8 +1350,7 @@ fn tree_grapheme_merge_preserves_unknown_symbol_metadata_atomically() -> Result<
     };
     let paragraph_id = paragraph_id.clone();
     let math_id = math_id.clone();
-    let paragraph = session
-        .document
+    let paragraph = std::sync::Arc::make_mut(&mut session.document)
         .body
         .iter_mut()
         .find_map(|block| match block {
@@ -2225,7 +2227,10 @@ fn cross_run_grapheme_delete_preserves_unknown_run_fields_atomically()
     let mut session = session_with_text("")?;
     insert_equation_text(&mut session, "\\text{a\u{0301}}")?;
     move_into_math_text(&mut session)?;
-    let equation = match session.document.body.first_mut() {
+    let equation = match std::sync::Arc::make_mut(&mut session.document)
+        .body
+        .first_mut()
+    {
         Some(Block::Equation(equation)) => equation,
         _ => return Err(EditError::InvalidPosition.into()),
     };

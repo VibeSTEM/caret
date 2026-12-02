@@ -103,12 +103,12 @@ impl Session {
             fragment.start_clipped,
             fragment.end_clipped,
         )?;
-        let mut candidate_document = self.document.clone();
+        let mut candidate_document = self.document.as_ref().clone();
         candidate_document.body = plan.body;
         candidate_document
             .validate()
             .map_err(|error| EditError::InvalidDocument(error.to_string()))?;
-        if candidate_document == self.document {
+        if candidate_document == *self.document {
             return Ok(Effect::default());
         }
         let mut candidate_paragraph_index = build_paragraph_index(&candidate_document.body);
@@ -145,8 +145,8 @@ impl Session {
         let (caret, host_caret_position) = caret_result?;
 
         let before_state = self.capture_paste_before_state();
-        self.document = candidate_document;
-        self.refresh_paragraph_topology(|_, index| *index = candidate_paragraph_index);
+        self.document = candidate_document.into();
+        self.install_paragraph_topology(candidate_paragraph_index);
         self.structure_index =
             std::sync::Arc::new(caret_structure::StructureIndex::build(&self.document));
         let affinity = match caret.affinity {
