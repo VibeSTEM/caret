@@ -55,21 +55,21 @@ fn releasing_recovery_lock_allows_access_while_a_duplicate_handle_is_alive()
             .open(&path)?;
         let duplicate = file.try_clone()?;
         if shared {
-            fs4::FileExt::lock_shared(&file)?;
+            file.lock_shared()?;
         } else {
-            fs4::FileExt::lock(&file)?;
+            file.lock()?;
         }
         let lease = super::RecoveryFileLock::new(file);
         let contender = fs::OpenOptions::new().read(true).write(true).open(&path)?;
         assert!(matches!(
-            fs4::FileExt::try_lock(&contender),
-            Err(fs4::TryLockError::WouldBlock)
+            contender.try_lock(),
+            Err(fs::TryLockError::WouldBlock)
         ));
 
         drop(lease);
 
-        fs4::FileExt::try_lock(&contender)?;
-        fs4::FileExt::unlock(&contender)?;
+        contender.try_lock()?;
+        contender.unlock()?;
         drop(duplicate);
     }
     Ok(())

@@ -40,6 +40,7 @@ skip-tree = []
 [advisories]
 version = 2
 # 默认拉取 RustSec advisory DB；有未修复告警即失败。
+unsound = "all"
 yanked = "deny"
 
 [sources]

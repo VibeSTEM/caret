@@ -60,7 +60,7 @@
 
 Qt 适配器用标准目录发现 user-config、app-data、cache 和 session，创建目录并用临时文件验证可写。`QString` 与 UTF-8 必须能往返。file URL 只经 `QUrl::toLocalFile` 解码一次。逻辑引用不是 QML URL，不能直接交给操作系统打开。
 
-安装锁使用 fs4 的显式 `try_lock`，区分 `WouldBlock`，释放时先解锁再关句柄。这是协作锁。文档写入如果以后需要互斥，复用同一套库，不另选一套文件锁。
+安装和文档恢复使用标准库 `std::fs::File` 协作锁，非阻塞获取时区分 `TryLockError::WouldBlock` 和 I/O 错误。安装锁持有句柄直至操作完成，恢复租约在关闭句柄前显式解锁，以免复制的描述符延长租约。
 
 ## 运行时、设置和主题
 

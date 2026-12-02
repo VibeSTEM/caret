@@ -11,7 +11,6 @@ publish = false
 sha2.workspace = true
 serde.workspace = true
 serde_json.workspace = true
-fs4.workspace = true
 cc.workspace = true
 shlex = "=2.0.1"
 

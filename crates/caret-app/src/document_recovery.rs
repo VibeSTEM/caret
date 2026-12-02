@@ -6,11 +6,10 @@
 use crate::storage::atomic_file::{self, AtomicFileError};
 use base64::Engine;
 use base64::engine::general_purpose::STANDARD;
-use fs4::FileExt;
 use serde::de::IgnoredAny;
 use serde::{Deserialize, Serialize};
 use std::fmt::{Display, Formatter};
-use std::fs::{self, File, OpenOptions};
+use std::fs::{self, File, OpenOptions, TryLockError};
 use std::io::BufReader;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -100,7 +99,7 @@ impl RecoveryFileLock {
 
     fn release(&mut self) {
         if let Some(file) = self.0.take() {
-            let _ = FileExt::unlock(&file);
+            let _ = file.unlock();
         }
     }
 }
@@ -233,7 +232,7 @@ impl DocumentRecoveryStorage {
             .create(true)
             .truncate(false)
             .open(self.directory.join(".recovery.lock"))?;
-        FileExt::lock_shared(&file)?;
+        file.lock_shared()?;
         Ok(RecoveryProcessLease {
             _lock: RecoveryFileLock::new(file),
         })
@@ -379,10 +378,10 @@ impl DocumentRecoveryStorage {
             .create(true)
             .truncate(false)
             .open(self.directory.join(".recovery-operations.lock"))?;
-        match FileExt::try_lock(&lock_file) {
+        match lock_file.try_lock() {
             Ok(()) => Ok(RecoveryFileLock::new(lock_file)),
-            Err(fs4::TryLockError::WouldBlock) => Err(RecoveryError::Busy),
-            Err(fs4::TryLockError::Error(error)) => Err(RecoveryError::Io(error)),
+            Err(TryLockError::WouldBlock) => Err(RecoveryError::Busy),
+            Err(TryLockError::Error(error)) => Err(RecoveryError::Io(error)),
         }
     }
 
@@ -403,7 +402,7 @@ impl DocumentRecoveryStorage {
             .create(true)
             .truncate(false)
             .open(lock_directory.join(format!("{id}.lock")))?;
-        match FileExt::try_lock(&file) {
+        match file.try_lock() {
             Ok(()) => {
                 let lock = RecoveryFileLock::new(file);
                 let mut active = active_session_ids()
@@ -418,8 +417,8 @@ impl DocumentRecoveryStorage {
                     lock,
                 })
             }
-            Err(fs4::TryLockError::WouldBlock) => Err(RecoveryError::Busy),
-            Err(fs4::TryLockError::Error(error)) => Err(RecoveryError::Io(error)),
+            Err(TryLockError::WouldBlock) => Err(RecoveryError::Busy),
+            Err(TryLockError::Error(error)) => Err(RecoveryError::Io(error)),
         }
     }
 
@@ -461,12 +460,12 @@ impl DocumentRecoveryStorage {
         let Ok(file) = OpenOptions::new().read(true).write(true).open(path) else {
             return false;
         };
-        match FileExt::try_lock(&file) {
+        match file.try_lock() {
             Ok(()) => {
                 drop(RecoveryFileLock::new(file));
                 false
             }
-            Err(fs4::TryLockError::WouldBlock | fs4::TryLockError::Error(_)) => true,
+            Err(TryLockError::WouldBlock | TryLockError::Error(_)) => true,
         }
     }
 
@@ -675,10 +674,10 @@ impl DocumentRecoveryStorage {
             .create(true)
             .truncate(false)
             .open(self.directory.join(".recovery.lock"))?;
-        match FileExt::try_lock(&lock_file) {
+        match lock_file.try_lock() {
             Ok(()) => {}
-            Err(fs4::TryLockError::WouldBlock) => return Ok(0),
-            Err(fs4::TryLockError::Error(error)) => return Err(RecoveryError::Io(error)),
+            Err(TryLockError::WouldBlock) => return Ok(0),
+            Err(TryLockError::Error(error)) => return Err(RecoveryError::Io(error)),
         }
         let _cleanup_lock = RecoveryFileLock::new(lock_file);
         let expired_ids: Vec<_> = self

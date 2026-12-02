@@ -36,4 +36,4 @@ Caret 是轻量的所见即所得结构化编辑器，用 Rust 实现领域规�
 - [cxx](https://github.com/dtolnay/cxx)（MIT / Apache-2.0）：Rust 与 C++ 之间的安全绑定。
 - [serde](https://github.com/serde-rs/serde) / [serde_json](https://github.com/serde-rs/json)（MIT / Apache-2.0）：`.cdoc` 与数据交换的序列化。
 - [pest](https://github.com/pest-parser/pest)（MIT / Apache-2.0）与 [quick-xml](https://github.com/tafia/quick-xml)（MIT）：主题 DSL 与 XML 解析。
-- [sha2](https://github.com/RustCrypto/hashes)、[base64](https://github.com/marshallpierce/rust-base64)、[fs4](https://github.com/al8n/fs4)（MIT / Apache-2.0）：内容哈希、媒体编码与文件锁。
+- [sha2](https://github.com/RustCrypto/hashes) 与 [base64](https://github.com/marshallpierce/rust-base64)（MIT / Apache-2.0）：内容哈希与媒体编码。

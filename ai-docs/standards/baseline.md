@@ -16,7 +16,7 @@
 | GoogleTest | 1.18.0 | 仅 `BUILD_TESTING=ON` 时取静态 SDK |
 | CXX | 1.0.202 | Rust 与 C++ 的桥接；生成器和库版本必须相同 |
 | Python 工具 | uv 0.12.18，CPython 3.14.7 | 只服务质量工具。cmakelang 0.6.13，cppcheck 1.5.1 |
-| 路径与锁 | Rust `Path` / `PathBuf`，fs4 1.1.0 | 逻辑路径服务和安装锁一起移植 |
+| 路径与锁 | Rust `Path` / `PathBuf` 与 `File` 锁 | 标准库提供安装锁和恢复租约 |
 | DSL | pest 2.8，`.pa` | `caret-dsl-core` 与 `caret-dslc` |
 | 基准计时 | hyperfine 2.0.0 | 按需安装，不进入默认构建 |
 | macOS 部署目标 | 14.4 | Qt 6.12.0 官方 arm64 包的最低系统版本；LLVM 不替代 Apple SDK，sysroot 仍用系统 SDK |
