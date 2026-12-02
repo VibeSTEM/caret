@@ -171,5 +171,6 @@
 | 137 | 性能 | [格式命令复用没改动的段落布局](task/137-formatting-layout-reuse.md) | P1 | 041 | M | implemented |
 | 138 | 依赖 | [运行时使用构建期主题目录](task/138-build-time-theme-catalog.md) | P1 | 120 | M | done |
 | 140 | 架构 | [主题目录使用结构化 FFI 错误](task/140-structured-theme-ffi.md) | P1 | 125 | M | done |
+| 144 | 架构 | [按职责拆分横向光标导航](task/144-split-horizontal-navigation.md) | P2 | 030 | M | done |
 
 分类描述任务主题；里程碑和实施边界写在对应任务中。任务拆分、状态变更及执行记录以各任务文档为准。
