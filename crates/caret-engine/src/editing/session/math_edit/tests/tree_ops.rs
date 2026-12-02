@@ -3065,7 +3065,7 @@ fn undo_rejects_a_stale_math_source_map_and_restores_the_history_transaction()
     let selection_before_failed_undo = session.selection.clone();
     let edit_before_failed_undo = session.math_edit().cloned();
     let generation_before_failed_undo = session.document_generation;
-    let history_state_before_failed_undo = session.history_state_id;
+    let history_state_before_failed_undo = session.history_state_id();
     assert!(session.can_undo());
 
     assert!(matches!(
@@ -3079,7 +3079,7 @@ fn undo_rejects_a_stale_math_source_map_and_restores_the_history_transaction()
     assert_eq!(session.selection, selection_before_failed_undo);
     assert_eq!(session.math_edit(), edit_before_failed_undo.as_ref());
     assert_eq!(session.document_generation, generation_before_failed_undo);
-    assert_eq!(session.history_state_id, history_state_before_failed_undo);
+    assert_eq!(session.history_state_id(), history_state_before_failed_undo);
     assert!(session.can_undo());
     assert!(!session.can_redo());
     Ok(())
@@ -3141,7 +3141,7 @@ fn redo_rejects_a_missing_math_edit_target_without_consuming_history()
         .as_ref()
         .map(|edit| edit.revision.clone());
     let generation_before_failed_redo = session.document_generation;
-    let history_state_before_failed_redo = session.history_state_id;
+    let history_state_before_failed_redo = session.history_state_id();
 
     assert!(matches!(
         session.run(Command::Redo),
@@ -3158,7 +3158,7 @@ fn redo_rejects_a_missing_math_edit_target_without_consuming_history()
         revision_before_failed_redo
     );
     assert_eq!(session.document_generation, generation_before_failed_redo);
-    assert_eq!(session.history_state_id, history_state_before_failed_redo);
+    assert_eq!(session.history_state_id(), history_state_before_failed_redo);
     assert!(session.can_undo());
     assert!(session.can_redo());
     Ok(())
@@ -3958,8 +3958,8 @@ fn align_backspace_at_nonempty_row_start_is_a_complete_no_op()
     let selection_before = session.selection().clone();
     let visual_affinity_before = session.selection_visual_affinity;
     let generation_before = session.document_generation();
-    let history_state_before = session.history_state_id;
-    let merge_epoch_before = session.history_merge_epoch;
+    let history_state_before = session.history_state_id();
+    let merge_epoch_before = session.history_merge_epoch();
     let can_redo_before = session.can_redo();
 
     let effect = session.run(Command::EditorKey(EditorKey::Backspace))?;
@@ -3971,8 +3971,8 @@ fn align_backspace_at_nonempty_row_start_is_a_complete_no_op()
     assert_eq!(session.selection(), &selection_before);
     assert_eq!(session.selection_visual_affinity, visual_affinity_before);
     assert_eq!(session.document_generation(), generation_before);
-    assert_eq!(session.history_state_id, history_state_before);
-    assert_eq!(session.history_merge_epoch, merge_epoch_before);
+    assert_eq!(session.history_state_id(), history_state_before);
+    assert_eq!(session.history_merge_epoch(), merge_epoch_before);
     assert_eq!(session.can_redo(), can_redo_before);
     session.run(Command::Redo)?;
     assert_eq!(
@@ -4080,8 +4080,8 @@ fn align_source_row_backspace_preserves_or_atomically_rejects_neighbor_metadata(
     let edit_before = session.math_edit().cloned();
     let selection_before = session.selection().clone();
     let generation_before = session.document_generation();
-    let history_state_before = session.history_state_id;
-    let merge_epoch_before = session.history_merge_epoch;
+    let history_state_before = session.history_state_id();
+    let merge_epoch_before = session.history_merge_epoch();
     let can_redo_before = session.can_redo();
 
     match session.run(Command::EditorKey(EditorKey::Backspace)) {
@@ -4108,8 +4108,8 @@ fn align_source_row_backspace_preserves_or_atomically_rejects_neighbor_metadata(
             assert_eq!(session.math_edit(), edit_before.as_ref());
             assert_eq!(session.selection(), &selection_before);
             assert_eq!(session.document_generation(), generation_before);
-            assert_eq!(session.history_state_id, history_state_before);
-            assert_eq!(session.history_merge_epoch, merge_epoch_before);
+            assert_eq!(session.history_state_id(), history_state_before);
+            assert_eq!(session.history_merge_epoch(), merge_epoch_before);
             assert_eq!(session.can_redo(), can_redo_before);
         }
         Err(error) => return Err(error.into()),

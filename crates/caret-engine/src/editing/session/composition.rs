@@ -14,10 +14,10 @@ use super::formatting::PendingInlineStyle;
 use super::history::{
     self, DocumentEditSnapshot, DocumentPatch, MathEditPosition, SessionHistoryState,
 };
+use super::history_state::HistoryIdentity;
 use super::math_edit::{MathEditBranch, MathEditTarget, MathPositionAffinity, MathTextPosition};
 use crate::editing::StructureSelection;
 use crate::editing::paragraph_ops::BlockContainerPath;
-use std::mem;
 
 /// 供布局验证后安装的公式外组字候选。
 #[derive(Debug, Clone)]
@@ -52,9 +52,7 @@ struct CompositionCandidateBase {
     selected_atomic_blocks: Vec<caret_doc::NodeId>,
     structure_selection: Option<StructureSelection>,
     last_committed_composition: Option<u64>,
-    history_state_id: u64,
-    next_history_state_id: u64,
-    history_merge_epoch: u64,
+    history_identity: HistoryIdentity,
 }
 
 impl CompositionCandidateBase {
@@ -74,9 +72,7 @@ impl CompositionCandidateBase {
             selected_atomic_blocks: session.selected_atomic_blocks.clone(),
             structure_selection: session.structure_selection.clone(),
             last_committed_composition: session.last_committed_composition,
-            history_state_id: session.history_state_id,
-            next_history_state_id: session.next_history_state_id,
-            history_merge_epoch: session.history_merge_epoch,
+            history_identity: session.history.identity(),
         }
     }
 
@@ -92,7 +88,7 @@ fn math_composition_document_patch(
 ) -> Result<DocumentPatch, EditError> {
     match &edit.target {
         MathEditTarget::Inline { paragraph_id, .. } => {
-            let merge_epoch = before.history_merge_epoch;
+            let merge_epoch = before.history.merge_epoch();
             let before = history::paragraph_states_for_ids(
                 &before.document,
                 &before.paragraph_index,
@@ -233,9 +229,7 @@ impl Session {
         self.ensure_math_edit_revision_current()?;
         let original_session_id = self.session_id.clone();
         let original_generation = self.document_generation;
-        let original_history_state_id = self.history_state_id;
-        let original_next_history_state_id = self.next_history_state_id;
-        let original_history_merge_epoch = self.history_merge_epoch;
+        let original_history_identity = self.history.identity();
         let original_math_edit = self.math_edit.clone().ok_or(EditError::InvalidPosition)?;
         let mut candidate = self.transaction_clone();
         let result = (|| {
@@ -273,11 +267,10 @@ impl Session {
         let before_anchor_visual_affinity = self.selection_anchor_visual_affinity;
         let before_visual_affinity = self.selection_visual_affinity;
         let before_pending_style = self.pending_inline_style.clone();
-        candidate.edit_history = mem::replace(&mut self.edit_history, history::history());
-        candidate.history_estimated_bytes = self.history_estimated_bytes;
-        candidate.history_state_id = original_history_state_id;
-        candidate.next_history_state_id = original_next_history_state_id;
-        candidate.history_merge_epoch = original_history_merge_epoch;
+        candidate.history.take_contents_from(&mut self.history);
+        candidate
+            .history
+            .restore_identity(original_history_identity);
         if let Some(patch) = patch {
             candidate.advance_history_merge_epoch();
             candidate.session_id = original_session_id;
@@ -286,14 +279,16 @@ impl Session {
                 before_selection,
                 before_visual_affinity,
                 before_pending_style,
-                original_history_state_id,
+                original_history_identity.state_id(),
             )
             .with_anchor_visual_affinity(before_anchor_visual_affinity)
             .with_math_edit(Some(before_math_position));
             candidate.commit_document_edit(patch, before_state, DocumentEditSnapshot::Inline);
             candidate.advance_history_merge_epoch();
         } else {
-            candidate.history_state_id = original_history_state_id;
+            candidate
+                .history
+                .set_state_id(original_history_identity.state_id());
             candidate.document_generation = original_generation;
         }
         candidate.sync_math_edit_revision();
@@ -359,15 +354,14 @@ impl Session {
         let before_selection = self.selection.clone();
         let before_anchor_visual_affinity = self.selection_anchor_visual_affinity;
         let before_visual_affinity = self.selection_visual_affinity;
-        let before_state_id = self.history_state_id;
+        let before_state_id = self.history.state_id();
         let mut affected_ids =
             history::before_selection_ids(&self.paragraph_index, &self.selection);
         affected_ids.push(self.selection.focus.paragraph_id.clone());
         let before_paragraph_states =
             history::paragraph_states_for_ids(&self.document, &self.paragraph_index, affected_ids);
         let mut candidate = self.transaction_clone();
-        let original_history = mem::replace(&mut self.edit_history, history::history());
-        let original_history_bytes = self.history_estimated_bytes;
+        let original_history = self.history.take_contents();
         let result = (|| {
             if let Some(id) = active_composition_id {
                 candidate.run(Command::CancelComposition { id })?;
@@ -404,16 +398,14 @@ impl Session {
         let effect = match result {
             Ok(effect) => effect,
             Err(error) => {
-                self.edit_history = original_history;
+                self.history.install_contents(original_history);
                 return Err(error);
             }
         };
-        candidate.edit_history = original_history;
-        candidate.history_estimated_bytes = original_history_bytes;
+        candidate.history.install_contents(original_history);
         if effect.document_changed {
             candidate.document_generation = self.document_generation;
-            candidate.next_history_state_id = self.next_history_state_id;
-            candidate.history_state_id = self.history_state_id;
+            candidate.history.restore_ids(self.history.identity());
             let mut changed_ids = before_paragraph_states
                 .iter()
                 .map(|state| state.id.clone())
@@ -428,14 +420,15 @@ impl Session {
                 changed_ids,
             );
             if before_paragraph_states.is_empty() || after_paragraph_states.is_empty() {
-                self.edit_history = mem::replace(&mut candidate.edit_history, history::history());
+                self.history
+                    .install_contents(candidate.history.take_contents());
                 return Err(EditError::InvalidPosition);
             }
             let patch = DocumentPatch::Paragraphs {
                 before: before_paragraph_states,
                 after: after_paragraph_states,
                 merge_group: None,
-                merge_epoch: candidate.history_merge_epoch,
+                merge_epoch: candidate.history.merge_epoch(),
             };
             let before_state = SessionHistoryState::new(
                 before_selection,
@@ -487,8 +480,7 @@ impl Session {
             return Err(EditError::InvalidPosition);
         }
         let mut candidate = candidate.candidate;
-        candidate.edit_history = mem::replace(&mut self.edit_history, history::history());
-        candidate.history_estimated_bytes = self.history_estimated_bytes;
+        candidate.history.take_contents_from(&mut self.history);
         *self = candidate;
         Ok(())
     }
@@ -513,11 +505,7 @@ impl Session {
             text_map_cache: self.text_map_cache.clone(),
             paragraph_index: self.paragraph_index.clone(),
             structure_index: self.structure_index.clone(),
-            edit_history: history::history(),
-            history_state_id: self.history_state_id,
-            next_history_state_id: self.next_history_state_id,
-            history_estimated_bytes: self.history_estimated_bytes,
-            history_merge_epoch: self.history_merge_epoch,
+            history: self.history.transaction_clone(),
         }
     }
 

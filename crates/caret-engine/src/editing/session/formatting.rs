@@ -802,7 +802,7 @@ impl Session {
         let before_visual_affinity = self.selection_visual_affinity;
         let before_anchor_visual_affinity = self.selection_anchor_visual_affinity;
         let before_pending_style = self.pending_inline_style.clone();
-        let before_state_id = self.history_state_id;
+        let before_state_id = self.history.state_id();
         let before_math_edit = self
             .math_edit
             .as_ref()
@@ -841,7 +841,7 @@ impl Session {
                 before,
                 after,
                 merge_group: None,
-                merge_epoch: self.history_merge_epoch,
+                merge_epoch: self.history.merge_epoch(),
             },
             before_state,
             DocumentEditSnapshot::Body,
@@ -863,7 +863,7 @@ impl Session {
         let before_selection = self.selection.clone();
         let before_anchor_visual_affinity = self.selection_anchor_visual_affinity;
         let before_visual_affinity = self.selection_visual_affinity;
-        let before_state_id = self.history_state_id;
+        let before_state_id = self.history.state_id();
         mutate(&mut self.pending_inline_style)?;
         self.advance_history_merge_epoch();
         let before_state = SessionHistoryState::new(

@@ -609,7 +609,7 @@ impl Session {
     ) {
         let after_state_id = after_state.state_id;
         self.record_history_edit(SessionHistoryEdit::new(patch, before_state, after_state));
-        self.history_state_id = after_state_id;
+        self.history.set_state_id(after_state_id);
         if advance_document_generation {
             self.advance_document_generation();
         }

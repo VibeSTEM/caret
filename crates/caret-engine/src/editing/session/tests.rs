@@ -1515,7 +1515,7 @@ fn coalesced_typing_counts_retained_history_memory_instead_of_temporary_snapshot
             .run(Command::InsertText("x".to_owned()))
             .unwrap_or_else(|error| panic!("text insertion failed: {error}"));
     }
-    assert!(session.history_estimated_bytes < history::history_memory_limit());
+    assert!(session.history_estimated_bytes() < history::history_memory_limit());
 
     session
         .run(Command::Undo)
@@ -1578,7 +1578,7 @@ fn editing_after_undo_keeps_the_old_redo_branch() {
         .unwrap_or_else(|error| panic!("branch insertion failed: {error}"));
 
     assert_eq!(paragraph_text(&session, 0), "second");
-    assert!(session.edit_history.branches().count() > 0);
+    assert!(session.history_has_branches());
 }
 
 #[test]
@@ -1606,7 +1606,7 @@ fn undo_then_new_typing_does_not_merge_into_the_old_branch_ancestor() {
         .run(Command::Undo)
         .unwrap_or_else(|error| panic!("ancestor insertion undo failed: {error}"));
     assert_eq!(paragraph_text(&session, 0), "");
-    assert!(session.edit_history.branches().count() > 0);
+    assert!(session.history_has_branches());
 }
 
 #[test]

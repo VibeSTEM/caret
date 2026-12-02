@@ -343,7 +343,7 @@ impl Session {
                         before,
                         after,
                         merge_group,
-                        merge_epoch: self.history_merge_epoch,
+                        merge_epoch: self.history.merge_epoch(),
                     },
                     before_selection.clone(),
                     before_selection,

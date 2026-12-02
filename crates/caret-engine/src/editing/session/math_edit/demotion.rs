@@ -280,7 +280,7 @@ impl Session {
                 before: before_states,
                 after: after_states,
                 merge_group: None,
-                merge_epoch: self.history_merge_epoch,
+                merge_epoch: self.history.merge_epoch(),
             },
             (before_selection.clone(), before_visual_affinity),
             (self.selection.clone(), self.selection_visual_affinity),

@@ -18,6 +18,7 @@ mod current_environment;
 mod document_position;
 mod formatting;
 mod history;
+mod history_state;
 mod inline_content;
 mod inline_math_range;
 pub use inline_math_range::InlineMathRangeParts;
@@ -53,10 +54,10 @@ use caret_doc::{Document, NodeId, PageGeometry, Paragraph};
 use caret_layout::VisualAffinity;
 use caret_structure::StructureIndex;
 use std::{collections::VecDeque, sync::Arc};
-use undo::History;
 
 use self::formatting::PendingInlineStyle;
 use self::history::{DocumentEditSnapshot, DocumentPatch, SessionHistoryEdit, SessionHistoryState};
+use self::history_state::HistoryState;
 
 const TEXT_MAP_CACHE_CAPACITY: usize = 2;
 
@@ -103,11 +104,7 @@ pub struct Session {
     text_map_cache: VecDeque<(NodeId, StoryId, TextMap)>,
     paragraph_index: Arc<ParagraphIndex>,
     structure_index: Arc<StructureIndex>,
-    edit_history: History<SessionHistoryEdit>,
-    history_state_id: u64,
-    next_history_state_id: u64,
-    history_estimated_bytes: usize,
-    history_merge_epoch: u64,
+    history: HistoryState,
 }
 
 impl Session {
@@ -151,11 +148,7 @@ impl Session {
             text_map_cache: self.text_map_cache.clone(),
             paragraph_index: self.paragraph_index.clone(),
             structure_index: self.structure_index.clone(),
-            edit_history: self.edit_history.clone(),
-            history_state_id: self.history_state_id,
-            next_history_state_id: self.next_history_state_id,
-            history_estimated_bytes: self.history_estimated_bytes,
-            history_merge_epoch: self.history_merge_epoch,
+            history: self.history.clone_preserving_history(),
         }
     }
 
@@ -194,11 +187,7 @@ impl Session {
             structure_selection: None,
             last_committed_composition: None,
             text_map_cache: VecDeque::new(),
-            edit_history: history::history(),
-            history_state_id: 0,
-            next_history_state_id: 1,
-            history_estimated_bytes: 0,
-            history_merge_epoch: 0,
+            history: HistoryState::new(),
         })
     }
 
@@ -903,7 +892,27 @@ impl Session {
 
     /// 当前文档历史状态标识，用于把异步保存结果关联到实际保存点。
     pub fn history_state_id(&self) -> u64 {
-        self.history_state_id
+        self.history.state_id()
+    }
+
+    #[cfg(test)]
+    pub(super) fn history_merge_epoch(&self) -> u64 {
+        self.history.merge_epoch()
+    }
+
+    #[cfg(test)]
+    pub(super) fn history_estimated_bytes(&self) -> usize {
+        self.history.estimated_bytes()
+    }
+
+    #[cfg(test)]
+    pub(super) fn history_has_branches(&self) -> bool {
+        self.history.has_branches()
+    }
+
+    #[cfg(test)]
+    pub(super) fn history_can_undo(&self) -> bool {
+        self.history.can_undo()
     }
 
     /// 当前是否有尚未解析提交的公式源码；保存和离开文档必须先处理该草稿。
@@ -915,20 +924,20 @@ impl Session {
 
     pub fn can_undo(&self) -> bool {
         self.math_edit.as_ref().map_or_else(
-            || self.edit_history.can_undo(),
+            || self.history.can_undo(),
             |edit| {
                 edit.source_draft_can_undo()
-                    || (!edit.source_draft_is_pending() && self.edit_history.can_undo())
+                    || (!edit.source_draft_is_pending() && self.history.can_undo())
             },
         )
     }
 
     pub fn can_redo(&self) -> bool {
         self.math_edit.as_ref().map_or_else(
-            || self.edit_history.can_redo(),
+            || self.history.can_redo(),
             |edit| {
                 edit.source_draft_can_redo()
-                    || (!edit.source_draft_is_pending() && self.edit_history.can_redo())
+                    || (!edit.source_draft_is_pending() && self.history.can_redo())
             },
         )
     }
@@ -1313,7 +1322,7 @@ impl Session {
         let before_visual_affinity = self.selection_visual_affinity;
         let before_anchor_visual_affinity = self.selection_anchor_visual_affinity;
         let before_pending_style = self.pending_inline_style.clone();
-        let before_state_id = self.history_state_id;
+        let before_state_id = self.history.state_id();
         let before_math_edit = self.math_edit.as_ref().map(math_edit::history_position);
         let before_host_caret_position = self.host_caret_position.clone();
         let adjacent_delete_paragraph = match &command {
@@ -1449,7 +1458,7 @@ impl Session {
                     before: std::mem::take(&mut before_paragraph_states),
                     after: after_paragraph_states,
                     merge_group: edit_group,
-                    merge_epoch: self.history_merge_epoch,
+                    merge_epoch: self.history.merge_epoch(),
                 }
             };
             effect.changed_paragraph_id = patch.single_changed_paragraph_id();
@@ -1543,23 +1552,7 @@ impl Session {
     }
 
     fn record_history_edit(&mut self, edit: SessionHistoryEdit) {
-        let latest_edit_bytes = edit.estimated_bytes();
-        let transition = self.edit_history.edit(&mut self.document, edit.clone());
-        self.history_state_id = transition.state_id;
-        self.history_estimated_bytes = history::estimated_history_bytes(&self.edit_history);
-        if self.history_estimated_bytes > history::history_memory_limit() {
-            self.edit_history.clear();
-            self.history_estimated_bytes = 0;
-            if latest_edit_bytes <= history::history_memory_limit() {
-                let transition = self.edit_history.edit(&mut self.document, edit);
-                self.history_state_id = transition.state_id;
-                self.history_estimated_bytes = history::estimated_history_bytes(&self.edit_history);
-                if self.history_estimated_bytes > history::history_memory_limit() {
-                    self.edit_history.clear();
-                    self.history_estimated_bytes = 0;
-                }
-            }
-        }
+        self.history.record_edit(&mut self.document, edit);
     }
 
     pub(super) fn advance_document_generation(&mut self) {
@@ -1573,52 +1566,21 @@ impl Session {
     }
 
     fn advance_history_merge_epoch(&mut self) {
-        if let Some(next) = self.history_merge_epoch.checked_add(1) {
-            self.history_merge_epoch = next;
-        } else {
-            self.edit_history.clear();
-            self.history_estimated_bytes = 0;
-            self.history_merge_epoch = 0;
-        }
+        self.history.advance_merge_epoch();
     }
 
     pub(super) fn allocate_history_state_id(&mut self) -> u64 {
-        let state_id = self.next_history_state_id;
-        if let Some(next) = state_id.checked_add(1) {
-            self.next_history_state_id = next;
-        } else {
-            self.edit_history.clear();
-            self.history_estimated_bytes = 0;
-            self.next_history_state_id = 1;
-        }
-        state_id
+        self.history.allocate_state_id()
     }
 
     pub(super) fn restore_history(&mut self, redo: bool) -> Result<Effect, EditError> {
         if self.composition.is_some() {
             return Err(EditError::CompositionPending);
         }
-        if redo && !self.edit_history.can_redo() || !redo && !self.edit_history.can_undo() {
+        if redo && !self.history.can_redo() || !redo && !self.history.can_undo() {
             return Ok(Effect::default());
         }
         let mut next_document = Arc::clone(&self.document);
-        let head = self.edit_history.head().index;
-        let edit_index = if redo {
-            head
-        } else {
-            head.checked_sub(1).ok_or(EditError::InvalidPosition)?
-        };
-        let mut candidate_edit = self
-            .edit_history
-            .get_entry(edit_index)
-            .ok_or(EditError::InvalidPosition)?
-            .as_ref()
-            .clone();
-        let transition = if redo {
-            undo::Edit::redo(&mut candidate_edit, &mut next_document)
-        } else {
-            undo::Edit::undo(&mut candidate_edit, &mut next_document)
-        };
         let previous_math_edit = self.math_edit.clone();
         let history::RestoredHistoryTransition {
             selection,
@@ -1633,7 +1595,10 @@ impl Session {
             host_caret_position,
             inline_range,
             valid,
-        } = history::restore_history_transition(transition);
+        } = self
+            .history
+            .candidate_restore(redo, &mut next_document)
+            .ok_or(EditError::InvalidPosition)?;
         if !valid {
             return Err(EditError::InvalidPosition);
         }
@@ -1770,12 +1735,10 @@ impl Session {
             || self.selection_visual_affinity != visual_affinity
             || previous_math_edit != restored_math_edit
             || self.host_caret_position != host_caret_position;
-        let applied_transition = if redo {
-            self.edit_history.redo(&mut self.document)
-        } else {
-            self.edit_history.undo(&mut self.document)
-        }
-        .ok_or(EditError::InvalidPosition)?;
+        let applied_transition = self
+            .history
+            .commit_restore(redo, &mut self.document)
+            .ok_or(EditError::InvalidPosition)?;
         if !applied_transition.valid {
             return Err(EditError::InvalidPosition);
         }
@@ -1786,7 +1749,7 @@ impl Session {
         self.pending_inline_style = pending_style;
         self.set_math_edit(restored_math_edit);
         self.clear_structure_selection_state();
-        self.history_state_id = state_id;
+        self.history.set_state_id(state_id);
         self.advance_history_merge_epoch();
         if document_changed {
             self.paragraph_index = next_paragraph_index;

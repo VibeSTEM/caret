@@ -91,7 +91,7 @@ impl Session {
                 before: plan.before_paragraphs,
                 after: plan.after_paragraphs,
                 merge_group: None,
-                merge_epoch: self.history_merge_epoch,
+                merge_epoch: self.history.merge_epoch(),
             });
         }
         let before = self.capture_structure_edit_before_state();
@@ -185,7 +185,7 @@ impl Session {
                 before: before_paragraphs,
                 after: after_paragraphs,
                 merge_group: None,
-                merge_epoch: self.history_merge_epoch,
+                merge_epoch: self.history.merge_epoch(),
             });
         }
         if inserted.selection_changed {
@@ -219,8 +219,8 @@ impl Session {
             structure_selection: self.structure_selection.clone(),
             host_caret_position: self.host_caret_position.clone(),
             pending_inline_style: self.pending_inline_style.clone(),
-            history_state_id: self.history_state_id,
-            history_merge_epoch: self.history_merge_epoch,
+            history_state_id: self.history.state_id(),
+            history_merge_epoch: self.history.merge_epoch(),
             document_generation: self.document_generation,
         }
     }
@@ -239,8 +239,8 @@ impl Session {
         self.structure_selection = restore.structure_selection;
         self.set_host_caret_position(restore.host_caret_position);
         self.pending_inline_style = restore.pending_inline_style;
-        self.history_state_id = restore.history_state_id;
-        self.history_merge_epoch = restore.history_merge_epoch;
+        self.history.set_state_id(restore.history_state_id);
+        self.history.set_merge_epoch(restore.history_merge_epoch);
         self.document_generation = restore.document_generation;
     }
 

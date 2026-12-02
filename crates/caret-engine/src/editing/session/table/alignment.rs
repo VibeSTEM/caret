@@ -41,7 +41,7 @@ impl Session {
             self.selection.clone(),
             self.selection_visual_affinity,
             self.pending_inline_style.clone(),
-            self.history_state_id,
+            self.history.state_id(),
         )
         .with_anchor_visual_affinity(self.selection_anchor_visual_affinity)
         .with_host_caret_position(self.host_caret_position.clone());

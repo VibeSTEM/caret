@@ -106,7 +106,7 @@ impl Session {
                 before: before_states,
                 after: after_states,
                 merge_group: None,
-                merge_epoch: self.history_merge_epoch,
+                merge_epoch: self.history.merge_epoch(),
             },
             (before_selection, before_visual_affinity),
             (self.selection.clone(), after_visual_affinity),
@@ -164,7 +164,7 @@ impl Session {
         let before_selection = self.selection.clone();
         let before_visual_affinity = self.selection_visual_affinity;
         let before_anchor_visual_affinity = self.selection_anchor_visual_affinity;
-        let before_state_id = self.history_state_id;
+        let before_state_id = self.history.state_id();
         let blocks = caret_structure::block_list_by_container_mut(
             &mut std::sync::Arc::make_mut(&mut self.document).body,
             &container,
@@ -494,7 +494,7 @@ impl Session {
             before: before_states,
             after: after_states,
             merge_group,
-            merge_epoch: self.history_merge_epoch,
+            merge_epoch: self.history.merge_epoch(),
         };
         self.record_math_history(
             patch,
@@ -574,7 +574,7 @@ impl Session {
             before: before_states,
             after: after_states,
             merge_group: None,
-            merge_epoch: self.history_merge_epoch,
+            merge_epoch: self.history.merge_epoch(),
         };
         self.record_math_history_with_pending_style(
             patch,
@@ -853,14 +853,14 @@ impl Session {
             before_selection.0,
             before_selection.1,
             before_pending_style,
-            self.history_state_id,
+            self.history.state_id(),
         )
         .with_math_edit(before_math_edit);
         let after_state = SessionHistoryState::new(
             after_selection.0,
             after_selection.1,
             self.pending_inline_style.clone(),
-            self.history_state_id,
+            self.history.state_id(),
         )
         .with_math_edit(after_math_edit);
         self.commit_document_edit(

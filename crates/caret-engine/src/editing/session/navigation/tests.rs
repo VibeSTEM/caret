@@ -533,7 +533,7 @@ fn empty_inline_environment_has_one_editable_internal_caret_stop() {
     let before_edge_position = session.selection().clone();
     let before_edge_host = session.host_caret_position.clone();
     let before_edge_history = session.history_state_id();
-    let before_edge_merge_epoch = session.history_merge_epoch;
+    let before_edge_merge_epoch = session.history_merge_epoch();
     let before_edge_effect = session
         .run(Command::MoveCaret(Direction::Backward))
         .unwrap_or_else(|error| {
@@ -543,7 +543,7 @@ fn empty_inline_environment_has_one_editable_internal_caret_stop() {
     assert_eq!(session.selection(), &before_edge_position);
     assert_eq!(session.host_caret_position, before_edge_host);
     assert_eq!(session.history_state_id(), before_edge_history);
-    assert_eq!(session.history_merge_epoch, before_edge_merge_epoch);
+    assert_eq!(session.history_merge_epoch(), before_edge_merge_epoch);
     session
         .run(Command::EditorKey(EditorKey::RightArrow {
             candidate: None,
@@ -569,7 +569,7 @@ fn empty_inline_environment_has_one_editable_internal_caret_stop() {
     let after_edge_position = session.selection().clone();
     let after_edge_host = session.host_caret_position.clone();
     let after_edge_history = session.history_state_id();
-    let after_edge_merge_epoch = session.history_merge_epoch;
+    let after_edge_merge_epoch = session.history_merge_epoch();
     let after_edge_effect = session
         .run(Command::MoveCaret(Direction::Forward))
         .unwrap_or_else(|error| {
@@ -579,7 +579,7 @@ fn empty_inline_environment_has_one_editable_internal_caret_stop() {
     assert_eq!(session.selection(), &after_edge_position);
     assert_eq!(session.host_caret_position, after_edge_host);
     assert_eq!(session.history_state_id(), after_edge_history);
-    assert_eq!(session.history_merge_epoch, after_edge_merge_epoch);
+    assert_eq!(session.history_merge_epoch(), after_edge_merge_epoch);
     session
         .run(Command::EditorKey(EditorKey::LeftArrow {
             candidate: None,

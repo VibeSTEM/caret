@@ -94,7 +94,7 @@ impl Session {
             selection: self.selection.clone(),
             anchor_visual_affinity: self.selection_anchor_visual_affinity,
             visual_affinity: self.selection_visual_affinity,
-            state_id: self.history_state_id,
+            state_id: self.history.state_id(),
             host_caret_position: self.host_caret_position.clone(),
         }
     }
@@ -163,7 +163,7 @@ impl Session {
         let before_selection = self.selection.clone();
         let before_anchor_visual_affinity = self.selection_anchor_visual_affinity;
         let before_visual_affinity = self.selection_visual_affinity;
-        let before_state_id = self.history_state_id;
+        let before_state_id = self.history.state_id();
         self.finalize_structure_edit(
             super::super::paragraph_ops::build_paragraph_index(&self.document.body),
             DocumentPatch::EnvironmentDeletion {
@@ -320,7 +320,7 @@ impl Session {
         let before_selection = self.selection.clone();
         let before_anchor_visual_affinity = self.selection_anchor_visual_affinity;
         let before_visual_affinity = self.selection_visual_affinity;
-        let before_state_id = self.history_state_id;
+        let before_state_id = self.history.state_id();
         let before_block_boundary_exit = self.host_caret_position.clone();
         self.selection = Selection {
             anchor: selection_position.clone(),
@@ -471,7 +471,7 @@ impl Session {
         let before_selection = self.selection.clone();
         let before_anchor_visual_affinity = self.selection_anchor_visual_affinity;
         let before_visual_affinity = self.selection_visual_affinity;
-        let before_state_id = self.history_state_id;
+        let before_state_id = self.history.state_id();
         let before_block_boundary_exit = self.host_caret_position.clone();
         let position = Pos {
             story: crate::editing::paragraph_ops::story_for_container(&container),
@@ -831,7 +831,7 @@ impl Session {
         let before_selection = self.selection.clone();
         let before_anchor_visual_affinity = self.selection_anchor_visual_affinity;
         let before_visual_affinity = self.selection_visual_affinity;
-        let before_state_id = self.history_state_id;
+        let before_state_id = self.history.state_id();
         let next_position = Pos {
             story: StoryId::Body,
             paragraph_id: paragraph.id.clone(),
@@ -850,7 +850,7 @@ impl Session {
                 before: Vec::new(),
                 after: vec![state],
                 merge_group: None,
-                merge_epoch: self.history_merge_epoch,
+                merge_epoch: self.history.merge_epoch(),
             },
             before_selection,
             before_anchor_visual_affinity,

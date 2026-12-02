@@ -381,7 +381,7 @@ impl Session {
             before: vec![before_paragraph_state],
             after: vec![after],
             merge_group: None,
-            merge_epoch: self.history_merge_epoch,
+            merge_epoch: self.history.merge_epoch(),
         };
         self.commit_document_edit(patch, before_state, DocumentEditSnapshot::Body);
         Ok(Effect {
@@ -405,7 +405,7 @@ impl Session {
             self.selection.clone(),
             self.selection_visual_affinity,
             self.pending_inline_style.clone(),
-            self.history_state_id,
+            self.history.state_id(),
         )
         .with_anchor_visual_affinity(self.selection_anchor_visual_affinity)
         .with_math_edit(None)
@@ -483,7 +483,7 @@ impl Session {
         let before_selection = self.selection.clone();
         let before_anchor_visual_affinity = self.selection_anchor_visual_affinity;
         let before_visual_affinity = self.selection_visual_affinity;
-        let before_state_id = self.history_state_id;
+        let before_state_id = self.history.state_id();
         self.document = candidate_document.into();
         self.selection = Selection {
             anchor: next_position.clone(),

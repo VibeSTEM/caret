@@ -89,7 +89,7 @@ impl Session {
         let before_selection = self.selection.clone();
         let before_anchor_visual_affinity = self.selection_anchor_visual_affinity;
         let before_visual_affinity = self.selection_visual_affinity;
-        let before_state_id = self.history_state_id;
+        let before_state_id = self.history.state_id();
         let position_map =
             (kind == BlockEnvironmentKind::Section).then(|| PositionMap::StoryChange {
                 paragraph_id: position.paragraph_id.clone(),
@@ -178,7 +178,7 @@ impl Session {
         let before_selection = self.selection.clone();
         let before_anchor_visual_affinity = self.selection_anchor_visual_affinity;
         let before_visual_affinity = self.selection_visual_affinity;
-        let before_state_id = self.history_state_id;
+        let before_state_id = self.history.state_id();
         let title = environment
             .title
             .as_ref()
@@ -268,7 +268,7 @@ impl Session {
         let before_selection = self.selection.clone();
         let before_anchor_visual_affinity = self.selection_anchor_visual_affinity;
         let before_visual_affinity = self.selection_visual_affinity;
-        let before_state_id = self.history_state_id;
+        let before_state_id = self.history.state_id();
         let position_map = title_id.map(|paragraph_id| PositionMap::StoryChange {
             paragraph_id,
             from: StoryId::EnvironmentTitle(environment.id.clone()),

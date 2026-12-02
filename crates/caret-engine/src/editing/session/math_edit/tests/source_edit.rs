@@ -1997,7 +1997,7 @@ fn failed_math_history_restore_rolls_back_document_patch_and_keeps_history_posit
     assert_eq!(session.document(), &document_before_failed_undo);
     assert_eq!(session.selection(), &selection_before_failed_undo);
     assert!(session.math_edit().is_none());
-    assert!(session.edit_history.can_undo());
+    assert!(session.history_can_undo());
     Ok(())
 }
 

@@ -459,13 +459,13 @@ fn stale_composition_candidate_cannot_restore_an_old_save_checkpoint()
     let mut session = session_with_text("ab")?;
     let (candidate, _, _) = session.composition_update_candidate(75, "X".to_owned(), None, 1)?;
     session.begin_save_checkpoint()?;
-    let checkpoint_epoch = session.history_merge_epoch;
+    let checkpoint_epoch = session.history_merge_epoch();
 
     assert!(matches!(
         session.install_composition_candidate(candidate),
         Err(EditError::InvalidPosition)
     ));
-    assert_eq!(session.history_merge_epoch, checkpoint_epoch);
+    assert_eq!(session.history_merge_epoch(), checkpoint_epoch);
     assert!(session.composition().is_none());
     Ok(())
 }
