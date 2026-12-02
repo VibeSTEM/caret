@@ -39,6 +39,7 @@
 | 2026-12-03 | `cmake-format --check native/viewmodels/CMakeLists.txt` | CMake 格式符合规范 | 通过。 |
 | 2026-12-03 | `cargo test --offline --locked -p caret-tests --test native` | 全套 Qt 行为和桌面入口 | CTest 20/20 项通过。 |
 | 2026-12-03 | `cmake --build target/native/debug --target caret_shell_load_test` 后运行 Qml.ShellLoad | 以非默认偏好验证进入编辑态时读取最新依赖 | 通过。 |
+| 2026-12-03 | `cargo lint includes --changed --no-build --check`，范围为 `settings_dialog_controller.cpp` | 检查 C++ 直接头文件依赖 | Ubuntu CI 发现缺少 `<memory>`；显式包含后本地通过，待同批 CI 复验。 |
 
 ## 风险与回退
 

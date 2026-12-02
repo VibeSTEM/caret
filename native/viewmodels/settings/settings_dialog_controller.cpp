@@ -10,6 +10,7 @@
 #include <QState>
 #include <QStateMachine>
 #include <QString>
+#include <memory>
 #include <qobject.h>
 #include <qtmetamacros.h>
 #include <utility>
