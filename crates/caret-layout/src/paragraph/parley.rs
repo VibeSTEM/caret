@@ -1314,6 +1314,10 @@ fn build_parley_layout(
     for object in inline_objects {
         shaping_text.replace_range(object.source_bytes.clone(), "\u{200b}");
     }
+    #[cfg(not(miri))]
+    for (style, script, _) in family_names_by_key.keys() {
+        catalog.cache_default_fallback(*script, style.language.as_deref());
+    }
     let mut builder = context.ranged_builder(catalog.parley_context(), &shaping_text, 1.0, false);
     builder.push_default(StyleProperty::FontFamily(GenericFamily::SystemUi.into()));
     builder.push_default(StyleProperty::FontSize(font_size_pt(
@@ -1656,5 +1660,33 @@ mod tests {
                 FontFamilyName::Generic(GenericFamily::SystemUi),
             ]
         );
+    }
+
+    #[cfg(not(miri))]
+    #[test]
+    fn system_fallback_cache_preserves_default_and_language_specific_families()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let mut catalog = crate::FontCatalog::system()?;
+        let latin = fontique::Script::from_bytes(*b"Latn");
+        let han = fontique::Script::from_bytes(*b"Hani");
+        let latin_french = fontique::FallbackKey::from((latin, "fr-FR"));
+        let han_japanese = fontique::FallbackKey::from((han, "ja-JP"));
+        assert!(!latin_french.is_tracked());
+        assert!(han_japanese.is_tracked());
+
+        let families = |catalog: &mut crate::FontCatalog, key| -> Vec<_> {
+            catalog
+                .parley_context()
+                .collection
+                .fallback_families(key)
+                .collect()
+        };
+        let latin_before = families(&mut catalog, latin_french);
+        let han_before = families(&mut catalog, han_japanese);
+        catalog.cache_default_fallback("Latn".parse()?, Some("fr-FR"));
+        catalog.cache_default_fallback("Hani".parse()?, Some("ja-JP"));
+        assert_eq!(families(&mut catalog, latin_french), latin_before);
+        assert_eq!(families(&mut catalog, han_japanese), han_before);
+        Ok(())
     }
 }

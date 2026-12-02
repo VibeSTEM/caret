@@ -171,6 +171,7 @@
 | 137 | 性能 | [格式命令复用没改动的段落布局](task/137-formatting-layout-reuse.md) | P1 | 041 | M | implemented |
 | 138 | 依赖 | [运行时使用构建期主题目录](task/138-build-time-theme-catalog.md) | P1 | 120 | M | done |
 | 140 | 架构 | [主题目录使用结构化 FFI 错误](task/140-structured-theme-ffi.md) | P1 | 125 | M | done |
+| 141 | 性能 | [定位大量系统字体下的长文档排版耗时](task/141-macos-large-font-profile.md) | P1 | 041 | L | done |
 | 142 | 架构 | [封装会话历史的状态和生命周期](task/142-session-history-state.md) | P1 | 095 | M | done |
 | 144 | 架构 | [按职责拆分横向光标导航](task/144-split-horizontal-navigation.md) | P2 | 030 | M | done |
 | 146 | 架构 | [拆分历史补丁应用与字节估算模块](task/146-history-patch-modules.md) | P1 | 142 | M | done |

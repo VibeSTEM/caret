@@ -55,6 +55,8 @@ impl std::error::Error for FontCatalogError {}
 pub struct FontCatalog {
     pub(crate) font_context: parley::FontContext,
     generation: u64,
+    #[cfg(not(miri))]
+    cached_default_fallbacks: HashSet<fontique::Script>,
     families: Vec<FontFamily>,
     pub(crate) family_names_lowercase: Arc<HashSet<String>>,
 }
@@ -85,6 +87,32 @@ impl FontCatalog {
     /// 借用由此目录拥有的 Parley 字体上下文；塑形和高层布局共享同一字体集合与缓存。
     pub(crate) fn parley_context(&mut self) -> &mut parley::FontContext {
         &mut self.font_context
+    }
+
+    /// 缓存未被 Fontique 跟踪的语言所使用的脚本默认回退。
+    #[cfg(not(miri))]
+    pub(crate) fn cache_default_fallback(
+        &mut self,
+        script: icu_locale_core::subtags::Script,
+        language: Option<&str>,
+    ) {
+        // 这些脚本没有带区域信息的默认键。其他脚本的显式语言可能与无语言
+        // 查询共用默认槽，保留 Fontique 对这些查询的求值顺序。
+        if !matches!(script.as_str(), "Latn" | "Cyrl" | "Grek" | "Hira") {
+            return;
+        }
+        let Ok(script) = fontique::Script::parse(script.as_str()) else {
+            return;
+        };
+        let selector = fontique::FallbackKey::from((script, language.unwrap_or_default()));
+        if selector.is_tracked() || !self.cached_default_fallbacks.insert(script) {
+            return;
+        }
+        // 未跟踪的语言已被 Fontique 归一化为无语言查询。以受跟踪的脚本键记住相同结果，
+        // 包括空结果，避免后续段落再次访问系统字体后端。
+        let collection = &mut self.font_context.collection;
+        let families: Vec<_> = collection.fallback_families(script).collect();
+        collection.set_fallbacks(script, families.into_iter());
     }
 
     fn build() -> Result<Self, FontCatalogError> {
@@ -134,6 +162,8 @@ impl FontCatalog {
         Ok(Self {
             font_context,
             generation,
+            #[cfg(not(miri))]
+            cached_default_fallbacks: HashSet::new(),
             families,
             family_names_lowercase: Arc::new(family_names_lowercase),
         })
@@ -177,4 +207,28 @@ fn installed_font_paths() -> Vec<PathBuf> {
     }
     fonts.sort();
     fonts
+}
+
+#[cfg(all(test, not(miri)))]
+mod tests {
+    use super::FontCatalog;
+
+    #[test]
+    fn cache_does_not_preempt_a_script_with_a_localized_default()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let mut catalog = FontCatalog::system()?;
+        let latin = fontique::Script::from_bytes(*b"Latn");
+        let han = fontique::Script::from_bytes(*b"Hani");
+        // 英语对此脚本未被跟踪，但同一默认槽也用于显式的简体中文。
+        assert!(!fontique::FallbackKey::from((han, "en")).is_tracked());
+        assert!(fontique::FallbackKey::from((han, "zh-CN")).is_default());
+        catalog.cache_default_fallback("Hani".parse()?, Some("en"));
+        assert!(!catalog.cached_default_fallbacks.contains(&han));
+
+        catalog.cache_default_fallback("Latn".parse()?, Some("fr-FR"));
+        assert!(catalog.cached_default_fallbacks.contains(&latin));
+        catalog.refresh()?;
+        assert!(catalog.cached_default_fallbacks.is_empty());
+        Ok(())
+    }
 }
