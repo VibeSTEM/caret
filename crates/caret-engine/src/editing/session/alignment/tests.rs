@@ -704,7 +704,9 @@ fn undo_restores_original_paragraph_layout_and_rejects_unrelated_mutations() {
         "\\centered",
         crate::editing::command::command_ids::BLOCK_ALIGNMENT_CENTER,
     );
-    let Block::Environment(environment) = &mut session.document.body[0] else {
+    let Block::Environment(environment) =
+        &mut std::sync::Arc::make_mut(&mut session.document).body[0]
+    else {
         panic!("expected alignment block")
     };
     environment

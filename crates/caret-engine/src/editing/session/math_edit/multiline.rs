@@ -276,9 +276,11 @@ pub(super) fn commit_align_tree_edit(
     let before_selection = (session.selection.clone(), session.selection_visual_affinity);
     let before_pending_style = session.pending_inline_style.clone();
     let document_before = session.document.clone();
-    let blocks =
-        caret_structure::block_list_by_container_mut(&mut session.document.body, &container)
-            .ok_or(EditError::InvalidPosition)?;
+    let blocks = caret_structure::block_list_by_container_mut(
+        &mut std::sync::Arc::make_mut(&mut session.document).body,
+        &container,
+    )
+    .ok_or(EditError::InvalidPosition)?;
     let slot = blocks
         .get_mut(sibling_index)
         .ok_or(EditError::InvalidPosition)?;

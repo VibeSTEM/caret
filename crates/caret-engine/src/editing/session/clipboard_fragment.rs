@@ -334,7 +334,7 @@ impl Session {
         merge_text_flows(&mut inlines);
         let mut updated = paragraph.clone();
         updated.inlines = inlines;
-        let mut candidate_document = self.document.clone();
+        let mut candidate_document = self.document.as_ref().clone();
         let slot = paragraph_at_location_mut(&mut candidate_document.body, &location)
             .ok_or(EditError::InvalidPosition)?;
         *slot = updated.clone();
@@ -360,9 +360,9 @@ impl Session {
         };
         result_map.validate_pos(&caret)?;
 
-        self.document = candidate_document;
+        self.document = candidate_document.into();
         self.text_map_cache.clear();
-        self.paragraph_index = build_paragraph_index(&self.document.body);
+        self.paragraph_index = build_paragraph_index(&self.document.body).into();
         self.structure_index =
             std::sync::Arc::new(caret_structure::StructureIndex::build(&self.document));
         self.selection = Selection {
@@ -466,7 +466,7 @@ impl Session {
             )
         };
         let before_block = Block::Paragraph(self.paragraph_for(&focus)?.clone());
-        let mut candidate_document = self.document.clone();
+        let mut candidate_document = self.document.as_ref().clone();
         let blocks = caret_structure::block_list_by_environment_ids_mut(
             &mut candidate_document.body,
             &parent_environment_ids,
@@ -484,7 +484,7 @@ impl Session {
         let before_anchor_visual_affinity = self.selection_anchor_visual_affinity;
         let before_visual_affinity = self.selection_visual_affinity;
         let before_state_id = self.history_state_id;
-        self.document = candidate_document;
+        self.document = candidate_document.into();
         self.selection = Selection {
             anchor: next_position.clone(),
             focus: next_position,

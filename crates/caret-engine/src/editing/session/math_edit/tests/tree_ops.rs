@@ -190,7 +190,10 @@ fn mod_backspace_rejects_unpreservable_math_metadata_atomically() -> Result<(), 
         return Err(EditError::InvalidPosition);
     };
     let math_id = math_id.clone();
-    let Some(Block::Paragraph(paragraph)) = session.document.body.first_mut() else {
+    let Some(Block::Paragraph(paragraph)) = std::sync::Arc::make_mut(&mut session.document)
+        .body
+        .first_mut()
+    else {
         return Err(EditError::InvalidPosition);
     };
     let math =
@@ -330,8 +333,7 @@ fn math_insert_and_split_candidates_are_disabled_for_non_writable_documents()
     let mut split_session = session_with_text("").map_err(test_error)?;
     split_session.run(Command::InsertInlineMath(r"\text{abc}".to_owned()))?;
     split_session.run(Command::EnterMath(Direction::Backward))?;
-    split_session
-        .document
+    std::sync::Arc::make_mut(&mut split_session.document)
         .body
         .push(Block::Opaque(caret_doc::OpaqueNode {
             raw: serde_json::json!({"type": "future"}),
@@ -380,7 +382,10 @@ fn mod_backspace_rejects_math_trees_whose_tex_projection_exceeds_the_source_budg
             return Err(EditError::InvalidPosition);
         };
         let math_id = math_id.clone();
-        let Some(Block::Paragraph(paragraph)) = session.document.body.first_mut() else {
+        let Some(Block::Paragraph(paragraph)) = std::sync::Arc::make_mut(&mut session.document)
+            .body
+            .first_mut()
+        else {
             return Err(EditError::InvalidPosition);
         };
         let math = find_inline_math_mut(&mut paragraph.inlines, &math_id)
@@ -427,7 +432,10 @@ fn mod_backspace_rejects_text_and_environment_metadata_atomically() -> Result<()
             return Err(EditError::InvalidPosition);
         };
         let math_id = math_id.clone();
-        let Some(Block::Paragraph(paragraph)) = session.document.body.first_mut() else {
+        let Some(Block::Paragraph(paragraph)) = std::sync::Arc::make_mut(&mut session.document)
+            .body
+            .first_mut()
+        else {
             return Err(EditError::InvalidPosition);
         };
         let math = find_inline_math_mut(&mut paragraph.inlines, &math_id)
@@ -477,7 +485,10 @@ fn mod_backspace_rejects_tree_only_content_atomically() -> Result<(), EditError>
             return Err(EditError::InvalidPosition);
         };
         let math_id = math_id.clone();
-        let Some(Block::Paragraph(paragraph)) = session.document.body.first_mut() else {
+        let Some(Block::Paragraph(paragraph)) = std::sync::Arc::make_mut(&mut session.document)
+            .body
+            .first_mut()
+        else {
             return Err(EditError::InvalidPosition);
         };
         let math = find_inline_math_mut(&mut paragraph.inlines, &math_id)
@@ -636,8 +647,7 @@ fn math_text_edge_insertion_does_not_inherit_from_the_opposite_run_side() -> Res
         let MathEditBranch::Text { path, .. } = &edit.branch else {
             return Err(EditError::InvalidPosition);
         };
-        let Block::Equation(equation) = session
-            .document
+        let Block::Equation(equation) = std::sync::Arc::make_mut(&mut session.document)
             .body
             .iter_mut()
             .find(|block| matches!(block, Block::Equation(value) if &value.id == block_id))
@@ -792,7 +802,10 @@ fn math_text_run_property_preserves_language_and_undoes() -> Result<(), EditErro
     let MathEditTarget::Inline { math_id, .. } = edit.target else {
         return Err(EditError::InvalidPosition);
     };
-    let Some(Block::Paragraph(paragraph)) = session.document.body.first_mut() else {
+    let Some(Block::Paragraph(paragraph)) = std::sync::Arc::make_mut(&mut session.document)
+        .body
+        .first_mut()
+    else {
         return Err(EditError::InvalidPosition);
     };
     let math =
@@ -1125,7 +1138,10 @@ fn starting_math_splits_known_run_properties_across_text_flows() -> Result<(), E
         anchor: 2,
         focus: 2,
     })?;
-    let Some(Block::Equation(equation)) = session.document.body.first_mut() else {
+    let Some(Block::Equation(equation)) = std::sync::Arc::make_mut(&mut session.document)
+        .body
+        .first_mut()
+    else {
         return Err(EditError::InvalidPosition);
     };
     let text =
@@ -1521,8 +1537,7 @@ fn tree_native_mod_backspace_rejects_opaque_placeholder_metadata_atomically()
     let mut session = session_with_text("").map_err(test_error)?;
     session.begin_inline_math()?;
     session.math_insert_template(r"\sqrt{}")?;
-    let Block::Paragraph(paragraph) = session
-        .document
+    let Block::Paragraph(paragraph) = std::sync::Arc::make_mut(&mut session.document)
         .body
         .first_mut()
         .ok_or(EditError::InvalidPosition)?
@@ -2844,7 +2859,7 @@ fn restore_math_edit_rejects_mismatched_tree_and_align_locations_atomically()
         let document_before = session.document.clone();
         let revision = session.current_math_edit_revision();
         assert!(restore_math_edit(&session.document, position.clone(), revision.clone()).is_some());
-        assert_eq!(session.document, document_before);
+        assert_eq!(session.document.as_ref(), document_before.as_ref());
         let mismatched_source = source.replace("x+y", "x+z");
         let projection = caret_math::parse_projection(&mismatched_source, kind)
             .map_err(|error| EditError::InvalidMath(error.to_string()))?
@@ -2855,7 +2870,7 @@ fn restore_math_edit_rejects_mismatched_tree_and_align_locations_atomically()
         position.projection_identity =
             Some(Arc::as_ptr(source_position_projection(&position)) as usize);
         assert!(restore_math_edit(&session.document, position, revision).is_none());
-        assert_eq!(session.document, document_before);
+        assert_eq!(session.document.as_ref(), document_before.as_ref());
         assert_eq!(session.math_edit(), Some(&edit));
     }
     Ok(())
@@ -3057,7 +3072,10 @@ fn undo_rejects_a_stale_math_source_map_and_restores_the_history_transaction()
         session.run(Command::Undo),
         Err(EditError::InvalidPosition)
     ));
-    assert_eq!(session.document, document_before_failed_undo);
+    assert_eq!(
+        session.document.as_ref(),
+        document_before_failed_undo.as_ref()
+    );
     assert_eq!(session.selection, selection_before_failed_undo);
     assert_eq!(session.math_edit(), edit_before_failed_undo.as_ref());
     assert_eq!(session.document_generation, generation_before_failed_undo);
@@ -3104,8 +3122,7 @@ fn redo_rejects_a_missing_math_edit_target_without_consuming_history()
     else {
         return Err(EditError::InvalidPosition.into());
     };
-    let Block::Paragraph(paragraph) = session
-        .document
+    let Block::Paragraph(paragraph) = std::sync::Arc::make_mut(&mut session.document)
         .body
         .first_mut()
         .ok_or(EditError::InvalidPosition)?
@@ -3130,7 +3147,10 @@ fn redo_rejects_a_missing_math_edit_target_without_consuming_history()
         session.run(Command::Redo),
         Err(EditError::InvalidPosition)
     ));
-    assert_eq!(session.document, document_before_failed_redo);
+    assert_eq!(
+        session.document.as_ref(),
+        document_before_failed_redo.as_ref()
+    );
     assert_eq!(session.selection, selection_before_failed_redo);
     assert_eq!(session.math_edit(), edit_before_failed_redo.as_ref());
     assert_eq!(
@@ -3623,14 +3643,14 @@ fn backspace_in_empty_fraction_argument_keeps_nonempty_sibling_recoverable()
     session.run(Command::Delete(Direction::Backward))?;
     assert_eq!(session.math_edit().map(source_text), Some(r"\frac{a}"));
     assert!(session.has_uncommitted_math_source_draft());
-    assert_eq!(session.document, before_document);
+    assert_eq!(session.document.as_ref(), before_document.as_ref());
     assert_eq!(session.document_generation, before_generation);
     session.run(Command::Undo)?;
     assert_eq!(session.math_edit().map(source_text), Some(r"\frac{a}{}"));
     assert!(!session.has_uncommitted_math_source_draft());
     session.run(Command::Redo)?;
     assert_eq!(session.math_edit().map(source_text), Some(r"\frac{a}"));
-    assert_eq!(session.document, before_document);
+    assert_eq!(session.document.as_ref(), before_document.as_ref());
     assert_eq!(session.document_generation, before_generation);
     Ok(())
 }
@@ -4012,8 +4032,7 @@ fn align_backspace_checks_every_cell_and_refuses_to_drop_row_metadata()
     accept(&mut metadata_row, "align")?;
     metadata_row.run(Command::InsertText("a".to_owned()))?;
     metadata_row.run(Command::EditorKey(EditorKey::Enter))?;
-    let Block::Align(align) = metadata_row
-        .document
+    let Block::Align(align) = std::sync::Arc::make_mut(&mut metadata_row.document)
         .body
         .first_mut()
         .ok_or(EditError::InvalidPosition)?
@@ -4045,8 +4064,7 @@ fn align_source_row_backspace_preserves_or_atomically_rejects_neighbor_metadata(
     enter_source_edit(&mut session, Direction::Forward)?;
     session.run(Command::InsertText("a".to_owned()))?;
     session.run(Command::EditorKey(EditorKey::Enter))?;
-    let Block::Align(align) = session
-        .document
+    let Block::Align(align) = std::sync::Arc::make_mut(&mut session.document)
         .body
         .first_mut()
         .ok_or(EditError::InvalidPosition)?

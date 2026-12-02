@@ -46,7 +46,9 @@ fn paragraph_locator_rejects_a_stale_path_that_points_to_another_paragraph() {
     else {
         panic!("second paragraph location exists");
     };
-    let Some(first_location) = session.paragraph_index.get_mut(&first_id) else {
+    let Some(first_location) =
+        std::sync::Arc::make_mut(&mut session.paragraph_index).get_mut(&first_id)
+    else {
         panic!("first paragraph location exists");
     };
     first_location.block_path = second_path;
@@ -101,7 +103,9 @@ fn paragraph_locator_rejects_same_id_and_slot_after_parent_environment_changes()
     })
     .unwrap_or_else(|error| panic!("session creation failed: {error}"));
 
-    let (first_block, rest) = session.document.body.split_at_mut(1);
+    let (first_block, rest) = std::sync::Arc::make_mut(&mut session.document)
+        .body
+        .split_at_mut(1);
     let Block::Environment(first) = &mut first_block[0] else {
         panic!("first block should be an environment");
     };
@@ -112,7 +116,9 @@ fn paragraph_locator_rejects_same_id_and_slot_after_parent_environment_changes()
         panic!("paragraph exists");
     };
     second.children.push(moved_paragraph);
-    session.document.body.swap(0, 1);
+    std::sync::Arc::make_mut(&mut session.document)
+        .body
+        .swap(0, 1);
 
     let position = Pos {
         story: StoryId::Body,
@@ -1883,7 +1889,7 @@ fn switch_math_edit_to_source(session: &mut Session) {
 }
 
 #[test]
-fn cloning_rebinds_current_tree_math_edit_without_sharing_documents() {
+fn cloning_rebinds_current_tree_math_edit_with_isolated_document_edits() {
     let original = session_with_inline_math("x");
     assert!(matches!(
         original.math_edit().map(|edit| &edit.branch),
@@ -1898,7 +1904,7 @@ fn cloning_rebinds_current_tree_math_edit_without_sharing_documents() {
     run_ok(&mut cloned, Command::InsertText("y".to_owned()));
 
     assert_eq!(first_inline_math_source(&cloned), "xy");
-    assert_eq!(original.document, original_document);
+    assert_eq!(original.document.as_ref(), original_document.as_ref());
     assert_eq!(first_inline_math_source(&original), "x");
     assert!(original.ensure_math_edit_revision_current().is_ok());
     run_ok(&mut cloned, Command::Undo);
@@ -2171,7 +2177,7 @@ fn environment_stack_reports_math_and_mod_backspace_downgrades_it() {
     ));
 
     run_ok(&mut session, Command::Undo);
-    assert_eq!(session.document, before_document);
+    assert_eq!(session.document.as_ref(), before_document.as_ref());
     assert_eq!(session.math_edit(), before_math_edit.as_ref());
     assert_eq!(session.pending_inline_style, before_pending_style);
     run_ok(&mut session, Command::Redo);
@@ -2288,8 +2294,7 @@ fn install_structure_selection_rejects_empty_coverage_without_side_effects() {
     };
     let paragraph_id = paragraph.id.clone();
     let environment_id = NodeId::generate();
-    session
-        .document
+    std::sync::Arc::make_mut(&mut session.document)
         .body
         .push(Block::Environment(BlockEnvironment {
             id: environment_id.clone(),

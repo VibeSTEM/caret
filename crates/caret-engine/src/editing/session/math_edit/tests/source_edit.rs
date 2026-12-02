@@ -315,7 +315,10 @@ fn math_text_run_property_rejects_partial_unknown_run_metadata_atomically() -> R
     let MathEditTarget::Inline { math_id, .. } = edit.target else {
         return Err(EditError::InvalidPosition);
     };
-    let Some(Block::Paragraph(paragraph)) = session.document.body.first_mut() else {
+    let Some(Block::Paragraph(paragraph)) = std::sync::Arc::make_mut(&mut session.document)
+        .body
+        .first_mut()
+    else {
         return Err(EditError::InvalidPosition);
     };
     let math =
@@ -403,7 +406,10 @@ fn starting_math_rejects_unmappable_run_metadata_atomically() -> Result<(), Edit
         anchor: 2,
         focus: 2,
     })?;
-    let Some(Block::Equation(equation)) = session.document.body.first_mut() else {
+    let Some(Block::Equation(equation)) = std::sync::Arc::make_mut(&mut session.document)
+        .body
+        .first_mut()
+    else {
         return Err(EditError::InvalidPosition);
     };
     first_math_text_flow_mut(&mut equation.math_tree.root)
@@ -1266,8 +1272,7 @@ fn math_text_inline_format_failure_across_flows_is_atomic() -> Result<(), EditEr
     else {
         return Err(EditError::InvalidPosition);
     };
-    let Block::Paragraph(paragraph) = session
-        .document
+    let Block::Paragraph(paragraph) = std::sync::Arc::make_mut(&mut session.document)
         .body
         .iter_mut()
         .find(|block| matches!(block, Block::Paragraph(value) if &value.id == paragraph_id))
@@ -1375,7 +1380,10 @@ fn text_island_edits_preserve_run_properties() -> Result<(), Box<dyn std::error:
         r"\frac{x}{\text{abc}}".to_owned(),
     ))?;
     move_into_math_text(&mut session)?;
-    let paragraph = match session.document.body.first_mut() {
+    let paragraph = match std::sync::Arc::make_mut(&mut session.document)
+        .body
+        .first_mut()
+    {
         Some(Block::Paragraph(paragraph)) => paragraph,
         _ => return Err(EditError::InvalidPosition.into()),
     };
@@ -2203,8 +2211,7 @@ fn softbreak_is_content_not_an_empty_align_row() -> Result<(), Box<dyn std::erro
         offset: 0,
         affinity: MathPositionAffinity::Downstream,
     };
-    let Block::Align(align) = session
-        .document
+    let Block::Align(align) = std::sync::Arc::make_mut(&mut session.document)
         .body
         .first_mut()
         .ok_or(EditError::InvalidPosition)?

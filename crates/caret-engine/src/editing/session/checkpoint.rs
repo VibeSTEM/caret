@@ -7,8 +7,8 @@ use super::Session;
 
 /// 不暴露内部字段的完整会话快照，仅供短期可失败同步事务回滚。
 ///
-/// 快照会复制文档、索引、缓存与完整编辑历史。IME 提交目前使用它保护提交后布局失败时的
-/// 状态原子性；其成本随文档和历史规模增长，尚无代表性性能测量，不应用于逐字符输入或热循环。
+/// 快照共享正文和索引，并复制文本缓存与完整编辑历史。IME 使用它保护布局或发布
+/// 失败后的状态原子性；其余复制成本仍随文档和历史规模增长。
 #[derive(Debug)]
 pub struct SessionCheckpoint {
     session: Session,
@@ -70,10 +70,15 @@ mod tests {
         let selection = session.selection().clone();
         let math_context = session.math_text_input_context();
         let checkpoint = session.checkpoint();
+        assert!(std::ptr::eq(
+            session.document(),
+            checkpoint.session.document()
+        ));
         session
             .run(Command::InsertText("q".to_owned()))
             .unwrap_or_else(|error| panic!("mutating after checkpoint failed: {error}"));
         assert_ne!(session.document_generation(), generation);
+        assert_ne!(session.document(), checkpoint.session.document());
 
         session.restore_checkpoint(checkpoint);
 

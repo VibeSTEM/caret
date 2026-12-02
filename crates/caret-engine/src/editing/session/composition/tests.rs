@@ -8,6 +8,7 @@ use super::super::{
 };
 use crate::editing::EditorKey;
 use caret_doc::{Block, Document, InlineMath, NodeId, ParagraphContent};
+use std::sync::Arc;
 
 fn math_text_session(source: &str) -> Result<Session, EditError> {
     let mut session = Session::new(Document::blank())?;
@@ -55,6 +56,41 @@ fn inline_math_source(session: &Session) -> String {
         panic!("paragraph should contain inline math");
     };
     caret_math::serialize_tree(math_tree)
+}
+
+#[test]
+fn text_composition_shares_the_base_document_until_preview_or_commit_writes()
+-> Result<(), EditError> {
+    let mut session = Session::new(Document::blank())?;
+    session.run(Command::InsertText("正文".to_owned()))?;
+    let original_document = Arc::clone(&session.document);
+    let generation = session.document_generation();
+
+    let (candidate, preview, _) =
+        session.composition_update_candidate(1, "预览".to_owned(), None, 2)?;
+    // 候选只改组字状态。预览写入正文时必须隔离文档，保留相同的段落拓扑索引。
+    assert!(Arc::ptr_eq(
+        &candidate.candidate.document,
+        &original_document
+    ));
+    assert!(!Arc::ptr_eq(&preview.document, &original_document));
+    assert!(Arc::ptr_eq(
+        &preview.paragraph_index,
+        &session.paragraph_index
+    ));
+    assert_ne!(preview.document(), original_document.as_ref());
+
+    session.install_composition_candidate(candidate)?;
+    assert_eq!(session.document_generation(), generation);
+    assert!(Arc::ptr_eq(&session.document, &original_document));
+    session.run(Command::CommitComposition {
+        id: 1,
+        text: "预览".to_owned(),
+    })?;
+    assert_eq!(session.document(), preview.document());
+    session.run(Command::Undo)?;
+    assert_eq!(session.document(), original_document.as_ref());
+    Ok(())
 }
 
 #[test]

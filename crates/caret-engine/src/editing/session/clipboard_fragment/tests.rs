@@ -1889,7 +1889,7 @@ fn block_paste_without_paragraphs_redo_restores_the_same_structure() {
     assert_eq!(session.selection().anchor, session.selection().focus);
     assert_eq!(session.selection().focus.paragraph_id, fallback.id);
     assert_eq!(session.selection().focus.offset, 0);
-    let pasted = session.document.clone();
+    let pasted = session.document().clone();
     let pasted_selection = session.selection().clone();
     let pasted_host_caret = session.host_caret_position.clone();
     session

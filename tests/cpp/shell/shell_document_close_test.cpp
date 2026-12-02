@@ -16,8 +16,11 @@
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QMetaObject>
+#include <QPointF>
 #include <QQmlApplicationEngine>
+#include <QQuickItem>
 #include <QQuickWindow>
+#include <QRectF>
 #include <QSignalSpy>
 #include <QString>
 #include <QStringList>
@@ -34,6 +37,7 @@
 #include <QtGui/qtestsupport_gui.h>
 #include <QtTest/qtest.h>
 #include <QtTest/qtestcase.h>
+#include <QtTest/qtestmouse.h>
 #include <memory>
 
 namespace {
@@ -46,6 +50,20 @@ bool documentContains(const QString& path, const QByteArray& expected) {
 QByteArray documentBytes(const QString& path) {
     QFile file(path);
     return file.open(QIODevice::ReadOnly) ? file.readAll() : QByteArray{};
+}
+
+bool clickVisibleEnabledQuickItem(QObject* object) {
+    auto* item = qobject_cast<QQuickItem*>(object);
+    if (item == nullptr || !item->isVisible() || !item->isEnabled()) {
+        return false;
+    }
+    QQuickWindow* window = item->window();
+    if (window == nullptr || !window->isVisible()) {
+        return false;
+    }
+    const auto position = item->mapToScene(item->boundingRect().center()).toPoint();
+    QTest::mouseClick(window, Qt::LeftButton, Qt::NoModifier, position);
+    return true;
 }
 
 auto recoveryFiles(const QString& root) {
@@ -169,7 +187,7 @@ void ShellDocumentCloseTest::savingEditedDocumentBeforeClosePersistsChanges() {
                 }
             });
     fixture.window->close();
-    QVERIFY(fixture.click(QStringLiteral("closeSaveButton")));
+    QVERIFY(clickVisibleEnabledQuickItem(fixture.child(QStringLiteral("closeSaveButton"))));
     QObject* titlebar_save = fixture.child(QStringLiteral("saveButton"));
     QVERIFY(titlebar_save != nullptr);
     QTRY_VERIFY(!titlebar_save->property("enabled").toBool());
@@ -199,7 +217,8 @@ void ShellDocumentCloseTest::unnamedDocumentSaveAsContinuesCloseAndCancelCanRetr
         QTRY_VERIFY_WITH_TIMEOUT(!save_fixture.view_model->documentFileBusy(), 10000);
         QVERIFY(save_fixture.insert(QStringLiteral("save this unnamed document")));
         save_fixture.window->close();
-        QVERIFY(save_fixture.click(QStringLiteral("closeSaveButton")));
+        QVERIFY(
+            clickVisibleEnabledQuickItem(save_fixture.child(QStringLiteral("closeSaveButton"))));
         QObject* save_dialog = save_fixture.child(QStringLiteral("saveDocumentDialog"));
         QVERIFY(save_dialog != nullptr);
         QTRY_VERIFY(save_dialog->property("visible").toBool());
@@ -221,7 +240,7 @@ void ShellDocumentCloseTest::unnamedDocumentSaveAsContinuesCloseAndCancelCanRetr
     QTRY_VERIFY_WITH_TIMEOUT(!cancel_fixture.view_model->documentFileBusy(), 10000);
     QVERIFY(cancel_fixture.insert(QStringLiteral("keep after save-as cancel")));
     cancel_fixture.window->close();
-    QVERIFY(cancel_fixture.click(QStringLiteral("closeSaveButton")));
+    QVERIFY(clickVisibleEnabledQuickItem(cancel_fixture.child(QStringLiteral("closeSaveButton"))));
     QObject* cancel_dialog = cancel_fixture.child(QStringLiteral("saveDocumentDialog"));
     QVERIFY(cancel_dialog != nullptr);
     QTRY_VERIFY(cancel_dialog->property("visible").toBool());
@@ -407,7 +426,7 @@ void ShellDocumentCloseTest::saveConflictKeepsWindowAndRecoveryCopy() {
                           &caret::LayoutViewModel::documentFileOperationFinished);
     QVERIFY(operations.isValid());
     fixture.window->close();
-    QVERIFY(fixture.click(QStringLiteral("closeSaveButton")));
+    QVERIFY(clickVisibleEnabledQuickItem(fixture.child(QStringLiteral("closeSaveButton"))));
     QObject* conflict = fixture.child(QStringLiteral("saveConflictDialog"));
     QVERIFY(conflict != nullptr);
     QTRY_VERIFY(conflict->property("visible").toBool());
@@ -465,7 +484,7 @@ void ShellDocumentCloseTest::recoveryWriteFailureReopensCloseConfirmation() {
                           &caret::LayoutViewModel::documentFileOperationFinished);
     QVERIFY(operations.isValid());
     fixture.window->close();
-    QVERIFY(fixture.click(QStringLiteral("closeSaveButton")));
+    QVERIFY(clickVisibleEnabledQuickItem(fixture.child(QStringLiteral("closeSaveButton"))));
     QObject* conflict = fixture.child(QStringLiteral("saveConflictDialog"));
     QVERIFY(conflict != nullptr);
     QTRY_VERIFY(conflict->property("visible").toBool());
@@ -590,7 +609,7 @@ void ShellDocumentCloseTest::unrelatedFileFailuresDoNotCorruptCloseSaveState() {
     QObject* confirmation = fixture.child(QStringLiteral("closeDocumentConfirmation"));
     QVERIFY(confirmation != nullptr);
     QTRY_VERIFY(confirmation->property("visible").toBool());
-    QVERIFY(fixture.click(QStringLiteral("closeSaveButton")));
+    QVERIFY(clickVisibleEnabledQuickItem(fixture.child(QStringLiteral("closeSaveButton"))));
 
     QTRY_COMPARE_WITH_TIMEOUT(operations.size(), 2, 10000);
     QVERIFY(export_started);
@@ -656,7 +675,7 @@ void ShellDocumentCloseTest::editingWhileAutoSaveFlushIsInFlightPreventsAutomati
                 .toString()
                 .contains(QStringLiteral("newer revision")));
 
-    QVERIFY(fixture.click(QStringLiteral("closeSaveButton")));
+    QVERIFY(clickVisibleEnabledQuickItem(fixture.child(QStringLiteral("closeSaveButton"))));
     QTRY_VERIFY_WITH_TIMEOUT(!fixture.window->isVisible(), 10000);
     QVERIFY(!fixture.view_model->documentEdited());
     QVERIFY(documentBytes(path).contains("newer revision"));
@@ -686,7 +705,7 @@ void ShellDocumentCloseTest::conflictRecoveryCopySurvivesCloseCancelAndIsCleared
                           &caret::LayoutViewModel::documentFileOperationFinished);
     QVERIFY(operations.isValid());
     fixture.window->close();
-    QVERIFY(fixture.click(QStringLiteral("closeSaveButton")));
+    QVERIFY(clickVisibleEnabledQuickItem(fixture.child(QStringLiteral("closeSaveButton"))));
     QObject* conflict = fixture.child(QStringLiteral("saveConflictDialog"));
     QVERIFY(conflict != nullptr);
     QTRY_VERIFY_WITH_TIMEOUT(conflict->property("visible").toBool(), 10000);

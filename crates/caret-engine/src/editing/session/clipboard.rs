@@ -140,7 +140,11 @@ impl Session {
             TextMap::new(&current)?.snap_to_grapheme_boundary(current_offset, Affinity::Downstream);
         let last_id = current.id.clone();
         paragraphs.push(current);
-        if !replace_paragraph_with_many(&mut self.document.body, &location, &mut paragraphs) {
+        if !replace_paragraph_with_many(
+            &mut std::sync::Arc::make_mut(&mut self.document).body,
+            &location,
+            &mut paragraphs,
+        ) {
             return Err(EditError::UnknownParagraph(anchor.paragraph_id.to_string()));
         }
         self.rebuild_paragraph_topology();

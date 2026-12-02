@@ -1204,7 +1204,10 @@ fn body_inline_format_keeps_rejecting_unknown_text_flow_extensions() {
         ..start.clone()
     };
     select(&mut session, start, end);
-    let Some(Block::Paragraph(paragraph)) = session.document.body.first_mut() else {
+    let Some(Block::Paragraph(paragraph)) = std::sync::Arc::make_mut(&mut session.document)
+        .body
+        .first_mut()
+    else {
         panic!("body paragraph is missing");
     };
     let Some(ParagraphContent::Text(text)) = paragraph.inlines.first_mut() else {
@@ -1243,7 +1246,10 @@ fn run_property_format_rejects_body_text_flow_extensions_atomically() {
         ..start.clone()
     };
     select(&mut session, start, end);
-    let Some(Block::Paragraph(paragraph)) = session.document.body.first_mut() else {
+    let Some(Block::Paragraph(paragraph)) = std::sync::Arc::make_mut(&mut session.document)
+        .body
+        .first_mut()
+    else {
         panic!("body paragraph is missing");
     };
     let Some(ParagraphContent::Text(text)) = paragraph.inlines.first_mut() else {

@@ -270,9 +270,12 @@ fn enter_source_edit(session: &mut Session, direction: Direction) -> Result<(), 
                             return Err(EditError::InvalidPosition);
                         };
                         projected.id = value.id.clone();
-                        let Some(Block::Align(target)) = session.document.body.iter_mut().find(
-                            |block| matches!(block, Block::Align(align) if align.id == value.id),
-                        ) else {
+                        let Some(Block::Align(target)) = std::sync::Arc::make_mut(
+                            &mut session.document,
+                        )
+                        .body
+                        .iter_mut()
+                        .find(|block| matches!(block, Block::Align(align) if align.id == value.id)) else {
                             return Err(EditError::InvalidPosition);
                         };
                         *target = projected;
@@ -573,8 +576,7 @@ fn append_test_literal_symbol(session: &mut Session, text: &str) -> Result<(), E
         (paragraph_id.clone(), math_id.clone())
     };
     let first_character = text.chars().next().ok_or(EditError::InvalidPosition)?;
-    let paragraph = session
-        .document
+    let paragraph = std::sync::Arc::make_mut(&mut session.document)
         .body
         .iter_mut()
         .find_map(|block| match block {
@@ -607,7 +609,10 @@ fn mutate_active_math_text_flow(
     session: &mut Session,
     mutate: impl FnOnce(&mut caret_doc::TextFlow) -> Result<(), EditError>,
 ) -> Result<(), EditError> {
-    let Some(Block::Equation(equation)) = session.document.body.first_mut() else {
+    let Some(Block::Equation(equation)) = std::sync::Arc::make_mut(&mut session.document)
+        .body
+        .first_mut()
+    else {
         panic!("test should use an equation block");
     };
     let Some(text) = equation

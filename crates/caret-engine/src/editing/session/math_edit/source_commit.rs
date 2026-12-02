@@ -165,9 +165,11 @@ impl Session {
         let before_visual_affinity = self.selection_visual_affinity;
         let before_anchor_visual_affinity = self.selection_anchor_visual_affinity;
         let before_state_id = self.history_state_id;
-        let blocks =
-            caret_structure::block_list_by_container_mut(&mut self.document.body, &container)
-                .ok_or(EditError::InvalidPosition)?;
+        let blocks = caret_structure::block_list_by_container_mut(
+            &mut std::sync::Arc::make_mut(&mut self.document).body,
+            &container,
+        )
+        .ok_or(EditError::InvalidPosition)?;
         let removed = blocks.remove(index);
         blocks.extend(after.iter().cloned());
         self.clear_math_edit();
@@ -649,9 +651,11 @@ impl Session {
         let next_edit = committed_source_edit(change.edit, change.cursor, source_projection);
         let (container, index) = find_block_container_path(&self.document.body, block_id)
             .ok_or(EditError::InvalidPosition)?;
-        let blocks =
-            caret_structure::block_list_by_container_mut(&mut self.document.body, &container)
-                .ok_or(EditError::InvalidPosition)?;
+        let blocks = caret_structure::block_list_by_container_mut(
+            &mut std::sync::Arc::make_mut(&mut self.document).body,
+            &container,
+        )
+        .ok_or(EditError::InvalidPosition)?;
         let slot = blocks.get_mut(index).ok_or(EditError::InvalidPosition)?;
         let before = std::mem::replace(slot, block.clone());
         self.text_map_cache.clear();

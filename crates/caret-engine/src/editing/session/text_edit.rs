@@ -43,13 +43,16 @@ impl Session {
                 .ok_or_else(|| EditError::UnknownParagraph(anchor.paragraph_id.to_string()))?;
             let title_merge = if anchor.offset == 0 && direction == Direction::Backward {
                 let previous = merge_paragraph_after_empty_section_into_title(
-                    &mut self.document.body,
+                    &mut std::sync::Arc::make_mut(&mut self.document).body,
                     &location,
                 )?;
                 if previous.is_some() {
                     previous
                 } else {
-                    merge_section_body_into_title(&mut self.document.body, &location)?
+                    merge_section_body_into_title(
+                        &mut std::sync::Arc::make_mut(&mut self.document).body,
+                        &location,
+                    )?
                 }
             } else {
                 None
@@ -92,7 +95,7 @@ impl Session {
                     left_len,
                     result_boundaries,
                 }) = merge_adjacent_paragraph(
-                    &mut self.document.body,
+                    &mut std::sync::Arc::make_mut(&mut self.document).body,
                     &location,
                     Direction::Backward,
                 )?
@@ -130,7 +133,7 @@ impl Session {
                     left_len,
                     result_boundaries,
                 }) = merge_adjacent_paragraph(
-                    &mut self.document.body,
+                    &mut std::sync::Arc::make_mut(&mut self.document).body,
                     &location,
                     Direction::Forward,
                 )?
