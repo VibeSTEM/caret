@@ -310,6 +310,58 @@ void ShellLoadTest::autoScrollTextRepeatsWithTheDocumentedPauseCycle() {
              qPrintable(QStringLiteral("Reset pause: %1 ms").arg(reset_pause)));
 }
 
+void ShellLoadTest::settingsDialogDuplicateActionsPreserveStateNotifications() {
+    caret::SettingsDialogController controller;
+    QSignalSpy state_changes(&controller, &caret::SettingsDialogController::stateChanged);
+    QSignalSpy opened(&controller, &caret::SettingsDialogController::opened);
+    QSignalSpy closed(&controller, &caret::SettingsDialogController::closed);
+    QVERIFY(state_changes.isValid());
+    QVERIFY(opened.isValid());
+    QVERIFY(closed.isValid());
+
+    controller.open();
+    controller.open();
+    QTRY_COMPARE(controller.state(), caret::SettingsDialogController::Editing);
+    QCOMPARE(opened.size(), 1);
+    QCOMPARE(state_changes.size(), 1);
+
+    controller.cancel();
+    controller.cancel();
+    QTRY_COMPARE(controller.state(), caret::SettingsDialogController::Closed);
+    QCOMPARE(state_changes.size(), 2);
+    QCOMPARE(opened.size(), 1);
+    QCOMPARE(closed.size(), 1);
+}
+
+void ShellLoadTest::settingsDialogOpenReadsDependenciesAtTransitionTime() {
+#ifdef CARET_ENABLE_APP
+    QTemporaryDir directory;
+    QVERIFY(directory.isValid());
+    const QByteArray path = directory.filePath(QStringLiteral("settings.json")).toUtf8();
+    auto runtime = caret::ffi::new_settings_runtime(
+        rust::String(path.constData(), static_cast<std::size_t>(path.size())));
+    QVERIFY(caret::install_settings_runtime(std::move(runtime)));
+#endif
+    caret::SettingsDialogController controller;
+    caret::PreferencesViewModel preferences;
+#ifdef CARET_ENABLE_APP
+    QVERIFY(preferences.setCaretBlinkEnabled(false));
+#else
+    QVERIFY(!preferences.refresh());
+    QVERIFY(!preferences.error().isEmpty());
+#endif
+    controller.open();
+    controller.setPreferences(&preferences);
+    QTRY_COMPARE(controller.state(), caret::SettingsDialogController::Editing);
+    QCOMPARE(controller.draftCaretBlinkEnabled(), preferences.caretBlinkEnabled());
+    QCOMPARE(controller.error(), preferences.error());
+    controller.cancel();
+    QTRY_COMPARE(controller.state(), caret::SettingsDialogController::Closed);
+#ifdef CARET_ENABLE_APP
+    QVERIFY(preferences.setCaretBlinkEnabled(true));
+#endif
+}
+
 void ShellLoadTest::settingsDialogDraftCancelAndFailure() {
     caret::PreferencesViewModel preferences;
     caret::SettingsDialogController controller;
@@ -665,6 +717,7 @@ void ShellLoadTest::settingsSelectionUpdatesThemeLanguageAndPersistsAtomically()
     QCOMPARE(QCoreApplication::translate("SettingsDialog", "Settings"), QStringLiteral("設定"));
 
     controller.editLanguage(QStringLiteral("zh-Hant"));
+    QTRY_COMPARE(controller.state(), caret::SettingsDialogController::Editing);
     controller.editThemeId(QStringLiteral("unsupported"));
     controller.apply();
     QTRY_COMPARE(controller.state(), caret::SettingsDialogController::Failed);

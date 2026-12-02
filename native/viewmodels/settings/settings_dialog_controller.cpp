@@ -8,6 +8,7 @@
 #include "preferences_view_model.hpp"
 #include "settings_view_model.hpp"
 #include <QState>
+#include <QStateMachine>
 #include <QString>
 #include <qobject.h>
 #include <qtmetamacros.h>
@@ -15,12 +16,13 @@
 
 namespace caret {
 
-SettingsDialogController::SettingsDialogController(QObject* parent) : QObject(parent) {
-    auto* closed_state = new QState(&m_machine);
-    auto* editing_state = new QState(&m_machine);
-    auto* applying_state = new QState(&m_machine);
-    auto* failed_state = new QState(&m_machine);
-    m_machine.setInitialState(closed_state);
+SettingsDialogController::SettingsDialogController(QObject* parent)
+    : QObject(parent), m_machine(std::make_unique<QStateMachine>()) {
+    auto* closed_state = new QState(m_machine.get());
+    auto* editing_state = new QState(m_machine.get());
+    auto* applying_state = new QState(m_machine.get());
+    auto* failed_state = new QState(m_machine.get());
+    m_machine->setInitialState(closed_state);
     closed_state->addTransition(this, &SettingsDialogController::openRequested, editing_state);
     for (QState* editable : {editing_state, failed_state}) {
         editable->addTransition(this, &SettingsDialogController::applyRequested, applying_state);
@@ -36,14 +38,16 @@ SettingsDialogController::SettingsDialogController(QObject* parent) : QObject(pa
         enterState(Applying);
         submitDraft();
     });
-    connect(&m_machine, &QStateMachine::started, this, [this]() {
+    connect(m_machine.get(), &QStateMachine::started, this, [this]() {
         if (m_open_when_ready) {
             m_open_when_ready = false;
             open();
         }
     });
-    m_machine.start();
+    m_machine->start();
 }
+
+SettingsDialogController::~SettingsDialogController() = default;
 
 void SettingsDialogController::setPreferences(PreferencesViewModel* preferences) {
     if (m_preferences == preferences || m_state != Closed) {
@@ -68,7 +72,7 @@ void SettingsDialogController::setSettingsObject(QObject* settings) {
 }
 
 void SettingsDialogController::open() {
-    if (!m_machine.isRunning()) {
+    if (!m_machine->isRunning()) {
         m_open_when_ready = true;
         return;
     }

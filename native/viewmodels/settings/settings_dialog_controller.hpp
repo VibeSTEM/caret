@@ -8,10 +8,12 @@
 #include "preferences_view_model.hpp"
 #include <QObject>
 #include <QPointer>
-#include <QStateMachine>
 #include <QString>
 #include <QtQml/qqmlregistration.h>
 #include <cstdint>
+#include <memory>
+
+class QStateMachine;
 
 namespace caret {
 
@@ -35,6 +37,7 @@ class SettingsDialogController : public QObject {
     Q_ENUM(State)
 
     explicit SettingsDialogController(QObject* parent = nullptr);
+    ~SettingsDialogController() override;
     [[nodiscard]] QObject* preferencesObject() const { return m_preferences; }
     void setPreferencesObject(QObject* preferences);
     void setPreferences(PreferencesViewModel* preferences);
@@ -78,7 +81,7 @@ class SettingsDialogController : public QObject {
     void submitDraft();
     void setError(QString error);
 
-    QStateMachine m_machine;
+    std::unique_ptr<QStateMachine> m_machine;
     QPointer<PreferencesViewModel> m_preferences;
     QPointer<QObject> m_settings;
     State m_state = Closed;

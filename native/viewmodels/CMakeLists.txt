@@ -66,4 +66,7 @@ target_include_directories(
   caret_viewmodels
   PUBLIC document settings theme "${CMAKE_CURRENT_SOURCE_DIR}/.."
   PRIVATE "${CMAKE_CURRENT_BINARY_DIR}/generated")
-target_link_libraries(caret_viewmodels PUBLIC Qt6::Concurrent Qt6::Core Qt6::Qml Qt6::StateMachine)
+target_link_libraries(
+  caret_viewmodels
+  PUBLIC Qt6::Concurrent Qt6::Core Qt6::Gui Qt6::Qml
+  PRIVATE Qt6::StateMachine)
