@@ -7,6 +7,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::{Display, Formatter};
 use std::sync::Arc;
 
+#[cfg(test)]
 use caret_dsl_core::{EvaluatedValue, evaluate_theme, evaluate_variables};
 
 mod schema;
@@ -42,6 +43,31 @@ pub enum ThemeTokenValue {
     Boolean(bool),
 }
 
+/// 构建期生成目录和主题校验器共用的紧凑类型化值。
+#[derive(Debug, Clone, PartialEq)]
+pub(super) enum ThemeLiteral {
+    #[allow(dead_code)] // 当前内置目录没有布尔 token，生成类型仍覆盖 DSL 的完整值类型。
+    Bool(bool),
+    Int(i64),
+    Real(f64),
+    String(String),
+    #[allow(dead_code)] // 资源值在主题 schema 中始终拒绝，但需保留原解析器的无效类型语义。
+    Resource(String),
+}
+
+#[cfg(test)]
+impl From<EvaluatedValue> for ThemeLiteral {
+    fn from(value: EvaluatedValue) -> Self {
+        match value {
+            EvaluatedValue::Bool(value) => Self::Bool(value),
+            EvaluatedValue::Int(value) => Self::Int(value),
+            EvaluatedValue::Real(value) => Self::Real(value),
+            EvaluatedValue::String(value) => Self::String(value),
+            EvaluatedValue::Resource(value) => Self::Resource(value),
+        }
+    }
+}
+
 /// 已完整合并并校验的主题快照。
 #[derive(Debug, Clone, PartialEq)]
 pub struct ThemeSnapshot {
@@ -72,8 +98,9 @@ pub struct ThemeService {
 }
 
 impl ThemeService {
-    /// 解析 GUI 基线和内置主题，并显式选择默认主题；任一输入非法时不返回部分服务。
-    pub fn new(
+    /// 仅供测试解析源文档，用于校验用例与目录等价性检查。
+    #[cfg(test)]
+    fn from_sources(
         gui_source: &str,
         theme_sources: impl IntoIterator<Item = (String, String)>,
         default_theme_id: &str,
@@ -98,20 +125,34 @@ impl ThemeService {
             parsed_themes.push((id, values));
         }
 
-        let baseline_entries = baseline.iter().collect::<Vec<_>>();
-        let override_refs = parsed_themes
+        let baseline_entries = baseline
             .iter()
-            .map(|(id, values)| (id.as_str(), values.iter().collect::<Vec<_>>()))
+            .map(|(key, value)| (key, ThemeLiteral::from(value.clone())))
             .collect::<Vec<_>>();
-        Self::assemble_themes(&baseline_entries, &override_refs, default_theme_id)
+        let theme_entries = parsed_themes
+            .iter()
+            .map(|(id, values)| {
+                (
+                    id.as_str(),
+                    values
+                        .iter()
+                        .map(|(key, value)| (key, ThemeLiteral::from(value.clone())))
+                        .collect::<Vec<_>>(),
+                )
+            })
+            .collect::<Vec<_>>();
+        Self::assemble_themes(&baseline_entries, &theme_entries, default_theme_id)
     }
 
     fn assemble_themes(
-        baseline_entries: &[(&str, &EvaluatedValue)],
-        theme_entries: &[(&str, Vec<(&str, &EvaluatedValue)>)],
+        baseline_entries: &[(&str, ThemeLiteral)],
+        theme_entries: &[(&str, Vec<(&str, ThemeLiteral)>)],
         default_theme_id: &str,
     ) -> Result<Self, ThemeError> {
-        let baseline = validate_entries(baseline_entries.iter().copied(), true)?;
+        let baseline = validate_entries(
+            baseline_entries.iter().map(|(key, value)| (*key, value)),
+            true,
+        )?;
         let mut themes = BTreeMap::new();
 
         for (id, overrides_entries) in theme_entries {
@@ -122,7 +163,10 @@ impl ThemeService {
                     detail: format!("theme id '{id}' is repeated"),
                 });
             }
-            let overrides = validate_entries(overrides_entries.iter().copied(), false)?;
+            let overrides = validate_entries(
+                overrides_entries.iter().map(|(key, value)| (*key, value)),
+                false,
+            )?;
             let mut merged = baseline.clone();
             merged.extend(overrides);
             themes.insert(
@@ -242,7 +286,7 @@ fn validate_theme_id(id: &str) -> Result<(), ThemeError> {
 }
 
 fn validate_entries<'a>(
-    evaluated: impl IntoIterator<Item = (&'a str, &'a EvaluatedValue)>,
+    evaluated: impl IntoIterator<Item = (&'a str, &'a ThemeLiteral)>,
     require_complete: bool,
 ) -> Result<BTreeMap<String, ThemeToken>, ThemeError> {
     let specs = THEME_TOKEN_SPECS
@@ -291,7 +335,7 @@ fn validate_entries<'a>(
 
 fn validate_value(
     key: &str,
-    value: &EvaluatedValue,
+    value: &ThemeLiteral,
     spec: &ThemeTokenSpec,
 ) -> Result<ThemeTokenValue, ThemeError> {
     let invalid_type = || ThemeError {
@@ -309,86 +353,45 @@ fn validate_value(
         ),
     };
     let token = match (spec.kind, value) {
-        (ThemeTokenKind::Color, EvaluatedValue::String(color)) if valid_color(color) => {
+        (ThemeTokenKind::Color, ThemeLiteral::String(color)) if valid_color(color) => {
             ThemeTokenValue::Color(color.clone())
         }
-        (ThemeTokenKind::Color, EvaluatedValue::String(_)) => {
+        (ThemeTokenKind::Color, ThemeLiteral::String(_)) => {
             return Err(ThemeError {
                 code: "theme.invalid_color",
                 detail: format!("token '{key}' is not a supported color"),
             });
         }
-        (ThemeTokenKind::Integer, EvaluatedValue::Int(number)) => {
+        (ThemeTokenKind::Integer, ThemeLiteral::Int(number)) => {
             let number_as_real = *number as f64;
             if !(spec.minimum..=spec.maximum).contains(&number_as_real) {
                 return Err(invalid_range(number_as_real));
             }
             ThemeTokenValue::Integer(*number)
         }
-        (ThemeTokenKind::Real, EvaluatedValue::Real(number)) => {
+        (ThemeTokenKind::Real, ThemeLiteral::Real(number)) => {
             if !number.is_finite() || !(spec.minimum..=spec.maximum).contains(number) {
                 return Err(invalid_range(*number));
             }
             ThemeTokenValue::Real(*number)
         }
-        (ThemeTokenKind::Boolean, EvaluatedValue::Bool(value)) => ThemeTokenValue::Boolean(*value),
+        (ThemeTokenKind::Boolean, ThemeLiteral::Bool(value)) => ThemeTokenValue::Boolean(*value),
         _ => return Err(invalid_type()),
     };
     Ok(token)
 }
 
-#[cfg(any(miri, test))]
-mod prebuilt {
-    use caret_dsl_core::EvaluatedValue;
-    include!(concat!(env!("OUT_DIR"), "/miri_builtin_themes.rs"));
-}
-
-#[cfg(any(miri, test))]
-fn prebuilt_builtin_theme_service() -> Result<ThemeService, ThemeError> {
-    let baseline = prebuilt::prebuilt_baseline_entries();
-    let themes = prebuilt::prebuilt_theme_entries();
-    let baseline_refs = baseline
-        .iter()
-        .map(|(key, value)| (*key, value))
-        .collect::<Vec<_>>();
-    let theme_refs = themes
-        .iter()
-        .map(|(id, entries)| {
-            (
-                *id,
-                entries
-                    .iter()
-                    .map(|(key, value)| (*key, value))
-                    .collect::<Vec<_>>(),
-            )
-        })
-        .collect::<Vec<_>>();
-    ThemeService::assemble_themes(&baseline_refs, &theme_refs, DEFAULT_THEME_ID)
+mod builtin_catalog {
+    use super::ThemeLiteral;
+    include!(concat!(env!("OUT_DIR"), "/builtin_theme_catalog.rs"));
 }
 
 /// 用仓库里的基线和 light/dark 主题构造服务。源文件就是 QML 资源，不另写默认值。
-/// Miri 不支持 pest/stacker 外部汇编栈指针，因此在 `cfg(miri)` 下改用构建期预求值快照并走同一校验管线。
-#[cfg(not(miri))]
+/// 主题源只在构建期解析，应用运行时统一校验生成的数据。
 pub fn builtin_theme_service() -> Result<ThemeService, ThemeError> {
-    ThemeService::new(
-        include_str!("../../../../qml/Themes/gui-default.pa"),
-        [
-            (
-                "light".to_owned(),
-                include_str!("../../../../qml/Themes/light.pa").to_owned(),
-            ),
-            (
-                "dark".to_owned(),
-                include_str!("../../../../qml/Themes/dark.pa").to_owned(),
-            ),
-        ],
-        DEFAULT_THEME_ID,
-    )
-}
-
-#[cfg(miri)]
-pub fn builtin_theme_service() -> Result<ThemeService, ThemeError> {
-    prebuilt_builtin_theme_service()
+    let baseline = builtin_catalog::builtin_baseline_entries();
+    let themes = builtin_catalog::builtin_theme_entries();
+    ThemeService::assemble_themes(&baseline, &themes, DEFAULT_THEME_ID)
 }
 
 /// 返回供桌面入口注入 QML 的完整主题目录快照。

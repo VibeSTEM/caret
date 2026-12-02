@@ -12,17 +12,17 @@ use caret_dsl_core::{EvaluatedValue, evaluate_theme, evaluate_variables};
 
 fn write_value(out: &mut String, value: &EvaluatedValue) -> Result<(), Box<dyn Error>> {
     match value {
-        EvaluatedValue::Bool(flag) => write!(out, "EvaluatedValue::Bool({flag})")?,
-        EvaluatedValue::Int(number) => write!(out, "EvaluatedValue::Int({number}_i64)")?,
+        EvaluatedValue::Bool(flag) => write!(out, "ThemeLiteral::Bool({flag})")?,
+        EvaluatedValue::Int(number) => write!(out, "ThemeLiteral::Int({number}_i64)")?,
         EvaluatedValue::Real(number) => {
             if !number.is_finite() {
                 return Err("内置主题包含非有限浮点数".into());
             }
-            write!(out, "EvaluatedValue::Real({number:?}_f64)")?;
+            write!(out, "ThemeLiteral::Real({number:?}_f64)")?;
         }
-        EvaluatedValue::String(text) => write!(out, "EvaluatedValue::String({text:?}.to_owned())")?,
+        EvaluatedValue::String(text) => write!(out, "ThemeLiteral::String({text:?}.to_owned())")?,
         EvaluatedValue::Resource(text) => {
-            write!(out, "EvaluatedValue::Resource({text:?}.to_owned())")?;
+            write!(out, "ThemeLiteral::Resource({text:?}.to_owned())")?;
         }
     }
     Ok(())
@@ -67,17 +67,17 @@ fn main() -> Result<(), Box<dyn Error>> {
     let dark = evaluate_theme(&dark_source).map_err(|diag| diag.to_string())?;
 
     let mut generated = String::from(
-        "pub(super) fn prebuilt_baseline_entries() -> Vec<(&'static str, EvaluatedValue)> {\n    vec![\n",
+        "pub(super) fn builtin_baseline_entries() -> Vec<(&'static str, ThemeLiteral)> {\n    vec![\n",
     );
     write_entries(&mut generated, gui.iter())?;
     generated.push_str(
-        "    ]\n}\n\npub(super) fn prebuilt_theme_entries() -> Vec<(&'static str, Vec<(&'static str, EvaluatedValue)>)> {\n    vec![\n        (\"light\", vec![\n",
+        "    ]\n}\n\npub(super) fn builtin_theme_entries() -> Vec<(&'static str, Vec<(&'static str, ThemeLiteral)>)> {\n    vec![\n        (\"light\", vec![\n",
     );
     write_entries(&mut generated, light.iter())?;
     generated.push_str("        ]),\n        (\"dark\", vec![\n");
     write_entries(&mut generated, dark.iter())?;
     generated.push_str("        ]),\n    ]\n}\n");
 
-    fs::write(out_dir.join("miri_builtin_themes.rs"), generated)?;
+    fs::write(out_dir.join("builtin_theme_catalog.rs"), generated)?;
     Ok(())
 }

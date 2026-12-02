@@ -68,7 +68,7 @@ cargo performance
 cargo quality
 ```
 
-`cargo ub-check` 解释执行 `caret-app` 库测试及选定的纯 Rust DSL 测试（由 `caret-app`/`caret-dsl-core` 影响的 PR 亦会条件触发 Miri 检查）。`ThemeService` 在 `cfg(miri)` 下使用编译期从内置 `.pa` 预构建的主题快照替身，使设置/主题与纯逻辑测试直接在 Miri 下运行，不改变正常构建与解析。其余确实必须调用 Miri 不支持的系统字体 FFI（如 `FontCatalog::system()`）、直接调用 `pest/stacker` 解析器或启动子进程的 `caret-app` 用例使用 `#[cfg_attr(miri, ignore = "具体原因")]` 标记并保留普通测试执行，且受 `caret-app` Miri ignore 数量只降不升防线约束。
+`cargo ub-check` 解释执行 `caret-app` 库测试及选定的纯 Rust DSL 测试（由 `caret-app`/`caret-dsl-core` 影响的 PR 亦会条件触发 Miri 检查）。`ThemeService` 在所有构建中都使用构建期从内置 `.pa` 解析并生成的主题目录，再通过同一校验管线创建快照；Miri 与普通运行时共享这一路径。主题 parser 只用于构建与测试，parser 对生成目录的一致性测试在 Miri 下忽略。其余确实必须调用 Miri 不支持的系统字体 FFI（如 `FontCatalog::system()`）、直接调用 `pest/stacker` 解析器或启动子进程的 `caret-app` 用例使用 `#[cfg_attr(miri, ignore = "具体原因")]` 标记并保留普通测试执行，且受 `caret-app` Miri ignore 数量只降不升防线约束。
 
 `cargo lint` 包含 Clippy、未使用依赖、CMake 格式与 lint、Rust/CMake 分层、qmllint、clang-tidy、include-cleaner 和 cppcheck。Objective-C++ 仅在 macOS 检查。`clang-tidy` 与 `include-cleaner` 对增量改动按反向 include 依赖和生成头消费者收窄翻译单元，启用预处理与配置哈希结果缓存（`CARET_CLANG_TIDY_CACHE_DIR`，PR 只读、`main` 保存），并按 `available_parallelism()` 并发执行。`cargo sanitize --profile asan-ubsan|asan|tsan` 支持 PR 按 native 影响路径定向执行 Linux ASan+UBSan（无参数时保留 Nightly 完整矩阵）。`cargo test --locked -p caret-tests --test native` 是单独的 native 聚合；CI 可通过 `CARET_TEST_CTEST_LABELS` 选择 CTest 标签，空匹配会失败。`CARET_TEST_QML_LINT=false` 仅供同 job 内先跑独立 qmllint 步骤后再调 `native` 测试时跳过重复扫描，本地默认仍检查。
 

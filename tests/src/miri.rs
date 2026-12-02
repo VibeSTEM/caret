@@ -237,8 +237,8 @@ fn two() {}
             if file.ends_with("settings/theme/tests.rs") {
                 assert_eq!(
                     count,
-                    7,
-                    "{} 应精确保留 7 处直接 ThemeService::new Miri ignore",
+                    5,
+                    "{} 仅应忽略直接调用测试专用 parser 的 5 个 Miri 用例",
                     file.display()
                 );
             }
