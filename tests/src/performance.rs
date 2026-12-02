@@ -34,30 +34,49 @@ impl Shard {
     }
 }
 
-/// 按耗时权重交错排列，使 `--shard 1/3..3/3` 自动将重型 1M 基准分入不同分片。
-const RUST_CPU_BENCHES: &[(&str, &str)] = &[
-    ("caret-engine", "novel_document_criterion"),
-    ("caret-app", "document_view_input_criterion"),
-    ("caret-app", "document_open_delete_criterion"),
-    ("caret-layout", "layout_criterion"),
-    ("caret-engine", "table_layout_criterion"),
-    ("caret-app", "document_history_save_criterion"),
-    ("caret-engine", "math_edit_criterion"),
-    ("caret-engine", "document_position_criterion"),
-    ("caret-dsl-core", "dsl_core_criterion"),
+/// Package、目标和墙钟秒数，取自 Nightly 46903416414 的目标运行日志。
+/// 权重包括基准准备和 Criterion 测量时间，编译和 runner 排队另计。
+const RUST_CPU_BENCHES: &[(&str, &str, u32)] = &[
+    ("caret-engine", "novel_document_criterion", 375),
+    ("caret-app", "document_view_input_criterion", 105),
+    ("caret-app", "document_open_delete_criterion", 322),
+    ("caret-layout", "layout_criterion", 83),
+    ("caret-engine", "table_layout_criterion", 62),
+    ("caret-app", "document_history_save_criterion", 739),
+    ("caret-engine", "math_edit_criterion", 240),
+    ("caret-engine", "document_position_criterion", 22),
+    ("caret-dsl-core", "dsl_core_criterion", 29),
 ];
 
 fn rust_cpu_benches_for_shard(shard: Option<Shard>) -> Vec<(&'static str, &'static str)> {
-    match shard {
-        None => RUST_CPU_BENCHES.to_vec(),
-        Some(Shard { index, total }) => RUST_CPU_BENCHES
-            .iter()
-            .copied()
-            .enumerate()
-            .filter(|(pos, _)| pos % total == index - 1)
-            .map(|(_, entry)| entry)
-            .collect(),
+    let mut benches = RUST_CPU_BENCHES.to_vec();
+    let Some(Shard { index, total }) = shard else {
+        return benches
+            .into_iter()
+            .map(|(package, target, _)| (package, target))
+            .collect();
+    };
+    let shard_count = total.min(benches.len());
+    if index > shard_count {
+        return Vec::new();
     }
+    benches.sort_by_key(|&(_, _, duration)| std::cmp::Reverse(duration));
+    let mut shard_durations = vec![0; shard_count];
+    let mut selected = Vec::new();
+    for (package, target, duration) in benches {
+        let Some((shard_index, shard_duration)) = shard_durations
+            .iter_mut()
+            .enumerate()
+            .min_by_key(|(_, elapsed)| **elapsed)
+        else {
+            break;
+        };
+        *shard_duration += duration;
+        if shard_index + 1 == index {
+            selected.push((package, target));
+        }
+    }
+    selected
 }
 
 #[derive(Debug, Default, PartialEq, Eq)]
@@ -309,8 +328,48 @@ mod tests {
         }
         assert_eq!(
             union,
-            RUST_CPU_BENCHES.iter().copied().collect::<BTreeSet<_>>()
+            rust_cpu_benches_for_shard(None).into_iter().collect()
         );
         Ok(())
+    }
+
+    #[test]
+    fn three_shards_split_the_million_character_benchmarks() {
+        let heavy_benches = [
+            "document_history_save_criterion",
+            "novel_document_criterion",
+            "document_open_delete_criterion",
+        ];
+        for index in 1..=3 {
+            let benches = rust_cpu_benches_for_shard(Some(Shard { index, total: 3 }));
+            assert_eq!(
+                benches
+                    .iter()
+                    .filter(|(_, bench)| heavy_benches.contains(bench))
+                    .count(),
+                1,
+                "shard {index}/3: {benches:?}",
+            );
+        }
+    }
+
+    #[test]
+    fn weighted_shards_keep_the_predicted_wall_times_close() {
+        let weights: std::collections::BTreeMap<_, _> = RUST_CPU_BENCHES
+            .iter()
+            .map(|&(package, target, duration)| ((package, target), duration))
+            .collect();
+        let durations = [1, 2, 3].map(|index| {
+            rust_cpu_benches_for_shard(Some(Shard { index, total: 3 }))
+                .into_iter()
+                .map(|bench| weights[&bench])
+                .sum::<u32>()
+        });
+        let [shortest, _, longest] = {
+            let mut sorted = durations;
+            sorted.sort_unstable();
+            sorted
+        };
+        assert!(longest - shortest <= 150, "{durations:?}");
     }
 }

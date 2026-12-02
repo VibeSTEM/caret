@@ -3,7 +3,9 @@ name: Nightly diagnostics
 
 on:
   schedule:
-    - cron: "23 17 * * *" # 避开整点队列峰值；每天 UTC 17:23 / 上海 01:23
+    # GitHub 可能延迟 schedule。用 Actions run 的 created_at 和 run_started_at
+    # 分别与计划 UTC 17:23（上海次日 01:23）比较，记录触发和执行偏差。
+    - cron: "23 17 * * *"
   workflow_dispatch:
 
 permissions:
@@ -345,7 +347,8 @@ jobs:
             sha256sum "$report_dir/font-manifest.txt"
             printf 'started_at_utc=%s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)"
             cargo performance rust cpu --samples 31 --shard "${{ matrix.shard }}"
-            if [ "${{ matrix.shard }}" = "1/3" ]; then
+            # 将额外的 DSL CLI 测量放在基准权重较轻的分片。
+            if [ "${{ matrix.shard }}" = "2/3" ]; then
               cargo build --locked -p caret-dslc
               cargo build --locked --release -p caret-dslc
               cargo hyperfine --runs 30 --warmup 5 \

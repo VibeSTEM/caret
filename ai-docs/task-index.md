@@ -1,6 +1,6 @@
 # Task 索引
 
-更新日期：2026-12-02。非平凡改动先从[模板](task/_template.md)建 task，在本索引登记，然后再动代码。行为规格在[架构](architecture/README.md)和[规范](standards/README.md)。2026-10-25 删去未执行的旧队列，现行任务从 001 重新编号。
+更新日期：2026-12-03。非平凡改动先从[模板](task/_template.md)建 task，在本索引登记，然后再动代码。行为规格在[架构](architecture/README.md)和[规范](standards/README.md)。2026-10-25 删去未执行的旧队列，现行任务从 001 重新编号。
 
 ## 使用方式
 
@@ -162,5 +162,6 @@
 | 128 | 质量清理 | [文档往返、格内粘贴与保存完成协议](task/128-health-followup.md) | P1 | 021、037、085、106、127 | M | done |
 | 129 | 性能 | [长文档保存与输入法性能](task/129-editor-save-and-ime-performance.md) | P2 | 030、041、128 | S | done |
 | 130 | 质量清理 | [关窗保存、交互测试代际与 IME 复制](task/130-health-followup.md) | P1 | 030、094、129 | M | done |
+| 136 | CI | [按实测耗时平衡 Nightly 基准分片](task/136-weighted-nightly-performance-shards.md) | P2 | 122 | S | implemented |
 
 分类描述任务主题；里程碑和实施边界写在对应任务中。任务拆分、状态变更及执行记录以各任务文档为准。
