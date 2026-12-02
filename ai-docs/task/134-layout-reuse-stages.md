@@ -1,6 +1,6 @@
 # 134 — 拆分文档排版复用阶段
 
-- 状态：implemented
+- 状态：done
 - 依赖：096
 - 优先级：P1
 - 创建 / 更新：2026-12-03 / 2026-12-03
@@ -26,14 +26,15 @@
 ## 验收标准
 
 - [x] 实现符合上述范围，现有调用方行为有验证证据。
-- [ ] 布局与增量复用测试、workspace Clippy。
+- [x] 布局与增量复用测试、workspace Clippy。
 
 ## 验证计划与结果
 
 | 日期 | 环境 / 命令 | 预期 | 实际结果 |
 | --- | --- | --- | --- |
 | 2026-12-03 | `cargo test --offline --locked -p caret-engine reuse` | 既有布局复用与回退通过 | 8 项通过。 |
-| 2026-12-03 | `cargo clippy --offline --locked -p caret-engine --lib -- -D warnings` | 引擎 lint 通过 | 通过。待集成后重跑 workspace Clippy。 |
+| 2026-12-03 | `cargo clippy --offline --locked -p caret-engine --lib -- -D warnings` | 引擎 lint 通过 | 通过。 |
+| 2026-12-03 | `cargo clippy --offline --locked --workspace --all-targets -- -D warnings` | 工作区检查 | 通过。 |
 
 ## 风险与回退
 

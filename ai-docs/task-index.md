@@ -165,7 +165,7 @@
 | 131 | 依赖 | [标准库文件锁与传递依赖审计](task/131-standard-file-locks.md) | P1 | — | S | done |
 | 132 | 基准 | [收窄 Criterion 默认依赖](task/132-criterion-minimal-features.md) | P2 | 041 | S | done |
 | 133 | Qt | [收窄设置对话框的 Qt StateMachine 依赖](task/133-settings-dialog-state.md) | P2 | 039 | S | done |
-| 134 | 架构 | [拆分文档排版复用阶段](task/134-layout-reuse-stages.md) | P1 | 096 | M | implemented |
+| 134 | 架构 | [拆分文档排版复用阶段](task/134-layout-reuse-stages.md) | P1 | 096 | M | done |
 | 135 | 测试 | [按行为拆分三处超长 Rust 单测](task/135-split-large-unit-tests.md) | P2 | 093 | M | done |
 | 136 | CI | [按实测耗时平衡 Nightly 基准分片](task/136-weighted-nightly-performance-shards.md) | P2 | 122 | S | done |
 | 137 | 性能 | [格式命令复用没改动的段落布局](task/137-formatting-layout-reuse.md) | P1 | 041 | M | implemented |
