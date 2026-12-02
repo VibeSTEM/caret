@@ -1,12 +1,13 @@
 //! FFI 版本、主题、布局与栅格返回契约的行为测试。
 
 use crate::document::{
-    RECOVERY_TEST_CONFIGURATION, auto_save_deadline_fired, auto_save_deadline_json,
-    auto_save_write_finished, cancel_prepared_document, clear_selection_json, clipboard_copy_json,
-    clipboard_paste_json, configure_document_recovery, current_caret_json, delete_backward_json,
-    document_hit_test_json, document_save_snapshot, document_session_generation,
-    document_status_json, drag_hit_map_json, input_method_event_json, insert_soft_break_json,
-    insert_text_json, install_prepared_document, interaction_state_json, layout_snapshot_json,
+    RECOVERY_TEST_CONFIGURATION, auto_save_can_flush, auto_save_deadline_fired,
+    auto_save_deadline_json, auto_save_preference, auto_save_write_finished, begin_auto_save_path,
+    cancel_prepared_document, clear_selection_json, clipboard_copy_json, clipboard_paste_json,
+    configure_document_recovery, current_caret_json, delete_backward_json, document_hit_test_json,
+    document_save_snapshot, document_session_generation, document_status_json, drag_hit_map_json,
+    finish_auto_save_path, input_method_event_json, insert_soft_break_json, insert_text_json,
+    install_prepared_document, interaction_state_json, layout_snapshot_json,
     mark_document_saved_json, move_to_visual_line_edge_json, move_vertical_caret_json,
     move_visual_caret_json, new_blank_document_runtime, new_document_write_batch, paste_text_json,
     place_caret_at_page_json, prepare_document_file, prepare_recovery_document,
@@ -14,10 +15,11 @@ use crate::document::{
     split_paragraph_json, write_document_file_in_batch,
 };
 
-use crate::generated::bridge::GlyphRasterRequest;
+use crate::generated::bridge::{AutoSavePreferenceIntent, GlyphRasterRequest};
 use crate::settings::{
-    builtin_theme_catalog, new_settings_runtime, set_caret_blink_enabled, settings_constraints,
-    settings_load_warning, settings_snapshot, settings_theme_catalog,
+    builtin_theme_catalog, new_settings_runtime, set_auto_save_enabled, set_caret_blink_enabled,
+    set_ui_selection, settings_constraints, settings_language_catalog, settings_load_warning,
+    settings_snapshot, settings_theme_catalog,
 };
 use crate::version;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
@@ -128,8 +130,91 @@ fn ffi_settings_runtime_surfaces_unreadable_configuration_and_rejected_write() -
     let rejected = set_caret_blink_enabled(&mut runtime, false);
     assert!(!rejected.error.is_empty());
     assert!(rejected.caret_blink_enabled);
+    let rejected_auto_save = set_auto_save_enabled(&mut runtime, true);
+    assert!(rejected_auto_save.error.starts_with("settings.read_only"));
+    assert!(!rejected_auto_save.auto_save_enabled);
     assert!(root.is_dir());
     let _ = std::fs::remove_dir_all(root);
+    Ok(())
+}
+
+#[test]
+fn ffi_settings_selection_commits_a_supported_locale_and_rejects_an_unknown_theme_atomically()
+-> Result<(), Box<dyn std::error::Error>> {
+    let directory =
+        std::env::temp_dir().join(format!("caret-ffi-ui-selection-{}", std::process::id()));
+    std::fs::create_dir_all(&directory)?;
+    let _cleanup = std::mem::DropGuard::new(&directory, |path| {
+        let _ = std::fs::remove_dir_all(path);
+    });
+    let path = directory
+        .join("settings.json")
+        .to_string_lossy()
+        .into_owned();
+    let mut settings = new_settings_runtime(path.clone());
+    let languages: Vec<serde_json::Value> =
+        serde_json::from_str(&settings_language_catalog(&mut settings))?;
+    assert!(languages.iter().any(|language| language["locale"] == "ja"));
+
+    let applied = set_ui_selection(&mut settings, "dark".into(), "ja".into(), false, false);
+    assert!(applied.error.is_empty());
+    assert_eq!(applied.theme_id, "dark");
+    assert_eq!(applied.language, "ja");
+
+    let rejected = set_ui_selection(&mut settings, "unsupported".into(), "en".into(), true, true);
+    assert!(!rejected.error.is_empty());
+    assert_eq!(rejected.theme_id, "dark");
+    assert_eq!(rejected.language, "ja");
+    assert!(!rejected.caret_blink_enabled);
+    assert!(!rejected.command_suggestions_enabled);
+    let stored = settings_snapshot(&mut new_settings_runtime(path));
+    assert_eq!(stored.theme_id, "dark");
+    assert_eq!(stored.language, "ja");
+    Ok(())
+}
+
+#[test]
+fn ffi_autosave_path_cancel_preserves_the_selection_until_the_current_attempt_completes()
+-> std::io::Result<()> {
+    let directory =
+        std::env::temp_dir().join(format!("caret-ffi-autosave-path-{}", std::process::id()));
+    std::fs::create_dir_all(&directory)?;
+    let _cleanup = std::mem::DropGuard::new(&directory, |path| {
+        let _ = std::fs::remove_dir_all(path);
+    });
+    let path = directory
+        .join("settings.json")
+        .to_string_lossy()
+        .into_owned();
+    let mut settings = new_settings_runtime(path.clone());
+    let enabled = set_auto_save_enabled(&mut settings, true);
+    assert!(enabled.error.is_empty());
+    assert!(enabled.auto_save_enabled);
+
+    let mut document = new_blank_document_runtime();
+    let startup = auto_save_preference(
+        &mut document,
+        &mut settings,
+        AutoSavePreferenceIntent::Startup,
+    );
+    assert!(startup.error.is_empty());
+    assert!(startup.needs_path);
+    assert!(!startup.changed);
+    assert!(!auto_save_can_flush(&document));
+
+    let attempt = begin_auto_save_path(&mut document);
+    assert_ne!(attempt, 0);
+    assert_eq!(begin_auto_save_path(&mut document), 0);
+    let stale = finish_auto_save_path(&mut document, &mut settings, 0, "");
+    assert!(stale.error.is_empty());
+    assert!(!stale.changed);
+    assert!(settings_snapshot(&mut settings).auto_save_enabled);
+
+    let cancelled = finish_auto_save_path(&mut document, &mut settings, attempt, "");
+    assert!(cancelled.error.is_empty());
+    assert!(cancelled.changed);
+    assert!(!cancelled.needs_path);
+    assert!(!settings_snapshot(&mut new_settings_runtime(path)).auto_save_enabled);
     Ok(())
 }
 
