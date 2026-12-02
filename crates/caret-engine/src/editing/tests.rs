@@ -15,7 +15,6 @@ fn run(text: &str) -> ParagraphContent {
         text: text.to_owned(),
         language: None,
         props: Default::default(),
-        extra: Default::default(),
     })
 }
 
@@ -39,10 +38,7 @@ fn paragraph_text(paragraph: &Paragraph) -> String {
 }
 
 fn text_flow(run: Run) -> ParagraphContent {
-    ParagraphContent::Text(TextFlow {
-        runs: vec![run],
-        extra: Default::default(),
-    })
+    ParagraphContent::Text(TextFlow { runs: vec![run] })
 }
 
 #[test]
@@ -55,7 +51,6 @@ fn grapheme_delete_crosses_run_and_environment_boundaries() {
             definition_id: None,
             props: Default::default(),
             children: vec![run("\u{301}")],
-            extra: Default::default(),
         }),
     ]);
     let paragraph_id = session.selection.focus.paragraph_id.clone();
@@ -83,42 +78,6 @@ fn grapheme_delete_crosses_run_and_environment_boundaries() {
     };
     assert_eq!(map.text, "");
     assert_eq!(paragraph.inlines.len(), 2);
-}
-
-#[test]
-fn session_rejects_unknown_fields_on_editable_dtos() {
-    let extra = BTreeMap::from([("future".to_owned(), serde_json::json!(true))]);
-    let with_unknown_run = text_flow(Run {
-        text: "abc".to_owned(),
-        language: None,
-        props: Default::default(),
-        extra: extra.clone(),
-    });
-    let with_unknown_flow = ParagraphContent::Text(TextFlow {
-        runs: vec![],
-        extra: extra.clone(),
-    });
-    let with_unknown_break = ParagraphContent::SoftBreak(caret_doc::SoftBreak {
-        extra: extra.clone(),
-    });
-
-    for (inlines, paragraph_extra, node) in [
-        (vec![with_unknown_run], BTreeMap::new(), "Run"),
-        (vec![with_unknown_flow], BTreeMap::new(), "TextFlow"),
-        (vec![with_unknown_break], BTreeMap::new(), "SoftBreak"),
-        (vec![run("abc")], extra, "Paragraph"),
-    ] {
-        let mut document = Document::blank();
-        let Block::Paragraph(paragraph) = &mut document.body[0] else {
-            unreachable!();
-        };
-        paragraph.inlines = inlines;
-        paragraph.extra = paragraph_extra;
-        assert!(matches!(
-            Session::new(document),
-            Err(EditError::InvalidDocument(reason)) if reason.contains(node)
-        ));
-    }
 }
 
 #[test]
@@ -402,7 +361,6 @@ fn section_title_enter_moves_suffix_to_new_first_body_paragraph() {
         inlines: vec![run("body")],
         mark_style: Default::default(),
         props: Default::default(),
-        extra: Default::default(),
     };
     document.body = vec![Block::Environment(BlockEnvironment {
         id: environment_id.clone(),
@@ -416,11 +374,9 @@ fn section_title_enter_moves_suffix_to_new_first_body_paragraph() {
             inlines: vec![run("ab")],
             mark_style: Default::default(),
             props: Default::default(),
-            extra: Default::default(),
         }),
         children: vec![Block::Paragraph(existing)],
         alignment: None,
-        extra: Default::default(),
     })];
     let mut session = match Session::new(document) {
         Ok(session) => session,
@@ -477,7 +433,6 @@ fn section_title_enter_at_end_keeps_nested_body_order_and_creates_empty_paragrap
         inlines: vec![run("nested body")],
         mark_style: Default::default(),
         props: Default::default(),
-        extra: Default::default(),
     };
     document.body = vec![Block::Environment(BlockEnvironment {
         id: environment_id.clone(),
@@ -491,7 +446,6 @@ fn section_title_enter_at_end_keeps_nested_body_order_and_creates_empty_paragrap
             inlines: vec![run("end")],
             mark_style: Default::default(),
             props: Default::default(),
-            extra: Default::default(),
         }),
         children: vec![Block::Environment(BlockEnvironment {
             id: nested_id.clone(),
@@ -501,10 +455,8 @@ fn section_title_enter_at_end_keeps_nested_body_order_and_creates_empty_paragrap
             title: None,
             children: vec![Block::Paragraph(nested_paragraph)],
             alignment: None,
-            extra: Default::default(),
         })],
         alignment: None,
-        extra: Default::default(),
     })];
     let mut session = match Session::new(document) {
         Ok(session) => session,
@@ -558,7 +510,6 @@ fn selection_rejects_cross_title_body_range_before_installation() {
             inlines: vec![run("title")],
             mark_style: Default::default(),
             props: Default::default(),
-            extra: Default::default(),
         }),
         children: vec![Block::Paragraph(Paragraph {
             id: body_id.clone(),
@@ -567,10 +518,8 @@ fn selection_rejects_cross_title_body_range_before_installation() {
             inlines: vec![run("body")],
             mark_style: Default::default(),
             props: Default::default(),
-            extra: Default::default(),
         })],
         alignment: None,
-        extra: Default::default(),
     })];
     let mut session = match Session::new(document) {
         Ok(session) => session,
@@ -611,7 +560,6 @@ fn cross_environment_selection_rejects_delete_and_replacement_atomically() -> Re
         inlines: vec![run(text)],
         mark_style: Default::default(),
         props: Default::default(),
-        extra: Default::default(),
     };
     let custom_environment = |paragraph: Paragraph| {
         Block::Environment(BlockEnvironment {
@@ -622,7 +570,6 @@ fn cross_environment_selection_rejects_delete_and_replacement_atomically() -> Re
             title: None,
             children: vec![Block::Paragraph(paragraph)],
             alignment: None,
-            extra: Default::default(),
         })
     };
     let first = paragraph("first");
@@ -674,7 +621,6 @@ fn environment_end_affinity_has_a_visible_transition() {
             definition_id: None,
             props: Default::default(),
             children: vec![run("B")],
-            extra: Default::default(),
         }),
         run("C"),
     ]);
@@ -749,7 +695,6 @@ fn soft_break_inside_an_environment_keeps_its_scope() {
             definition_id: None,
             props: Default::default(),
             children: vec![run("BC")],
-            extra: Default::default(),
         }),
     ]);
     let paragraph_id = session.selection.focus.paragraph_id.clone();
@@ -812,7 +757,6 @@ fn grapheme_boundaries_are_transparent_to_runs_and_environments() {
                 definition_id: None,
                 props: Default::default(),
                 children: vec![run("🏽‍")],
-                extra: Default::default(),
             }),
             ParagraphContent::Environment(InlineEnvironment {
                 id: NodeId::generate(),
@@ -820,13 +764,11 @@ fn grapheme_boundaries_are_transparent_to_runs_and_environments() {
                 definition_id: None,
                 props: Default::default(),
                 children: vec![run("💻")],
-                extra: Default::default(),
             }),
             run("क्ष بّ 中文"),
         ],
         mark_style: Default::default(),
         props: Default::default(),
-        extra: Default::default(),
     };
     let map = match TextMap::new(&paragraph) {
         Ok(map) => map,
@@ -950,13 +892,11 @@ fn replacement_across_runs_preserves_partial_run_metadata() {
         text: "ab".to_owned(),
         language: Some("en".to_owned()),
         props: BTreeMap::from([("underline".to_owned(), serde_json::json!(true))]),
-        extra: Default::default(),
     };
     let selected = Run {
         text: "CD".to_owned(),
         language: Some("fr".to_owned()),
         props: BTreeMap::from([("underline".to_owned(), serde_json::json!(true))]),
-        extra: Default::default(),
     };
     let mut session = session_with(vec![ParagraphContent::Text(TextFlow {
         runs: vec![
@@ -966,10 +906,8 @@ fn replacement_across_runs_preserves_partial_run_metadata() {
                 text: "xy".to_owned(),
                 language: Some("de".to_owned()),
                 props: Default::default(),
-                extra: Default::default(),
             },
         ],
-        extra: Default::default(),
     })]);
     let paragraph_id = session.selection.focus.paragraph_id.clone();
     let start = Pos {
@@ -1303,7 +1241,6 @@ fn upstream_insertion_at_environment_start_stays_outside_the_environment() {
         definition_id: None,
         props: Default::default(),
         children: vec![run("B")],
-        extra: Default::default(),
     })]);
     let paragraph_id = session.selection.focus.paragraph_id.clone();
     let caret = Pos {
@@ -1341,7 +1278,6 @@ fn soft_break_boundary_affinity_preserves_environment_scope() {
             definition_id: None,
             props: Default::default(),
             children: vec![ParagraphContent::SoftBreak(Default::default())],
-            extra: Default::default(),
         }),
         ParagraphContent::SoftBreak(Default::default()),
         run("z"),
@@ -1384,7 +1320,6 @@ fn missing_soft_break_side_falls_back_outside_the_environment() {
             definition_id: None,
             props: Default::default(),
             children: vec![ParagraphContent::SoftBreak(Default::default())],
-            extra: Default::default(),
         })])
     };
     let mut at_start = make_session();
@@ -1491,7 +1426,6 @@ fn paragraph_merge_snaps_caret_when_text_joins_into_a_grapheme() {
             inlines: vec![run(text)],
             mark_style: Default::default(),
             props: Default::default(),
-            extra: Default::default(),
         })
     };
     document.body = vec![
@@ -1540,7 +1474,6 @@ fn text_edits_preserve_run_language_and_underline() {
         text: "ab".to_owned(),
         language: Some("en".to_owned()),
         props: BTreeMap::from([("underline".to_owned(), serde_json::json!(true))]),
-        extra: Default::default(),
     };
     let mut session = session_with(vec![text_flow(text_run)]);
     let paragraph_id = session.selection.focus.paragraph_id.clone();
@@ -1585,7 +1518,6 @@ fn opposite_edge_affinity_inserts_default_run_properties() {
             text: "ab".to_owned(),
             language: Some("zh-Hans".to_owned()),
             props: BTreeMap::from([("underline".to_owned(), serde_json::json!(true))]),
-            extra: Default::default(),
         };
         let mut session = session_with(vec![text_flow(run)]);
         let caret = Pos {
@@ -2127,7 +2059,6 @@ fn backward_movement_at_environment_start_leaves_its_input_scope() -> Result<(),
             definition_id: None,
             props: Default::default(),
             children: vec![run("b")],
-            extra: Default::default(),
         }),
     ]);
     let inside = Pos {
@@ -2315,7 +2246,6 @@ fn selected_text_includes_title_and_body_across_environment_stories() -> Result<
         inlines: vec![run("Section title")],
         mark_style: Default::default(),
         props: Default::default(),
-        extra: Default::default(),
     };
     let body = Paragraph {
         id: body_id.clone(),
@@ -2324,7 +2254,6 @@ fn selected_text_includes_title_and_body_across_environment_stories() -> Result<
         inlines: vec![run("body text")],
         mark_style: Default::default(),
         props: Default::default(),
-        extra: Default::default(),
     };
     let before = Paragraph {
         id: NodeId::generate(),
@@ -2333,7 +2262,6 @@ fn selected_text_includes_title_and_body_across_environment_stories() -> Result<
         inlines: vec![run("before")],
         mark_style: Default::default(),
         props: Default::default(),
-        extra: Default::default(),
     };
     let before_id = before.id.clone();
     let mut document = Document::blank();
@@ -2347,7 +2275,6 @@ fn selected_text_includes_title_and_body_across_environment_stories() -> Result<
             title: Some(title),
             children: vec![Block::Paragraph(body)],
             alignment: None,
-            extra: Default::default(),
         }),
     ];
     let mut session = Session::new(document)?;

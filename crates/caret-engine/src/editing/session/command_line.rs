@@ -218,7 +218,6 @@ impl Session {
                     caret_doc::ParagraphContent::Math(caret_doc::InlineMath {
                         id: caret_doc::NodeId::generate(),
                         math_tree,
-                        extra: Default::default(),
                     }),
                 )
             })

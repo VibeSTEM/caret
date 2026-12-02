@@ -19,9 +19,7 @@ fn text(text: &str) -> ParagraphContent {
             text: text.to_owned(),
             language: None,
             props: BTreeMap::new(),
-            extra: BTreeMap::new(),
         }],
-        extra: Default::default(),
     })
 }
 
@@ -49,7 +47,6 @@ fn environment(
         definition_id: None,
         props,
         children,
-        extra: BTreeMap::new(),
     })
 }
 
@@ -322,9 +319,7 @@ fn backspace_cleanup_leaves_run_property_untouched() {
                 text: "ab".to_owned(),
                 language: None,
                 props: BTreeMap::from([("underline".to_owned(), serde_json::Value::Bool(true))]),
-                extra: BTreeMap::new(),
             }],
-            extra: Default::default(),
         })],
         ..Paragraph::empty(NodeId::generate())
     };
@@ -425,7 +420,6 @@ fn backspace_keeps_structure_range_deletion_ahead_of_empty_inline_cleanup() {
             title: None,
             children: vec![Block::Paragraph(Paragraph::empty(NodeId::generate()))],
             alignment: None,
-            extra: BTreeMap::new(),
         }),
     ];
     let mut session =

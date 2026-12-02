@@ -14,7 +14,6 @@ fn run(text: &str) -> ParagraphContent {
         text: text.to_owned(),
         language: None,
         props: BTreeMap::new(),
-        extra: BTreeMap::new(),
     })
 }
 
@@ -95,14 +94,13 @@ fn visible_text(nodes: &[ParagraphContent]) -> String {
         .collect()
 }
 
-fn environment(id: NodeId, text: &str, extra: BTreeMap<String, Value>) -> ParagraphContent {
+fn environment(id: NodeId, text: &str) -> ParagraphContent {
     ParagraphContent::Environment(InlineEnvironment {
         id,
         kind: InlineEnvironmentKind::Bold,
         definition_id: None,
         props: BTreeMap::from([("enabled".to_owned(), Value::Bool(true))]),
         children: vec![run(text)],
-        extra,
     })
 }
 
@@ -117,7 +115,6 @@ fn inline_environment(
         definition_id: None,
         props: BTreeMap::from([("enabled".to_owned(), Value::Bool(true))]),
         children,
-        extra: BTreeMap::new(),
     })
 }
 
@@ -186,7 +183,6 @@ fn underlined_run(text: &str) -> ParagraphContent {
         text: text.to_owned(),
         language: None,
         props: BTreeMap::new(),
-        extra: BTreeMap::new(),
     };
     value
         .props
@@ -197,10 +193,7 @@ fn underlined_run(text: &str) -> ParagraphContent {
 const TOGGLE_UNDERLINE: Command = Command::ToggleRunUnderline;
 
 fn text_flow(run: Run) -> ParagraphContent {
-    ParagraphContent::Text(TextFlow {
-        runs: vec![run],
-        extra: Default::default(),
-    })
+    ParagraphContent::Text(TextFlow { runs: vec![run] })
 }
 
 #[test]
@@ -702,7 +695,6 @@ fn mod_backspace_clears_pending_alignment_before_unwrapping_an_outer_block() {
         title: None,
         children: vec![Block::Paragraph(paragraph)],
         alignment: None,
-        extra: BTreeMap::new(),
     })];
     let mut session = Session::new(document)
         .unwrap_or_else(|error| panic!("section session setup failed: {error}"));
@@ -800,7 +792,6 @@ fn mixed_selection_applies_bold_to_the_entire_range() {
         definition_id: None,
         props: BTreeMap::from([("enabled".to_owned(), Value::Bool(true))]),
         children: vec![run("a")],
-        extra: BTreeMap::new(),
     };
     first.inlines = vec![ParagraphContent::Environment(original_bold), run("bc")];
     let mut session = session_with_paragraphs(vec![first]);
@@ -829,7 +820,6 @@ fn toggling_a_fully_bold_range_creates_an_explicit_local_off_state() {
         definition_id: None,
         props: BTreeMap::new(),
         children: vec![run("text")],
-        extra: BTreeMap::new(),
     })];
     let mut session = session_with_paragraphs(vec![paragraph]);
     let paragraph_id = session.selection.focus.paragraph_id.clone();
@@ -890,7 +880,6 @@ fn selection_format_applies_inside_a_block_environment() {
         title: None,
         children: vec![Block::Paragraph(child)],
         alignment: None,
-        extra: BTreeMap::new(),
     })];
     let mut session =
         Session::new(document).unwrap_or_else(|error| panic!("session creation failed: {error}"));
@@ -1115,8 +1104,8 @@ fn formatting_one_range_keeps_unedited_adjacent_environment_ids() {
     let second_id = NodeId::generate();
     let mut paragraph = Paragraph::empty(NodeId::generate());
     paragraph.inlines = vec![
-        environment(first_id.clone(), "a", BTreeMap::new()),
-        environment(second_id.clone(), "b", BTreeMap::new()),
+        environment(first_id.clone(), "a"),
+        environment(second_id.clone(), "b"),
         run("target"),
     ];
     let mut session = session_with_paragraphs(vec![paragraph]);
@@ -1156,8 +1145,8 @@ fn formatting_preserves_adjacent_environments_with_distinct_enabled_values() {
     let second_id = NodeId::generate();
     let mut paragraph = Paragraph::empty(NodeId::generate());
     paragraph.inlines = vec![
-        environment(first_id.clone(), "a", BTreeMap::new()),
-        environment(second_id.clone(), "b", BTreeMap::new()),
+        environment(first_id.clone(), "a"),
+        environment(second_id.clone(), "b"),
     ];
     // 两个有效 Bold 节点的显式开关不同，格式化时必须保留这一区别。
     let ParagraphContent::Environment(second) = &mut paragraph.inlines[1] else {
@@ -1192,82 +1181,6 @@ fn formatting_preserves_adjacent_environments_with_distinct_enabled_values() {
     assert_eq!(second.id, second_id);
     assert_eq!(first.props.get("enabled"), Some(&Value::Bool(true)));
     assert_eq!(second.props.get("enabled"), Some(&Value::Bool(false)));
-}
-
-#[test]
-fn body_inline_format_keeps_rejecting_unknown_text_flow_extensions() {
-    let mut session = session_with_paragraphs(vec![paragraph("ab")]);
-    let start = session.selection.focus.clone();
-    let end = Pos {
-        offset: 2,
-        affinity: Affinity::Upstream,
-        ..start.clone()
-    };
-    select(&mut session, start, end);
-    let Some(Block::Paragraph(paragraph)) = std::sync::Arc::make_mut(&mut session.document)
-        .body
-        .first_mut()
-    else {
-        panic!("body paragraph is missing");
-    };
-    let Some(ParagraphContent::Text(text)) = paragraph.inlines.first_mut() else {
-        panic!("paragraph text is missing");
-    };
-    text.extra
-        .insert("vendorTextFlow".to_owned(), Value::Bool(true));
-    let before = session.document().clone();
-    let selection = session.selection.clone();
-    let generation = session.document_generation();
-
-    assert!(matches!(
-        session.run(Command::ToggleInlineFormat(InlineEnvironmentKind::Bold)),
-        Err(EditError::UnsupportedOpaqueContent)
-    ));
-    assert_eq!(session.document(), &before);
-    assert_eq!(session.selection, selection);
-    assert_eq!(session.document_generation(), generation);
-    assert!(matches!(
-        session.run(Command::SetInlineFontFamily("Noto Serif".to_owned())),
-        Err(EditError::UnsupportedOpaqueContent)
-    ));
-    assert_eq!(session.document(), &before);
-    assert_eq!(session.selection, selection);
-    assert_eq!(session.document_generation(), generation);
-}
-
-#[test]
-fn run_property_format_rejects_body_text_flow_extensions_atomically() {
-    let paragraph = paragraph("abc");
-    let mut session = session_with_paragraphs(vec![paragraph]);
-    let start = session.selection.focus.clone();
-    let end = Pos {
-        offset: 2,
-        affinity: Affinity::Upstream,
-        ..start.clone()
-    };
-    select(&mut session, start, end);
-    let Some(Block::Paragraph(paragraph)) = std::sync::Arc::make_mut(&mut session.document)
-        .body
-        .first_mut()
-    else {
-        panic!("body paragraph is missing");
-    };
-    let Some(ParagraphContent::Text(text)) = paragraph.inlines.first_mut() else {
-        panic!("paragraph text is missing");
-    };
-    text.extra
-        .insert("futureRunBoundaries".to_owned(), serde_json::json!([1]));
-    let document = session.document().clone();
-    let selection = session.selection.clone();
-    let generation = session.document_generation();
-
-    assert!(matches!(
-        session.run(Command::ToggleRunUnderline),
-        Err(EditError::UnsupportedOpaqueContent)
-    ));
-    assert_eq!(session.document(), &document);
-    assert_eq!(session.selection, selection);
-    assert_eq!(session.document_generation(), generation);
 }
 
 fn collect_font_segments(nodes: &[ParagraphContent]) -> Vec<(String, Option<String>)> {
@@ -1309,14 +1222,13 @@ fn collect_font_segments(nodes: &[ParagraphContent]) -> Vec<(String, Option<Stri
     segments
 }
 
-fn font_environment(text: &str, family: &str, extra: BTreeMap<String, Value>) -> ParagraphContent {
+fn font_environment(text: &str, family: &str) -> ParagraphContent {
     ParagraphContent::Environment(InlineEnvironment {
         id: NodeId::generate(),
         kind: InlineEnvironmentKind::Font,
         definition_id: None,
         props: BTreeMap::from([("fontFamily".to_owned(), Value::String(family.to_owned()))]),
         children: vec![run(text)],
-        extra,
     })
 }
 
@@ -1383,7 +1295,7 @@ fn selected_text_gets_a_local_font_environment_without_changing_other_text() {
 #[test]
 fn nested_font_environment_overrides_only_its_selected_range_and_undo_restores_it() {
     let mut paragraph = Paragraph::empty(NodeId::generate());
-    paragraph.inlines = vec![font_environment("abcdef", "Outer Family", BTreeMap::new())];
+    paragraph.inlines = vec![font_environment("abcdef", "Outer Family")];
     let mut session = session_with_paragraphs(vec![paragraph]);
     let start = Pos {
         offset: 2,
@@ -1818,7 +1730,6 @@ fn font_environment_rejects_nesting_overflow_without_mutating_the_document() {
             title: None,
             children: vec![nested_custom_environment(remaining - 1, child)],
             alignment: None,
-            extra: BTreeMap::new(),
         })
     }
 
@@ -1861,7 +1772,6 @@ fn inline_format_rejects_nesting_overflow_without_mutating_the_document() {
             title: None,
             children: vec![nested_custom_environment(remaining - 1, child)],
             alignment: None,
-            extra: BTreeMap::new(),
         })
     }
 
@@ -1964,7 +1874,6 @@ fn cross_paragraph_inline_depth_failure_does_not_commit_earlier_paragraphs() {
             title: None,
             children: vec![nested_custom_environment(remaining - 1, child)],
             alignment: None,
-            extra: BTreeMap::new(),
         })
     }
 
@@ -2043,7 +1952,6 @@ fn cross_paragraph_font_depth_failure_does_not_partially_change_earlier_paragrap
             title: None,
             children: vec![nested_custom_environment(remaining - 1, child)],
             alignment: None,
-            extra: BTreeMap::new(),
         })
     }
 
@@ -2097,8 +2005,8 @@ fn cross_paragraph_font_depth_failure_does_not_partially_change_earlier_paragrap
 
 #[test]
 fn font_family_updates_preserve_distinct_template_references() {
-    let mut first = font_environment("a", "Old", BTreeMap::new());
-    let mut second = font_environment("b", "Old", BTreeMap::new());
+    let mut first = font_environment("a", "Old");
+    let mut second = font_environment("b", "Old");
     let (
         ParagraphContent::Environment(first_environment),
         ParagraphContent::Environment(second_environment),
@@ -2152,13 +2060,11 @@ fn typing_does_not_merge_runs_with_distinct_format_properties() {
             text: "a".to_owned(),
             language: None,
             props: BTreeMap::from([("underline".to_owned(), Value::Bool(true))]),
-            extra: BTreeMap::new(),
         }),
         text_flow(Run {
             text: "b".to_owned(),
             language: None,
             props: BTreeMap::new(),
-            extra: BTreeMap::new(),
         }),
     ];
     let mut session = session_with_paragraphs(vec![paragraph]);
@@ -2235,7 +2141,6 @@ fn text_format_commands_preserve_same_kind_shell_around_inline_math() -> Result<
         let math = caret_doc::InlineMath {
             id: NodeId::generate(),
             math_tree: tree,
-            extra: Default::default(),
         };
         let old_props = if kind == InlineEnvironmentKind::Font {
             BTreeMap::from([("fontFamily".to_owned(), Value::String("Old".to_owned()))])
@@ -2250,7 +2155,6 @@ fn text_format_commands_preserve_same_kind_shell_around_inline_math() -> Result<
             definition_id: None,
             props: old_props.clone(),
             children: vec![run("a"), ParagraphContent::Math(math.clone())],
-            extra: BTreeMap::new(),
         })];
         let mut session = session_with_paragraphs(vec![paragraph]);
         let anchor = Pos {
@@ -2390,7 +2294,6 @@ fn formatting_depth_boundary_succeeds_at_64_and_rejects_65_atomically_across_par
                 title: None,
                 children: vec![child],
                 alignment: None,
-                extra: Default::default(),
             });
         }
         child

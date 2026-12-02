@@ -25,11 +25,9 @@ fn paragraph(text: &str, language: Option<&str>) -> Paragraph {
             text: text.to_owned(),
             language: None,
             props: BTreeMap::new(),
-            extra: BTreeMap::new(),
         })],
         mark_style: BTreeMap::new(),
         props: BTreeMap::new(),
-        extra: BTreeMap::new(),
     }
 }
 
@@ -1096,10 +1094,7 @@ fn duplicate_inline_object_ids_and_ranges_are_rejected_atomically() {
 }
 
 fn text_flow(run: Run) -> ParagraphContent {
-    ParagraphContent::Text(TextFlow {
-        runs: vec![run],
-        extra: Default::default(),
-    })
+    ParagraphContent::Text(TextFlow { runs: vec![run] })
 }
 
 #[test]
@@ -1562,13 +1557,11 @@ fn space_calibration_preserves_shaping_across_equal_style_runs() {
             text: "a off".to_owned(),
             language: None,
             props: BTreeMap::new(),
-            extra: BTreeMap::new(),
         }),
         text_flow(Run {
             text: "ice".to_owned(),
             language: None,
             props: BTreeMap::new(),
-            extra: BTreeMap::new(),
         }),
     ];
     let (_, flat) = layouter
@@ -1907,9 +1900,7 @@ fn run_language_and_paragraph_environment_styles_reach_parley() {
             text: "Bold Thai text ภาษาไทย".to_owned(),
             language: Some("th-TH".to_owned()),
             props: BTreeMap::new(),
-            extra: BTreeMap::new(),
         })],
-        extra: BTreeMap::new(),
     };
     paragraph.inlines = vec![ParagraphContent::Environment(bold)];
     let (text, result) = layouter
@@ -1953,9 +1944,7 @@ fn inline_left_and_right_alignment_keep_right_marker_and_logical_geometry() {
                 text: prefix.to_owned(),
                 language: Some("zh-Hans".to_owned()),
                 props: BTreeMap::new(),
-                extra: BTreeMap::new(),
             })],
-            extra: BTreeMap::new(),
         }),
         ParagraphContent::Environment(InlineEnvironment {
             id: NodeId::generate(),
@@ -1969,15 +1958,12 @@ fn inline_left_and_right_alignment_keep_right_marker_and_logical_geometry() {
                 text: "Label".to_owned(),
                 language: Some("en".to_owned()),
                 props: BTreeMap::new(),
-                extra: BTreeMap::new(),
             })],
-            extra: BTreeMap::new(),
         }),
         text_flow(Run {
             text: "!".to_owned(),
             language: Some("en".to_owned()),
             props: BTreeMap::new(),
-            extra: BTreeMap::new(),
         }),
     ];
     let (text, result) = layouter
@@ -2037,9 +2023,7 @@ fn underline_does_not_shift_an_inline_right_aligned_label() {
                 text: "Label".to_owned(),
                 language: Some("en".to_owned()),
                 props: [("underline".to_owned(), true.into())].into(),
-                extra: BTreeMap::new(),
             })],
-            extra: BTreeMap::new(),
         }));
     marked.inlines.extend(paragraph("!", Some("en")).inlines);
 
@@ -2072,7 +2056,6 @@ fn inline_alignment_falls_back_to_natural_flow_when_range_wraps() {
             text: "左边文字 ".to_owned(),
             language: Some("zh-Hans".to_owned()),
             props: BTreeMap::new(),
-            extra: BTreeMap::new(),
         }),
         ParagraphContent::Environment(InlineEnvironment {
             id: NodeId::generate(),
@@ -2086,9 +2069,7 @@ fn inline_alignment_falls_back_to_natural_flow_when_range_wraps() {
                 text: "右边文字".to_owned(),
                 language: Some("zh-Hans".to_owned()),
                 props: BTreeMap::new(),
-                extra: BTreeMap::new(),
             })],
-            extra: BTreeMap::new(),
         }),
     ];
     let (_, result) = layouter
@@ -2117,7 +2098,6 @@ fn inline_right_alignment_composes_with_centered_host_and_first_line_indent() {
             text: prefix.to_owned(),
             language: Some("zh-Hans".to_owned()),
             props: BTreeMap::new(),
-            extra: BTreeMap::new(),
         }),
         ParagraphContent::Environment(InlineEnvironment {
             id: NodeId::generate(),
@@ -2131,9 +2111,7 @@ fn inline_right_alignment_composes_with_centered_host_and_first_line_indent() {
                 text: "Label".to_owned(),
                 language: Some("en".to_owned()),
                 props: BTreeMap::new(),
-                extra: BTreeMap::new(),
             })],
-            extra: BTreeMap::new(),
         }),
     ];
     let mut options = layout_options(300.0);
@@ -2177,9 +2155,7 @@ fn invalid_alignment_range_does_not_disable_a_valid_range_on_another_line() {
                 text: text.to_owned(),
                 language: Some("en".to_owned()),
                 props: BTreeMap::new(),
-                extra: BTreeMap::new(),
             })],
-            extra: BTreeMap::new(),
         })
     };
     let mut marked = paragraph(full_text, Some("en"));
@@ -2197,17 +2173,14 @@ fn invalid_alignment_range_does_not_disable_a_valid_range_on_another_line() {
                     text: "bad".to_owned(),
                     language: Some("en".to_owned()),
                     props: BTreeMap::new(),
-                    extra: BTreeMap::new(),
                 }),
                 ParagraphContent::SoftBreak(caret_doc::SoftBreak::default()),
             ],
-            extra: BTreeMap::new(),
         }),
         text_flow(Run {
             text: "prefix ".to_owned(),
             language: Some("en".to_owned()),
             props: BTreeMap::new(),
-            extra: BTreeMap::new(),
         }),
         alignment("Label"),
     ];
@@ -2249,9 +2222,7 @@ fn same_line_keeps_first_viable_marker_when_an_earlier_marker_cannot_fit() {
                 text: text.to_owned(),
                 language: Some("en".to_owned()),
                 props: BTreeMap::new(),
-                extra: BTreeMap::new(),
             })],
-            extra: BTreeMap::new(),
         })
     };
     let mut marked = paragraph(&full_text, Some("en"));
@@ -2260,21 +2231,18 @@ fn same_line_keeps_first_viable_marker_when_an_earlier_marker_cannot_fit() {
             text: prefix.clone(),
             language: Some("en".to_owned()),
             props: BTreeMap::new(),
-            extra: BTreeMap::new(),
         }),
         marker("center", "center"),
         text_flow(Run {
             text: " ".to_owned(),
             language: Some("en".to_owned()),
             props: BTreeMap::new(),
-            extra: BTreeMap::new(),
         }),
         marker("Right", "right"),
         text_flow(Run {
             text: "!".to_owned(),
             language: Some("en".to_owned()),
             props: BTreeMap::new(),
-            extra: BTreeMap::new(),
         }),
     ];
     let (text, result) = layouter
@@ -2425,13 +2393,11 @@ fn same_style_run_boundaries_preserve_positioned_glyphs() {
             text: "office العربية e".to_owned(),
             language: None,
             props: BTreeMap::new(),
-            extra: BTreeMap::new(),
         }),
         text_flow(Run {
             text: "\u{301}".to_owned(),
             language: None,
             props: BTreeMap::new(),
-            extra: BTreeMap::new(),
         }),
     ];
     let (_, flat_layout) = layouter
@@ -2474,7 +2440,6 @@ fn font_environment_and_nested_bold_reach_parley_style_ranges() {
                 text: "plain ".to_owned(),
                 language: None,
                 props: BTreeMap::new(),
-                extra: BTreeMap::new(),
             }),
             ParagraphContent::Environment(InlineEnvironment {
                 id: NodeId::generate(),
@@ -2493,16 +2458,12 @@ fn font_environment_and_nested_bold_reach_parley_style_ranges() {
                         text: "bold".to_owned(),
                         language: None,
                         props: BTreeMap::new(),
-                        extra: BTreeMap::new(),
                     })],
-                    extra: BTreeMap::new(),
                 })],
-                extra: BTreeMap::new(),
             }),
         ],
         mark_style: BTreeMap::new(),
         props: BTreeMap::new(),
-        extra: BTreeMap::new(),
     };
     let mut layouter = ParagraphLayouter::new();
     let (_, result) = layouter
@@ -2547,13 +2508,10 @@ fn font_environment_default_marker_does_not_request_a_literal_font() {
                 text: "ordinary text".to_owned(),
                 language: None,
                 props: BTreeMap::new(),
-                extra: BTreeMap::new(),
             })],
-            extra: BTreeMap::new(),
         })],
         mark_style: BTreeMap::new(),
         props: BTreeMap::new(),
-        extra: BTreeMap::new(),
     };
     let mut layouter = ParagraphLayouter::new();
     let (_, result) = layouter
@@ -2981,13 +2939,11 @@ fn paragraph_and_text_island_share_mandatory_break_shaping_and_source_offsets() 
             text: format!("a{}", &text[1..1 + mandatory_break.len()]),
             language: None,
             props: BTreeMap::new(),
-            extra: BTreeMap::new(),
         });
         let second = text_flow(Run {
             text: "b".to_owned(),
             language: None,
             props: BTreeMap::new(),
-            extra: BTreeMap::new(),
         });
         source_paragraph.inlines = vec![first, second];
         let mut paragraph_layouter = ParagraphLayouter::new();
@@ -3396,7 +3352,6 @@ fn paragraph_empty_line_scan_handles_split_crlf_without_copying_text() {
             text: "first\r".to_owned(),
             language: None,
             props: BTreeMap::new(),
-            extra: BTreeMap::new(),
         }),
         ParagraphContent::Environment(InlineEnvironment {
             id: NodeId::generate(),
@@ -3407,17 +3362,13 @@ fn paragraph_empty_line_scan_handles_split_crlf_without_copying_text() {
                 text: "\nsecond".to_owned(),
                 language: None,
                 props: BTreeMap::new(),
-                extra: BTreeMap::new(),
             })],
-            extra: BTreeMap::new(),
         }),
     ];
     assert!(!paragraph_has_empty_line(&paragraph));
     paragraph
         .inlines
-        .push(ParagraphContent::SoftBreak(caret_doc::SoftBreak {
-            extra: BTreeMap::new(),
-        }));
+        .push(ParagraphContent::SoftBreak(caret_doc::SoftBreak {}));
     assert!(paragraph_has_empty_line(&paragraph));
 }
 
@@ -4037,13 +3988,11 @@ fn hit_testing_snaps_combining_cluster_to_its_logical_edges() {
             text: "e".to_owned(),
             language: None,
             props: BTreeMap::new(),
-            extra: BTreeMap::new(),
         }),
         text_flow(Run {
             text: "\u{301}".to_owned(),
             language: None,
             props: BTreeMap::new(),
-            extra: BTreeMap::new(),
         }),
     ];
     let mut layouter = ParagraphLayouter::new();
@@ -4092,7 +4041,6 @@ fn grapheme_boundaries_cross_run_and_environment_boundaries() {
             text: "e".to_owned(),
             language: None,
             props: BTreeMap::new(),
-            extra: BTreeMap::new(),
         }),
         ParagraphContent::Environment(InlineEnvironment {
             id: NodeId::generate(),
@@ -4103,9 +4051,7 @@ fn grapheme_boundaries_cross_run_and_environment_boundaries() {
                 text: "\u{301}".to_owned(),
                 language: None,
                 props: BTreeMap::new(),
-                extra: BTreeMap::new(),
             })],
-            extra: BTreeMap::new(),
         }),
     ];
     let (text, result) = layouter

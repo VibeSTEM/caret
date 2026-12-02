@@ -31,7 +31,6 @@ fn document_with_paragraph_section_paragraph() -> (Document, String, String) {
             title: Some(title),
             children: vec![Block::Paragraph(body)],
             alignment: None,
-            extra: Default::default(),
         }),
         Block::Paragraph(after),
     ];
@@ -530,7 +529,6 @@ fn backspace_after_empty_section_merges_into_the_section_title()
             title: Some(title),
             children: Vec::new(),
             alignment: None,
-            extra: Default::default(),
         }),
         Block::Paragraph(following),
     ];
@@ -612,7 +610,6 @@ fn backspace_on_keyboard_selected_environment_deletes_and_restores_its_subtree()
             title: None,
             children: vec![Block::Paragraph(paragraph_with_text("nested"))],
             alignment: None,
-            extra: Default::default(),
         }));
     let section_id = section.id.clone();
     let nested_id = match &section.children[1] {
@@ -738,7 +735,6 @@ fn backspace_deletes_multiple_selected_sections_and_intervening_paragraph()
             title: Some(title),
             children: vec![Block::Paragraph(paragraph_with_text("body"))],
             alignment: None,
-            extra: Default::default(),
         })
     };
     let mut document = Document::blank();
@@ -790,7 +786,6 @@ fn backspace_cleans_empty_inline_environment_before_deleting_text()
                 text: "ab".to_owned(),
                 language: None,
                 props: Default::default(),
-                extra: Default::default(),
             }),
             ParagraphContent::Environment(caret_doc::InlineEnvironment {
                 id: caret_doc::NodeId::generate(),
@@ -801,7 +796,6 @@ fn backspace_cleans_empty_inline_environment_before_deleting_text()
                     serde_json::Value::Bool(true),
                 )]),
                 children: Vec::new(),
-                extra: Default::default(),
             }),
         ],
         ..caret_doc::Paragraph::empty(caret_doc::NodeId::generate())

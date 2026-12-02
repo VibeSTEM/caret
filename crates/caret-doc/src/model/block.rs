@@ -50,21 +50,14 @@ pub struct BlockEnvironment {
     pub alignment: Option<BlockAlignment>,
     pub title: Option<Paragraph>,
     pub children: Vec<Block>,
-    pub extra: BTreeMap<String, Value>,
 }
 
 /// 段落流中的显式分页节点。
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
-#[serde(rename_all = "camelCase")]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct ExplicitBreak {
     #[serde(default)]
     pub kind: String,
-    #[serde(
-        flatten,
-        deserialize_with = "super::deserialize_empty_extra",
-        serialize_with = "super::serialize_empty_extra"
-    )]
-    pub extra: BTreeMap<String, Value>,
 }
 
 impl ExplicitBreak {

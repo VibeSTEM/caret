@@ -199,7 +199,6 @@ fn structure_snapshot_keeps_parent_highlight_after_virtual_inner_exit() -> Resul
         title: None,
         children: vec![Block::Paragraph(paragraph())],
         alignment: None,
-        extra: BTreeMap::new(),
     });
     let outer = BlockEnvironment {
         id: NodeId::generate(),
@@ -209,7 +208,6 @@ fn structure_snapshot_keeps_parent_highlight_after_virtual_inner_exit() -> Resul
         title: Some(paragraph()),
         children: vec![inner],
         alignment: None,
-        extra: BTreeMap::new(),
     };
     let outer_node_id = outer.id.clone();
     let outer_id = outer.id.to_string();
@@ -306,7 +304,6 @@ fn structure_snapshot_keeps_parent_highlight_after_virtual_inner_exit() -> Resul
         title: Some(paragraph()),
         children: vec![Block::Paragraph(paragraph())],
         alignment: None,
-        extra: BTreeMap::new(),
     };
     let mut root_runtime = DocumentViewRuntime::new(Document {
         body: vec![Block::Environment(root_environment)],
@@ -526,7 +523,6 @@ fn equation_tree_shift_selection_publishes_page_selection_rects() -> Result<(), 
         caret_doc::Block::Equation(caret_doc::Equation {
             id: caret_doc::NodeId::generate(),
             math_tree: symbol_math_tree(&["x", "+", "y"]),
-            extra: Default::default(),
         }),
     );
     let mut runtime = DocumentViewRuntime::new(document)?;
@@ -617,15 +613,12 @@ fn align_tree_shift_selection_publishes_page_selection_rects() -> Result<(), Str
                 caret_doc::MathAlignRow {
                     id: caret_doc::NodeId::generate(),
                     cells: vec![symbol_math_tree(&["a", "+", "b"])],
-                    extra: Default::default(),
                 },
                 caret_doc::MathAlignRow {
                     id: caret_doc::NodeId::generate(),
                     cells: vec![symbol_math_tree(&["c", "+", "d"])],
-                    extra: Default::default(),
                 },
             ],
-            extra: Default::default(),
         }));
     let mut runtime = DocumentViewRuntime::new(document)?;
     let caret = caret_engine::Pos {
@@ -692,13 +685,10 @@ fn symbol_math_tree(symbols: &[&str]) -> caret_doc::MathTree {
                         text: Some((*symbol).to_owned()),
                         attributes: std::collections::BTreeMap::new(),
                         children: Vec::new(),
-                        extra: std::collections::BTreeMap::new(),
                     })
                 })
                 .collect(),
-            extra: std::collections::BTreeMap::new(),
         },
-        extra: std::collections::BTreeMap::new(),
     }
 }
 
@@ -1022,13 +1012,9 @@ fn equation_math_tree(text: &str) -> caret_doc::MathTree {
                     text: text.to_owned(),
                     language: None,
                     props: Default::default(),
-                    extra: Default::default(),
                 }],
-                extra: Default::default(),
             })],
-            extra: Default::default(),
         },
-        extra: Default::default(),
     }
 }
 
@@ -1041,7 +1027,6 @@ fn runtime_with_trailing_equation(
         .push(caret_doc::Block::Equation(caret_doc::Equation {
             id: math_id.clone(),
             math_tree: equation_math_tree("x"),
-            extra: Default::default(),
         }));
     DocumentViewRuntime::new(document)
 }
@@ -1223,9 +1208,7 @@ fn runtime_with_inline_math(
                 text: text.to_owned(),
                 language: None,
                 props: Default::default(),
-                extra: Default::default(),
             }],
-            extra: Default::default(),
         })
     };
     let mut paragraph = caret_doc::Paragraph::empty(caret_doc::NodeId::generate());
@@ -1238,7 +1221,6 @@ fn runtime_with_inline_math(
         .push(caret_doc::ParagraphContent::Math(caret_doc::InlineMath {
             id: math_id.clone(),
             math_tree: symbol_math_tree(symbols),
-            extra: Default::default(),
         }));
     if !after.is_empty() {
         paragraph.inlines.push(text_content(after));

@@ -65,10 +65,7 @@ fn inline_math_text(runtime: &DocumentViewRuntime) -> Result<String, String> {
 fn clipped_math_text_line_keeps_publishable_caret_and_accepts_input() -> Result<(), String> {
     let mut document = Document::blank();
     document.global_settings.paragraph_layout.line_spacing =
-        caret_doc::ParagraphLineSpacing::Exactly {
-            centipoints: 600,
-            extra: Default::default(),
-        };
+        caret_doc::ParagraphLineSpacing::Exactly { centipoints: 600 };
     let mut runtime = DocumentViewRuntime::new(document).map_err(|error| error.to_string())?;
     enter_math_text(&mut runtime, r"\frac{}{\text{first}}")?;
 
@@ -112,10 +109,7 @@ fn clipped_math_text_line_keeps_publishable_caret_and_accepts_input() -> Result<
 fn clipped_math_text_selection_collapses_by_unclipped_visual_line_order() -> Result<(), String> {
     let mut document = Document::blank();
     document.global_settings.paragraph_layout.line_spacing =
-        caret_doc::ParagraphLineSpacing::Exactly {
-            centipoints: 600,
-            extra: Default::default(),
-        };
+        caret_doc::ParagraphLineSpacing::Exactly { centipoints: 600 };
     let mut runtime = DocumentViewRuntime::new(document).map_err(|error| error.to_string())?;
     enter_math_text(&mut runtime, r"\sqrt{\text{first}}")?;
     runtime.insert_text_json("\nsecond".to_owned())?;
@@ -161,7 +155,6 @@ fn section_with_body(title: &str, body: &str) -> (Block, NodeId) {
             title: Some(paragraph_with_text(title)),
             children: vec![Block::Paragraph(paragraph)],
             alignment: None,
-            extra: BTreeMap::new(),
         }),
         id,
     )
@@ -220,13 +213,9 @@ fn block_math_text_edit_reuses_all_paragraph_layouts() -> Result<(), String> {
                     text: "ab".to_owned(),
                     language: None,
                     props: BTreeMap::new(),
-                    extra: BTreeMap::new(),
                 }],
-                extra: BTreeMap::new(),
             })],
-            extra: BTreeMap::new(),
         },
-        extra: BTreeMap::new(),
     };
     let equation_id = NodeId::generate();
     let mut document = Document::blank();
@@ -235,7 +224,6 @@ fn block_math_text_edit_reuses_all_paragraph_layouts() -> Result<(), String> {
         Block::Equation(caret_doc::Equation {
             id: equation_id.clone(),
             math_tree,
-            extra: BTreeMap::new(),
         }),
         Block::Paragraph(paragraph_after),
     ];
@@ -1024,9 +1012,7 @@ fn ime_preedit_inline_highlight_uses_the_preview_session_geometry()
             text: "abcdef".to_owned(),
             language: None,
             props: BTreeMap::new(),
-            extra: BTreeMap::new(),
         })],
-        extra: BTreeMap::new(),
     })];
     let mut runtime = DocumentViewRuntime::new(document)?;
     let position = caret_engine::Pos {
@@ -1111,10 +1097,7 @@ fn ime_deltas_include_pages_changed_by_an_earlier_preview() -> Result<(), Box<dy
     let make_paragraph = |text: &str| {
         let mut paragraph = caret_doc::Paragraph::empty(caret_doc::NodeId::generate());
         paragraph.layout = Some(caret_doc::ParagraphLayoutOverrides {
-            line_spacing: Some(caret_doc::ParagraphLineSpacing::Exactly {
-                centipoints: 2000,
-                extra: Default::default(),
-            }),
+            line_spacing: Some(caret_doc::ParagraphLineSpacing::Exactly { centipoints: 2000 }),
             space_before_centipoints: Some(0),
             space_after_centipoints: Some(0),
             widow_orphan_control: Some(false),
@@ -1125,7 +1108,6 @@ fn ime_deltas_include_pages_changed_by_an_earlier_preview() -> Result<(), Box<dy
             text: text.to_owned(),
             language: None,
             props: Default::default(),
-            extra: Default::default(),
         }));
         paragraph
     };

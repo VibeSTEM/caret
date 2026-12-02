@@ -498,9 +498,7 @@ fn empty_zero_run_text_flow_does_not_change_serialized_output() {
         root: MathFlow {
             id: caret_doc::NodeId::generate(),
             content: vec![MathContent::Text(TextFlow::default())],
-            extra: Default::default(),
         },
-        extra: Default::default(),
     };
 
     assert_eq!(serialize_tree(&tree), "");
@@ -1764,9 +1762,7 @@ fn document_softbreaks_round_trip_through_equation_and_align_tex() {
                                 text: "first".to_owned(),
                                 language: None,
                                 props: BTreeMap::new(),
-                                extra: BTreeMap::new(),
                             }],
-                            extra: BTreeMap::new(),
                         }),
                         MathContent::SoftBreak(caret_doc::SoftBreak::default()),
                         MathContent::SoftBreak(caret_doc::SoftBreak::default()),
@@ -1775,17 +1771,12 @@ fn document_softbreaks_round_trip_through_equation_and_align_tex() {
                                 text: "second".to_owned(),
                                 language: None,
                                 props: BTreeMap::new(),
-                                extra: BTreeMap::new(),
                             }],
-                            extra: BTreeMap::new(),
                         }),
                         MathContent::SoftBreak(caret_doc::SoftBreak::default()),
                     ],
-                    extra: BTreeMap::new(),
                 })],
-                extra: BTreeMap::new(),
             },
-            extra: BTreeMap::new(),
         }
     }
 
@@ -1804,9 +1795,7 @@ fn document_softbreaks_round_trip_through_equation_and_align_tex() {
         rows: vec![caret_doc::MathAlignRow {
             id: NodeId::generate(),
             cells: vec![softbreak_tree()],
-            extra: BTreeMap::new(),
         }],
-        extra: BTreeMap::new(),
     };
     let align_source = serialize_align(&align);
     assert!(align_source.contains(r"\newline{}"));
@@ -2031,7 +2020,6 @@ fn math_fragment_normalizes_transparent_wrappers_and_empty_groups() {
     let content_flow = MathFlow {
         id: NodeId::generate(),
         content: original,
-        extra: Default::default(),
     };
     wrapped.root.content = vec![MathContent::Math(MathNode {
         id: NodeId::generate(),
@@ -2039,7 +2027,6 @@ fn math_fragment_normalizes_transparent_wrappers_and_empty_groups() {
         text: None,
         attributes: Default::default(),
         children: vec![content_flow],
-        extra: Default::default(),
     })];
     assert_eq!(
         tree_fragment(wrapped)
@@ -2053,7 +2040,6 @@ fn math_fragment_normalizes_transparent_wrappers_and_empty_groups() {
     let content_flow = MathFlow {
         id: NodeId::generate(),
         content: original,
-        extra: Default::default(),
     };
     wrapped.root.content = vec![MathContent::Math(MathNode {
         id: NodeId::generate(),
@@ -2061,7 +2047,6 @@ fn math_fragment_normalizes_transparent_wrappers_and_empty_groups() {
         text: None,
         attributes: Default::default(),
         children: vec![content_flow],
-        extra: Default::default(),
     })];
     assert_eq!(
         tree_fragment(wrapped)
@@ -2084,7 +2069,6 @@ fn math_fragment_normalizes_transparent_wrappers_and_empty_groups() {
     let content_flow = MathFlow {
         id: NodeId::generate(),
         content: original,
-        extra: Default::default(),
     };
     group.root.content = vec![MathContent::Math(MathNode {
         id: NodeId::generate(),
@@ -2092,7 +2076,6 @@ fn math_fragment_normalizes_transparent_wrappers_and_empty_groups() {
         text: None,
         attributes: Default::default(),
         children: vec![content_flow],
-        extra: Default::default(),
     })];
     let group_tex = tree_fragment(group)
         .to_tex()
@@ -2107,7 +2090,6 @@ fn math_fragment_normalizes_transparent_wrappers_and_empty_groups() {
         text: None,
         attributes: Default::default(),
         children: Vec::new(),
-        extra: Default::default(),
     })];
     assert_eq!(
         tree_fragment(empty_group)
@@ -2115,31 +2097,6 @@ fn math_fragment_normalizes_transparent_wrappers_and_empty_groups() {
             .unwrap_or_else(|error| panic!("empty group: {error}")),
         "{}"
     );
-}
-
-#[test]
-fn math_fragment_rejects_softbreak_metadata() {
-    let mut model = tree("x");
-    model
-        .root
-        .content
-        .push(MathContent::SoftBreak(caret_doc::SoftBreak {
-            extra: BTreeMap::from([("future".to_owned(), Value::Null)]),
-        }));
-    // 未知字段在模型验证阶段拒绝，不再等到 TeX 投影时报告可表示性损失。
-    expect_validation(&tree_fragment(model));
-
-    let mut model = tree(r"\textbf{\textit{ab}}");
-    match model.root.content.first_mut() {
-        Some(MathContent::Environment(environment)) => match environment.children.first_mut() {
-            Some(MathContent::Environment(inner)) => {
-                inner.extra.insert("future".to_owned(), Value::Null);
-            }
-            other => panic!("expected nested environment, got {other:?}"),
-        },
-        other => panic!("expected environment, got {other:?}"),
-    }
-    expect_validation(&tree_fragment(model));
 }
 
 #[test]
@@ -2286,7 +2243,6 @@ fn math_fragment_rejects_font_environment_without_family() {
                 definition_id: None,
                 props: BTreeMap::new(),
                 children: environment.children.clone(),
-                extra: Default::default(),
             };
         }
         other => panic!("expected environment, got {other:?}"),
@@ -2303,7 +2259,6 @@ fn math_fragment_normalizes_empty_align() {
     let align = caret_doc::Align {
         id: NodeId::generate(),
         rows: Vec::new(),
-        extra: Default::default(),
     };
     let tex = align_fragment(align)
         .to_tex()
@@ -2315,18 +2270,14 @@ fn math_fragment_normalizes_empty_align() {
         root: MathFlow {
             id: NodeId::generate(),
             content: Vec::new(),
-            extra: Default::default(),
         },
-        extra: Default::default(),
     };
     let align = caret_doc::Align {
         id: NodeId::generate(),
         rows: vec![caret_doc::MathAlignRow {
             id: NodeId::generate(),
             cells: vec![empty_cell],
-            extra: Default::default(),
         }],
-        extra: Default::default(),
     };
     let tex = align_fragment(align)
         .to_tex()
@@ -2354,27 +2305,6 @@ fn math_fragment_accepts_empty_fragments() {
 }
 
 #[test]
-fn known_math_extra_metadata_fails_model_validation() {
-    let mut model = tree(r"\frac{x}{y}");
-    model.extra.insert("future".to_owned(), Value::Null);
-    expect_validation(&tree_fragment(model));
-
-    let mut model = tree(r"\frac{x}{y}");
-    model.root.extra.insert("future".to_owned(), Value::Null);
-    expect_validation(&tree_fragment(model));
-
-    let mut model = tree(r"\frac{x}{y}");
-    first_math_mut(&mut model.root)
-        .children
-        .first_mut()
-        .map(first_math_mut)
-        .unwrap_or_else(|| panic!("fraction numerator"))
-        .extra
-        .insert("future".to_owned(), Value::Null);
-    expect_validation(&tree_fragment(model));
-}
-
-#[test]
 fn math_fragment_rejects_text_metadata() {
     let mut model = tree(r"\text{ab}");
     match model.root.content.first_mut() {
@@ -2398,13 +2328,6 @@ fn math_fragment_rejects_text_metadata() {
 
     let mut model = tree(r"\text{ab}");
     match model.root.content.first_mut() {
-        Some(MathContent::Text(text)) => text.extra.insert("future".to_owned(), Value::Null),
-        other => panic!("expected text flow, got {other:?}"),
-    };
-    expect_validation(&tree_fragment(model));
-
-    let mut model = tree(r"\text{ab}");
-    match model.root.content.first_mut() {
         Some(MathContent::Text(text)) => text.runs.clear(),
         other => panic!("expected text flow, got {other:?}"),
     }
@@ -2417,15 +2340,6 @@ fn math_fragment_rejects_text_metadata() {
 
 #[test]
 fn math_fragment_rejects_unexpressible_environment_metadata() {
-    let mut model = tree(r"\textbf{ab}");
-    match model.root.content.first_mut() {
-        Some(MathContent::Environment(environment)) => {
-            environment.extra.insert("future".to_owned(), Value::Null);
-        }
-        other => panic!("expected environment, got {other:?}"),
-    }
-    expect_validation(&tree_fragment(model));
-
     let mut model = tree(r"\textbf{ab}");
     match model.root.content.first_mut() {
         Some(MathContent::Environment(environment)) => {
@@ -2477,50 +2391,13 @@ fn math_fragment_rejects_opaque_content() {
             content: vec![MathContent::Opaque(OpaqueNode {
                 raw: json!({"kind": "future"}),
             })],
-            extra: Default::default(),
         },
-        extra: Default::default(),
     };
     expect_loss(
         &tree_fragment(model),
         "root.content[0]",
         MathLossReason::OpaqueContent,
     );
-}
-
-#[test]
-fn math_fragment_rejects_align_metadata() {
-    let mut align = match parse(
-        r"\begin{aligned} a &= b \end{aligned}",
-        MathInputKind::Align,
-    ) {
-        Ok(ParsedMath::Align(align)) => align,
-        other => panic!("expected align: {other:?}"),
-    };
-    align.extra.insert("future".to_owned(), Value::Null);
-    expect_validation(&align_fragment(align));
-
-    let mut align = match parse(
-        r"\begin{aligned} a &= b \end{aligned}",
-        MathInputKind::Align,
-    ) {
-        Ok(ParsedMath::Align(align)) => align,
-        other => panic!("expected align: {other:?}"),
-    };
-    align.rows[0].extra.insert("future".to_owned(), Value::Null);
-    expect_validation(&align_fragment(align));
-
-    let mut align = match parse(
-        r"\begin{aligned} a &= b \end{aligned}",
-        MathInputKind::Align,
-    ) {
-        Ok(ParsedMath::Align(align)) => align,
-        other => panic!("expected align: {other:?}"),
-    };
-    align.rows[0].cells[0]
-        .extra
-        .insert("future".to_owned(), Value::Null);
-    expect_validation(&align_fragment(align));
 }
 
 #[test]

@@ -500,7 +500,6 @@ mod tests {
                     title: Some(title),
                     children: vec![Block::Paragraph(child), Block::Paragraph(nested_sibling)],
                     alignment: None,
-                    extra: Default::default(),
                 }),
                 Block::Paragraph(trailing),
             ],
@@ -574,9 +573,7 @@ mod tests {
                         text: value.to_owned(),
                         language: None,
                         props: Default::default(),
-                        extra: Default::default(),
                     }],
-                    extra: Default::default(),
                 }));
             paragraph
         }
@@ -600,10 +597,8 @@ mod tests {
                     title: Some(title_with_text(title_id.clone(), "before")),
                     children: Vec::new(),
                     alignment: None,
-                    extra: Default::default(),
                 })],
                 alignment: None,
-                extra: Default::default(),
             })],
             ..Document::blank()
         };
@@ -661,9 +656,7 @@ mod tests {
                     text: "before".to_owned(),
                     language: None,
                     props: Default::default(),
-                    extra: Default::default(),
                 }],
-                extra: Default::default(),
             }));
         let mut after_paragraph = before_paragraph.clone();
         if let Some(ParagraphContent::Text(flow)) = after_paragraph.inlines.first_mut() {
@@ -708,9 +701,7 @@ mod tests {
                     text: "before".to_owned(),
                     language: None,
                     props: Default::default(),
-                    extra: Default::default(),
                 }],
-                extra: Default::default(),
             }));
         let mut after = before.clone();
         let Some(ParagraphContent::Text(flow)) = after.inlines.first_mut() else {
@@ -805,7 +796,6 @@ mod tests {
             title: None,
             children: vec![Block::Paragraph(source_paragraph)],
             alignment: None,
-            extra: Default::default(),
         };
         changed_environment
             .props
@@ -826,7 +816,6 @@ mod tests {
             title: None,
             children: vec![Block::Paragraph(Paragraph::empty(NodeId::generate()))],
             alignment: None,
-            extra: Default::default(),
         };
         let mut changed_environment = environment.clone();
         changed_environment
@@ -881,12 +870,14 @@ mod tests {
         let mut fraction = parsed_tree(r"\frac{a}{b}");
         assert!(math_tree_estimated_bytes(&fraction) > math_tree_estimated_bytes(&leaf));
 
-        let before_extra = math_tree_estimated_bytes(&fraction);
-        fraction.root.extra.insert(
-            "futurePayload".to_owned(),
-            json!({"description": "retained extension data".repeat(8)}),
-        );
-        assert!(math_tree_estimated_bytes(&fraction) > before_extra);
+        let before_payload = math_tree_estimated_bytes(&fraction);
+        fraction
+            .root
+            .content
+            .push(caret_doc::MathContent::Opaque(caret_doc::OpaqueNode {
+                raw: serde_json::json!({"type": "futureNode", "payload": "x".repeat(1024)}),
+            }));
+        assert!(math_tree_estimated_bytes(&fraction) >= before_payload + 1024);
 
         let short_text = parsed_tree(r"\text{x}");
         let long_text = parsed_tree(&format!(r"\text{{{}}}", "x".repeat(256)));

@@ -256,9 +256,7 @@ pub(super) fn format_flow_run_property<T: Clone>(
                         }
                         *offset = end;
                     }
-                    if text.extra.is_empty() {
-                        merge_runs_at_selected_seams(&mut text.runs, local_start..local_end);
-                    }
+                    merge_runs_at_selected_seams(&mut text.runs, local_start..local_end);
                     debug_assert_eq!(*offset, text_end);
                 }
                 FlowContent::Environment(environment) => {
@@ -289,44 +287,6 @@ pub(super) fn format_flow_run_property<T: Clone>(
     let mut offset = 0usize;
     apply(&mut updated, property, value, &range, &mut offset)?;
     Ok(updated)
-}
-
-/// 保持正文适配器对未知 TextFlow 扩展字段的保守编辑边界。
-pub(super) fn reject_text_flow_extensions_in_range<T>(
-    contents: &[FlowContent<T>],
-    range: Range<usize>,
-) -> Result<(), EditError> {
-    if range.start > range.end
-        || !flow_boundary(contents, range.start)?
-        || !flow_boundary(contents, range.end)?
-    {
-        return Err(EditError::InvalidPosition);
-    }
-    fn visit<T>(
-        contents: &[FlowContent<T>],
-        range: &Range<usize>,
-        offset: &mut usize,
-    ) -> Result<(), EditError> {
-        for content in contents {
-            let end = offset
-                .checked_add(content_len(content)?)
-                .ok_or(EditError::InvalidPosition)?;
-            if range.start < end && *offset < range.end {
-                match content {
-                    FlowContent::Text(text) if !text.extra.is_empty() => {
-                        return Err(EditError::UnsupportedOpaqueContent);
-                    }
-                    FlowContent::Environment(environment) => {
-                        visit(&environment.children, range, offset)?;
-                    }
-                    _ => {}
-                }
-            }
-            *offset = end;
-        }
-        Ok(())
-    }
-    visit(contents, &range, &mut 0)
 }
 
 /// 返回选区是否包含 Run，以及是否有任一 Run 未启用该属性。
@@ -577,7 +537,7 @@ fn split_contents<T: Clone>(
         match classify_range_split(offset, end, cut) {
             RangeSplit::Left => left.push(content),
             RangeSplit::Right => match content {
-                FlowContent::Text(mut text) if offset == cut && text.extra.is_empty() => {
+                FlowContent::Text(mut text) if offset == cut => {
                     let leading = text
                         .runs
                         .iter()
@@ -586,10 +546,7 @@ fn split_contents<T: Clone>(
                     if leading > 0 {
                         let remaining = text.runs.split_off(leading);
                         left.push(FlowContent::Text(text));
-                        right.push(FlowContent::Text(TextFlow {
-                            runs: remaining,
-                            extra: Default::default(),
-                        }));
+                        right.push(FlowContent::Text(TextFlow { runs: remaining }));
                     } else {
                         right.push(FlowContent::Text(text));
                     }
@@ -598,9 +555,6 @@ fn split_contents<T: Clone>(
             },
             RangeSplit::Inside(local) => match content {
                 FlowContent::Text(text) => {
-                    if !text.extra.is_empty() {
-                        return Err(EditError::UnsupportedOpaqueContent);
-                    }
                     let mut left_runs = Vec::new();
                     let mut right_runs = Vec::new();
                     let mut run_offset = 0;
@@ -617,19 +571,10 @@ fn split_contents<T: Clone>(
                         }
                         run_offset = run_end;
                     }
-                    left.push(FlowContent::Text(TextFlow {
-                        runs: left_runs,
-                        extra: Default::default(),
-                    }));
-                    right.push(FlowContent::Text(TextFlow {
-                        runs: right_runs,
-                        extra: Default::default(),
-                    }));
+                    left.push(FlowContent::Text(TextFlow { runs: left_runs }));
+                    right.push(FlowContent::Text(TextFlow { runs: right_runs }));
                 }
                 FlowContent::Environment(mut environment) => {
-                    if !environment.extra.is_empty() {
-                        return Err(EditError::UnsupportedOpaqueContent);
-                    }
                     let (before, after) =
                         split_contents(std::mem::take(&mut environment.children), local)?;
                     let right_environment = InlineEnvironment {
@@ -671,7 +616,6 @@ fn apply_selected<T: Clone>(
             definition_id: None,
             props: Default::default(),
             children: std::mem::take(pending),
-            extra: Default::default(),
         };
         change.set(&mut environment)?;
         result.push(FlowContent::Environment(environment));
@@ -727,7 +671,7 @@ fn normalize<T>(contents: &mut Vec<FlowContent<T>>) {
     let mut result = Vec::with_capacity(contents.len());
     for mut content in std::mem::take(contents) {
         match &mut content {
-            FlowContent::Text(text) if text.extra.is_empty() => {
+            FlowContent::Text(text) => {
                 let mut runs = Vec::with_capacity(text.runs.len());
                 for run in std::mem::take(&mut text.runs) {
                     if let Some(previous) = runs.last_mut()
@@ -758,9 +702,7 @@ fn merge_adjacent<T>(contents: &mut Vec<FlowContent<T>>, index: usize) -> bool {
         return false;
     };
     let compatible = match (contents.get(index), contents.get(next)) {
-        (Some(FlowContent::Text(left)), Some(FlowContent::Text(right))) => {
-            left.extra.is_empty() && right.extra.is_empty()
-        }
+        (Some(FlowContent::Text(_)), Some(FlowContent::Text(_))) => true,
         (Some(FlowContent::Environment(left)), Some(FlowContent::Environment(right))) => {
             environments_can_merge(left, right)
         }
@@ -800,8 +742,6 @@ fn environments_can_merge<T>(
     left.kind == right.kind
         && left.definition_id == right.definition_id
         && left.props == right.props
-        && left.extra.is_empty()
-        && right.extra.is_empty()
         && has_logical_content(&left.children)
         && has_logical_content(&right.children)
 }

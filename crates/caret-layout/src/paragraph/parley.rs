@@ -622,13 +622,10 @@ impl ParagraphLayouter {
                     text: sample.to_string(),
                     language: None,
                     props: Default::default(),
-                    extra: Default::default(),
                 }],
-                extra: Default::default(),
             })],
             mark_style: Default::default(),
             props: Default::default(),
-            extra: Default::default(),
         };
         let fallback = FontLineMetrics {
             ascent_pt: 9.6,

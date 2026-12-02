@@ -400,30 +400,24 @@ fn deleting_a_section_title_text_seam_merges_math_and_restores_tree_focus() -> R
         ParagraphContent::Math(InlineMath {
             id: NodeId::generate(),
             math_tree: parsed_inline_tree("x"),
-            extra: BTreeMap::new(),
         }),
         ParagraphContent::Text(caret_doc::TextFlow {
             runs: vec![Run {
                 text: "a".to_owned(),
                 language: None,
                 props: BTreeMap::new(),
-                extra: BTreeMap::new(),
             }],
-            extra: BTreeMap::new(),
         }),
         ParagraphContent::Math(InlineMath {
             id: NodeId::generate(),
             math_tree: parsed_inline_tree("y"),
-            extra: BTreeMap::new(),
         }),
         ParagraphContent::Text(caret_doc::TextFlow {
             runs: vec![Run {
                 text: "tail".to_owned(),
                 language: None,
                 props: BTreeMap::new(),
-                extra: BTreeMap::new(),
             }],
-            extra: BTreeMap::new(),
         }),
     ];
     let mut document = Document::blank();
@@ -435,7 +429,6 @@ fn deleting_a_section_title_text_seam_merges_math_and_restores_tree_focus() -> R
         title: Some(title),
         children: vec![Block::Paragraph(Paragraph::empty(NodeId::generate()))],
         alignment: None,
-        extra: BTreeMap::new(),
     })];
     let mut session = Session::new(document).map_err(test_error)?;
     let start = Pos {
@@ -504,10 +497,10 @@ fn deleting_a_section_title_text_seam_merges_math_and_restores_tree_focus() -> R
 
 #[test]
 fn math_text_insertion_at_run_boundary_uses_the_focused_affinity() -> Result<(), EditError> {
-    for (affinity, expected_language, reject_opaque) in [
-        (MathPositionAffinity::Upstream, "en", false),
-        (MathPositionAffinity::Downstream, "zh", false),
-        (MathPositionAffinity::Upstream, "en", true),
+    for (affinity, expected_language) in [
+        (MathPositionAffinity::Upstream, "en"),
+        (MathPositionAffinity::Downstream, "zh"),
+        (MathPositionAffinity::Upstream, "en"),
     ] {
         let mut session = session_with_text("").map_err(test_error)?;
         insert_equation_text(&mut session, r"\text{ab}")?;
@@ -543,44 +536,23 @@ fn math_text_insertion_at_run_boundary_uses_the_focused_affinity() -> Result<(),
                 text: "a".to_owned(),
                 language: Some("en".to_owned()),
                 props: BTreeMap::new(),
-                extra: BTreeMap::new(),
             },
             Run {
                 text: String::new(),
                 language: Some("fr".to_owned()),
                 props: BTreeMap::new(),
-                extra: BTreeMap::new(),
             },
             Run {
                 text: "b".to_owned(),
                 language: Some("zh".to_owned()),
                 props: BTreeMap::new(),
-                extra: BTreeMap::new(),
             },
         ];
-        if reject_opaque {
-            flow.runs[0]
-                .extra
-                .insert("vendorField".to_owned(), serde_json::Value::Bool(true));
-        }
         let MathEditBranch::Text { path, .. } = &edit.branch else {
             return Err(EditError::InvalidPosition);
         };
         let position = MathTextPosition::new(path.clone(), 1, affinity);
         session.set_math_text_selection_positions(position.clone(), position)?;
-        if reject_opaque {
-            let document_before = session.document().clone();
-            let edit_before = session.math_edit().cloned();
-            let generation_before = session.document_generation();
-            assert_eq!(
-                session.run(Command::InsertText("X".to_owned())),
-                Err(EditError::UnsupportedOpaqueContent)
-            );
-            assert_eq!(session.document(), &document_before);
-            assert_eq!(session.math_edit(), edit_before.as_ref());
-            assert_eq!(session.document_generation(), generation_before);
-            continue;
-        }
         session.run(Command::InsertText("X".to_owned()))?;
 
         let flow = active_math_text_flow(&session)?;
@@ -1940,7 +1912,6 @@ fn math_text_format_shifts_later_flows_after_a_preserved_leading_empty_run() -> 
             text: String::new(),
             language: Some("en".to_owned()),
             props: Default::default(),
-            extra: Default::default(),
         },
     );
 
@@ -2552,81 +2523,6 @@ fn math_text_selection_rejects_cross_align_cell_range_atomically()
 }
 
 #[test]
-fn failed_cross_textflow_replacement_preserves_document_selection_and_history()
--> Result<(), Box<dyn std::error::Error>> {
-    let mut session = session_with_text("")?;
-    session.run(Command::InsertInlineMath(
-        r"\frac{1}{\text{ab}\textbf{cd}}".to_owned(),
-    ))?;
-    move_into_math_text(&mut session)?;
-    let edit = session.math_edit().ok_or(EditError::InvalidPosition)?;
-    let MathEditBranch::Text { path, .. } = &edit.branch else {
-        return Err(EditError::InvalidPosition.into());
-    };
-    let tree = session.math_tree_for_edit(edit, None)?;
-    let island = path::contiguous_text_flow_text(tree, path).ok_or(EditError::InvalidPosition)?;
-    assert_eq!(island.paths.len(), 2);
-    session.set_math_text_selection_positions(
-        MathTextPosition::new(island.paths[0].clone(), 1, MathPositionAffinity::Upstream),
-        MathTextPosition::new(island.paths[1].clone(), 1, MathPositionAffinity::Downstream),
-    )?;
-    let edit = session
-        .math_edit()
-        .cloned()
-        .ok_or(EditError::InvalidPosition)?;
-    let MathEditTarget::Inline { math_id, .. } = edit.target else {
-        return Err(EditError::InvalidPosition.into());
-    };
-    let Block::Paragraph(paragraph) = std::sync::Arc::make_mut(&mut session.document)
-        .body
-        .iter_mut()
-        .find(|block| matches!(block, Block::Paragraph(paragraph) if find_inline_math(&paragraph.inlines, &math_id).is_some()))
-        .ok_or(EditError::InvalidPosition)?
-    else {
-        return Err(EditError::InvalidPosition.into());
-    };
-    let math =
-        find_inline_math_mut(&mut paragraph.inlines, &math_id).ok_or(EditError::InvalidPosition)?;
-    let MathContent::Math(fraction) = math
-        .math_tree
-        .root
-        .content
-        .first_mut()
-        .ok_or(EditError::InvalidPosition)?
-    else {
-        return Err(EditError::InvalidPosition.into());
-    };
-    let Some(MathContent::Environment(environment)) = fraction
-        .children
-        .get_mut(1)
-        .and_then(|flow| flow.content.get_mut(1))
-    else {
-        return Err(EditError::InvalidPosition.into());
-    };
-    let Some(MathContent::Text(text)) = environment.children.first_mut() else {
-        return Err(EditError::InvalidPosition.into());
-    };
-    text.runs
-        .first_mut()
-        .ok_or(EditError::InvalidPosition)?
-        .extra
-        .insert("futureRunField".to_owned(), serde_json::json!("opaque"));
-    let before_document = session.document().clone();
-    let before_edit = session.math_edit().cloned();
-    let before_generation = session.document_generation();
-    let before_history = session.history_state_id();
-    assert_eq!(
-        session.run(Command::InsertText("X".to_owned())),
-        Err(EditError::UnsupportedOpaqueContent)
-    );
-    assert_eq!(session.document(), &before_document);
-    assert_eq!(session.math_edit(), before_edit.as_ref());
-    assert_eq!(session.document_generation(), before_generation);
-    assert_eq!(session.history_state_id(), before_history);
-    Ok(())
-}
-
-#[test]
 fn align_row_break_navigation_keeps_nonempty_row_start_backspace_as_noop()
 -> Result<(), Box<dyn std::error::Error>> {
     let mut session = session_with_text("")?;
@@ -2653,27 +2549,6 @@ fn align_row_break_navigation_keeps_nonempty_row_start_backspace_as_noop()
         Some(source_before.as_str())
     );
     assert_eq!(first_align(&session)?, &align_before);
-    Ok(())
-}
-
-#[test]
-fn session_rejects_unregistered_math_node_metadata() -> Result<(), EditError> {
-    let mut math_tree = parsed_inline_tree("a+b");
-    math_node_mut(&mut math_tree.root, 0)
-        .extra
-        .insert("futureNodeValue".to_owned(), serde_json::json!("keep"));
-    let mut paragraph = Paragraph::empty(NodeId::generate());
-    paragraph.inlines.push(ParagraphContent::Math(InlineMath {
-        id: NodeId::generate(),
-        math_tree,
-        extra: std::collections::BTreeMap::new(),
-    }));
-    let mut document = Document::blank();
-    document.body = vec![Block::Paragraph(paragraph)];
-    assert!(matches!(
-        Session::new(document),
-        Err(EditError::InvalidDocument(_))
-    ));
     Ok(())
 }
 
@@ -2881,13 +2756,11 @@ fn caret_comparison_rejects_source_delimiter_positions_but_accepts_body_edges()
             inlines: vec![ParagraphContent::Math(caret_doc::InlineMath {
                 id: math_id.clone(),
                 math_tree: tree,
-                extra: Default::default(),
             })],
             language: None,
             layout: None,
             mark_style: Default::default(),
             props: Default::default(),
-            extra: Default::default(),
         })],
         ..caret_doc::Document::blank()
     })?;
@@ -2973,9 +2846,7 @@ fn stale_math_edit_rejects_public_block_selection_without_losing_projection()
                 text: "content".to_owned(),
                 language: None,
                 props: Default::default(),
-                extra: Default::default(),
             }],
-            extra: Default::default(),
         }));
     let environment_id = NodeId::generate();
     let mut document = caret_doc::Document::blank();
@@ -2989,7 +2860,6 @@ fn stale_math_edit_rejects_public_block_selection_without_losing_projection()
             title: Some(caret_doc::Paragraph::empty(NodeId::generate())),
             children: vec![Block::Paragraph(paragraph)],
             alignment: None,
-            extra: Default::default(),
         }));
     let mut session = Session::new(document)?;
     session.run(Command::InsertInlineMath("x".to_owned()))?;
@@ -3149,9 +3019,7 @@ fn inline_math_navigation_preserves_run_language_metadata() -> Result<(), Box<dy
                 text: value.to_owned(),
                 language: Some("fr".to_owned()),
                 props: Default::default(),
-                extra: Default::default(),
             }],
-            extra: Default::default(),
         })
     };
     paragraph.inlines = vec![
@@ -3159,7 +3027,6 @@ fn inline_math_navigation_preserves_run_language_metadata() -> Result<(), Box<dy
         ParagraphContent::Math(InlineMath {
             id: NodeId::generate(),
             math_tree,
-            extra: Default::default(),
         }),
         text("after"),
     ];
@@ -3314,7 +3181,6 @@ fn empty_display_math_hosts_enter_and_edit_with_their_existing_root_identity()
                         text: None,
                         attributes: BTreeMap::new(),
                         children: Vec::new(),
-                        extra: BTreeMap::new(),
                     })
                 })
                 .into_iter()
@@ -3324,9 +3190,7 @@ fn empty_display_math_hosts_enter_and_edit_with_their_existing_root_identity()
                 root: caret_doc::MathFlow {
                     id: root_id.clone(),
                     content,
-                    extra: BTreeMap::new(),
                 },
-                extra: BTreeMap::new(),
             };
             let block = if align {
                 Block::Align(caret_doc::Align {
@@ -3334,15 +3198,12 @@ fn empty_display_math_hosts_enter_and_edit_with_their_existing_root_identity()
                     rows: vec![caret_doc::MathAlignRow {
                         id: NodeId::generate(),
                         cells: vec![tree],
-                        extra: BTreeMap::new(),
                     }],
-                    extra: BTreeMap::new(),
                 })
             } else {
                 Block::Equation(caret_doc::Equation {
                     id: block_id.clone(),
                     math_tree: tree,
-                    extra: BTreeMap::new(),
                 })
             };
             let mut document = caret_doc::Document::blank();
@@ -3428,7 +3289,6 @@ fn leaving_empty_inline_at_formula_boundary_stops_before_adjacent_block() -> Res
             definition_id: None,
             props: BTreeMap::new(),
             children: Vec::new(),
-            extra: BTreeMap::new(),
         },
     )];
     let Block::Equation(equation) = display_math_block(false, "x")? else {
@@ -3534,12 +3394,10 @@ fn empty_inline_boundary_can_enter_adjacent_inline_math() -> Result<(), EditErro
             definition_id: None,
             props: BTreeMap::new(),
             children: Vec::new(),
-            extra: BTreeMap::new(),
         }),
         ParagraphContent::Math(InlineMath {
             id: NodeId::generate(),
             math_tree,
-            extra: BTreeMap::new(),
         }),
     ];
     let mut document = Document::blank();
@@ -3700,7 +3558,6 @@ fn structure_selection_blocks_entering_adjacent_inline_math()
     paragraph.inlines = vec![caret_doc::ParagraphContent::Math(caret_doc::InlineMath {
         id: NodeId::generate(),
         math_tree: tree,
-        extra: Default::default(),
     })];
     let selected_environment_id = NodeId::generate();
     document
@@ -3715,7 +3572,6 @@ fn structure_selection_blocks_entering_adjacent_inline_math()
                 NodeId::generate(),
             ))],
             alignment: None,
-            extra: Default::default(),
         }));
     let mut session = Session::new(document)?;
     session.select_block_environment(selected_environment_id.clone())?;

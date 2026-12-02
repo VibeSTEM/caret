@@ -382,9 +382,7 @@ impl Session {
                                 text: line.to_owned(),
                                 language: None,
                                 props: BTreeMap::new(),
-                                extra: BTreeMap::new(),
                             }],
-                            extra: BTreeMap::new(),
                         }));
                 }
                 paragraph

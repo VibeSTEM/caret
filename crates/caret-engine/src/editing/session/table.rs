@@ -708,7 +708,6 @@ fn is_empty_table_block(block: &Block) -> bool {
         && paragraph.layout.is_none()
         && paragraph.mark_style.is_empty()
         && paragraph.props.is_empty()
-        && paragraph.extra.is_empty()
         && paragraph.inlines.iter().all(|inline| {
             matches!(inline, ParagraphContent::Text(text) if empty_unstyled_text_flow(text))
         })

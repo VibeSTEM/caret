@@ -394,7 +394,6 @@ pub struct InlineEnvironment<Child> {
     pub definition_id: Option<String>,
     pub props: BTreeMap<String, Value>,
     pub children: Vec<Child>,
-    pub extra: BTreeMap<String, Value>,
 }
 
 #[cfg(test)]
@@ -412,7 +411,6 @@ mod tests {
             definition_id: None,
             props,
             children: Vec::new(),
-            extra: BTreeMap::new(),
         }
     }
 
@@ -574,7 +572,6 @@ mod tests {
             definition_id: Some("body-bold/strong".to_owned()),
             props: BTreeMap::from([("enabled".to_owned(), Value::Bool(false))]),
             children: Vec::new(),
-            extra: BTreeMap::new(),
         };
         let math_environment: InlineEnvironment<FlowContent<InlineMath>> = InlineEnvironment {
             id: NodeId::generate(),
@@ -582,7 +579,6 @@ mod tests {
             definition_id: Some("body-bold/strong".to_owned()),
             props: BTreeMap::new(),
             children: Vec::new(),
-            extra: BTreeMap::new(),
         };
 
         assert_eq!(

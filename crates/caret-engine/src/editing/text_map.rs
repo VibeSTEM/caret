@@ -52,9 +52,6 @@ pub(super) fn to_edit_nodes(contents: &[ParagraphContent]) -> Result<Vec<EditNod
     for content in contents {
         match content {
             FlowContent::Text(flow) => {
-                if !flow.extra.is_empty() {
-                    return Err(EditError::UnsupportedOpaqueContent);
-                }
                 nodes.extend(flow.runs.iter().cloned().map(EditNode::Run));
             }
             FlowContent::Math(math) => nodes.push(EditNode::Math(math.clone())),
@@ -65,7 +62,6 @@ pub(super) fn to_edit_nodes(contents: &[ParagraphContent]) -> Result<Vec<EditNod
                     definition_id: environment.definition_id.clone(),
                     props: environment.props.clone(),
                     children: to_edit_nodes(&environment.children)?,
-                    extra: environment.extra.clone(),
                 }))
             }
             FlowContent::SoftBreak(value) => nodes.push(EditNode::SoftBreak(value.clone())),
@@ -82,7 +78,6 @@ pub(super) fn from_edit_nodes(nodes: Vec<EditNode>) -> Vec<ParagraphContent> {
         if !runs.is_empty() {
             contents.push(FlowContent::Text(TextFlow {
                 runs: std::mem::take(runs),
-                extra: Default::default(),
             }));
         }
     };
@@ -97,7 +92,6 @@ pub(super) fn from_edit_nodes(nodes: Vec<EditNode>) -> Vec<ParagraphContent> {
                     definition_id: environment.definition_id,
                     props: environment.props,
                     children: from_edit_nodes(environment.children),
-                    extra: environment.extra,
                 }));
             }
             EditNode::SoftBreak(value) => {
@@ -577,7 +571,6 @@ impl TextMap {
         affinity: Affinity,
         text: &str,
     ) -> Result<(), EditError> {
-        validate_paragraph_text_flows(&paragraph.inlines)?;
         if text.is_empty() {
             return Ok(());
         }
@@ -731,17 +724,12 @@ impl TextMap {
             text: run.text[..local].to_owned(),
             language: run.language.clone(),
             props: run.props.clone(),
-            extra: run.extra.clone(),
         };
         let right = Run {
             text: run.text[local..].to_owned(),
             language: run.language.clone(),
             props: run.props.clone(),
-            extra: run.extra.clone(),
         };
-        if local > 0 && local < run.text.len() && !run.extra.is_empty() {
-            return Err(EditError::UnsupportedOpaqueContent);
-        }
         let mut replacement = Vec::with_capacity(3);
         if local > 0 {
             replacement.push(EditNode::Run(left));
@@ -782,7 +770,6 @@ impl TextMap {
         end: usize,
         merge_inline_math: bool,
     ) -> Result<Option<MergedInlineMathFocus>, EditError> {
-        validate_paragraph_text_flows(&paragraph.inlines)?;
         if start >= end || end > self.text.len() {
             return Err(EditError::InvalidPosition);
         }
@@ -803,11 +790,8 @@ impl TextMap {
                 match content_at_path(&paragraph.inlines, &span.flow_path)
                     .ok_or(EditError::InvalidPosition)?
                 {
-                    FlowContent::SoftBreak(value) if value.extra.is_empty() => {
-                        removals.push(span.flow_path.clone());
-                    }
                     FlowContent::SoftBreak(_) => {
-                        return Err(EditError::UnsupportedOpaqueContent);
+                        removals.push(span.flow_path.clone());
                     }
                     // 行内公式按 U+FFFC 原子删除。
                     FlowContent::Math(_) => removals.push(span.flow_path.clone()),
@@ -949,23 +933,13 @@ fn merge_math_at_empty_text_flow(
 }
 
 pub(super) fn empty_unstyled_text_flow(text: &TextFlow) -> bool {
-    text.extra.is_empty()
-        && text.runs.iter().all(|run| {
-            run.text.is_empty()
-                && run.language.is_none()
-                && run.props.is_empty()
-                && run.extra.is_empty()
-        })
+    text.runs
+        .iter()
+        .all(|run| run.text.is_empty() && run.language.is_none() && run.props.is_empty())
 }
 
 fn mergeable_inline_math_pair(left: &InlineMath, right: &InlineMath) -> bool {
-    left.extra.is_empty()
-        && right.extra.is_empty()
-        && left.math_tree.schema_version == right.math_tree.schema_version
-        && left.math_tree.extra.is_empty()
-        && right.math_tree.extra.is_empty()
-        && left.math_tree.root.extra.is_empty()
-        && right.math_tree.root.extra.is_empty()
+    left.math_tree.schema_version == right.math_tree.schema_version
 }
 
 fn single_run_text_flow(text: &str) -> TextFlow {
@@ -974,9 +948,7 @@ fn single_run_text_flow(text: &str) -> TextFlow {
             text: text.to_owned(),
             language: None,
             props: Default::default(),
-            extra: Default::default(),
         }],
-        extra: Default::default(),
     }
 }
 
@@ -999,21 +971,6 @@ fn environment_children_at_path_mut<'a>(
         }
     }
     descend(contents, &path.content_indices)
-}
-
-fn validate_paragraph_text_flows(contents: &[ParagraphContent]) -> Result<(), EditError> {
-    for content in contents {
-        match content {
-            FlowContent::Text(text) if !text.extra.is_empty() => {
-                return Err(EditError::UnsupportedOpaqueContent);
-            }
-            FlowContent::Environment(environment) => {
-                validate_paragraph_text_flows(&environment.children)?;
-            }
-            _ => {}
-        }
-    }
-    Ok(())
 }
 
 fn collect_paragraph_run_property_spans(
@@ -1048,11 +1005,7 @@ fn collect_paragraph_run_property_spans(
                 FlowContent::Text(flow) => {
                     for run in &flow.runs {
                         // 默认空 Run 没有插入格式或元数据，不应切断同一属性范围。
-                        if run.text.is_empty()
-                            && run.language.is_none()
-                            && run.props.is_empty()
-                            && run.extra.is_empty()
-                        {
+                        if run.text.is_empty() && run.language.is_none() && run.props.is_empty() {
                             continue;
                         }
                         if (property.is_active)(run.props.get(property.key)) {
@@ -1224,9 +1177,6 @@ fn split_edit_node(
             Ok((Some(EditNode::Run(left)), Some(EditNode::Run(right))))
         }
         EditNode::Environment(mut environment) => {
-            if !environment.extra.is_empty() {
-                return Err(EditError::UnsupportedOpaqueContent);
-            }
             let (left_children, right_children) = split_edit_nodes(environment.children, offset)?;
             let right_environment = InlineEnvironment {
                 id: NodeId::generate(),
@@ -1234,7 +1184,6 @@ fn split_edit_node(
                 definition_id: environment.definition_id.clone(),
                 props: environment.props.clone(),
                 children: right_children,
-                extra: Default::default(),
             };
             environment.children = left_children;
             Ok((

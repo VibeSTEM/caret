@@ -33,7 +33,7 @@ pub(super) fn split_text_flow_for_replacement(
     for run in &text.runs {
         let end = offset + run.text.len();
         if run.text.is_empty() {
-            if run.language.is_some() || !run.props.is_empty() || !run.extra.is_empty() {
+            if run.language.is_some() || !run.props.is_empty() {
                 if offset >= range.start && offset <= range.end {
                     return None;
                 }
@@ -55,21 +55,10 @@ pub(super) fn split_text_flow_for_replacement(
         if right_start < end {
             right.push(run_fragment(run, right_start - offset..run.text.len()).ok()?);
         }
-        let selected = offset < range.end && range.start < end;
-        let split =
-            offset < range.start && range.start < end || offset < range.end && range.end < end;
-        if !run.extra.is_empty() && (selected || split) {
-            return None;
-        }
         offset = end;
     }
     let has_left = !left.is_empty() || range.start == 0;
     let has_right = !right.is_empty() || range.end == length || range.is_empty();
-    let fragment_count = usize::from(has_left) + usize::from(has_right);
-    if fragment_count != 1 && !text.extra.is_empty() {
-        return None;
-    }
-
     Some(TextFlowSplit {
         left_runs: left,
         right_runs: right,

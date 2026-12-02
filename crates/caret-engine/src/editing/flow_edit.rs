@@ -31,9 +31,6 @@ pub(super) fn classify_range_split(start: usize, end: usize, cut: usize) -> Rang
 
 /// 在 UTF-8 字节边界拆分一个 Run；调用方保留宿主自己的空 Run 归属与事务策略。
 pub(super) fn split_run_at(run: &Run, offset: usize) -> Result<(Run, Run), EditError> {
-    if !run.extra.is_empty() {
-        return Err(EditError::UnsupportedOpaqueContent);
-    }
     if offset == 0 || offset >= run.text.len() || !run.text.is_char_boundary(offset) {
         return Err(EditError::InvalidPosition);
     }
@@ -52,9 +49,6 @@ pub(super) fn run_fragment(run: &Run, range: Range<usize>) -> Result<Run, EditEr
     {
         return Err(EditError::InvalidPosition);
     }
-    if (range.start > 0 || range.end < run.text.len()) && !run.extra.is_empty() {
-        return Err(EditError::UnsupportedOpaqueContent);
-    }
     let mut fragment = run.clone();
     fragment.text = run
         .text
@@ -65,10 +59,7 @@ pub(super) fn run_fragment(run: &Run, range: Range<usize>) -> Result<Run, EditEr
 }
 
 pub(super) fn runs_can_merge(left: &Run, right: &Run) -> bool {
-    left.language == right.language
-        && left.props == right.props
-        && left.extra.is_empty()
-        && right.extra.is_empty()
+    left.language == right.language && left.props == right.props
 }
 
 /// 合并相邻且属性可表达为同一 Run 的内容。
@@ -261,9 +252,7 @@ pub(super) fn content_list_at_path_mut<'a, T>(
 fn can_merge_text_flows<T>(contents: &[FlowContent<T>], left: usize, right: usize) -> bool {
     matches!(
         (contents.get(left), contents.get(right)),
-        (Some(FlowContent::Text(left)), Some(FlowContent::Text(right)))
-            if left.extra.is_empty()
-                && right.extra.is_empty()
+        (Some(FlowContent::Text(_)), Some(FlowContent::Text(_)))
     )
 }
 
@@ -311,7 +300,6 @@ fn normalize_runs(runs: &mut Vec<Run>, index: usize) {
             text: String::new(),
             language: None,
             props: Default::default(),
-            extra: Default::default(),
         });
     }
     runs.splice(start..start, normalized);
@@ -335,13 +323,11 @@ pub(super) fn normalize_runs_at_offset(runs: &mut Vec<Run>, position: usize) {
 
 /// 未知 TextFlow 字段可能依赖 Run 边界；只有无扩展的内容流允许合并相邻 Run。
 pub(super) fn normalize_text_flow_runs_at_offset(text: &mut TextFlow, position: usize) {
-    if text.extra.is_empty() {
-        normalize_runs_at_offset(&mut text.runs, position);
-    }
+    normalize_runs_at_offset(&mut text.runs, position);
 }
 
 fn is_empty_default_run(run: &Run) -> bool {
-    run.text.is_empty() && run.language.is_none() && run.props.is_empty() && run.extra.is_empty()
+    run.text.is_empty() && run.language.is_none() && run.props.is_empty()
 }
 
 pub(super) fn insertion_template_with_affinity(
@@ -409,7 +395,6 @@ fn default_run(text: &str) -> Run {
         text: text.to_owned(),
         language: None,
         props: Default::default(),
-        extra: Default::default(),
     }
 }
 
@@ -434,7 +419,6 @@ mod tests {
             text: text.to_owned(),
             language: Some("zh-Hans".to_owned()),
             props: BTreeMap::from([("bold".to_owned(), serde_json::json!(true))]),
-            extra: BTreeMap::new(),
         }
     }
 
@@ -454,18 +438,7 @@ mod tests {
         assert_eq!(right.text, "😀");
         assert_eq!(left.language, original.language);
         assert_eq!(right.props, original.props);
-        assert_eq!(left.extra, original.extra);
-        assert_eq!(right.extra, original.extra);
         assert_eq!(split_run_at(&original, 1), Err(EditError::InvalidPosition));
-
-        let mut opaque = original;
-        opaque
-            .extra
-            .insert("future".to_owned(), serde_json::json!(true));
-        assert_eq!(
-            split_run_at(&opaque, "é".len()),
-            Err(EditError::UnsupportedOpaqueContent)
-        );
     }
 
     #[test]
@@ -482,8 +455,8 @@ mod tests {
 
         right.language = different_language.language.clone();
         right
-            .extra
-            .insert("future".to_owned(), serde_json::json!(1));
+            .props
+            .insert("underline".to_owned(), serde_json::json!(true));
         assert!(!merge_run_pair(&mut different_language, &right));
         assert!(runs_can_merge(&run(""), &run("")));
     }
@@ -495,7 +468,6 @@ mod tests {
             text: "tail".to_owned(),
             language: Some("en".to_owned()),
             props: BTreeMap::new(),
-            extra: BTreeMap::new(),
         });
         normalize_runs(&mut runs, 10_000);
         assert_eq!(runs.len(), 2);
@@ -507,19 +479,16 @@ mod tests {
                 text: "left".to_owned(),
                 language: Some("en".to_owned()),
                 props: BTreeMap::new(),
-                extra: BTreeMap::new(),
             },
             Run {
                 text: String::new(),
                 language: None,
                 props: BTreeMap::new(),
-                extra: BTreeMap::new(),
             },
             Run {
                 text: "right".to_owned(),
                 language: None,
                 props: BTreeMap::from([("bold".to_owned(), serde_json::json!(true))]),
-                extra: BTreeMap::new(),
             },
         ];
         normalize_runs(&mut isolated_anchor, 1);
@@ -530,39 +499,19 @@ mod tests {
     }
 
     #[test]
-    fn text_flow_extensions_preserve_run_boundaries_during_normalization() {
-        let mut text = TextFlow {
-            runs: vec![run("a"), run("b")],
-            extra: BTreeMap::from([("vendor".to_owned(), serde_json::json!(true))]),
-        };
-        normalize_text_flow_runs_at_offset(&mut text, 1);
-        assert_eq!(text.runs.len(), 2);
-        assert_eq!(text.runs[0].text, "a");
-        assert_eq!(text.runs[1].text, "b");
-        assert_eq!(text.extra["vendor"], serde_json::json!(true));
-
-        text.extra.clear();
-        normalize_text_flow_runs_at_offset(&mut text, 1);
-        assert_eq!(text.runs.len(), 1);
-        assert_eq!(text.runs[0].text, "ab");
-    }
-
-    #[test]
-    fn shared_run_fragment_preserves_metadata_only_for_unsplit_ranges() {
-        let mut original = run("éx");
-        original
-            .extra
-            .insert("future".to_owned(), serde_json::json!("keep"));
+    fn shared_run_fragment_preserves_language_and_properties() {
+        let original = run("éx");
         assert_eq!(
             run_fragment(&original, 0..original.text.len()),
             Ok(original.clone())
         );
+        let fragment = run_fragment(&original, 0.."é".len())
+            .unwrap_or_else(|error| panic!("UTF-8 boundary should slice: {error}"));
+        assert_eq!(fragment.language, original.language);
+        assert_eq!(fragment.props, original.props);
+        assert_eq!(fragment.text, "é");
         assert_eq!(
-            run_fragment(&original, 0.."é".len()),
-            Err(EditError::UnsupportedOpaqueContent)
-        );
-        assert_eq!(
-            run_fragment(&run("éx"), 1..2),
+            run_fragment(&original, 1..2),
             Err(EditError::InvalidPosition)
         );
     }

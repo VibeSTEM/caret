@@ -17,10 +17,7 @@ const LATIN_FRAGMENT: &str =
 const MIXED_FRAGMENT: &str = "Caret 编辑器文字 shaping العربية Ελληνικά Кириллица 👩‍🔬。";
 
 fn text_flow(run: Run) -> ParagraphContent {
-    ParagraphContent::Text(TextFlow {
-        runs: vec![run],
-        extra: BTreeMap::new(),
-    })
+    ParagraphContent::Text(TextFlow { runs: vec![run] })
 }
 
 fn paragraph(text: String, language: Option<&str>) -> Paragraph {
@@ -32,11 +29,9 @@ fn paragraph(text: String, language: Option<&str>) -> Paragraph {
             text,
             language: None,
             props: BTreeMap::new(),
-            extra: BTreeMap::new(),
         })],
         mark_style: BTreeMap::new(),
         props: BTreeMap::new(),
-        extra: BTreeMap::new(),
     }
 }
 

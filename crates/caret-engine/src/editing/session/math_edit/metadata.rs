@@ -1,4 +1,4 @@
-//! 在公式源码编辑后匹配未变节点，保留稳定 ID 与未知字段。
+//! 在公式源码编辑后匹配未变节点，保留稳定 ID、样式与语言。
 //
 // SPDX-License-Identifier: Apache-2.0
 // 署名：Yuki Lu
@@ -41,7 +41,6 @@ fn preserve_display_math_metadata_inner(
 ) -> bool {
     match (original, updated) {
         (Block::Equation(original), Block::Equation(updated)) => {
-            updated.extra.clone_from(&original.extra);
             let (Some(previous_map), Some(updated_map)) =
                 (previous_source.tree(), updated_source.tree())
             else {
@@ -135,7 +134,6 @@ fn preserve_align_metadata_inner(
     }) {
         return false;
     }
-    updated.extra.clone_from(&previous.extra);
     let Some(mut previous_cells) = align_cell_source_ranges(previous, previous_source) else {
         return false;
     };
@@ -225,7 +223,6 @@ fn preserve_align_metadata_inner(
     for (row_index, new_row) in updated.rows.iter_mut().enumerate() {
         if let Some(old_row) = row_mapping[row_index].and_then(|index| previous.rows.get(index)) {
             new_row.id.clone_from(&old_row.id);
-            new_row.extra.clone_from(&old_row.extra);
         }
     }
     let mut metadata_preserved = previous
@@ -569,7 +566,6 @@ pub(super) fn preserve_math_tree_metadata_for_edit(
         return false;
     }
     let mut candidate = updated.clone();
-    candidate.extra.clone_from(&previous.extra);
     if !preserve_math_flow_metadata(
         &previous.root,
         &mut candidate.root,
@@ -610,7 +606,6 @@ fn preserve_math_flow_metadata(
     new_edit: &std::ops::Range<usize>,
 ) -> bool {
     updated.id.clone_from(&previous.id);
-    updated.extra.clone_from(&previous.extra);
     preserve_math_content_list_metadata(
         &previous.content,
         &mut updated.content,
@@ -730,13 +725,12 @@ fn preserve_math_content_metadata(
                 .eq(updated.runs.iter().flat_map(|run| run.text.chars()));
             if same_text {
                 updated.runs.clone_from(&previous.runs);
-                updated.extra.clone_from(&previous.extra);
                 true
             } else {
-                previous.extra.is_empty()
-                    && previous.runs.iter().all(|run| {
-                        run.language.is_none() && run.props.is_empty() && run.extra.is_empty()
-                    })
+                previous
+                    .runs
+                    .iter()
+                    .all(|run| run.language.is_none() && run.props.is_empty())
             }
         }
         (
@@ -752,7 +746,6 @@ fn preserve_math_content_metadata(
             },
         ) if previous.kind == updated.kind => {
             updated.id.clone_from(&previous.id);
-            updated.extra.clone_from(&previous.extra);
             updated.props.clone_from(&previous.props);
             updated.definition_id.clone_from(&previous.definition_id);
             preserve_math_content_list_metadata(
@@ -765,15 +758,12 @@ fn preserve_math_content_metadata(
             )
         }
         (
-            MathContent::SoftBreak(previous),
-            MathContent::SoftBreak(updated),
+            MathContent::SoftBreak(_),
+            MathContent::SoftBreak(_),
             MathContentSourceMap::Other,
             MathContentSourceMap::Other,
-        ) => {
-            updated.extra.clone_from(&previous.extra);
-            true
-        }
-        (
+        )
+        | (
             MathContent::Opaque(_),
             MathContent::Opaque(_),
             MathContentSourceMap::Other,
@@ -798,9 +788,6 @@ fn preserve_math_node_metadata(
     let mut preserved = true;
     if previous.kind == updated.kind {
         updated.id.clone_from(&previous.id);
-        updated.extra.clone_from(&previous.extra);
-    } else if !previous.extra.is_empty() {
-        preserved = false;
     }
     if previous.children.len() != updated.children.len() {
         return preserved
@@ -880,29 +867,26 @@ fn content_kind_matches(left: &MathContent, right: &MathContent) -> bool {
 }
 fn content_has_metadata(content: &MathContent) -> bool {
     match content {
-        MathContent::Text(text) => {
-            !text.extra.is_empty()
-                || text.runs.iter().any(|run| {
-                    run.language.is_some() || !run.props.is_empty() || !run.extra.is_empty()
-                })
-        }
+        MathContent::Text(text) => text
+            .runs
+            .iter()
+            .any(|run| run.language.is_some() || !run.props.is_empty()),
         MathContent::Math(node) => node_has_metadata(node),
         MathContent::Environment(environment) => {
             environment.definition_id.is_some()
                 || !environment.props.is_empty()
-                || !environment.extra.is_empty()
                 || environment.children.iter().any(content_has_metadata)
         }
-        MathContent::SoftBreak(value) => !value.extra.is_empty(),
+        MathContent::SoftBreak(_) => false,
         MathContent::Opaque(_) => true,
     }
 }
 fn flow_has_metadata(flow: &MathFlow) -> bool {
-    !flow.extra.is_empty() || flow.content.iter().any(content_has_metadata)
+    flow.content.iter().any(content_has_metadata)
 }
 
 fn tree_has_metadata(tree: &MathTree) -> bool {
-    !tree.extra.is_empty() || flow_has_metadata(&tree.root)
+    flow_has_metadata(&tree.root)
 }
 
 /// 检查降级为源码文本时无法由正文 Run 或其宿主包装表达的字段。
@@ -913,15 +897,14 @@ pub(super) fn can_materialize_source_as_text(tree: &MathTree) -> bool {
     ) else {
         return false;
     };
-    tree.extra.is_empty() && flow_source_is_textual(&tree.root, &parsed.root)
+    flow_source_is_textual(&tree.root, &parsed.root)
 }
 
 fn flow_source_is_textual(flow: &MathFlow, parsed: &MathFlow) -> bool {
-    flow.extra.is_empty()
-        && (crate::math_validation::empty_tree_flow_matches_parsed_placeholder(
-            &flow.content,
-            &parsed.content,
-        ) || content_sequence_source_is_textual(&flow.content, &parsed.content))
+    crate::math_validation::empty_tree_flow_matches_parsed_placeholder(
+        &flow.content,
+        &parsed.content,
+    ) || content_sequence_source_is_textual(&flow.content, &parsed.content)
 }
 
 fn content_sequence_source_is_textual(contents: &[MathContent], parsed: &[MathContent]) -> bool {
@@ -984,8 +967,7 @@ fn content_source_is_textual(content: &MathContent, parsed: &MathContent) -> boo
     match (content, parsed) {
         (MathContent::Text(text), MathContent::Text(_)) => text_flow_is_plain(text),
         (MathContent::Math(node), MathContent::Math(parsed_node)) => {
-            node.extra.is_empty()
-                && node.children.len() == parsed_node.children.len()
+            node.children.len() == parsed_node.children.len()
                 && node
                     .children
                     .iter()
@@ -995,32 +977,29 @@ fn content_source_is_textual(content: &MathContent, parsed: &MathContent) -> boo
         (MathContent::Environment(environment), MathContent::Environment(parsed_environment)) => {
             environment.definition_id.is_none()
                 && environment.props == parsed_environment.props
-                && environment.extra.is_empty()
                 && content_sequence_source_is_textual(
                     &environment.children,
                     &parsed_environment.children,
                 )
         }
-        (MathContent::SoftBreak(value), MathContent::SoftBreak(_)) => value.extra.is_empty(),
+        (MathContent::SoftBreak(_), MathContent::SoftBreak(_)) => true,
         (MathContent::Opaque(_), _) | (_, MathContent::Opaque(_)) => false,
         _ => false,
     }
 }
 
 fn text_flow_is_plain(text: &TextFlow) -> bool {
-    text.extra.is_empty()
-        && text
-            .runs
-            .iter()
-            .all(|run| run.language.is_none() && run.props.is_empty() && run.extra.is_empty())
+    text.runs
+        .iter()
+        .all(|run| run.language.is_none() && run.props.is_empty())
 }
 
 fn row_has_metadata(row: &caret_doc::MathAlignRow) -> bool {
-    !row.extra.is_empty() || row.cells.iter().any(tree_has_metadata)
+    row.cells.iter().any(tree_has_metadata)
 }
 
 fn node_has_metadata(node: &MathNode) -> bool {
-    !node.extra.is_empty() || node.children.iter().any(flow_has_metadata)
+    node.children.iter().any(flow_has_metadata)
 }
 
 #[cfg(test)]
@@ -1073,7 +1052,6 @@ mod tests {
         let MathContent::Math(original) = &mut previous.root.content[0] else {
             panic!("expected node")
         };
-        original.extra.insert("vendor".into(), serde_json::json!(1));
         let original_id = original.id.clone();
         assert!(preserve_math_tree_metadata_for_edit(
             &previous,
@@ -1087,40 +1065,6 @@ mod tests {
             panic!("expected node")
         };
         assert_eq!(original.id, original_id);
-        assert_eq!(original.extra["vendor"], 1);
-    }
-
-    #[test]
-    fn rejected_metadata_mapping_keeps_candidate_unchanged() {
-        let (ProjectedMath::Tree(mut previous), old_map) =
-            parse_projection("a+b", MathInputKind::Inline)
-                .unwrap_or_else(|_| panic!("valid previous formula"))
-                .into_parts()
-        else {
-            panic!("expected tree")
-        };
-        let source = r"\frac{a}{b}";
-        let (ProjectedMath::Tree(mut updated), new_map) =
-            parse_projection(source, MathInputKind::Inline)
-                .unwrap_or_else(|_| panic!("valid updated formula"))
-                .into_parts()
-        else {
-            panic!("expected tree")
-        };
-        let MathContent::Math(original) = &mut previous.root.content[0] else {
-            panic!("expected node")
-        };
-        original.extra.insert("vendor".into(), serde_json::json!(1));
-        let before = updated.clone();
-        assert!(!preserve_math_tree_metadata_for_edit(
-            &previous,
-            &mut updated,
-            &(0..3),
-            &(0..source.len()),
-            old_map.tree().unwrap_or_else(|| panic!("old map")),
-            new_map.tree().unwrap_or_else(|| panic!("new map")),
-        ));
-        assert_eq!(updated, before);
     }
 
     #[test]
@@ -1145,7 +1089,6 @@ mod tests {
         let MathContent::Math(original) = &mut previous_tree.root.content[0] else {
             panic!("expected node")
         };
-        original.extra.insert("vendor".into(), serde_json::json!(1));
         let original_id = original.id.clone();
         let old_cell = old_map.align().unwrap_or_else(|| panic!("old align map"));
         let new_cell = new_map.align().unwrap_or_else(|| panic!("new align map"));
@@ -1173,6 +1116,5 @@ mod tests {
             panic!("expected node")
         };
         assert_eq!(original.id, original_id);
-        assert_eq!(original.extra["vendor"], 1);
     }
 }

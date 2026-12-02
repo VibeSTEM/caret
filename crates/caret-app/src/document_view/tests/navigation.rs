@@ -16,7 +16,6 @@ fn section(title: &str, body: &str) -> Block {
         title: Some(paragraph_with_text(title)),
         children: vec![Block::Paragraph(paragraph_with_text(body))],
         alignment: None,
-        extra: BTreeMap::new(),
     })
 }
 
@@ -48,13 +47,9 @@ fn align_text_tree(text: &str) -> caret_doc::MathTree {
                     text: text.to_owned(),
                     language: None,
                     props: BTreeMap::new(),
-                    extra: BTreeMap::new(),
                 }],
-                extra: BTreeMap::new(),
             })],
-            extra: BTreeMap::new(),
         },
-        extra: BTreeMap::new(),
     }
 }
 
@@ -69,11 +64,8 @@ fn inline_math_tree() -> caret_doc::MathTree {
                 text: Some("x".to_owned()),
                 attributes: BTreeMap::new(),
                 children: Vec::new(),
-                extra: BTreeMap::new(),
             })],
-            extra: BTreeMap::new(),
         },
-        extra: BTreeMap::new(),
     }
 }
 
@@ -86,9 +78,7 @@ fn symbol_flow(text: &str) -> caret_doc::MathFlow {
             text: Some(text.to_owned()),
             attributes: BTreeMap::new(),
             children: Vec::new(),
-            extra: BTreeMap::new(),
         })],
-        extra: BTreeMap::new(),
     }
 }
 
@@ -116,7 +106,6 @@ fn inline_subsup_document(superscript: Option<&str>) -> (Document, NodeId, NodeI
     let mut root = caret_doc::MathFlow {
         id: NodeId::generate(),
         content: ["s", "a", "d"].into_iter().map(symbol_content).collect(),
-        extra: BTreeMap::new(),
     };
     root.content
         .push(caret_doc::MathContent::Math(caret_doc::MathNode {
@@ -131,12 +120,10 @@ fn inline_subsup_document(superscript: Option<&str>) -> (Document, NodeId, NodeI
                     || caret_doc::MathFlow {
                         id: NodeId::generate(),
                         content: Vec::new(),
-                        extra: BTreeMap::new(),
                     },
                     symbol_flow_with_atom_class,
                 ),
             ],
-            extra: BTreeMap::new(),
         }));
     root.content.push(symbol_content("a"));
 
@@ -148,9 +135,7 @@ fn inline_subsup_document(superscript: Option<&str>) -> (Document, NodeId, NodeI
             math_tree: caret_doc::MathTree {
                 schema_version: caret_doc::MATH_TREE_SCHEMA_VERSION,
                 root,
-                extra: BTreeMap::new(),
             },
-            extra: BTreeMap::new(),
         }));
     let paragraph_id = paragraph.id.clone();
     let mut document = Document::blank();
@@ -172,9 +157,7 @@ fn inline_superscript_document() -> (Document, NodeId, NodeId) {
                 symbol_flow_with_atom_class("x"),
                 symbol_flow_with_atom_class("a"),
             ],
-            extra: BTreeMap::new(),
         })],
-        extra: BTreeMap::new(),
     };
     let mut paragraph = Paragraph::empty(paragraph_id.clone());
     paragraph
@@ -184,9 +167,7 @@ fn inline_superscript_document() -> (Document, NodeId, NodeId) {
             math_tree: caret_doc::MathTree {
                 schema_version: caret_doc::MATH_TREE_SCHEMA_VERSION,
                 root,
-                extra: BTreeMap::new(),
             },
-            extra: BTreeMap::new(),
         }));
     let mut document = Document::blank();
     document.body = vec![Block::Paragraph(paragraph)];
@@ -202,9 +183,7 @@ fn placeholder_flow() -> caret_doc::MathFlow {
             text: None,
             attributes: BTreeMap::new(),
             children: Vec::new(),
-            extra: BTreeMap::new(),
         })],
-        extra: BTreeMap::new(),
     }
 }
 
@@ -220,17 +199,13 @@ fn fraction_document() -> (Document, NodeId) {
                 text: None,
                 attributes: BTreeMap::from([("style".to_owned(), "frac".to_owned())]),
                 children: vec![symbol_flow("a"), symbol_flow("b")],
-                extra: BTreeMap::new(),
             })],
-            extra: BTreeMap::new(),
         },
-        extra: BTreeMap::new(),
     };
     let mut document = Document::blank();
     document.body.push(Block::Equation(caret_doc::Equation {
         id: block_id.clone(),
         math_tree,
-        extra: BTreeMap::new(),
     }));
     (document, block_id)
 }
@@ -241,9 +216,7 @@ fn math_text_content(text: &str) -> caret_doc::MathContent {
             text: text.to_owned(),
             language: None,
             props: BTreeMap::new(),
-            extra: BTreeMap::new(),
         }],
-        extra: BTreeMap::new(),
     })
 }
 
@@ -255,10 +228,8 @@ fn align_document(cells: &[&str]) -> Document {
             .map(|text| caret_doc::MathAlignRow {
                 id: NodeId::generate(),
                 cells: vec![align_text_tree(text)],
-                extra: BTreeMap::new(),
             })
             .collect(),
-        extra: BTreeMap::new(),
     };
     let mut document = Document::blank();
     document.body.push(Block::Align(align));
@@ -274,15 +245,12 @@ fn formula_block(align: bool) -> (Block, NodeId) {
             rows: vec![caret_doc::MathAlignRow {
                 id: NodeId::generate(),
                 cells: vec![tree],
-                extra: BTreeMap::new(),
             }],
-            extra: BTreeMap::new(),
         })
     } else {
         Block::Equation(caret_doc::Equation {
             id: id.clone(),
             math_tree: tree,
-            extra: BTreeMap::new(),
         })
     };
     (block, id)
@@ -337,7 +305,6 @@ fn horizontal_navigation_enters_adjacent_inline_and_display_math_from_both_sides
                         .push(ParagraphContent::Math(caret_doc::InlineMath {
                             id: math_id.clone(),
                             math_tree: inline_math_tree(),
-                            extra: BTreeMap::new(),
                         }));
                     document.body = vec![Block::Paragraph(before)];
                     math_id
@@ -436,7 +403,6 @@ fn horizontal_navigation_crosses_the_page_break_after_a_table()
         }),
         Block::ExplicitBreak(caret_doc::ExplicitBreak {
             kind: "page".to_owned(),
-            extra: BTreeMap::new(),
         }),
         Block::Paragraph(after),
     ];
@@ -479,13 +445,11 @@ fn dragging_from_text_to_inline_math_in_another_cell_previews_the_whole_table()
             text: None,
             attributes: BTreeMap::new(),
             children: vec![align_text_tree("abc").root],
-            extra: BTreeMap::new(),
         }));
     math.inlines
         .push(ParagraphContent::Math(caret_doc::InlineMath {
             id: math_id.clone(),
             math_tree,
-            extra: BTreeMap::new(),
         }));
     let table_id = NodeId::generate();
     let mut document = Document::blank();
@@ -1308,7 +1272,6 @@ fn vertical_navigation_does_not_enter_adjacent_inline_math()
         .push(ParagraphContent::Math(caret_doc::InlineMath {
             id: NodeId::generate(),
             math_tree: inline_math_tree(),
-            extra: BTreeMap::new(),
         }));
     let paragraph_id = paragraph.id.clone();
     let mut document = Document::blank();
@@ -1342,7 +1305,6 @@ fn horizontal_navigation_enters_inline_math_in_section_title_from_both_sides()
             .push(ParagraphContent::Math(caret_doc::InlineMath {
                 id: math_id.clone(),
                 math_tree: inline_math_tree(),
-                extra: BTreeMap::new(),
             }));
         let mut document = Document::blank();
         let environment_id = environment.id.clone();
@@ -1396,7 +1358,6 @@ fn visual_line_edge_navigation_does_not_enter_inline_math_it_skips()
         .push(ParagraphContent::Math(caret_doc::InlineMath {
             id: NodeId::generate(),
             math_tree: inline_math_tree(),
-            extra: BTreeMap::new(),
         }));
     let mut document = Document::blank();
     document.body.push(Block::Paragraph(paragraph.clone()));
@@ -1738,7 +1699,6 @@ fn backspace_after_nested_math_uses_a_surviving_body_anchor()
         title: Some(paragraph_with_text("title")),
         children: vec![formula, Block::Paragraph(empty_line)],
         alignment: None,
-        extra: BTreeMap::new(),
     };
     let mut document = Document::blank();
     document.body = vec![Block::Paragraph(outside), Block::Environment(section)];
@@ -2726,7 +2686,6 @@ fn math_tree_vertical_navigation_escapes_nested_fraction_to_outer_sibling()
         text: None,
         attributes: BTreeMap::from([("style".to_owned(), "frac".to_owned())]),
         children: vec![symbol_flow("a"), symbol_flow("b")],
-        extra: BTreeMap::new(),
     };
     outer_fraction.children[0].content = vec![caret_doc::MathContent::Math(inner_fraction)];
 
@@ -2940,19 +2899,15 @@ fn math_textflow_vertical_navigation_enters_next_align_row_tree_slot()
             caret_doc::MathAlignRow {
                 id: NodeId::generate(),
                 cells: vec![align_text_tree("ab")],
-                extra: BTreeMap::new(),
             },
             caret_doc::MathAlignRow {
                 id: NodeId::generate(),
                 cells: vec![caret_doc::MathTree {
                     schema_version: caret_doc::MATH_TREE_SCHEMA_VERSION,
                     root: placeholder_flow(),
-                    extra: BTreeMap::new(),
                 }],
-                extra: BTreeMap::new(),
             },
         ],
-        extra: BTreeMap::new(),
     };
     let expected_row = align.rows[1].id.clone();
     let mut document = Document::blank();
@@ -4302,7 +4257,6 @@ fn block_boundary_preedit_drag_into_table_formula_keeps_tree_anchor_versioned()
                     blocks: vec![Block::Equation(caret_doc::Equation {
                         id: equation_id.clone(),
                         math_tree: align_text_tree("x"),
-                        extra: BTreeMap::new(),
                     })],
                 }],
             }],
@@ -4977,7 +4931,6 @@ fn exiting_nested_environment_reuses_existing_parent_paragraph()
         title: None,
         children: vec![Block::Paragraph(inner_paragraph)],
         alignment: None,
-        extra: BTreeMap::new(),
     });
     let outer = Block::Environment(BlockEnvironment {
         id: NodeId::generate(),
@@ -4987,7 +4940,6 @@ fn exiting_nested_environment_reuses_existing_parent_paragraph()
         title: Some(outer_title),
         children: vec![inner, Block::Paragraph(parent_paragraph)],
         alignment: None,
-        extra: BTreeMap::new(),
     });
     let mut document = Document::blank();
     document.body = vec![outer];
@@ -5510,7 +5462,6 @@ fn pointer_selection_crossing_inline_math_hosts_selects_their_document_range()
         .push(ParagraphContent::Math(caret_doc::InlineMath {
             id: second_math_id.clone(),
             math_tree: second_tree,
-            extra: BTreeMap::new(),
         }));
     let mut runtime = DocumentViewRuntime::new(document)?;
     let hit_map: Value = serde_json::from_str(&runtime.drag_hit_map_json(0)?)?;
@@ -5564,15 +5515,12 @@ fn body_drag_into_inline_math_text_stays_in_the_shared_pointer_domain()
             caret_doc::MathFlow {
                 id: NodeId::generate(),
                 content: vec![math_text_content("ab")],
-                extra: BTreeMap::new(),
             },
             caret_doc::MathFlow {
                 id: NodeId::generate(),
                 content: vec![math_text_content("cd")],
-                extra: BTreeMap::new(),
             },
         ],
-        extra: BTreeMap::new(),
     })];
     let (document, _, paragraph_id, _) = document_with_middle_inline_math(tree);
     let mut runtime = DocumentViewRuntime::new(document)?;
@@ -5721,9 +5669,7 @@ fn body_drag_from_another_paragraph_into_inline_math_keeps_document_anchor()
         children: vec![caret_doc::MathFlow {
             id: NodeId::generate(),
             content: vec![math_text_content("ab")],
-            extra: BTreeMap::new(),
         }],
-        extra: BTreeMap::new(),
     })];
     let (document, above_id, middle_id, _) = document_with_middle_inline_math(tree);
     let mut runtime = DocumentViewRuntime::new(document)?;
@@ -5793,19 +5739,14 @@ fn math_text_drag_runtime_with_text(text: &str) -> Result<DocumentViewRuntime, S
                     text: text.to_owned(),
                     language: None,
                     props: BTreeMap::new(),
-                    extra: BTreeMap::new(),
                 }],
-                extra: BTreeMap::new(),
             })],
-            extra: BTreeMap::new(),
         },
-        extra: BTreeMap::new(),
     };
     let mut document = Document::blank();
     document.body.push(Block::Equation(caret_doc::Equation {
         id: NodeId::generate(),
         math_tree,
-        extra: BTreeMap::new(),
     }));
     DocumentViewRuntime::new(document)
 }
@@ -6119,7 +6060,6 @@ fn cross_paragraph_cjk_drag_stops_commit_a_valid_selection()
         text: "你好".to_owned(),
         language: Some("zh".to_owned()),
         props: Default::default(),
-        extra: Default::default(),
     })];
     let mut second = first.clone();
     second.id = caret_doc::NodeId::generate();
@@ -6127,7 +6067,6 @@ fn cross_paragraph_cjk_drag_stops_commit_a_valid_selection()
         text: "世界".to_owned(),
         language: Some("zh".to_owned()),
         props: Default::default(),
-        extra: Default::default(),
     })];
     document.body.push(Block::Paragraph(second));
     let mut runtime = DocumentViewRuntime::new(document)?;
@@ -6192,7 +6131,6 @@ fn page_click_updates_the_rust_session_selection() -> Result<(), Box<dyn std::er
             text: "a".to_owned(),
             language: None,
             props: Default::default(),
-            extra: Default::default(),
         }));
     } else {
         panic!("blank document should start with a paragraph");
@@ -6273,13 +6211,11 @@ fn paragraph_with_inline_math(
         .push(ParagraphContent::Math(caret_doc::InlineMath {
             id: math_id.clone(),
             math_tree,
-            extra: BTreeMap::new(),
         }));
     paragraph.inlines.push(text_flow(Run {
         text: after.to_owned(),
         language: None,
         props: BTreeMap::new(),
-        extra: BTreeMap::new(),
     }));
     (paragraph, math_id)
 }
@@ -6313,11 +6249,8 @@ fn inline_fraction_tree() -> caret_doc::MathTree {
                 text: None,
                 attributes: BTreeMap::from([("style".to_owned(), "frac".to_owned())]),
                 children: vec![symbol_flow("a"), symbol_flow("b")],
-                extra: BTreeMap::new(),
             })],
-            extra: BTreeMap::new(),
         },
-        extra: BTreeMap::new(),
     }
 }
 
@@ -6437,7 +6370,6 @@ fn shift_down_stops_at_equation_after_inline_math_range_before_continuing()
         .push(ParagraphContent::Math(caret_doc::InlineMath {
             id: math_id.clone(),
             math_tree: inline_math_tree(),
-            extra: BTreeMap::new(),
         }));
     let paragraph_id = paragraph.id.clone();
     let (equation, equation_id) = formula_block(false);
@@ -6747,7 +6679,6 @@ fn inline_environment_highlight_excludes_adjacent_inline_math()
         .push(ParagraphContent::Math(caret_doc::InlineMath {
             id: NodeId::generate(),
             math_tree: inline_math_tree(),
-            extra: BTreeMap::new(),
         }));
     paragraph
         .inlines
@@ -6760,9 +6691,7 @@ fn inline_environment_highlight_excludes_adjacent_inline_math()
                 text: "ab".to_owned(),
                 language: None,
                 props: BTreeMap::new(),
-                extra: BTreeMap::new(),
             })],
-            extra: BTreeMap::new(),
         }));
     let mut document = Document::blank();
     document.body = vec![Block::Paragraph(paragraph)];
@@ -6802,13 +6731,11 @@ fn text_selection_after_inline_math_excludes_the_math_box() -> Result<(), Box<dy
         .push(ParagraphContent::Math(caret_doc::InlineMath {
             id: NodeId::generate(),
             math_tree: inline_math_tree(),
-            extra: BTreeMap::new(),
         }));
     paragraph.inlines.push(text_flow(Run {
         text: "ab".to_owned(),
         language: None,
         props: BTreeMap::new(),
-        extra: BTreeMap::new(),
     }));
     let mut document = Document::blank();
     document.body = vec![Block::Paragraph(paragraph)];
@@ -7296,7 +7223,6 @@ fn horizontal_navigation_steps_through_equation_inside_environment()
         title: Some(paragraph_with_text("S")),
         children: vec![Block::Paragraph(a), equation, Block::Paragraph(b)],
         alignment: None,
-        extra: BTreeMap::new(),
     });
     let mut document = Document::blank();
     document.body = vec![
@@ -7347,7 +7273,6 @@ fn horizontal_navigation_steps_through_equation_inside_environment()
             title: Some(paragraph_with_text("S")),
             children: vec![Block::Paragraph(a), equation, Block::Paragraph(b)],
             alignment: None,
-            extra: BTreeMap::new(),
         });
         document.body = vec![environment];
         document
@@ -7752,7 +7677,6 @@ fn rtl_visual_arrow_enters_inline_math_from_the_crossed_side()
             .push(ParagraphContent::Math(caret_doc::InlineMath {
                 id: NodeId::generate(),
                 math_tree,
-                extra: BTreeMap::new(),
             }));
         paragraph
             .inlines
@@ -7761,9 +7685,7 @@ fn rtl_visual_arrow_enters_inline_math_from_the_crossed_side()
                     text: "شكرا".to_owned(),
                     language: None,
                     props: BTreeMap::new(),
-                    extra: BTreeMap::new(),
                 }],
-                extra: BTreeMap::new(),
             }));
         let paragraph_id = paragraph.id.clone();
         let mut document = Document::blank();
@@ -7873,7 +7795,6 @@ fn rtl_pointer_math_selection_continues_in_focus_local_direction()
         .push(ParagraphContent::Math(caret_doc::InlineMath {
             id: math_id.clone(),
             math_tree,
-            extra: BTreeMap::new(),
         }));
     paragraph
         .inlines
@@ -7882,9 +7803,7 @@ fn rtl_pointer_math_selection_continues_in_focus_local_direction()
                 text: "شكرا".to_owned(),
                 language: None,
                 props: BTreeMap::new(),
-                extra: BTreeMap::new(),
             }],
-            extra: BTreeMap::new(),
         }));
     let mut document = Document::blank();
     document.body.push(Block::Paragraph(paragraph));
@@ -7973,11 +7892,9 @@ fn math_text_range_rechecks_local_direction_after_bidi_boundary()
             caret_doc::MathFlow {
                 id: NodeId::generate(),
                 content: vec![math_text_content("abc "), math_text_content("אבג")],
-                extra: BTreeMap::new(),
             },
             symbol_flow("z"),
         ],
-        extra: BTreeMap::new(),
     })];
     let (document, _, paragraph_id, _) = document_with_middle_inline_math(tree);
     let mut runtime = DocumentViewRuntime::new(document)?;
@@ -8140,9 +8057,7 @@ fn math_text_range_exits_single_nested_text_flow_at_visual_edge()
                 math_text_content("אבג"),
                 symbol_content("x"),
             ],
-            extra: BTreeMap::new(),
         }],
-        extra: BTreeMap::new(),
     })];
     let (document, _, paragraph_id, _) = document_with_middle_inline_math(tree);
     let mut runtime = DocumentViewRuntime::new(document)?;
@@ -8274,9 +8189,7 @@ fn rtl_inline_math_visual_right_edge_uses_body_visual_side()
                 math_text_content("אבג"),
                 symbol_content("x"),
             ],
-            extra: BTreeMap::new(),
         }],
-        extra: BTreeMap::new(),
     })];
     let (paragraph, math_id) = paragraph_with_inline_math("אב", tree, "גד");
     let paragraph_id = paragraph.id.clone();
@@ -8361,11 +8274,9 @@ fn math_text_range_visits_local_sibling_before_exiting_its_math_node()
             caret_doc::MathFlow {
                 id: NodeId::generate(),
                 content: vec![math_text_content("abc"), symbol_content("x")],
-                extra: BTreeMap::new(),
             },
             symbol_flow("z"),
         ],
-        extra: BTreeMap::new(),
     })];
     let (document, _, paragraph_id, _) = document_with_middle_inline_math(tree);
     let mut runtime = DocumentViewRuntime::new(document)?;

@@ -20,9 +20,7 @@ fn paragraph_with_text(text: &str) -> Paragraph {
             text: text.to_owned(),
             language: None,
             props: BTreeMap::new(),
-            extra: BTreeMap::new(),
         }],
-        extra: Default::default(),
     }));
     paragraph
 }
@@ -67,13 +65,9 @@ fn equation(text: &str) -> Block {
                     text: Some(text.to_owned()),
                     attributes: BTreeMap::new(),
                     children: Vec::new(),
-                    extra: BTreeMap::new(),
                 })],
-                extra: BTreeMap::new(),
             },
-            extra: BTreeMap::new(),
         },
-        extra: BTreeMap::new(),
     })
 }
 
@@ -305,19 +299,12 @@ fn pointer_text_to_inline_math_tree_across_table_cells_promotes_table_range() {
                                     text: "x".to_owned(),
                                     language: None,
                                     props: BTreeMap::new(),
-                                    extra: BTreeMap::new(),
                                 }],
-                                extra: BTreeMap::new(),
                             })],
-                            extra: BTreeMap::new(),
                         }],
-                        extra: BTreeMap::new(),
                     })],
-                    extra: BTreeMap::new(),
                 },
-                extra: BTreeMap::new(),
             },
-            extra: BTreeMap::new(),
         }));
     let right_id = right.id.clone();
     let outside_math_id = NodeId::generate();
@@ -336,13 +323,9 @@ fn pointer_text_to_inline_math_tree_across_table_cells_promotes_table_range() {
                         text: Some("y".to_owned()),
                         attributes: BTreeMap::new(),
                         children: Vec::new(),
-                        extra: BTreeMap::new(),
                     })],
-                    extra: BTreeMap::new(),
                 },
-                extra: BTreeMap::new(),
             },
-            extra: BTreeMap::new(),
         }));
     let outside_id = outside.id.clone();
     let middle = paragraph_with_text("middle");
@@ -734,19 +717,12 @@ fn mixed_inline_math_range_deletes_block_covered_only_by_structure_projection() 
                                     text: "ab".to_owned(),
                                     language: None,
                                     props: BTreeMap::new(),
-                                    extra: BTreeMap::new(),
                                 }],
-                                extra: Default::default(),
                             })],
-                            extra: BTreeMap::new(),
                         }],
-                        extra: BTreeMap::new(),
                     })],
-                    extra: BTreeMap::new(),
                 },
-                extra: BTreeMap::new(),
             },
-            extra: BTreeMap::new(),
         }));
     let paragraph_id = paragraph.id.clone();
     let mut session = Session::new(Document {
@@ -805,46 +781,6 @@ fn mixed_inline_math_range_deletes_block_covered_only_by_structure_projection() 
     );
 }
 
-#[test]
-fn unknown_math_metadata_is_rejected_before_session_creation() {
-    let paragraph = Paragraph {
-        id: NodeId::generate(),
-        inlines: vec![ParagraphContent::Math(caret_doc::InlineMath {
-            id: NodeId::generate(),
-            math_tree: MathTree {
-                schema_version: caret_doc::MATH_TREE_SCHEMA_VERSION,
-                root: MathFlow {
-                    id: NodeId::generate(),
-                    content: vec![MathContent::Math(MathNode {
-                        id: NodeId::generate(),
-                        kind: MathNodeKind::Symbol,
-                        text: Some("x".to_owned()),
-                        attributes: BTreeMap::new(),
-                        children: Vec::new(),
-                        extra: BTreeMap::from([(
-                            "future-field".to_owned(),
-                            serde_json::json!("preserve"),
-                        )]),
-                    })],
-                    extra: BTreeMap::new(),
-                },
-                extra: BTreeMap::new(),
-            },
-            extra: BTreeMap::new(),
-        })],
-        ..Paragraph::empty(NodeId::generate())
-    };
-    let document = Document {
-        body: vec![Block::Paragraph(paragraph)],
-        ..Document::blank()
-    };
-    // 已知节点上的扩展字段不再是可编辑模型；拒绝必须发生在会话接管前。
-    let before = document.clone();
-    assert!(document.validate().is_err());
-    assert!(Session::new(document).is_err());
-    assert_eq!(before.body.len(), 1);
-}
-
 fn section(title: &str, children: Vec<Block>) -> Block {
     Block::Environment(BlockEnvironment {
         id: NodeId::generate(),
@@ -854,7 +790,6 @@ fn section(title: &str, children: Vec<Block>) -> Block {
         title: Some(paragraph_with_text(title)),
         children,
         alignment: None,
-        extra: BTreeMap::new(),
     })
 }
 

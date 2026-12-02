@@ -34,9 +34,7 @@ fn text_content(value: &str) -> MathContent {
             text: value.to_owned(),
             language: None,
             props: Default::default(),
-            extra: Default::default(),
         }],
-        extra: Default::default(),
     })
 }
 
@@ -74,13 +72,11 @@ fn text_position_order_validates_shared_flow_grapheme_boundaries() {
             text: "a".to_owned(),
             language: None,
             props: Default::default(),
-            extra: Default::default(),
         },
         caret_doc::Run {
             text: "\u{301}b".to_owned(),
             language: None,
             props: Default::default(),
-            extra: Default::default(),
         },
     ];
     let start = MathTextPosition::new(path.clone(), 0, MathPositionAffinity::Downstream);
@@ -168,7 +164,6 @@ fn text_position_order_rejects_grapheme_split_across_environment_paths() {
             definition_id: None,
             props: Default::default(),
             children: vec![text_content("\u{301}b")],
-            extra: Default::default(),
         }),
     ];
     let first_path = MathTextFlowPath::new(vec![MathTextFlowPathStep::Content(0)], None);
@@ -220,7 +215,6 @@ fn source_map_rejects_display_segments_inside_a_utf8_code_point() {
         text: "éx".to_owned(),
         language: None,
         props: Default::default(),
-        extra: Default::default(),
     }];
 
     assert!(path.resolve_in_projection(&tree, &projection).is_none());

@@ -793,9 +793,7 @@ mod tests {
                 text: "x".to_owned(),
                 language: None,
                 props: BTreeMap::new(),
-                extra: BTreeMap::new(),
             }],
-            extra: BTreeMap::new(),
         };
         let map = MathTextSourceMap {
             range: MathRangeSourceMap::default(),
@@ -825,9 +823,7 @@ mod tests {
                 text: String::new(),
                 language: None,
                 props: BTreeMap::new(),
-                extra: BTreeMap::new(),
             }],
-            extra: BTreeMap::new(),
         };
         let missing_anchor = MathTextSourceMap {
             range: MathRangeSourceMap::from_parser_range(Some(0..0), BTreeMap::new()),

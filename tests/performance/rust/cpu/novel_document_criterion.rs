@@ -18,10 +18,7 @@ const FONT_SIZE_CENTIPOINTS: u16 = 1200;
 const EDIT_OFFSET_BYTES: usize = 120;
 
 fn text_flow(run: Run) -> ParagraphContent {
-    ParagraphContent::Text(TextFlow {
-        runs: vec![run],
-        extra: BTreeMap::new(),
-    })
+    ParagraphContent::Text(TextFlow { runs: vec![run] })
 }
 
 fn novel_document() -> Document {
@@ -49,11 +46,9 @@ fn novel_document() -> Document {
                     text: text.to_owned(),
                     language: None,
                     props: BTreeMap::new(),
-                    extra: BTreeMap::new(),
                 })],
                 mark_style: BTreeMap::new(),
                 props: BTreeMap::new(),
-                extra: BTreeMap::new(),
             })
         })
         .collect();

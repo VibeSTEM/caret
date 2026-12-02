@@ -49,7 +49,6 @@ fn paragraph(text: &str) -> Paragraph {
         text: text.to_owned(),
         language: None,
         props: BTreeMap::new(),
-        extra: BTreeMap::new(),
     })];
     paragraph
 }
@@ -61,9 +60,7 @@ fn empty_math_tree() -> caret_doc::MathTree {
         root: caret_doc::MathFlow {
             id: NodeId::generate(),
             content: Vec::new(),
-            extra: BTreeMap::new(),
         },
-        extra: BTreeMap::new(),
     }
 }
 
@@ -125,7 +122,6 @@ fn math_run_style_uses_shared_run_properties_and_font_environment() {
             ),
             ("underline".to_owned(), serde_json::json!(true)),
         ]),
-        extra: BTreeMap::new(),
     };
     let mut math_run = caret_math::layout::MathTextRun {
         run: Some(run),
@@ -159,7 +155,6 @@ fn body_and_equation_textflow_share_run_language_fallback_and_glyphs() {
         text: "office 中文".to_owned(),
         language: Some("zh-Hans".to_owned()),
         props: BTreeMap::from([("underline".to_owned(), serde_json::json!(true))]),
-        extra: BTreeMap::new(),
     };
     body_paragraph.inlines = vec![text_flow(run.clone())];
     let paragraph_id = body_paragraph.id.clone();
@@ -171,17 +166,13 @@ fn body_and_equation_textflow_share_run_language_fallback_and_glyphs() {
             caret_math::ParsedMath::Tree(tree) => tree,
             caret_math::ParsedMath::Align(_) => panic!("inline input should not parse as Align"),
         };
-    math_tree.root.content = vec![caret_doc::MathContent::Text(TextFlow {
-        runs: vec![run],
-        extra: BTreeMap::new(),
-    })];
+    math_tree.root.content = vec![caret_doc::MathContent::Text(TextFlow { runs: vec![run] })];
     let equation_id = NodeId::generate();
     document.body = vec![
         Block::Paragraph(body_paragraph),
         Block::Equation(caret_doc::Equation {
             id: equation_id.clone(),
             math_tree,
-            extra: BTreeMap::new(),
         }),
     ];
 
@@ -252,10 +243,7 @@ fn single_line_y_offset(snapshot: &super::DocumentLayoutSnapshot, paragraph_id: 
 }
 
 fn text_flow(run: Run) -> ParagraphContent {
-    ParagraphContent::Text(TextFlow {
-        runs: vec![run],
-        extra: Default::default(),
-    })
+    ParagraphContent::Text(TextFlow { runs: vec![run] })
 }
 
 fn math_flow_contains_underlined_x(flow: &caret_doc::MathFlow) -> bool {
@@ -288,7 +276,6 @@ fn inline_math(source: &str) -> ParagraphContent {
     ParagraphContent::Math(caret_doc::InlineMath {
         id: NodeId::generate(),
         math_tree,
-        extra: BTreeMap::new(),
     })
 }
 
@@ -338,16 +325,10 @@ fn text_hit_point(
 
 #[test]
 fn math_softbreak_and_opaque_nodes_require_text_shaping_even_with_empty_text_flow() {
-    let empty_text = || {
-        caret_doc::MathContent::Text(TextFlow {
-            runs: Vec::new(),
-            extra: Default::default(),
-        })
-    };
+    let empty_text = || caret_doc::MathContent::Text(TextFlow { runs: Vec::new() });
     let flow = |content| caret_doc::MathFlow {
         id: NodeId::generate(),
         content,
-        extra: Default::default(),
     };
     let soft_break = || caret_doc::MathContent::SoftBreak(SoftBreak::default());
     let opaque = || {
@@ -373,7 +354,6 @@ fn math_softbreak_and_opaque_nodes_require_text_shaping_even_with_empty_text_flo
     let tree = |content| caret_doc::MathTree {
         schema_version: caret_doc::MATH_TREE_SCHEMA_VERSION,
         root: flow(content),
-        extra: Default::default(),
     };
     let soft_break_id = NodeId::generate();
     let opaque_id = NodeId::generate();
@@ -382,12 +362,10 @@ fn math_softbreak_and_opaque_nodes_require_text_shaping_even_with_empty_text_flo
         Block::Equation(Equation {
             id: soft_break_id.clone(),
             math_tree: tree(vec![soft_break()]),
-            extra: BTreeMap::new(),
         }),
         Block::Equation(Equation {
             id: opaque_id.clone(),
             math_tree: tree(vec![opaque()]),
-            extra: BTreeMap::new(),
         }),
     ]);
     let mut catalog = test_system_font_catalog();
@@ -407,9 +385,7 @@ fn equation_soft_break_uses_two_lines_and_preserves_text_caret_paths() {
                 text: value.to_owned(),
                 language: None,
                 props: Default::default(),
-                extra: Default::default(),
             }],
-            extra: Default::default(),
         })
     };
     let block_id = NodeId::generate();
@@ -425,11 +401,8 @@ fn equation_soft_break_uses_two_lines_and_preserves_text_caret_paths() {
                     caret_doc::MathContent::SoftBreak(SoftBreak::default()),
                     text("b"),
                 ],
-                extra: Default::default(),
             },
-            extra: Default::default(),
         },
-        extra: Default::default(),
     }));
     let mut catalog = test_system_font_catalog();
     let snapshot = DocumentLayoutService::new()
@@ -514,7 +487,6 @@ fn display_math_uses_the_body_line_grid_as_its_stable_base() {
         document.body.push(Block::Equation(Equation {
             id: equation_id.clone(),
             math_tree,
-            extra: BTreeMap::new(),
         }));
         let snapshot = service
             .layout(&document, 1, &mut catalog, &ShapingStyle::new(1200))
@@ -607,10 +579,7 @@ fn align_layout_accepts_exact_spacing_shorter_than_the_body_font_metrics() {
     };
     let mut document = Document::blank();
     document.global_settings.paragraph_layout.line_spacing =
-        caret_doc::ParagraphLineSpacing::Exactly {
-            centipoints: 100,
-            extra: Default::default(),
-        };
+        caret_doc::ParagraphLineSpacing::Exactly { centipoints: 100 };
     document.body.push(Block::Align(align));
     let mut catalog = test_system_font_catalog();
     let snapshot = DocumentLayoutService::new()
@@ -729,7 +698,6 @@ fn display_math_uses_the_same_collapsed_paragraph_spacing_as_sections() {
             text: text.to_owned(),
             language: None,
             props: Default::default(),
-            extra: Default::default(),
         }));
         paragraph
     };
@@ -740,7 +708,6 @@ fn display_math_uses_the_same_collapsed_paragraph_spacing_as_sections() {
         Block::Equation(Equation {
             id: equation_id.clone(),
             math_tree,
-            extra: BTreeMap::new(),
         }),
         Block::Paragraph(paragraph("after")),
     ];
@@ -809,9 +776,7 @@ fn align_cell_soft_break_keeps_both_text_caret_paths() {
                 text: value.to_owned(),
                 language: None,
                 props: Default::default(),
-                extra: Default::default(),
             }],
-            extra: Default::default(),
         })
     };
     align.rows[0].cells[0].root.content = vec![
@@ -876,14 +841,12 @@ fn inline_math_uses_one_box_and_preserves_logical_source_positions() {
             text: "a ".to_owned(),
             language: None,
             props: BTreeMap::new(),
-            extra: BTreeMap::new(),
         }),
         inline_math("="),
         text_flow(Run {
             text: " b".to_owned(),
             language: None,
             props: BTreeMap::new(),
-            extra: BTreeMap::new(),
         }),
     ];
     let paragraph_id = paragraph.id.clone();
@@ -1065,7 +1028,6 @@ fn equation_text_hit_keeps_block_host_and_text_flow_path() {
     document.body.push(Block::Equation(Equation {
         id: block_id.clone(),
         math_tree,
-        extra: BTreeMap::new(),
     }));
     let mut catalog = test_system_font_catalog();
     let snapshot = DocumentLayoutService::new()
@@ -1112,7 +1074,6 @@ fn equation_empty_math_operand_uses_its_published_structure_slot_geometry() {
     document.body.push(Block::Equation(Equation {
         id: block_id.clone(),
         math_tree,
-        extra: BTreeMap::new(),
     }));
     let mut catalog = test_system_font_catalog();
     let snapshot = DocumentLayoutService::new()
@@ -1186,7 +1147,6 @@ fn optional_placeholder_identity_markers_are_not_structural_hit_targets() {
     document.body.push(Block::Equation(Equation {
         id: block_id.clone(),
         math_tree,
-        extra: BTreeMap::new(),
     }));
     let mut catalog = test_system_font_catalog();
     let snapshot = DocumentLayoutService::new()
@@ -1218,37 +1178,6 @@ fn optional_placeholder_identity_markers_are_not_structural_hit_targets() {
 }
 
 #[test]
-fn layout_rejects_placeholder_with_unknown_metadata() -> Result<(), EditError> {
-    let parsed = caret_math::parse(r"\frac{}{x}", caret_math::MathInputKind::Equation)
-        .unwrap_or_else(|error| panic!("fraction should parse: {error}"));
-    let caret_math::ParsedMath::Tree(mut math_tree) = parsed else {
-        panic!("equation source should produce a MathTree");
-    };
-    let Some(caret_doc::MathContent::Math(fraction)) = math_tree.root.content.first_mut() else {
-        return Err(EditError::InvalidPosition);
-    };
-    let Some(caret_doc::MathContent::Math(placeholder)) = fraction.children[0].content.first_mut()
-    else {
-        return Err(EditError::InvalidPosition);
-    };
-    placeholder
-        .extra
-        .insert("futureField".to_owned(), serde_json::json!("preserve"));
-    let mut document = Document::blank();
-    document.body.push(Block::Equation(Equation {
-        id: NodeId::generate(),
-        math_tree,
-        extra: BTreeMap::new(),
-    }));
-    let mut catalog = test_system_font_catalog();
-    assert!(matches!(
-        DocumentLayoutService::new().layout(&document, 0, &mut catalog, &ShapingStyle::new(1200)),
-        Err(error) if error.to_string().starts_with("layout.invalid_document:")
-    ));
-    Ok(())
-}
-
-#[test]
 fn session_focuses_and_edits_only_a_current_empty_math_structure_hit() -> Result<(), EditError> {
     let parsed = caret_math::parse(r"\frac{}{x}", caret_math::MathInputKind::Equation)
         .unwrap_or_else(|error| panic!("equation with empty operand should parse: {error}"));
@@ -1261,7 +1190,6 @@ fn session_focuses_and_edits_only_a_current_empty_math_structure_hit() -> Result
     document.body.push(Block::Equation(Equation {
         id: block_id.clone(),
         math_tree,
-        extra: BTreeMap::new(),
     }));
     let mut session = Session::new(document)?;
     let original_selection = session.selection().clone();
@@ -1372,26 +1300,19 @@ fn math_tree_caret_uses_inline_environment_children_geometry() {
                                 text: Some("x".to_owned()),
                                 attributes: BTreeMap::new(),
                                 children: Vec::new(),
-                                extra: BTreeMap::new(),
                             }),
                             caret_doc::MathContent::Text(TextFlow {
                                 runs: vec![Run {
                                     text: "aaaa\nb".to_owned(),
                                     language: None,
                                     props: BTreeMap::new(),
-                                    extra: BTreeMap::new(),
                                 }],
-                                extra: BTreeMap::new(),
                             }),
                         ],
-                        extra: BTreeMap::new(),
                     },
                 )],
-                extra: BTreeMap::new(),
             },
-            extra: BTreeMap::new(),
         },
-        extra: BTreeMap::new(),
     }));
     let mut catalog = test_system_font_catalog();
     let snapshot = DocumentLayoutService::new()
@@ -1503,7 +1424,6 @@ fn math_tree_selection_geometry_matches_equation_symbol_carets() {
     document.body.push(Block::Equation(Equation {
         id: equation_id.clone(),
         math_tree,
-        extra: BTreeMap::new(),
     }));
     let snapshot = layout_document(&document);
     let target = MathEditTarget::Block {
@@ -1659,10 +1579,7 @@ fn math_tree_selection_geometry_clips_align_selection_to_its_row() {
     let mut document = Document::blank();
     // Exactly 行距产生固定的行墨迹裁切区，用于断言选区不越出所属 Align 行。
     document.global_settings.paragraph_layout.line_spacing =
-        caret_doc::ParagraphLineSpacing::Exactly {
-            centipoints: 100,
-            extra: Default::default(),
-        };
+        caret_doc::ParagraphLineSpacing::Exactly { centipoints: 100 };
     document.body.push(Block::Align(align));
     let snapshot = layout_document(&document);
     let target = MathEditTarget::Block {
@@ -1715,7 +1632,6 @@ fn math_tree_selection_geometry_keeps_nested_environment_atomic() {
             text: Some(text.to_owned()),
             attributes: BTreeMap::new(),
             children: Vec::new(),
-            extra: BTreeMap::new(),
         })
     };
     let mut document = Document::blank();
@@ -1732,15 +1648,11 @@ fn math_tree_selection_geometry_keeps_nested_environment_atomic() {
                         definition_id: None,
                         props: BTreeMap::new(),
                         children: vec![symbol("a"), symbol("b")],
-                        extra: BTreeMap::new(),
                     }),
                     symbol("c"),
                 ],
-                extra: BTreeMap::new(),
             },
-            extra: BTreeMap::new(),
         },
-        extra: BTreeMap::new(),
     }));
     let snapshot = layout_document(&document);
     let target = MathEditTarget::Block {
@@ -1802,16 +1714,11 @@ fn math_structure_hit_enters_bold_environment_child_sequence() {
                             text: Some("x".to_owned()),
                             attributes: BTreeMap::new(),
                             children: Vec::new(),
-                            extra: BTreeMap::new(),
                         })],
-                        extra: BTreeMap::new(),
                     },
                 )],
-                extra: BTreeMap::new(),
             },
-            extra: BTreeMap::new(),
         },
-        extra: BTreeMap::new(),
     }));
     let mut catalog = test_system_font_catalog();
     let snapshot = DocumentLayoutService::new()
@@ -1857,7 +1764,6 @@ fn math_structure_hit_falls_back_to_parent_sequence_in_operator_gaps() {
     document.body.push(Block::Equation(Equation {
         id: equation_id.clone(),
         math_tree,
-        extra: BTreeMap::new(),
     }));
     let mut catalog = test_system_font_catalog();
     let snapshot = DocumentLayoutService::new()
@@ -1895,7 +1801,6 @@ fn session_accepts_only_current_structurally_valid_math_text_hits() -> Result<()
     document.body.push(Block::Equation(Equation {
         id: block_id.clone(),
         math_tree,
-        extra: BTreeMap::new(),
     }));
     let mut session = Session::new(document)?;
     let mut catalog = test_system_font_catalog();
@@ -2210,7 +2115,6 @@ fn minimum_document_font_size_keeps_scaled_math_text_layout_valid() {
     document.body.push(Block::Equation(Equation {
         id: NodeId::generate(),
         math_tree,
-        extra: BTreeMap::new(),
     }));
     let mut catalog = test_system_font_catalog();
     let snapshot = DocumentLayoutService::new()
@@ -2357,15 +2261,10 @@ fn unchanged_display_math_reuses_layout_and_text_sidecars() {
                         text: "display text".to_owned(),
                         language: None,
                         props: BTreeMap::new(),
-                        extra: BTreeMap::new(),
                     }],
-                    extra: BTreeMap::new(),
                 })],
-                extra: BTreeMap::new(),
             },
-            extra: BTreeMap::new(),
         },
-        extra: BTreeMap::new(),
     };
     let second_equation_id = NodeId::generate();
     let mut second_equation = equation.clone();
@@ -2460,7 +2359,6 @@ fn unchanged_inline_math_reuses_layout_and_text_sidecars_after_body_reflow() {
             caret_math::ParsedMath::Tree(math_tree) => caret_doc::InlineMath {
                 id: NodeId::generate(),
                 math_tree,
-                extra: BTreeMap::new(),
             },
             caret_math::ParsedMath::Align(_) => panic!("inline math should not parse as Align"),
         };
@@ -2471,7 +2369,6 @@ fn unchanged_inline_math_reuses_layout_and_text_sidecars_after_body_reflow() {
             caret_math::ParsedMath::Tree(math_tree) => caret_doc::InlineMath {
                 id: NodeId::generate(),
                 math_tree,
-                extra: BTreeMap::new(),
             },
             caret_math::ParsedMath::Align(_) => panic!("inline math should not parse as Align"),
         };
@@ -2482,7 +2379,6 @@ fn unchanged_inline_math_reuses_layout_and_text_sidecars_after_body_reflow() {
             text: "body".to_owned(),
             language: None,
             props: BTreeMap::new(),
-            extra: BTreeMap::new(),
         }),
         ParagraphContent::Math(first_math),
         ParagraphContent::Math(second_math),
@@ -2562,7 +2458,6 @@ fn page_content_width_change_rejects_paragraph_layout_reuse() {
         text: "A long paragraph whose line breaks depend on page width. ".repeat(24),
         language: None,
         props: BTreeMap::new(),
-        extra: BTreeMap::new(),
     })];
     let paragraph_id = paragraph.id.clone();
     let mut session = Session::new(document)
@@ -2666,7 +2561,6 @@ fn cjk_text_keeps_paragraph_spacing_fixed_and_environment_tracks_line_boxes() {
                 alignment: None,
                 title: Some(title),
                 children: vec![Block::Paragraph(body)],
-                extra: BTreeMap::new(),
             }),
             Block::Paragraph(after),
         ];
@@ -2873,7 +2767,6 @@ fn document_layout_snapshot_uses_parley_lines_and_pagination() {
         text: text.clone(),
         language: None,
         props: BTreeMap::new(),
-        extra: BTreeMap::new(),
     })];
 
     let mut service = DocumentLayoutService::new();
@@ -3084,7 +2977,6 @@ fn long_paragraph_selection_uses_page_local_line_positions() {
         text: text.clone(),
         language: None,
         props: BTreeMap::new(),
-        extra: BTreeMap::new(),
     })];
 
     let mut service = DocumentLayoutService::new();
@@ -3161,7 +3053,6 @@ fn layout_errors_reject_the_entire_document_and_leave_the_service_reusable() {
     let mut unknown_break = Document::blank();
     unknown_break.body.push(Block::ExplicitBreak(ExplicitBreak {
         kind: "column".to_owned(),
-        extra: BTreeMap::new(),
     }));
     let mut opaque_block = Document::blank();
     opaque_block.body.push(Block::Opaque(OpaqueNode {
@@ -3218,7 +3109,6 @@ fn block_environment_titles_and_children_share_document_layout_and_hit_testing()
         alignment: None,
         title: Some(title),
         children: vec![Block::Paragraph(child)],
-        extra: BTreeMap::new(),
     })];
     let mut service = DocumentLayoutService::new();
     let mut catalog = test_system_font_catalog();
@@ -3276,7 +3166,6 @@ fn section_and_cell_alignment_inherit_to_paragraphs_but_explicit_style_wins() {
         alignment: Some(BlockAlignment::Right),
         title: Some(title),
         children: vec![Block::Paragraph(body)],
-        extra: BTreeMap::new(),
     };
     let mut document = Document::blank();
     document.body = vec![Block::Environment(section)];
@@ -3371,7 +3260,6 @@ fn cached_paragraph_shaping_is_invalidated_when_section_alignment_changes() {
         alignment: Some(BlockAlignment::Right),
         title: None,
         children: vec![Block::Paragraph(first), Block::Paragraph(second)],
-        extra: BTreeMap::new(),
     };
     let mut document = Document::blank();
     document.body = vec![Block::Environment(environment)];
@@ -3453,7 +3341,6 @@ fn body_selection_geometry_skips_environment_title_stories() {
             alignment: None,
             title: Some(title),
             children: vec![Block::Paragraph(child)],
-            extra: BTreeMap::new(),
         }),
         Block::Paragraph(after),
     ];
@@ -3520,7 +3407,6 @@ fn structural_selection_geometry_combines_text_environment_and_math_hosts() {
         Block::Equation(Equation {
             id: math_id.clone(),
             math_tree: empty_math_tree(),
-            extra: BTreeMap::new(),
         }),
         Block::Paragraph(after),
     ];
@@ -3588,7 +3474,6 @@ fn structural_selection_geometry_combines_text_environment_and_math_hosts() {
         alignment: None,
         title: Some(title),
         children: vec![Block::Paragraph(child)],
-        extra: BTreeMap::new(),
     })];
     let environment_snapshot = layout_document(&environment_document);
     let rectangles = environment_snapshot
@@ -3679,7 +3564,6 @@ fn math_block_geometry_uses_the_same_full_width_page_rect_for_selection_and_high
     document.body.push(Block::Equation(Equation {
         id: math_id.clone(),
         math_tree: empty_math_tree(),
-        extra: BTreeMap::new(),
     }));
     let snapshot = layout_document(&document);
     let (page_index, page, fragment) = snapshot
@@ -3727,16 +3611,13 @@ fn empty_equation_and_align_keep_positive_math_block_geometry() {
         Block::Equation(Equation {
             id: equation_id.clone(),
             math_tree: empty_math_tree(),
-            extra: BTreeMap::new(),
         }),
         Block::Align(Align {
             id: align_id.clone(),
             rows: vec![MathAlignRow {
                 id: NodeId::generate(),
                 cells: vec![empty_math_tree()],
-                extra: BTreeMap::new(),
             }],
-            extra: BTreeMap::new(),
         }),
     ];
     let snapshot = layout_document(&document);
@@ -3824,14 +3705,12 @@ fn line_grid_stays_stable_across_language_and_soft_wrapped_lines() {
             text: "Latin first".to_owned(),
             language: None,
             props: BTreeMap::new(),
-            extra: BTreeMap::new(),
         }),
         ParagraphContent::SoftBreak(SoftBreak::default()),
         text_flow(Run {
             text: "中文 second line".to_owned(),
             language: Some("zh-Hans".to_owned()),
             props: BTreeMap::new(),
-            extra: BTreeMap::new(),
         }),
     ];
     let mut document = Document::blank();
@@ -3993,14 +3872,12 @@ fn soft_break_is_selected_logically_without_a_trailing_highlight_block() {
             text: "你好".to_owned(),
             language: Some("zh".to_owned()),
             props: BTreeMap::new(),
-            extra: BTreeMap::new(),
         }),
         ParagraphContent::SoftBreak(SoftBreak::default()),
         text_flow(Run {
             text: "你好".to_owned(),
             language: Some("zh".to_owned()),
             props: BTreeMap::new(),
-            extra: BTreeMap::new(),
         }),
     ];
     let paragraph_id = paragraph.id.clone();
@@ -4128,7 +4005,6 @@ fn empty_formula_projections_keep_host_geometry_without_placeholder_rectangles()
         text: None,
         attributes: BTreeMap::new(),
         children: Vec::new(),
-        extra: BTreeMap::new(),
     })];
     let mut document = Document::blank();
     document.body = vec![
@@ -4136,7 +4012,6 @@ fn empty_formula_projections_keep_host_geometry_without_placeholder_rectangles()
         Block::Equation(Equation {
             id: equation_id.clone(),
             math_tree: tree,
-            extra: BTreeMap::new(),
         }),
         Block::Align(align.clone()),
     ];
@@ -4262,9 +4137,7 @@ fn clipped_multiline_inline_math_publishes_only_visible_geometry() {
             text: "first\nsecond".into(),
             language: None,
             props: BTreeMap::new(),
-            extra: BTreeMap::new(),
         }],
-        extra: BTreeMap::new(),
     })];
     let math_id = math.id.clone();
     let second = inline_math(r"\frac{}{x}");
@@ -4281,10 +4154,7 @@ fn clipped_multiline_inline_math_publishes_only_visible_geometry() {
     let paragraph_id = paragraph.id.clone();
     let mut document = Document::blank();
     document.global_settings.paragraph_layout.line_spacing =
-        caret_doc::ParagraphLineSpacing::Exactly {
-            centipoints: 600,
-            extra: BTreeMap::new(),
-        };
+        caret_doc::ParagraphLineSpacing::Exactly { centipoints: 600 };
     document.body = vec![Block::Paragraph(paragraph)];
     let mut catalog = test_system_font_catalog();
     let snapshot = DocumentLayoutService::new()
@@ -4422,7 +4292,6 @@ fn empty_inline_math_host() -> InlineMath {
     InlineMath {
         id: NodeId::generate(),
         math_tree: empty_math_tree(),
-        extra: BTreeMap::new(),
     }
 }
 
@@ -4435,7 +4304,6 @@ fn parsed_inline_math(source: &str) -> InlineMath {
     InlineMath {
         id: NodeId::generate(),
         math_tree: tree,
-        extra: BTreeMap::new(),
     }
 }
 
@@ -4446,14 +4314,12 @@ fn inline_math_document(math: InlineMath) -> Document {
             text: "A".to_owned(),
             language: None,
             props: BTreeMap::new(),
-            extra: BTreeMap::new(),
         }),
         ParagraphContent::Math(math),
         text_flow(Run {
             text: "B".to_owned(),
             language: None,
             props: BTreeMap::new(),
-            extra: BTreeMap::new(),
         }),
     ];
     let mut document = Document::blank();
@@ -4468,7 +4334,6 @@ fn empty_bold_environment_document() -> Document {
             text: "A".to_owned(),
             language: None,
             props: BTreeMap::new(),
-            extra: BTreeMap::new(),
         }),
         ParagraphContent::Environment(InlineEnvironment {
             id: NodeId::generate(),
@@ -4476,13 +4341,11 @@ fn empty_bold_environment_document() -> Document {
             definition_id: None,
             props: BTreeMap::new(),
             children: Vec::new(),
-            extra: BTreeMap::new(),
         }),
         text_flow(Run {
             text: "B".to_owned(),
             language: None,
             props: BTreeMap::new(),
-            extra: BTreeMap::new(),
         }),
     ];
     let mut document = Document::blank();
@@ -4801,7 +4664,6 @@ fn equation_layout(source: &str) -> (super::DocumentLayoutSnapshot, NodeId) {
     document.body.push(Block::Equation(Equation {
         id: equation_id.clone(),
         math_tree,
-        extra: BTreeMap::new(),
     }));
     (layout_document(&document), equation_id)
 }
@@ -5387,16 +5249,11 @@ fn formatting_environment_caret_keeps_the_host_height() {
                             text: Some("x".to_owned()),
                             attributes: BTreeMap::new(),
                             children: Vec::new(),
-                            extra: BTreeMap::new(),
                         })],
-                        extra: BTreeMap::new(),
                     },
                 )],
-                extra: BTreeMap::new(),
             },
-            extra: BTreeMap::new(),
         },
-        extra: BTreeMap::new(),
     }));
     let snapshot = layout_document(&document);
     let target = MathEditTarget::Block {
@@ -5760,7 +5617,6 @@ fn table_cell_inline_math_is_measured_and_projected() {
     let inline_math = caret_doc::InlineMath {
         id: NodeId::generate(),
         math_tree: empty_math_tree(),
-        extra: BTreeMap::new(),
     };
     let inline_id = inline_math.id.clone();
     let mut paragraph = Paragraph::empty(NodeId::generate());
@@ -5958,7 +5814,6 @@ fn table_cell_display_equation_is_measured_projected_and_drawn() {
     let equation = Equation {
         id: NodeId::generate(),
         math_tree: empty_math_tree(),
-        extra: BTreeMap::new(),
     };
     let equation_id = equation.id.clone();
     let table = Table {
@@ -6003,9 +5858,7 @@ fn table_cell_align_is_measured_and_projected() {
         rows: vec![MathAlignRow {
             id: NodeId::generate(),
             cells: vec![empty_math_tree()],
-            extra: BTreeMap::new(),
         }],
-        extra: BTreeMap::new(),
     };
     let align_id = align.id.clone();
     let table = Table {
@@ -6074,7 +5927,6 @@ fn table_cell_environment_title_and_body_are_laid_out() {
         alignment: None,
         title: Some(paragraph("title")),
         children: vec![Block::Paragraph(paragraph("body"))],
-        extra: BTreeMap::new(),
     };
     let environment_id = environment.id.clone();
     let title_id = environment
@@ -6124,7 +5976,6 @@ fn hidden_tall_cell_math_degrades_to_empty_highlight_instead_of_stale_error() {
     let equation = Equation {
         id: NodeId::generate(),
         math_tree: empty_math_tree(),
-        extra: BTreeMap::new(),
     };
     let equation_id = equation.id.clone();
     let mut blocks: Vec<Block> = (0..40)

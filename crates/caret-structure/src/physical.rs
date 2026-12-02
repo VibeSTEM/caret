@@ -538,7 +538,6 @@ mod tests {
             title: None,
             children: vec![Block::Table(table)],
             alignment: None,
-            extra: Default::default(),
         };
         let environment_id = environment.id.clone();
         let mut document = Document::blank();

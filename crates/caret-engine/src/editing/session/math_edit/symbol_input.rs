@@ -9,7 +9,6 @@ pub(super) fn empty_math_flow(content: Vec<MathContent>) -> MathFlow {
     MathFlow {
         id: NodeId::generate(),
         content,
-        extra: BTreeMap::new(),
     }
 }
 
@@ -20,7 +19,6 @@ pub(super) fn placeholder_math_content() -> MathContent {
         text: None,
         attributes: BTreeMap::new(),
         children: Vec::new(),
-        extra: BTreeMap::new(),
     })
 }
 
@@ -103,7 +101,6 @@ pub(super) fn insert_math_script(
             text: None,
             attributes: BTreeMap::new(),
             children: std::mem::take(&mut children),
-            extra: BTreeMap::new(),
         }),
     );
     position.path = child_sequence_path(
@@ -140,7 +137,6 @@ pub(super) fn open_math_group(
             text: None,
             attributes: BTreeMap::new(),
             children: vec![empty_math_flow(Vec::new())],
-            extra: BTreeMap::new(),
         }),
     );
     position.path = child_sequence_path(
@@ -453,7 +449,6 @@ pub(super) fn insert_math_symbol(
             text: Some(grapheme.to_owned()),
             attributes: BTreeMap::from([("atomClass".to_owned(), atom_class.as_str().to_owned())]),
             children: Vec::new(),
-            extra: BTreeMap::new(),
         }),
     );
     position.offset = index + 1;
@@ -577,7 +572,6 @@ pub(super) fn resegment_literal_symbol_run(
             text: Some(grapheme),
             attributes,
             children: Vec::new(),
-            extra: BTreeMap::new(),
         };
         replacement.push(MathContent::Math(node));
     }
@@ -684,7 +678,6 @@ pub(super) fn literal_symbol_text(content: &MathContent) -> Option<&str> {
             first,
             '\\' | '{' | '}' | '$' | '%' | '&' | '#' | '_' | '^' | '~'
         )
-        || !node.extra.is_empty()
         || node.attributes.len() != 1
         || node.attributes.get("atomClass").map(String::as_str)
             != Some(caret_math::symbols::literal_class(first).as_str())
@@ -699,14 +692,13 @@ fn symbol_has_opaque_metadata(content: &MathContent) -> bool {
         return false;
     };
     node.kind == MathNodeKind::Symbol
-        && (!node.extra.is_empty()
-            || node.attributes.iter().any(|(key, value)| {
-                key != "atomClass"
-                    || !matches!(
-                        value.as_str(),
-                        "ord" | "op" | "bin" | "rel" | "open" | "close" | "punct" | "inner"
-                    )
-            }))
+        && node.attributes.iter().any(|(key, value)| {
+            key != "atomClass"
+                || !matches!(
+                    value.as_str(),
+                    "ord" | "op" | "bin" | "rel" | "open" | "close" | "punct" | "inner"
+                )
+        })
 }
 
 fn one_grapheme(text: &str) -> bool {
@@ -747,11 +739,7 @@ pub(super) fn display_math_block_with_projection(
     let caret_math::ProjectedMath::Tree(math_tree) = content else {
         return Err(EditError::InvalidMath("expected equation".to_owned()));
     };
-    let block = Block::Equation(Equation {
-        id,
-        math_tree,
-        extra: Default::default(),
-    });
+    let block = Block::Equation(Equation { id, math_tree });
     Ok((block, source_projection))
 }
 

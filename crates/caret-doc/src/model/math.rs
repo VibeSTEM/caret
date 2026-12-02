@@ -5,7 +5,6 @@
 
 use super::NodeId;
 use serde::{Deserialize, Serialize};
-use serde_json::Value;
 use std::collections::BTreeMap;
 
 /// 当前 Caret 数学树 schema 版本。
@@ -19,30 +18,18 @@ pub const MAX_MATH_TREE_PAYLOAD_BYTES: usize = 8 * 1024 * 1024;
 
 /// Caret 自有、版本化且不依赖解析器 AST 的数学表达式。
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct MathTree {
     pub schema_version: u16,
     pub root: MathFlow,
-    #[serde(
-        flatten,
-        deserialize_with = "super::deserialize_empty_extra",
-        serialize_with = "super::serialize_empty_extra"
-    )]
-    pub extra: BTreeMap<String, Value>,
 }
 
 /// 有序数学内容流；数学树根与节点的每个语义槽位都使用此类型。
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct MathFlow {
     pub id: NodeId,
     pub content: Vec<super::MathContent>,
-    #[serde(
-        flatten,
-        deserialize_with = "super::deserialize_empty_extra",
-        serialize_with = "super::serialize_empty_extra"
-    )]
-    pub extra: BTreeMap<String, Value>,
 }
 
 /// 数学树内部的结构路径步骤；不包含源码偏移或宿主会话状态。
@@ -58,7 +45,7 @@ pub enum MathPathStep {
 
 /// 有序数学语义节点。`text` 保存节点自身的原子内容，`children` 保存操作数。
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct MathNode {
     pub id: NodeId,
     pub kind: MathNodeKind,
@@ -68,12 +55,6 @@ pub struct MathNode {
     pub attributes: BTreeMap<String, String>,
     #[serde(default)]
     pub children: Vec<MathFlow>,
-    #[serde(
-        flatten,
-        deserialize_with = "super::deserialize_empty_extra",
-        serialize_with = "super::serialize_empty_extra"
-    )]
-    pub extra: BTreeMap<String, Value>,
 }
 
 /// 可编辑数学树的节点类别；有序子节点保留 TeX 原子和符号次序。
@@ -986,56 +967,32 @@ fn valid_css_color(value: &str) -> bool {
 
 /// 行内数学对象，作为段落内联节点保存。
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct InlineMath {
     pub id: NodeId,
     pub math_tree: MathTree,
-    #[serde(
-        flatten,
-        deserialize_with = "super::deserialize_empty_extra",
-        serialize_with = "super::serialize_empty_extra"
-    )]
-    pub extra: BTreeMap<String, Value>,
 }
 
 /// 单行显示公式，作为文档块保存。
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct Equation {
     pub id: NodeId,
     pub math_tree: MathTree,
-    #[serde(
-        flatten,
-        deserialize_with = "super::deserialize_empty_extra",
-        serialize_with = "super::serialize_empty_extra"
-    )]
-    pub extra: BTreeMap<String, Value>,
 }
 
 /// 多行对齐公式。每一行由有序的、可独立编辑的公式单元格组成。
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct Align {
     pub id: NodeId,
     pub rows: Vec<MathAlignRow>,
-    #[serde(
-        flatten,
-        deserialize_with = "super::deserialize_empty_extra",
-        serialize_with = "super::serialize_empty_extra"
-    )]
-    pub extra: BTreeMap<String, Value>,
 }
 
 /// 对齐公式的一行。
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct MathAlignRow {
     pub id: NodeId,
     pub cells: Vec<MathTree>,
-    #[serde(
-        flatten,
-        deserialize_with = "super::deserialize_empty_extra",
-        serialize_with = "super::serialize_empty_extra"
-    )]
-    pub extra: BTreeMap<String, Value>,
 }

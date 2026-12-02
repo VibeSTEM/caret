@@ -20,9 +20,7 @@ fn text_flow(text: &str) -> ParagraphContent {
             text: text.to_owned(),
             language: None,
             props: Default::default(),
-            extra: Default::default(),
         }],
-        extra: Default::default(),
     })
 }
 
@@ -102,7 +100,6 @@ fn inline_math(source: &str) -> ParagraphContent {
     ParagraphContent::Math(InlineMath {
         id: NodeId::generate(),
         math_tree: parse_tree(source, MathInputKind::Inline),
-        extra: Default::default(),
     })
 }
 
@@ -659,7 +656,6 @@ fn copy_blocks_preserve_text_format_math_and_environment_content() {
         definition_id: None,
         props: Default::default(),
         children: vec![text_flow("bold")],
-        extra: Default::default(),
     });
     let math_paragraph = Block::Paragraph({
         let mut paragraph = Paragraph::empty(NodeId::generate());
@@ -669,7 +665,6 @@ fn copy_blocks_preserve_text_format_math_and_environment_content() {
     let equation = Block::Equation(caret_doc::Equation {
         id: NodeId::generate(),
         math_tree: parse_tree("x^2", MathInputKind::Equation),
-        extra: Default::default(),
     });
     let align = Block::Align(parse_align(r"\begin{aligned}a&=b\end{aligned}"));
     let environment = Block::Environment(BlockEnvironment {
@@ -680,7 +675,6 @@ fn copy_blocks_preserve_text_format_math_and_environment_content() {
         title: None,
         children: vec![paragraph_with(NodeId::generate(), "env child")],
         alignment: None,
-        extra: Default::default(),
     });
     let first = NodeId::generate();
     let Block::Paragraph(math_paragraph_inner) = &math_paragraph else {
@@ -759,7 +753,6 @@ fn copy_whole_environment_keeps_environment_block() {
         title: Some(Paragraph::empty(NodeId::generate())),
         children: vec![paragraph_with(NodeId::generate(), "body")],
         alignment: None,
-        extra: Default::default(),
     });
     let mut session = session_with_body(vec![
         environment,
@@ -793,7 +786,6 @@ fn copy_math_checked_loss_returns_stable_error_and_keeps_state() {
     let equation = Block::Equation(caret_doc::Equation {
         id: NodeId::generate(),
         math_tree: tree,
-        extra: Default::default(),
     });
     let last = NodeId::generate();
     let mut session = session_with_body(vec![
@@ -948,7 +940,6 @@ fn paste_whole_environment_block_replaces_caret_paragraph_content() {
         }),
         children: vec![paragraph_with(NodeId::generate(), "body")],
         alignment: None,
-        extra: Default::default(),
     });
     let mut source = session_with_body(vec![
         environment,
@@ -1026,7 +1017,6 @@ fn paste_into_title_is_rejected_without_state_change() {
         title: Some(Paragraph::empty(title_id.clone())),
         children: vec![paragraph_with(NodeId::generate(), "body")],
         alignment: None,
-        extra: Default::default(),
     });
     let mut session = session_with_body(vec![environment]);
     let title_position = Pos {
@@ -1182,7 +1172,6 @@ fn external_paste_without_target_falls_back_to_plain_text() {
         title: Some(Paragraph::empty(title_id.clone())),
         children: vec![paragraph_with(NodeId::generate(), "body")],
         alignment: None,
-        extra: Default::default(),
     });
     let mut session = session_with_body(vec![environment]);
     let title_position = Pos {
@@ -1279,7 +1268,6 @@ fn paste_blocks_undoes_and_redoes_the_full_body_snapshot() {
         title: None,
         children: vec![paragraph_with(NodeId::generate(), "env body")],
         alignment: None,
-        extra: Default::default(),
     });
     let mut source = session_with_body(vec![
         environment,
@@ -1414,7 +1402,6 @@ fn aligned_block_paste_undo_redo_uses_its_absolute_sibling_index() {
             title: None,
             children: vec![Block::Paragraph(aligned_paragraph)],
             alignment: Some(BlockAlignment::Center),
-            extra: Default::default(),
         }),
         paragraph_with(NodeId::generate(), "following"),
     ]);
@@ -1482,7 +1469,6 @@ fn paste_blocks_over_document_structure_selection_replaces_covered_blocks() {
         title: None,
         children: vec![paragraph_with(NodeId::generate(), "covered")],
         alignment: None,
-        extra: Default::default(),
     });
     let mut target = session_with_body(vec![
         environment,
@@ -1580,7 +1566,6 @@ fn paste_blocks_inside_environment_stays_in_environment_children() {
         title: None,
         children: vec![paragraph_with(child_id.clone(), "hello world")],
         alignment: None,
-        extra: Default::default(),
     });
     let mut target = session_with_body(vec![
         environment,
@@ -1683,7 +1668,6 @@ fn equation_block(source: &str) -> Block {
     Block::Equation(caret_doc::Equation {
         id: NodeId::generate(),
         math_tree: parse_tree(source, MathInputKind::Equation),
-        extra: Default::default(),
     })
 }
 
@@ -2141,7 +2125,6 @@ fn block_paste_rebuilds_enclosing_environment_prefixes_and_suffixes_with_single_
         title: None,
         children: vec![Block::Paragraph(inner_start), Block::Paragraph(inner_end)],
         alignment: None,
-        extra: Default::default(),
     });
     let mut outer_before = Paragraph::empty(NodeId::generate());
     outer_before.inlines.push(text_flow("before"));
@@ -2193,7 +2176,6 @@ fn block_paste_across_nested_containers_preserves_siblings_and_history_state() {
             paragraph_with(first_start_id.clone(), "start rest"),
         ],
         alignment: None,
-        extra: Default::default(),
     });
     let second_section_id = NodeId::generate();
     let second_end_id = NodeId::generate();
@@ -2209,7 +2191,6 @@ fn block_paste_across_nested_containers_preserves_siblings_and_history_state() {
             paragraph_with(second_suffix_id.clone(), "inner-after"),
         ],
         alignment: None,
-        extra: Default::default(),
     });
     let mut session = session_with_body(vec![
         paragraph_with(NodeId::generate(), "outer-before"),

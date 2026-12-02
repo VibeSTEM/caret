@@ -545,15 +545,12 @@ impl Session {
                 rows: vec![MathAlignRow {
                     id: NodeId::generate(),
                     cells: vec![empty_math_tree()],
-                    extra: BTreeMap::new(),
                 }],
-                extra: BTreeMap::new(),
             })
         } else {
             Block::Equation(Equation {
                 id: block_id.clone(),
                 math_tree: empty_math_tree(),
-                extra: BTreeMap::new(),
             })
         };
         let (cursor, branch) = match &block {
@@ -589,9 +586,6 @@ impl Session {
         let (after, next_position) = if paragraph_empty {
             (vec![block, current.clone()], focus.clone())
         } else {
-            if !paragraph.extra.is_empty() {
-                return Err(EditError::UnsupportedOpaqueContent);
-            }
             let (left_inlines, right_inlines) =
                 split_inline_nodes(paragraph.inlines.clone(), focus.offset)?;
             let mut left = paragraph.clone();
@@ -599,7 +593,6 @@ impl Session {
             let mut next = paragraph;
             next.id = NodeId::generate();
             next.inlines = right_inlines;
-            next.extra.clear();
             let position = Pos {
                 story: focus.story.clone(),
                 paragraph_id: next.id.clone(),

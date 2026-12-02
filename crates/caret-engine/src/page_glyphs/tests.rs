@@ -16,7 +16,6 @@ fn text_run(text: &str, language: Option<&str>) -> ParagraphContent {
         text: text.to_owned(),
         language: language.map(str::to_owned),
         props: Default::default(),
-        extra: Default::default(),
     })
 }
 
@@ -50,10 +49,7 @@ fn layout(document: &Document) -> DocumentLayoutSnapshot {
 }
 
 fn text_flow(run: Run) -> ParagraphContent {
-    ParagraphContent::Text(TextFlow {
-        runs: vec![run],
-        extra: Default::default(),
-    })
+    ParagraphContent::Text(TextFlow { runs: vec![run] })
 }
 
 #[test]
@@ -105,7 +101,6 @@ fn inline_alignment_preserves_glyphs_in_both_regions_and_the_rest_of_the_page() 
                 definition_id: None,
                 props: [("alignment".to_owned(), alignment.into())].into(),
                 children: vec![text_run("B", Some("en"))],
-                extra: Default::default(),
             }));
         let other_id = NodeId::generate();
         let mut other = Paragraph::empty(other_id.clone());
@@ -181,7 +176,6 @@ fn inline_math_uses_math_metrics_and_the_shared_page_glyph_path() {
     paragraph.inlines.push(ParagraphContent::Math(InlineMath {
         id: NodeId::generate(),
         math_tree,
-        extra: Default::default(),
     }));
     paragraph.inlines.push(text_run("b", Some("en")));
 
@@ -223,7 +217,6 @@ fn display_math_text_uses_body_parley_fonts_and_keeps_the_sidecar_in_the_page_sn
     document.body.push(Block::Equation(Equation {
         id: equation_id.clone(),
         math_tree,
-        extra: Default::default(),
     }));
 
     let snapshot = layout(&document);
@@ -276,19 +269,14 @@ fn mandatory_breaks_in_math_textflow_keep_multiline_metrics_and_page_glyphs() {
                         text: text.to_owned(),
                         language: None,
                         props: Default::default(),
-                        extra: Default::default(),
                     })
                     .collect(),
-                extra: Default::default(),
             })],
-            extra: Default::default(),
         },
-        extra: Default::default(),
     };
     document.body.push(Block::Equation(Equation {
         id: equation_id.clone(),
         math_tree,
-        extra: Default::default(),
     }));
 
     let snapshot = layout(&document);
@@ -355,9 +343,7 @@ fn multiline_math_text_environment_box_only_covers_its_line() {
                 text: value.to_owned(),
                 language: None,
                 props: Default::default(),
-                extra: Default::default(),
             }],
-            extra: Default::default(),
         })
     };
     let environment_id = NodeId::generate();
@@ -377,14 +363,10 @@ fn multiline_math_text_environment_box_only_covers_its_line() {
                         definition_id: None,
                         props: Default::default(),
                         children: vec![text("second")],
-                        extra: Default::default(),
                     }),
                 ],
-                extra: Default::default(),
             },
-            extra: Default::default(),
         },
-        extra: Default::default(),
     }));
     let snapshot = layout(&document);
     let nodes = &snapshot.math_blocks[&equation_id].nodes;
@@ -437,18 +419,12 @@ fn math_text_run_and_environment_cover_the_trailing_empty_line_caret() {
                                     text: text.to_owned(),
                                     language: None,
                                     props: Default::default(),
-                                    extra: Default::default(),
                                 }],
-                                extra: Default::default(),
                             })],
-                            extra: Default::default(),
                         },
                     )],
-                    extra: Default::default(),
                 },
-                extra: Default::default(),
             },
-            extra: Default::default(),
         }));
         let snapshot = layout(&document);
         let math = &snapshot.math_blocks[&equation_id];
@@ -517,7 +493,6 @@ fn zero_advance_underlined_math_text_does_not_fail_page_glyph_extraction() {
     document.body.push(Block::Equation(Equation {
         id: NodeId::generate(),
         math_tree,
-        extra: Default::default(),
     }));
 
     let snapshot = layout(&document);
@@ -548,7 +523,6 @@ fn inline_math_operand_text_uses_body_parley_shaping() {
     paragraph.inlines = vec![ParagraphContent::Math(InlineMath {
         id: NodeId::generate(),
         math_tree,
-        extra: Default::default(),
     })];
 
     let snapshot = layout(&document);
@@ -582,7 +556,6 @@ fn math_text_font_and_reset_commands_reach_parley_and_page_glyphs() {
     document.body = vec![Block::Equation(Equation {
         id: equation_id.clone(),
         math_tree,
-        extra: Default::default(),
     })];
 
     let snapshot = layout(&document);
@@ -664,7 +637,6 @@ fn math_font_requests_report_fallback_and_keep_stix_glyphs() {
         document.body = vec![Block::Equation(Equation {
             id: equation_id.clone(),
             math_tree,
-            extra: Default::default(),
         })];
 
         let snapshot = layout(&document);
@@ -712,7 +684,6 @@ fn math_font_requests_report_fallback_and_keep_stix_glyphs() {
         document.body = vec![Block::Equation(Equation {
             id: NodeId::generate(),
             math_tree,
-            extra: Default::default(),
         })];
         assert!(layout(&document).math_font_diagnostic.is_none());
     }
@@ -740,7 +711,6 @@ fn missing_formula_text_font_family_is_reported_after_body_fallback() {
     document.body.push(Block::Equation(Equation {
         id: equation_id.clone(),
         math_tree,
-        extra: Default::default(),
     }));
 
     let snapshot = layout(&document);
@@ -776,7 +746,6 @@ fn inline_math_placeholder_does_not_report_missing_body_font() {
     paragraph.inlines = vec![ParagraphContent::Math(InlineMath {
         id: NodeId::generate(),
         math_tree,
-        extra: Default::default(),
     })];
     document.body.push(Block::Paragraph(paragraph));
 
@@ -810,7 +779,6 @@ fn inline_math_and_literal_object_character_keep_body_font_diagnostics() {
         ParagraphContent::Math(InlineMath {
             id: NodeId::generate(),
             math_tree,
-            extra: Default::default(),
         }),
     ];
     let mut after_formula = Paragraph::empty(after_formula_id.clone());
@@ -818,7 +786,6 @@ fn inline_math_and_literal_object_character_keep_body_font_diagnostics() {
         ParagraphContent::Math(InlineMath {
             id: NodeId::generate(),
             math_tree: after_math_tree,
-            extra: Default::default(),
         }),
         text_run("after", Some("en")),
     ];
@@ -856,7 +823,6 @@ fn formula_text_without_a_supported_glyph_reports_missing_glyph() {
     paragraph.inlines = vec![ParagraphContent::Math(InlineMath {
         id: math_id.clone(),
         math_tree,
-        extra: Default::default(),
     })];
     document.body.push(Block::Paragraph(paragraph));
 
@@ -886,9 +852,7 @@ fn paragraph_text_diagnostics_use_the_shared_shaping_results() {
             text: "body \u{10ffff} text".to_owned(),
             language: Some("en".to_owned()),
             props: Default::default(),
-            extra: Default::default(),
         }],
-        extra: Default::default(),
     })];
     document.body.push(Block::Paragraph(paragraph));
 
@@ -912,7 +876,6 @@ fn empty_formula_text_environment_keeps_its_source_container_kind() {
     document.body.push(Block::Equation(Equation {
         id: equation_id.clone(),
         math_tree,
-        extra: Default::default(),
     }));
 
     let snapshot = layout(&document);
@@ -933,7 +896,6 @@ fn unsupported_math_shapes_do_not_invalidate_the_page_snapshot() {
     paragraph.inlines = vec![ParagraphContent::Math(InlineMath {
         id: NodeId::generate(),
         math_tree,
-        extra: Default::default(),
     })];
     let snapshot = layout(&document);
     let page = snapshot
@@ -956,7 +918,6 @@ fn inline_math_lines_and_rectangles_are_extracted_with_page_coordinates_and_styl
     paragraph.inlines = vec![ParagraphContent::Math(InlineMath {
         id: NodeId::generate(),
         math_tree,
-        extra: Default::default(),
     })];
     let snapshot = layout(&document);
     let page = snapshot
@@ -1002,7 +963,6 @@ fn display_math_lines_and_rectangles_are_extracted() {
             Ok(caret_math::ParsedMath::Tree(math_tree)) => Equation {
                 id: NodeId::generate(),
                 math_tree,
-                extra: Default::default(),
             },
             other => panic!("valid equation should parse to a tree: {other:?}"),
         };
@@ -1032,7 +992,6 @@ fn empty_fraction_shapes_do_not_invalidate_the_display_page_snapshot() {
         Ok(caret_math::ParsedMath::Tree(math_tree)) => Equation {
             id: NodeId::generate(),
             math_tree,
-            extra: Default::default(),
         },
         other => panic!("valid equation should parse to a tree: {other:?}"),
     };
@@ -1050,7 +1009,6 @@ fn environment_range_includes_its_display_math_child() {
         Ok(caret_math::ParsedMath::Tree(math_tree)) => Equation {
             id: NodeId::generate(),
             math_tree,
-            extra: Default::default(),
         },
         other => panic!("valid equation should parse to a tree: {other:?}"),
     };
@@ -1064,7 +1022,6 @@ fn environment_range_includes_its_display_math_child() {
         title: None,
         children: vec![Block::Equation(equation)],
         alignment: None,
-        extra: Default::default(),
     })];
     let snapshot = layout(&document);
     let range = snapshot
@@ -1081,7 +1038,6 @@ fn equation_and_align_blocks_paginate_and_use_the_shared_page_glyph_path() {
         Ok(caret_math::ParsedMath::Tree(math_tree)) => Equation {
             id: NodeId::generate(),
             math_tree,
-            extra: Default::default(),
         },
         other => panic!("valid equation should parse to a tree: {other:?}"),
     };
@@ -1095,10 +1051,7 @@ fn equation_and_align_blocks_paginate_and_use_the_shared_page_glyph_path() {
     let align_id = align.id.clone();
     let mut document = Document::blank();
     document.global_settings.paragraph_layout.line_spacing =
-        caret_doc::ParagraphLineSpacing::Exactly {
-            centipoints: 1200,
-            extra: Default::default(),
-        };
+        caret_doc::ParagraphLineSpacing::Exactly { centipoints: 1200 };
     document.body.clear();
     document.body.push(Block::Equation(equation));
     document.body.push(Block::Align(align));
@@ -1253,10 +1206,8 @@ fn page_deduplication_survives_global_raster_cache_eviction() {
 #[test]
 fn paged_glyphs_reset_baselines_and_visit_only_fragment_lines() {
     let mut document = document_with_text(&"A\n".repeat(150));
-    document.global_settings.paragraph_layout.line_spacing = ParagraphLineSpacing::Exactly {
-        centipoints: 1000,
-        extra: Default::default(),
-    };
+    document.global_settings.paragraph_layout.line_spacing =
+        ParagraphLineSpacing::Exactly { centipoints: 1000 };
     let snapshot = layout(&document);
     assert!(snapshot.pages.len() >= 3);
     let paragraph = &snapshot.paragraphs[0];
@@ -1315,7 +1266,6 @@ fn unicode_visual_runs_keep_exact_font_instances_and_glyph_order() {
             definition_id: None,
             props: Default::default(),
             children: vec![text_run("אבג 中文 😀", Some("he"))],
-            extra: Default::default(),
         }),
     ];
     let snapshot = layout(&document);
@@ -1565,23 +1515,19 @@ fn overflowing_cell_formula_uses_the_same_clip_for_ink_and_pointer_hits() {
                 paragraph.inlines.push(ParagraphContent::Math(InlineMath {
                     id: math_id.clone(),
                     math_tree: tree,
-                    extra: Default::default(),
                 }));
                 Block::Paragraph(paragraph)
             }
             Host::Equation => Block::Equation(Equation {
                 id: math_id.clone(),
                 math_tree: tree,
-                extra: Default::default(),
             }),
             Host::Align => Block::Align(caret_doc::Align {
                 id: math_id.clone(),
                 rows: vec![caret_doc::MathAlignRow {
                     id: NodeId::generate(),
                     cells: vec![tree],
-                    extra: Default::default(),
                 }],
-                extra: Default::default(),
             }),
         };
         let neighbor_id = NodeId::generate();

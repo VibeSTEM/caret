@@ -15,9 +15,7 @@ fn text(value: &str) -> ParagraphContent {
             text: value.to_owned(),
             language: None,
             props: BTreeMap::new(),
-            extra: BTreeMap::new(),
         }],
-        extra: BTreeMap::new(),
     })
 }
 
@@ -171,7 +169,6 @@ fn current_alignment_environment_is_updated_in_place() -> Result<(), EditError> 
             serde_json::to_value(BlockAlignment::Left).unwrap_or(Value::Null),
         )]),
         children: vec![text("abc")],
-        extra: BTreeMap::new(),
     })];
     let mut session = session(model);
     let caret = Pos {

@@ -50,7 +50,6 @@ pub(super) fn environment_from_paragraph(
         title,
         children,
         alignment,
-        extra: Default::default(),
     }
 }
 
@@ -969,8 +968,6 @@ pub(super) fn merge_adjacent_paragraph(
         || left.layout != right.layout
         || left.mark_style != right.mark_style
         || left.props != right.props
-        || !left.extra.is_empty()
-        || !right.extra.is_empty()
     {
         return Err(EditError::IncompatibleParagraphMerge);
     }
@@ -1025,8 +1022,6 @@ pub(super) fn merge_section_body_into_title(
         || title.layout != body.layout
         || title.mark_style != body.mark_style
         || title.props != body.props
-        || !title.extra.is_empty()
-        || !body.extra.is_empty()
     {
         return Err(EditError::IncompatibleParagraphMerge);
     }
@@ -1091,8 +1086,6 @@ pub(super) fn merge_paragraph_after_empty_section_into_title(
         || title.layout != paragraph.layout
         || title.mark_style != paragraph.mark_style
         || title.props != paragraph.props
-        || !title.extra.is_empty()
-        || !paragraph.extra.is_empty()
     {
         return Err(EditError::IncompatibleParagraphMerge);
     }
@@ -1164,9 +1157,10 @@ pub(super) fn merge_paragraph_range(
     }) {
         return Err(EditError::IncompatibleParagraphMerge);
     }
-    if paragraphs.iter().any(|paragraph| {
-        !paragraph.extra.is_empty() || inline_tree_has_unknown_fields(&paragraph.inlines)
-    }) {
+    if paragraphs
+        .iter()
+        .any(|paragraph| inline_tree_has_opaque_content(&paragraph.inlines))
+    {
         return Err(EditError::UnsupportedOpaqueContent);
     }
 
@@ -1207,16 +1201,12 @@ pub(super) fn merge_paragraph_range(
     })
 }
 
-fn inline_tree_has_unknown_fields(nodes: &[ParagraphContent]) -> bool {
+fn inline_tree_has_opaque_content(nodes: &[ParagraphContent]) -> bool {
     nodes.iter().any(|node| match node {
-        FlowContent::Text(text) => {
-            !text.extra.is_empty() || text.runs.iter().any(|run| !run.extra.is_empty())
-        }
         FlowContent::Environment(environment) => {
-            !environment.extra.is_empty() || inline_tree_has_unknown_fields(&environment.children)
+            inline_tree_has_opaque_content(&environment.children)
         }
-        FlowContent::SoftBreak(value) => !value.extra.is_empty(),
-        FlowContent::Math(value) => !value.extra.is_empty(),
+        FlowContent::Text(_) | FlowContent::SoftBreak(_) | FlowContent::Math(_) => false,
         FlowContent::Opaque(_) => true,
     })
 }

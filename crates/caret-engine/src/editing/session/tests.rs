@@ -22,10 +22,7 @@ fn paragraph_text(session: &Session, block_index: usize) -> String {
 }
 
 fn text_flow(run: Run) -> ParagraphContent {
-    ParagraphContent::Text(TextFlow {
-        runs: vec![run],
-        extra: Default::default(),
-    })
+    ParagraphContent::Text(TextFlow { runs: vec![run] })
 }
 
 #[test]
@@ -85,7 +82,6 @@ fn paragraph_locator_rejects_same_id_and_slot_after_parent_environment_changes()
         title: None,
         children: vec![Block::Paragraph(paragraph)],
         alignment: None,
-        extra: Default::default(),
     });
     let second_environment = Block::Environment(BlockEnvironment {
         id: second_environment_id,
@@ -95,7 +91,6 @@ fn paragraph_locator_rejects_same_id_and_slot_after_parent_environment_changes()
         title: None,
         children: Vec::new(),
         alignment: None,
-        extra: Default::default(),
     });
     let mut session = Session::new(Document {
         body: vec![first_environment, second_environment],
@@ -187,11 +182,8 @@ fn current_inline_environment_respects_nested_scope_and_boundary_affinity() {
                 text: "inside".to_owned(),
                 language: None,
                 props: BTreeMap::new(),
-                extra: BTreeMap::new(),
             })],
-            extra: BTreeMap::new(),
         })],
-        extra: BTreeMap::new(),
     })];
     let mut session =
         Session::new(document).unwrap_or_else(|error| panic!("session creation failed: {error}"));
@@ -1014,7 +1006,6 @@ fn inline_math_candidate_remains_available_in_section_titles() {
         title: Some(Paragraph::empty(title_id.clone())),
         children: vec![Block::Paragraph(Paragraph::empty(NodeId::generate()))],
         alignment: None,
-        extra: BTreeMap::new(),
     })];
     let mut session = Session::new(document)
         .unwrap_or_else(|error| panic!("section title document rejected: {error}"));
@@ -1072,7 +1063,6 @@ fn display_math_candidates_are_disabled_in_section_titles() -> Result<(), EditEr
             alignment: None,
             title: Some(paragraph_with("Heading")),
             children: vec![],
-            extra: BTreeMap::new(),
         })];
         let mut session = Session::new(document.clone())?;
         let selection = session.selection().clone();
@@ -1137,7 +1127,6 @@ fn environment_creation_candidates_are_disabled_in_section_titles() {
         title: Some(title),
         children: vec![Block::Paragraph(Paragraph::empty(NodeId::generate()))],
         alignment: None,
-        extra: BTreeMap::new(),
     };
     document.body = vec![Block::Environment(section)];
     let mut session = Session::new(document)
@@ -1786,7 +1775,6 @@ fn paragraph_position_order_places_environment_title_before_nested_children() {
         text: "title".to_owned(),
         language: None,
         props: Default::default(),
-        extra: Default::default(),
     }));
     let title_id = title.id.clone();
     let mut child = Paragraph::empty(NodeId::generate());
@@ -1794,7 +1782,6 @@ fn paragraph_position_order_places_environment_title_before_nested_children() {
         text: "child".to_owned(),
         language: None,
         props: Default::default(),
-        extra: Default::default(),
     }));
     let child_id = child.id.clone();
     let mut document = Document::blank();
@@ -1806,7 +1793,6 @@ fn paragraph_position_order_places_environment_title_before_nested_children() {
         title: Some(title),
         children: vec![Block::Paragraph(child)],
         alignment: None,
-        extra: Default::default(),
     })];
     let session =
         Session::new(document).unwrap_or_else(|error| panic!("session creation failed: {error}"));
@@ -2219,11 +2205,8 @@ fn current_inline_environment_is_the_view_projection_for_innermost_inline_enviro
                 text: "inside".to_owned(),
                 language: None,
                 props: BTreeMap::new(),
-                extra: BTreeMap::new(),
             })],
-            extra: BTreeMap::new(),
         })],
-        extra: BTreeMap::new(),
     })];
     // 空覆盖范围不再是结构选区（install_structure_selection 拒绝）；用一个真实的
     // 块环境覆盖范围制造“结构选区期间无行内候选”的状态。
@@ -2236,7 +2219,6 @@ fn current_inline_environment_is_the_view_projection_for_innermost_inline_enviro
         title: None,
         children: Vec::new(),
         alignment: None,
-        extra: BTreeMap::new(),
     }));
     let mut session =
         Session::new(document).unwrap_or_else(|error| panic!("session creation failed: {error}"));
@@ -2304,7 +2286,6 @@ fn install_structure_selection_rejects_empty_coverage_without_side_effects() {
             title: None,
             children: Vec::new(),
             alignment: None,
-            extra: BTreeMap::new(),
         }));
     // 先安装一个合法结构选区，确保“拒绝空覆盖”不会清空已有范围。
     session
@@ -3104,7 +3085,6 @@ fn insert_table_command_creates_default_grid_and_undoes_once() {
                 text: "x".to_owned(),
                 language: None,
                 props: Default::default(),
-                extra: Default::default(),
             })];
             paragraph.id.clone()
         }
@@ -3272,7 +3252,6 @@ fn backspace_preserves_a_table_with_persisted_nontext_content() -> Result<(), Ed
         .insert("outlineLevel".to_owned(), serde_json::json!(2));
     let page_break = Block::ExplicitBreak(caret_doc::ExplicitBreak {
         kind: "page".to_owned(),
-        extra: Default::default(),
     });
     let mut aligned_cell = cell_with(vec![Block::Paragraph(Paragraph::empty(NodeId::generate()))]);
     aligned_cell.alignment = Some(caret_doc::BlockAlignment::Right);
@@ -3303,7 +3282,6 @@ fn backspace_keeps_its_position_when_the_previous_cell_has_no_caret() -> Result<
     let (mut document, ..) =
         table_only_document(vec![Block::ExplicitBreak(caret_doc::ExplicitBreak {
             kind: "page".to_owned(),
-            extra: Default::default(),
         })]);
     let Block::Table(table) = &mut document.body[0] else {
         return Err(EditError::InvalidPosition);
@@ -3378,7 +3356,6 @@ fn table_tab_and_backspace_use_the_block_boundary_owner_cell_without_editing()
     let equation = Block::Equation(caret_doc::Equation {
         id: equation_id.clone(),
         math_tree,
-        extra: Default::default(),
     });
     let first = cell_with(vec![Block::Paragraph(paragraph_with("first"))]);
     let second = cell_with(vec![equation, Block::Paragraph(paragraph_with("second"))]);
@@ -3392,7 +3369,6 @@ fn table_tab_and_backspace_use_the_block_boundary_owner_cell_without_editing()
         title: Some(title),
         children: vec![Block::Paragraph(paragraph_with("body"))],
         alignment: None,
-        extra: Default::default(),
     })]);
     let table = Table {
         id: NodeId::generate(),
@@ -3494,15 +3470,11 @@ fn equivalent_text_flow_shapes_keep_grapheme_navigation_and_edit_semantics_after
             text: text.to_owned(),
             language: None,
             props: Default::default(),
-            extra: Default::default(),
         }
     }
 
     fn text_flow(runs: Vec<Run>) -> ParagraphContent {
-        ParagraphContent::Text(TextFlow {
-            runs,
-            extra: Default::default(),
-        })
+        ParagraphContent::Text(TextFlow { runs })
     }
 
     fn paragraph(inlines: Vec<ParagraphContent>) -> Document {
@@ -3556,7 +3528,6 @@ fn equivalent_text_flow_shapes_keep_grapheme_navigation_and_edit_semantics_after
         definition_id: None,
         props: Default::default(),
         children: vec![text_flow(vec![run("a"), run("b")])],
-        extra: Default::default(),
     };
     let explicit_environment_document = paragraph(vec![FlowContent::Environment(wrapped)]);
     assert_eq!(
@@ -3875,7 +3846,6 @@ fn table_tab_adds_a_row_from_a_block_edge_and_restores_the_edge_on_undo() -> Res
         Block::Equation(caret_doc::Equation {
             id: equation_id.clone(),
             math_tree,
-            extra: Default::default(),
         }),
         Block::Paragraph(paragraph_with("cell")),
     ]);
@@ -3955,14 +3925,12 @@ fn section_body_into_title_merge_keeps_environment_view_resolvable() {
         text: "Heading".to_owned(),
         language: None,
         props: Default::default(),
-        extra: Default::default(),
     })];
     let mut body = Paragraph::empty(body_id.clone());
     body.inlines = vec![text_flow(Run {
         text: "body".to_owned(),
         language: None,
         props: Default::default(),
-        extra: Default::default(),
     })];
     let mut document = Document::blank();
     document.body = vec![
@@ -3975,7 +3943,6 @@ fn section_body_into_title_merge_keeps_environment_view_resolvable() {
             title: Some(title),
             children: vec![Block::Paragraph(body)],
             alignment: None,
-            extra: Default::default(),
         }),
     ];
     let mut session = Session::new(document)
@@ -4165,7 +4132,6 @@ fn paragraph_with(text: &str) -> Paragraph {
         text: text.to_owned(),
         language: None,
         props: Default::default(),
-        extra: Default::default(),
     })];
     paragraph
 }
@@ -4256,7 +4222,6 @@ fn table_vertical_boundary_parks_before_a_noneditable_neighbour() {
         .body
         .push(Block::ExplicitBreak(caret_doc::ExplicitBreak {
             kind: "page".to_owned(),
-            extra: Default::default(),
         }));
     let mut session =
         Session::new(document).unwrap_or_else(|error| panic!("table document must open: {error}"));
@@ -4366,7 +4331,6 @@ fn table_cell_environment_title_split_keeps_cell_story() {
         title: Some(title),
         children: vec![Block::Paragraph(paragraph_with("body"))],
         alignment: None,
-        extra: Default::default(),
     };
     let (document, ..) = table_only_document(vec![Block::Environment(environment)]);
     let mut session = Session::new(document)
@@ -4522,11 +4486,7 @@ fn selecting_a_formula_in_a_cell_deletes_only_that_block() -> Result<(), EditErr
         else {
             return Err(EditError::InvalidPosition);
         };
-        Ok(Block::Equation(caret_doc::Equation {
-            id,
-            math_tree,
-            extra: Default::default(),
-        }))
+        Ok(Block::Equation(caret_doc::Equation { id, math_tree }))
     };
     for formula_only in [false, true] {
         let mut blocks = vec![equation(inside_id.clone())?];
@@ -4698,10 +4658,8 @@ fn vertical_navigation_exits_a_nested_formula_through_its_cell_boundaries() -> R
             children: vec![Block::Equation(caret_doc::Equation {
                 id: math_id.clone(),
                 math_tree,
-                extra: Default::default(),
             })],
             alignment: None,
-            extra: Default::default(),
         })]);
     document
         .body

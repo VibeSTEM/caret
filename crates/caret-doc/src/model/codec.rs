@@ -261,10 +261,7 @@ fn parse_text_flow(value: Value) -> Result<TextFlow, ModelError> {
             .map_err(|error| ModelError::InvalidDocument(error.to_string()))
     })?;
     reject_unknown_fields(&object, "text flow")?;
-    Ok(TextFlow {
-        runs,
-        extra: BTreeMap::new(),
-    })
+    Ok(TextFlow { runs })
 }
 
 /// 数学载体解码结果。
@@ -870,7 +867,6 @@ fn parse_block_environment(value: Value) -> Result<Block, ModelError> {
         alignment,
         title,
         children,
-        extra: BTreeMap::new(),
     };
     Ok(Block::Environment(node))
 }
@@ -901,7 +897,6 @@ fn parse_inline_environment<T>(
         definition_id,
         props,
         children,
-        extra: BTreeMap::new(),
     };
     Ok(node)
 }
@@ -1015,7 +1010,6 @@ pub(crate) fn block_to_value(block: &Block) -> Result<Value, ModelError> {
                 alignment: value.alignment,
                 title: value.title.as_ref(),
                 children: &value.children,
-                extra: &value.extra,
             },
             block_to_value,
         ),
@@ -1027,7 +1021,7 @@ pub(crate) fn block_to_value(block: &Block) -> Result<Value, ModelError> {
 
 pub(crate) fn paragraph_content_to_value(content: &ParagraphContent) -> Result<Value, ModelError> {
     match content {
-        ParagraphContent::Text(value) => text_flow_to_value(value),
+        ParagraphContent::Text(value) => with_type("text", value),
         ParagraphContent::Math(value) => with_type("inlineMath", value),
         ParagraphContent::Environment(value) => environment_to_value(
             EnvironmentValue {
@@ -1039,7 +1033,6 @@ pub(crate) fn paragraph_content_to_value(content: &ParagraphContent) -> Result<V
                 alignment: None,
                 title: None,
                 children: &value.children,
-                extra: &value.extra,
             },
             paragraph_content_to_value,
         ),
@@ -1050,7 +1043,7 @@ pub(crate) fn paragraph_content_to_value(content: &ParagraphContent) -> Result<V
 
 pub(crate) fn math_content_to_value(content: &MathContent) -> Result<Value, ModelError> {
     match content {
-        MathContent::Text(value) => text_flow_to_value(value),
+        MathContent::Text(value) => with_type("text", value),
         MathContent::Math(value) => with_type("math", value),
         MathContent::Environment(value) => environment_to_value(
             EnvironmentValue {
@@ -1062,22 +1055,12 @@ pub(crate) fn math_content_to_value(content: &MathContent) -> Result<Value, Mode
                 alignment: None,
                 title: None,
                 children: &value.children,
-                extra: &value.extra,
             },
             math_content_to_value,
         ),
         MathContent::SoftBreak(value) => with_type("softBreak", value),
         MathContent::Opaque(value) => Ok(value.raw.clone()),
     }
-}
-
-fn text_flow_to_value(value: &TextFlow) -> Result<Value, ModelError> {
-    if !value.extra.is_empty() {
-        return Err(ModelError::InvalidDocument(
-            "text flow has unknown fields".to_owned(),
-        ));
-    }
-    with_type("text", value)
 }
 
 fn with_type<T: Serialize>(node_type: &str, value: &T) -> Result<Value, ModelError> {
@@ -1121,18 +1104,12 @@ struct EnvironmentValue<'a, K, T> {
     alignment: Option<super::BlockAlignment>,
     title: Option<&'a Paragraph>,
     children: &'a [T],
-    extra: &'a BTreeMap<String, Value>,
 }
 
 fn environment_to_value<K: EnvironmentKindName, T>(
     environment: EnvironmentValue<'_, K, T>,
     mut serialize_child: impl FnMut(&T) -> Result<Value, ModelError>,
 ) -> Result<Value, ModelError> {
-    if !environment.extra.is_empty() {
-        return Err(ModelError::InvalidDocument(
-            "environment has unknown fields".to_owned(),
-        ));
-    }
     let mut object = Map::new();
     object.insert("type".to_owned(), Value::String("environment".to_owned()));
     object.insert(

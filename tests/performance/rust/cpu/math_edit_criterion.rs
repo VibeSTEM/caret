@@ -46,7 +46,6 @@ fn prepare_structured_formula_session() -> Session {
         Block::Equation(Equation {
             id: NodeId::generate(),
             math_tree,
-            extra: Default::default(),
         }),
     );
     let mut session = Session::new(document)
@@ -85,7 +84,6 @@ fn prepare_text_edit_session(text_size: usize) -> Session {
         Block::Equation(Equation {
             id: NodeId::generate(),
             math_tree,
-            extra: Default::default(),
         }),
     );
     let mut session =
@@ -122,9 +120,7 @@ fn text_flow(text: String) -> ParagraphContent {
             text,
             language: None,
             props: BTreeMap::new(),
-            extra: BTreeMap::new(),
         }],
-        extra: BTreeMap::new(),
     })
 }
 
@@ -137,7 +133,6 @@ fn parsed_equation(source: &str) -> Equation {
     Equation {
         id: NodeId::generate(),
         math_tree,
-        extra: Default::default(),
     }
 }
 
@@ -176,7 +171,6 @@ fn mixed_long_document() -> Document {
             paragraph.inlines.push(ParagraphContent::Math(InlineMath {
                 id: NodeId::generate(),
                 math_tree,
-                extra: Default::default(),
             }));
         }
         paragraph.inlines.push(text_flow(suffix));

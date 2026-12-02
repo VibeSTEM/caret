@@ -256,10 +256,7 @@ pub(in crate::editing::session) fn paragraph_estimated_bytes(paragraph: &Paragra
             .sum::<usize>()
         + string_value_map_bytes(&paragraph.props)
         + string_value_map_bytes(&paragraph.mark_style)
-        + string_value_map_bytes(&paragraph.extra)
-        + paragraph.layout.as_ref().map_or(0, |layout| {
-            size_of_val(layout) + string_value_map_bytes(&layout.extra)
-        })
+        + paragraph.layout.as_ref().map_or(0, size_of_val)
 }
 
 pub(in crate::editing::session) fn environment_estimated_bytes(
@@ -269,7 +266,6 @@ pub(in crate::editing::session) fn environment_estimated_bytes(
         + node_id_bytes(&environment.id)
         + environment.definition_id.as_ref().map_or(0, String::len)
         + string_value_map_bytes(&environment.props)
-        + string_value_map_bytes(&environment.extra)
         + environment
             .title
             .as_ref()
@@ -286,9 +282,7 @@ fn block_estimated_bytes(block: &Block) -> usize {
         + match block {
             Block::Paragraph(paragraph) => paragraph_estimated_bytes(paragraph),
             Block::Environment(environment) => environment_estimated_bytes(environment),
-            Block::ExplicitBreak(value) => {
-                size_of_val(value) + string_value_map_bytes(&value.extra)
-            }
+            Block::ExplicitBreak(value) => size_of_val(value),
             Block::Opaque(value) => size_of_val(value) + value.raw.to_string().len(),
             Block::Equation(value) => equation_estimated_bytes(value),
             Block::Align(value) => align_estimated_bytes(value),
@@ -330,26 +324,21 @@ fn inline_estimated_bytes(node: &caret_doc::ParagraphContent) -> usize {
                                 + run.language.as_ref().map_or(0, String::len)
                                 + run.text.len()
                                 + string_value_map_bytes(&run.props)
-                                + string_value_map_bytes(&run.extra)
                         })
                         .sum::<usize>()
-                    + string_value_map_bytes(&text.extra)
             }
             ParagraphContent::Environment(environment) => {
                 size_of_val(environment)
                     + node_id_bytes(&environment.id)
                     + environment.definition_id.as_ref().map_or(0, String::len)
                     + string_value_map_bytes(&environment.props)
-                    + string_value_map_bytes(&environment.extra)
                     + environment
                         .children
                         .iter()
                         .map(inline_estimated_bytes)
                         .sum::<usize>()
             }
-            ParagraphContent::SoftBreak(value) => {
-                size_of_val(value) + string_value_map_bytes(&value.extra)
-            }
+            ParagraphContent::SoftBreak(value) => size_of_val(value),
             ParagraphContent::Opaque(value) => size_of_val(value) + value.raw.to_string().len(),
             ParagraphContent::Math(value) => {
                 size_of_val(value) + math_tree_estimated_bytes(&value.math_tree)
@@ -361,7 +350,6 @@ fn equation_estimated_bytes(equation: &Equation) -> usize {
     size_of_val(equation)
         + node_id_bytes(&equation.id)
         + math_tree_estimated_bytes(&equation.math_tree)
-        + string_value_map_bytes(&equation.extra)
 }
 
 fn align_estimated_bytes(align: &Align) -> usize {
@@ -380,16 +368,12 @@ fn align_estimated_bytes(align: &Align) -> usize {
                         .iter()
                         .map(math_tree_estimated_bytes)
                         .sum::<usize>()
-                    + string_value_map_bytes(&row.extra)
             })
             .sum::<usize>()
-        + string_value_map_bytes(&align.extra)
 }
 
 pub(in crate::editing::session) fn math_tree_estimated_bytes(tree: &MathTree) -> usize {
-    size_of::<MathTree>()
-        + math_flow_estimated_bytes(&tree.root)
-        + string_value_map_bytes(&tree.extra)
+    size_of::<MathTree>() + math_flow_estimated_bytes(&tree.root)
 }
 
 fn math_flow_estimated_bytes(node: &caret_doc::MathFlow) -> usize {
@@ -400,7 +384,6 @@ fn math_flow_estimated_bytes(node: &caret_doc::MathFlow) -> usize {
             .iter()
             .map(math_content_estimated_bytes)
             .sum::<usize>()
-        + string_value_map_bytes(&node.extra)
 }
 
 fn math_content_estimated_bytes(content: &caret_doc::MathContent) -> usize {
@@ -412,13 +395,9 @@ fn math_content_estimated_bytes(content: &caret_doc::MathContent) -> usize {
                     .runs
                     .iter()
                     .map(|run| {
-                        size_of_val(run)
-                            + run.text.len()
-                            + string_value_map_bytes(&run.props)
-                            + string_value_map_bytes(&run.extra)
+                        size_of_val(run) + run.text.len() + string_value_map_bytes(&run.props)
                     })
                     .sum::<usize>()
-                + string_value_map_bytes(&text.extra)
         }
         MathContent::Math(node) => math_node_estimated_bytes(node),
         MathContent::Environment(environment) => {
@@ -430,9 +409,8 @@ fn math_content_estimated_bytes(content: &caret_doc::MathContent) -> usize {
                     .iter()
                     .map(math_content_estimated_bytes)
                     .sum::<usize>()
-                + string_value_map_bytes(&environment.extra)
         }
-        MathContent::SoftBreak(value) => size_of_val(value) + string_value_map_bytes(&value.extra),
+        MathContent::SoftBreak(value) => size_of_val(value),
         MathContent::Opaque(value) => size_of_val(value) + value.raw.to_string().len(),
     }
 }
@@ -452,7 +430,6 @@ fn math_node_estimated_bytes(node: &MathNode) -> usize {
             .iter()
             .map(math_flow_estimated_bytes)
             .sum::<usize>()
-        + string_value_map_bytes(&node.extra)
 }
 
 pub(in crate::editing::session) fn history_memory_limit() -> usize {

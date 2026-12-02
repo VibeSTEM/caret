@@ -11,38 +11,6 @@ use std::sync::OnceLock;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
 
-/// 非空映射包含已知结构上未登记的字段，应返回格式错误。
-pub(crate) fn deserialize_empty_extra<'de, D>(
-    deserializer: D,
-) -> Result<BTreeMap<String, Value>, D::Error>
-where
-    D: serde::Deserializer<'de>,
-{
-    let extra = BTreeMap::<String, Value>::deserialize(deserializer)?;
-    if let Some(field) = extra.keys().next() {
-        return Err(serde::de::Error::custom(format!(
-            "unsupported field in current schema: {field}"
-        )));
-    }
-    Ok(extra)
-}
-
-/// 公开的扩展映射字段仅为兼容既有 Rust 构造器保留，非空时禁止写回。
-pub(crate) fn serialize_empty_extra<S>(
-    extra: &BTreeMap<String, Value>,
-    serializer: S,
-) -> Result<S::Ok, S::Error>
-where
-    S: serde::Serializer,
-{
-    if let Some(field) = extra.keys().next() {
-        return Err(serde::ser::Error::custom(format!(
-            "unsupported field in current schema: {field}"
-        )));
-    }
-    extra.serialize(serializer)
-}
-
 /// 已知环境节点的存储 scope 与 kind；未知 scope/kind 保持为不透明节点。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum KnownEnvironmentKind {
@@ -188,19 +156,13 @@ impl std::error::Error for ModelError {}
 
 /// 文档内保存的语义树。修订代际、选择和布局不属于此 DTO。
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct Document {
     #[serde(default)]
     pub global_settings: DocumentSettings,
     #[serde(default)]
     pub body: Vec<Block>,
     pub page_sections: Vec<PageSection>,
-    #[serde(
-        flatten,
-        deserialize_with = "deserialize_empty_extra",
-        serialize_with = "serialize_empty_extra"
-    )]
-    pub extra: BTreeMap<String, Value>,
 }
 
 impl Document {
@@ -210,13 +172,12 @@ impl Document {
             global_settings: DocumentSettings::default(),
             body: vec![Block::Paragraph(paragraph)],
             page_sections: vec![PageSection::default_with_id(NodeId::generate())],
-            extra: BTreeMap::new(),
         }
     }
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[serde(default, rename_all = "camelCase")]
+#[serde(default, rename_all = "camelCase", deny_unknown_fields)]
 pub struct DocumentSettings {
     pub default_language: Option<String>,
     /// 默认拉丁字体族，也是未配置脚本的文档级最终回退。
@@ -239,12 +200,6 @@ pub struct DocumentSettings {
     pub default_styles: BTreeMap<String, Value>,
     pub format_overrides: BTreeMap<String, Value>,
     pub theme: Option<ThemeSnapshot>,
-    #[serde(
-        flatten,
-        deserialize_with = "deserialize_empty_extra",
-        serialize_with = "serialize_empty_extra"
-    )]
-    pub extra: BTreeMap<String, Value>,
 }
 
 /// 文档正文默认字体的可配置目标。
@@ -299,7 +254,6 @@ impl Default for DocumentSettings {
             default_styles: BTreeMap::new(),
             format_overrides: BTreeMap::new(),
             theme: None,
-            extra: BTreeMap::new(),
         }
     }
 }
@@ -377,53 +331,19 @@ impl DocumentSettings {
 #[serde(
     tag = "kind",
     rename_all = "camelCase",
-    rename_all_fields = "camelCase"
+    rename_all_fields = "camelCase",
+    deny_unknown_fields
 )]
 pub enum ParagraphLineSpacing {
-    Natural {
-        #[serde(
-            default,
-            flatten,
-            deserialize_with = "deserialize_empty_extra",
-            serialize_with = "serialize_empty_extra"
-        )]
-        extra: BTreeMap<String, Value>,
-    },
-    Multiple {
-        percent: u16,
-        #[serde(
-            default,
-            flatten,
-            deserialize_with = "deserialize_empty_extra",
-            serialize_with = "serialize_empty_extra"
-        )]
-        extra: BTreeMap<String, Value>,
-    },
-    AtLeast {
-        min_centipoints: u32,
-        #[serde(
-            default,
-            flatten,
-            deserialize_with = "deserialize_empty_extra",
-            serialize_with = "serialize_empty_extra"
-        )]
-        extra: BTreeMap<String, Value>,
-    },
-    Exactly {
-        centipoints: u32,
-        #[serde(
-            default,
-            flatten,
-            deserialize_with = "deserialize_empty_extra",
-            serialize_with = "serialize_empty_extra"
-        )]
-        extra: BTreeMap<String, Value>,
-    },
+    Natural {},
+    Multiple { percent: u16 },
+    AtLeast { min_centipoints: u32 },
+    Exactly { centipoints: u32 },
 }
 
 /// 可全局配置的段落版式值，直接属性与命名样式可在此基础上覆盖。
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct ParagraphLayoutStyle {
     pub line_spacing: ParagraphLineSpacing,
     pub space_before_centipoints: u32,
@@ -432,13 +352,6 @@ pub struct ParagraphLayoutStyle {
     pub keep_with_next: bool,
     pub keep_lines_together: bool,
     pub page_break_before: bool,
-    #[serde(
-        default,
-        flatten,
-        deserialize_with = "deserialize_empty_extra",
-        serialize_with = "serialize_empty_extra"
-    )]
-    pub extra: BTreeMap<String, Value>,
 }
 
 static DEFAULT_PARAGRAPH_LAYOUT: OnceLock<ParagraphLayoutStyle> = OnceLock::new();
@@ -508,17 +421,11 @@ pub struct ThemeSnapshot {
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct PageSection {
     pub id: NodeId,
     #[serde(default)]
     pub props: BTreeMap<String, Value>,
-    #[serde(
-        flatten,
-        deserialize_with = "deserialize_empty_extra",
-        serialize_with = "serialize_empty_extra"
-    )]
-    pub extra: BTreeMap<String, Value>,
 }
 
 impl PageSection {
@@ -526,7 +433,6 @@ impl PageSection {
         Self {
             id,
             props: BTreeMap::new(),
-            extra: BTreeMap::new(),
         }
     }
 }
@@ -537,17 +443,11 @@ pub struct OpaqueNode {
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct Media {
     pub id: String,
     pub media_type: String,
     pub data: String,
-    #[serde(
-        flatten,
-        deserialize_with = "deserialize_empty_extra",
-        serialize_with = "serialize_empty_extra"
-    )]
-    pub extra: BTreeMap<String, Value>,
 }
 
 #[cfg(test)]

@@ -20,9 +20,7 @@ fn paragraph_with_text(text: &str) -> Paragraph {
             text: text.to_owned(),
             language: None,
             props: BTreeMap::new(),
-            extra: BTreeMap::new(),
         }],
-        extra: Default::default(),
     }));
     paragraph
 }
@@ -38,11 +36,8 @@ fn math_tree(text: &str) -> MathTree {
                 text: Some(text.to_owned()),
                 attributes: BTreeMap::new(),
                 children: Vec::new(),
-                extra: BTreeMap::new(),
             })],
-            extra: BTreeMap::new(),
         },
-        extra: BTreeMap::new(),
     }
 }
 
@@ -50,7 +45,6 @@ fn equation(text: &str) -> Block {
     Block::Equation(Equation {
         id: NodeId::generate(),
         math_tree: math_tree(text),
-        extra: BTreeMap::new(),
     })
 }
 
@@ -64,9 +58,7 @@ fn align_with_cells(texts: &[&str]) -> Block {
         rows: vec![MathAlignRow {
             id: NodeId::generate(),
             cells: texts.iter().map(|text| math_tree(text)).collect(),
-            extra: BTreeMap::new(),
         }],
-        extra: BTreeMap::new(),
     })
 }
 
@@ -79,7 +71,6 @@ fn section(title: &str, children: Vec<Block>) -> Block {
         title: Some(paragraph_with_text(title)),
         children,
         alignment: None,
-        extra: BTreeMap::new(),
     })
 }
 
@@ -923,7 +914,6 @@ fn object_only_structure_range_keeps_ordered_text_bounds() -> Result<(), Box<dyn
         title: None,
         children: Vec::new(),
         alignment: None,
-        extra: BTreeMap::new(),
     });
     let custom_id = environment_id(&custom);
     let mut document = Document::blank();

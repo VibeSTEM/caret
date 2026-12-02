@@ -2,7 +2,7 @@
 
 use super::{CdocFile, DocumentError, OpenedDocument, PreviewReason, open};
 use crate::{
-    Align, Block, Document, Equation, MathAlignRow, MathContent, MathFlow, MathTree, Media, NodeId,
+    Align, Block, Document, Equation, MathAlignRow, MathContent, MathFlow, MathTree, NodeId,
     OpaqueNode, ParagraphContent, Run, TextFlow,
 };
 use serde_json::{Value, json};
@@ -1627,12 +1627,10 @@ fn recursive_opaque_math_scan_covers_equation_and_align() -> Result<(), Box<dyn 
         content: vec![MathContent::Opaque(OpaqueNode {
             raw: json!({"type": "future_content", "vendor": "preserve"}),
         })],
-        extra: Default::default(),
     };
     let tree = || MathTree {
         schema_version: crate::MATH_TREE_SCHEMA_VERSION,
         root: opaque_flow(),
-        extra: Default::default(),
     };
     let documents = [
         {
@@ -1640,7 +1638,6 @@ fn recursive_opaque_math_scan_covers_equation_and_align() -> Result<(), Box<dyn 
             document.body.push(Block::Equation(Equation {
                 id: NodeId::generate(),
                 math_tree: tree(),
-                extra: Default::default(),
             }));
             document
         },
@@ -1651,9 +1648,7 @@ fn recursive_opaque_math_scan_covers_equation_and_align() -> Result<(), Box<dyn 
                 rows: vec![MathAlignRow {
                     id: NodeId::generate(),
                     cells: vec![tree()],
-                    extra: Default::default(),
                 }],
-                extra: Default::default(),
             }));
             document
         },
@@ -1992,9 +1987,7 @@ fn serialization_adds_underline_feature_after_first_edit_and_rejects_unknown_val
             text: "text".to_owned(),
             language: None,
             props: BTreeMap::from([("underline".to_owned(), serde_json::json!(true))]),
-            extra: BTreeMap::new(),
         }],
-        extra: BTreeMap::new(),
     }));
 
     let bytes = file.to_bytes()?;
@@ -2584,23 +2577,20 @@ fn malformed_known_nodes_cannot_hide_in_preview() -> Result<(), Box<dyn std::err
 }
 
 #[test]
-fn media_constructed_with_unknown_fields_fails_validation_before_serialization()
--> Result<(), DocumentError> {
-    let mut file = CdocFile::new(Document::blank())?;
-    file.media.push(Media {
-        id: "asset".to_owned(),
-        media_type: "image/png".to_owned(),
-        data: "AQID".to_owned(),
-        extra: BTreeMap::from([("futureMetadata".to_owned(), json!(true))]),
-    });
+fn media_with_unknown_fields_fails_before_an_editable_document_is_created()
+-> Result<(), Box<dyn std::error::Error>> {
+    let mut envelope = blank_envelope()?;
+    envelope["media"] = json!([{
+        "id": "asset",
+        "mediaType": "image/png",
+        "data": "AQID",
+        "futureMetadata": true,
+    }]);
     assert!(matches!(
-        file.validate(),
+        open(envelope.to_string().as_bytes()),
         Err(DocumentError::InvalidDocument(_))
     ));
-    assert!(matches!(
-        file.to_bytes(),
-        Err(DocumentError::InvalidDocument(_))
-    ));
+    assert!(serde_json::from_value::<CdocFile>(envelope).is_err());
     Ok(())
 }
 

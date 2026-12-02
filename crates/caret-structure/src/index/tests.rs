@@ -19,7 +19,6 @@ fn paragraph(text: &str, level: Option<u64>) -> Paragraph {
         text: text.to_owned(),
         language: None,
         props: BTreeMap::new(),
-        extra: BTreeMap::new(),
     }));
     if let Some(level) = level {
         paragraph
@@ -37,11 +36,8 @@ fn empty_inline_math(id: NodeId) -> ParagraphContent {
             root: MathFlow {
                 id: NodeId::generate(),
                 content: Vec::new(),
-                extra: BTreeMap::new(),
             },
-            extra: BTreeMap::new(),
         },
-        extra: BTreeMap::new(),
     })
 }
 
@@ -66,10 +62,8 @@ fn nested_environment_stack_is_stable_id_ordered() {
             title: None,
             children: vec![Block::Paragraph(text)],
             alignment: None,
-            extra: BTreeMap::new(),
         })],
         alignment: None,
-        extra: BTreeMap::new(),
     })];
 
     let index = StructureIndex::build(&document);
@@ -137,7 +131,6 @@ fn structure_stack_orders_heading_and_nested_environment_by_document_tree() {
             title: None,
             children: vec![Block::Paragraph(child)],
             alignment: None,
-            extra: BTreeMap::new(),
         }),
     ];
 
@@ -167,7 +160,6 @@ fn environment_title_is_a_navigation_paragraph_owned_by_its_environment() {
         title: Some(title),
         children: vec![Block::Paragraph(paragraph("body", None))],
         alignment: None,
-        extra: BTreeMap::new(),
     })];
 
     let index = StructureIndex::build(&document);
@@ -212,16 +204,12 @@ fn physical_locations_keep_real_slots_and_order_titles_before_children() {
                         root: caret_doc::MathFlow {
                             id: NodeId::generate(),
                             content: Vec::new(),
-                            extra: BTreeMap::new(),
                         },
-                        extra: BTreeMap::new(),
                     },
-                    extra: BTreeMap::new(),
                 }),
                 Block::Paragraph(child),
             ],
             alignment: None,
-            extra: BTreeMap::new(),
         }),
         Block::Paragraph(after),
     ];
@@ -299,13 +287,9 @@ fn physical_node_edges_order_nested_content_and_share_adjacent_gaps() {
                 root: MathFlow {
                     id: NodeId::generate(),
                     content: Vec::new(),
-                    extra: BTreeMap::new(),
                 },
-                extra: BTreeMap::new(),
             },
-            extra: BTreeMap::new(),
         })],
-        extra: BTreeMap::new(),
     })];
     let title_id = title.id.clone();
     let child = paragraph("child", None);
@@ -321,7 +305,6 @@ fn physical_node_edges_order_nested_content_and_share_adjacent_gaps() {
             title: Some(title),
             children: vec![Block::Paragraph(child)],
             alignment: None,
-            extra: BTreeMap::new(),
         }),
         Block::Paragraph(next),
     ];
@@ -470,14 +453,10 @@ fn semantic_stack_can_be_resolved_from_a_block_without_paragraph_anchor() {
                 root: caret_doc::MathFlow {
                     id: NodeId::generate(),
                     content: Vec::new(),
-                    extra: BTreeMap::new(),
                 },
-                extra: BTreeMap::new(),
             },
-            extra: BTreeMap::new(),
         })],
         alignment: None,
-        extra: BTreeMap::new(),
     })];
 
     let index = StructureIndex::build(&document);
@@ -508,13 +487,9 @@ fn inline_math_and_format_environments_share_the_paragraph_order() {
                     root: MathFlow {
                         id: NodeId::generate(),
                         content: Vec::new(),
-                        extra: BTreeMap::new(),
                     },
-                    extra: BTreeMap::new(),
                 },
-                extra: BTreeMap::new(),
             })],
-            extra: BTreeMap::new(),
         })],
         ..Paragraph::empty(paragraph_id.clone())
     };
@@ -632,10 +607,8 @@ fn environment_parent_paths_share_read_and_write_block_list_resolution() {
             title: None,
             children: vec![Block::Paragraph(Paragraph::empty(paragraph_id.clone()))],
             alignment: None,
-            extra: BTreeMap::new(),
         })],
         alignment: None,
-        extra: BTreeMap::new(),
     })];
     assert_eq!(
         block_list_by_environment_ids(&blocks, &[]),
@@ -667,7 +640,6 @@ fn environment_parent_paths_reject_wrong_missing_and_ambiguous_ids() {
         title: None,
         children: Vec::new(),
         alignment: None,
-        extra: BTreeMap::new(),
     };
     let paragraph = Paragraph::empty(NodeId::generate());
     let wrong_kind_id = paragraph.id.clone();
@@ -717,11 +689,9 @@ fn environment_parent_location_uses_physical_parent_path_and_real_slot() {
                 title: None,
                 children: Vec::new(),
                 alignment: None,
-                extra: BTreeMap::new(),
             }),
         ],
         alignment: None,
-        extra: BTreeMap::new(),
     })];
     let location = find_block_node(&blocks, &target_id)
         .unwrap_or_else(|| panic!("target environment should be indexed"));
@@ -731,10 +701,7 @@ fn environment_parent_location_uses_physical_parent_path_and_real_slot() {
 }
 
 fn text_flow(run: Run) -> caret_doc::ParagraphContent {
-    caret_doc::ParagraphContent::Text(caret_doc::TextFlow {
-        runs: vec![run],
-        extra: Default::default(),
-    })
+    caret_doc::ParagraphContent::Text(caret_doc::TextFlow { runs: vec![run] })
 }
 
 fn table_block() -> (Block, NodeId, NodeId, NodeId, Vec<NodeId>) {

@@ -99,8 +99,6 @@ impl fmt::Display for MathFragmentPath {
 /// 检查式序列化拒绝的具体损失类别。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum MathLossReason {
-    /// 对象带有不透明扩展字段，规范 TeX 无法表达。
-    ExtraField,
     /// 不透明内容（`Opaque` 节点）没有规范 TeX 表达。
     OpaqueContent,
     /// 文本 Run 的属性无法在规范 TeX 中表达。
@@ -124,7 +122,6 @@ pub enum MathLossReason {
 impl fmt::Display for MathLossReason {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Self::ExtraField => formatter.write_str("opaque extension field has no TeX form"),
             Self::OpaqueContent => formatter.write_str("opaque content has no TeX form"),
             Self::TextRunProperty => {
                 formatter.write_str("text run properties have no TeX form in a math fragment")
@@ -278,27 +275,15 @@ impl MathFragment {
 
 fn check_tree(tree: &MathTree) -> Result<(), MathFragmentError> {
     tree.validate().map_err(MathFragmentError::Validation)?;
-    if !tree.extra.is_empty() {
-        return Err(loss(MathFragmentPath::root(), MathLossReason::ExtraField));
-    }
     check_flow(&tree.root, MathFragmentPath::root())
 }
 
 fn check_align(align: &Align) -> Result<(), MathFragmentError> {
     align.validate().map_err(MathFragmentError::Validation)?;
-    if !align.extra.is_empty() {
-        return Err(loss(MathFragmentPath::root(), MathLossReason::ExtraField));
-    }
     for (row_index, row) in align.rows.iter().enumerate() {
         let row_path = MathFragmentPath::root().child(MathFragmentPathStep::AlignRow(row_index));
-        if !row.extra.is_empty() {
-            return Err(loss(row_path, MathLossReason::ExtraField));
-        }
         for (cell_index, cell) in row.cells.iter().enumerate() {
             let cell_path = row_path.child(MathFragmentPathStep::AlignCell { cell: cell_index });
-            if !cell.extra.is_empty() {
-                return Err(loss(cell_path, MathLossReason::ExtraField));
-            }
             check_flow(&cell.root, cell_path)?;
         }
     }
@@ -306,9 +291,6 @@ fn check_align(align: &Align) -> Result<(), MathFragmentError> {
 }
 
 fn check_flow(flow: &MathFlow, path: MathFragmentPath) -> Result<(), MathFragmentError> {
-    if !flow.extra.is_empty() {
-        return Err(loss(path, MathLossReason::ExtraField));
-    }
     for (index, content) in flow.content.iter().enumerate() {
         let content_path = path.child(MathFragmentPathStep::Content(index));
         check_content(content, content_path)?;
@@ -321,21 +303,12 @@ fn check_content(content: &MathContent, path: MathFragmentPath) -> Result<(), Ma
         MathContent::Math(node) => check_node(node, path),
         MathContent::Text(text) => check_text_flow(text, path),
         MathContent::Environment(environment) => check_environment(environment, path),
-        MathContent::SoftBreak(value) => {
-            if value.extra.is_empty() {
-                Ok(())
-            } else {
-                Err(loss(path, MathLossReason::ExtraField))
-            }
-        }
+        MathContent::SoftBreak(_) => Ok(()),
         MathContent::Opaque(_) => Err(loss(path, MathLossReason::OpaqueContent)),
     }
 }
 
 fn check_node(node: &MathNode, path: MathFragmentPath) -> Result<(), MathFragmentError> {
-    if !node.extra.is_empty() {
-        return Err(loss(path, MathLossReason::ExtraField));
-    }
     check_node_dimensions(node, &path)?;
     for (index, operand) in node.children.iter().enumerate() {
         let operand_path = path.child(MathFragmentPathStep::Operand(index));
@@ -420,9 +393,6 @@ fn check_text_flow(
     text: &caret_doc::TextFlow,
     path: MathFragmentPath,
 ) -> Result<(), MathFragmentError> {
-    if !text.extra.is_empty() {
-        return Err(loss(path, MathLossReason::ExtraField));
-    }
     if text.runs.is_empty() {
         return Err(loss(path, MathLossReason::TextFlowWithoutRuns));
     }
@@ -434,9 +404,6 @@ fn check_text_flow(
         if run.language.is_some() {
             return Err(loss(run_path, MathLossReason::TextRunLanguage));
         }
-        if !run.extra.is_empty() {
-            return Err(loss(run_path, MathLossReason::ExtraField));
-        }
     }
     Ok(())
 }
@@ -445,9 +412,6 @@ fn check_environment(
     environment: &caret_doc::InlineEnvironment<MathContent>,
     path: MathFragmentPath,
 ) -> Result<(), MathFragmentError> {
-    if !environment.extra.is_empty() {
-        return Err(loss(path, MathLossReason::ExtraField));
-    }
     if environment.definition_id.is_some() {
         return Err(loss(path, MathLossReason::EnvironmentTemplateReference));
     }

@@ -25,13 +25,10 @@ fn paragraph(text: &str) -> Paragraph {
                 text: text.to_owned(),
                 language: None,
                 props: BTreeMap::new(),
-                extra: BTreeMap::new(),
             }],
-            extra: BTreeMap::new(),
         })],
         mark_style: BTreeMap::new(),
         props: BTreeMap::new(),
-        extra: BTreeMap::new(),
     }
 }
 

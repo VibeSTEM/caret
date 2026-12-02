@@ -30,8 +30,6 @@ impl Document {
         validate_template_semantics: bool,
         scan_decoded_opaque_math_ids: bool,
     ) -> Result<(), ModelError> {
-        reject_unknown_extra("Document", &self.extra)?;
-        reject_unknown_extra("DocumentSettings", &self.global_settings.extra)?;
         if let Some(theme) = &self.global_settings.theme
             && theme.format_version == crate::CURRENT_THEME_FORMAT_VERSION
         {
@@ -90,7 +88,6 @@ impl Document {
             }
         }
         for section in &self.page_sections {
-            reject_unknown_extra("PageSection", &section.extra)?;
             insert_id(&mut ids, &section.id)?;
             section.geometry().map_err(ModelError::from)?;
         }
@@ -296,7 +293,6 @@ fn validate_unique_language_keys<'a>(
 
 impl ParagraphLayoutStyle {
     fn validate(&self) -> Result<(), ModelError> {
-        reject_unknown_extra("ParagraphLayoutStyle", &self.extra)?;
         validate_line_spacing(&self.line_spacing)?;
         Ok(())
     }
@@ -304,7 +300,6 @@ impl ParagraphLayoutStyle {
 
 impl ParagraphLayoutOverrides {
     fn validate(&self) -> Result<(), ModelError> {
-        reject_unknown_extra("ParagraphLayoutOverrides", &self.extra)?;
         validate_non_align_alignment(self.alignment, "ParagraphLayoutOverrides")?;
         if let Some(spacing) = &self.line_spacing {
             validate_line_spacing(spacing)?;
@@ -324,12 +319,7 @@ fn validate_line_spacing(spacing: &ParagraphLineSpacing) -> Result<(), ModelErro
                 "paragraph line spacing must be positive".to_owned(),
             ));
         }
-        ParagraphLineSpacing::Natural { extra }
-        | ParagraphLineSpacing::Multiple { extra, .. }
-        | ParagraphLineSpacing::AtLeast { extra, .. }
-        | ParagraphLineSpacing::Exactly { extra, .. } => {
-            reject_unknown_extra("ParagraphLineSpacing", extra)?;
-        }
+        _ => {}
     }
     Ok(())
 }
@@ -362,13 +352,11 @@ fn validate_block<'a>(
             scan_decoded_opaque_math_ids,
         ),
         Block::Equation(equation) => {
-            reject_unknown_extra("Equation", &equation.extra)?;
             insert_id(ids, &equation.id)?;
             validate_math_tree(&equation.math_tree, ids, node_count)
         }
         Block::Align(align) => validate_align(align, depth, ids, node_count),
         Block::Environment(environment) => {
-            reject_unknown_extra("BlockEnvironment", &environment.extra)?;
             let allowed = match environment.kind {
                 BlockEnvironmentKind::Custom => &["displayName"][..],
                 BlockEnvironmentKind::Section | BlockEnvironmentKind::Alignment => &[],
@@ -432,7 +420,6 @@ fn validate_block<'a>(
             scan_decoded_opaque_math_ids,
         ),
         Block::ExplicitBreak(page_break) => {
-            reject_unknown_extra("ExplicitBreak", &page_break.extra)?;
             if !page_break.is_page() {
                 return Err(ModelError::InvalidDocument(format!(
                     "unsupported ExplicitBreak kind: {}",
@@ -555,11 +542,8 @@ fn validate_align<'a>(
     node_count: &mut usize,
 ) -> Result<(), ModelError> {
     insert_id(ids, &align.id)?;
-    reject_retired_math_fields(&align.extra, &["source"])?;
-    reject_unknown_extra("Align", &align.extra)?;
     for row in &align.rows {
         validate_depth(depth + 1, node_count)?;
-        reject_unknown_extra("MathAlignRow", &row.extra)?;
         insert_id(ids, &row.id)?;
         for cell in &row.cells {
             validate_math_tree(cell, ids, node_count)?;
@@ -597,7 +581,6 @@ fn validate_paragraph<'a>(
 ) -> Result<(), ModelError> {
     validate_depth(depth, node_count)?;
     insert_id(ids, &paragraph.id)?;
-    reject_unknown_extra("Paragraph", &paragraph.extra)?;
     if let Some(language) = &paragraph.language {
         validate_language_tag(language)?;
     }
@@ -652,13 +635,11 @@ fn validate_paragraph_content<'a>(
             Ok(())
         }
         ParagraphContent::Math(math) => {
-            reject_unknown_extra("InlineMath", &math.extra)?;
             insert_id(ids, &math.id)?;
             validate_math_tree(&math.math_tree, ids, node_count)?;
             validate_inline_math_root(&math.math_tree.root)
         }
         ParagraphContent::Environment(environment) => {
-            reject_unknown_extra("InlineEnvironment", &environment.extra)?;
             insert_id(ids, &environment.id)?;
             validate_environment_props(environment.kind, &environment.props)?;
             if environment.kind == InlineEnvironmentKind::Alignment
@@ -681,7 +662,7 @@ fn validate_paragraph_content<'a>(
             }
             Ok(())
         }
-        ParagraphContent::SoftBreak(value) => reject_unknown_extra("SoftBreak", &value.extra),
+        ParagraphContent::SoftBreak(_) => Ok(()),
         ParagraphContent::Opaque(node) if scan_decoded_opaque_math_ids => {
             validate_opaque_math_ids(&node.raw, ids)
         }
@@ -814,14 +795,11 @@ fn validate_math_tree<'a>(
             tree.schema_version
         )));
     }
-    reject_retired_math_fields(&tree.extra, &["source"])?;
-    reject_unknown_extra("MathTree", &tree.extra)?;
     let mut budget = MathValidationBudget::default();
     validate_math_flow(&tree.root, 0, None, ids, node_count, &mut budget)
 }
 
 fn validate_text_flow(text: &TextFlow) -> Result<(), ModelError> {
-    reject_unknown_extra("TextFlow", &text.extra)?;
     for run in &text.runs {
         validate_run(run)?;
     }
@@ -829,7 +807,6 @@ fn validate_text_flow(text: &TextFlow) -> Result<(), ModelError> {
 }
 
 pub(super) fn validate_math_text_flow(text: &TextFlow) -> Result<(), ModelError> {
-    reject_retired_math_fields(&text.extra, &["sourceRange", "sourceMap"])?;
     validate_text_flow(text)
 }
 
@@ -837,7 +814,6 @@ pub(super) fn validate_run(run: &Run) -> Result<(), ModelError> {
     if let Some(language) = &run.language {
         validate_language_tag(language)?;
     }
-    reject_unknown_extra("Run", &run.extra)?;
     for property in ["fontFamily", "bold", "italic"] {
         if run.props.contains_key(property) {
             return Err(ModelError::ForbiddenDirectFormat {
@@ -887,8 +863,6 @@ fn validate_math_flow<'a>(
     }
     budget.node_count = budget.node_count.saturating_add(1);
     budget.payload_bytes = budget.payload_bytes.saturating_add(flow.id.0.len());
-    reject_retired_math_fields(&flow.extra, &["sourceRange"])?;
-    reject_unknown_extra("MathFlow", &flow.extra)?;
     validate_depth(depth, node_count)?;
     insert_id(ids, &flow.id)?;
     if budget.node_count > MAX_MATH_TREE_NODES || budget.payload_bytes > MAX_MATH_TREE_PAYLOAD_BYTES
@@ -952,8 +926,6 @@ fn validate_math_content<'a>(
                 ));
             }
             count_math_node(budget)?;
-            reject_retired_math_fields(&environment.extra, &["sourceRange"])?;
-            reject_unknown_extra("InlineEnvironment", &environment.extra)?;
             insert_id(ids, &environment.id)?;
             budget.payload_bytes = budget
                 .payload_bytes
@@ -966,11 +938,7 @@ fn validate_math_content<'a>(
             }
             Ok(())
         }
-        MathContent::SoftBreak(value) => {
-            count_math_node(budget)?;
-            reject_unknown_extra("SoftBreak", &value.extra)
-        }
-        MathContent::Opaque(_) => count_math_node(budget),
+        MathContent::SoftBreak(_) | MathContent::Opaque(_) => count_math_node(budget),
     }
 }
 
@@ -1031,8 +999,6 @@ fn validate_math_node<'a>(
         .saturating_add(node.attributes.iter().fold(0usize, |bytes, (key, value)| {
             bytes.saturating_add(key.len()).saturating_add(value.len())
         }));
-    reject_retired_math_fields(&node.extra, &["sourceRange"])?;
-    reject_unknown_extra("MathNode", &node.extra)?;
     if budget.payload_bytes > MAX_MATH_TREE_PAYLOAD_BYTES {
         return Err(ModelError::InvalidDocument(
             "math tree payload exceeds byte limit".to_owned(),
@@ -1066,18 +1032,6 @@ fn validate_math_node<'a>(
     insert_id(ids, &node.id)?;
     for child in &node.children {
         validate_math_flow(child, depth, Some(node.kind), ids, node_count, budget)?;
-    }
-    Ok(())
-}
-
-fn reject_retired_math_fields(
-    extra: &std::collections::BTreeMap<String, Value>,
-    fields: &[&str],
-) -> Result<(), ModelError> {
-    if extra.keys().any(|key| fields.contains(&key.as_str())) {
-        return Err(ModelError::InvalidDocument(
-            "retired math source fields are not valid in the current schema".to_owned(),
-        ));
     }
     Ok(())
 }

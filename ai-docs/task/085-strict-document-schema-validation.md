@@ -30,7 +30,7 @@
 
 ## 前置条件与待决策
 
-- 既定契约已同步到 `.cdoc` 权威文档。已知 DTO 的 `extra` 仅作为兼容 Rust 构造器的空映射，遇到非空值即拒绝。
+- 既定契约已同步到 `.cdoc` 权威文档。本任务当时保留了已知 DTO Rust 构造器的空 `extra` 映射。后续 Rust API 迁移见[任务 139](139-strict-known-fields-without-extra.md)。
 - 确认 `.cdoc` 是否已有发布/外部生成消费者；枚举 MathTree、主题版本和能力 ID 的独立兼容责任。
 - 进入共享 validator 与消费者改造前，逐项核对 025 的格式值域、032 的未知 kind SafePreview 边界、084 的容器及数学空槽形状；这些语义未稳定的部分不得提前实现。
 

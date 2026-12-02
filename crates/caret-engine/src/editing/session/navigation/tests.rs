@@ -377,11 +377,8 @@ fn empty_inline_environment_has_one_editable_internal_caret_stop() {
                 text: String::new(),
                 language: None,
                 props: BTreeMap::new(),
-                extra: BTreeMap::new(),
             }],
-            extra: BTreeMap::new(),
         })],
-        extra: BTreeMap::new(),
     })];
     let mut session = Session::new(document.clone())
         .unwrap_or_else(|error| panic!("empty environment session failed: {error}"));
@@ -646,11 +643,8 @@ fn empty_inline_host_does_not_swallow_invalid_or_visual_only_candidates() {
                 text: String::new(),
                 language: None,
                 props: BTreeMap::new(),
-                extra: BTreeMap::new(),
             }],
-            extra: BTreeMap::new(),
         })],
-        extra: BTreeMap::new(),
     })];
     let mut session = Session::new(document)
         .unwrap_or_else(|error| panic!("empty environment session failed: {error}"));
@@ -713,9 +707,7 @@ fn typing_at_empty_inline_environment_between_text_stays_inside_its_host() {
                 text: text.to_owned(),
                 language: None,
                 props: BTreeMap::new(),
-                extra: BTreeMap::new(),
             }],
-            extra: BTreeMap::new(),
         })
     };
     paragraph.inlines = vec![
@@ -726,7 +718,6 @@ fn typing_at_empty_inline_environment_between_text_stays_inside_its_host() {
             definition_id: None,
             props: BTreeMap::from([("enabled".to_owned(), serde_json::Value::Bool(true))]),
             children: Vec::new(),
-            extra: BTreeMap::new(),
         }),
         run("b"),
     ];
@@ -818,7 +809,6 @@ fn empty_sibling_inline_hosts_are_reached_from_both_directions() {
             definition_id: None,
             props: BTreeMap::from([("enabled".to_owned(), serde_json::Value::Bool(true))]),
             children: Vec::new(),
-            extra: BTreeMap::new(),
         })
     };
     let mut document = Document::blank();
@@ -915,7 +905,6 @@ fn empty_inline_host_identity_survives_three_sibling_navigation_and_history() {
                     )]),
                 },
                 children: Vec::new(),
-                extra: BTreeMap::new(),
             })
         })
         .collect();
@@ -1062,11 +1051,8 @@ fn nonempty_inline_environment_projects_three_host_states() {
                 text: "x".to_owned(),
                 language: None,
                 props: BTreeMap::new(),
-                extra: BTreeMap::new(),
             }],
-            extra: BTreeMap::new(),
         })],
-        extra: BTreeMap::new(),
     })];
     let paragraph_id = paragraph.id.clone();
     let mut session = Session::new(document)
@@ -1165,9 +1151,7 @@ fn paragraph_with_run_text(text: &str) -> caret_doc::Paragraph {
             text: text.to_owned(),
             language: None,
             props: BTreeMap::new(),
-            extra: BTreeMap::new(),
         }],
-        extra: BTreeMap::new(),
     }));
     paragraph
 }
@@ -1198,7 +1182,6 @@ fn down_from_nested_environment_edge_completes_environment_then_moves_same_table
                             title: None,
                             children: vec![Block::Paragraph(nested)],
                             alignment: None,
-                            extra: BTreeMap::new(),
                         })],
                     },
                     TableCell {
@@ -1311,7 +1294,6 @@ fn down_with_real_layout_candidate_completes_nested_environment_before_crossing_
                                 Block::Paragraph(nested),
                             ],
                             alignment: None,
-                            extra: BTreeMap::new(),
                         })],
                     }],
                 },
@@ -1428,7 +1410,6 @@ fn inline_math_content(source: &str) -> ParagraphContent {
     ParagraphContent::Math(caret_doc::InlineMath {
         id: NodeId::generate(),
         math_tree,
-        extra: BTreeMap::new(),
     })
 }
 
@@ -1442,9 +1423,7 @@ fn session_with_inline_math_in_the_middle(source: &str) -> (Session, NodeId) {
             text: "cd".to_owned(),
             language: None,
             props: BTreeMap::new(),
-            extra: BTreeMap::new(),
         }],
-        extra: BTreeMap::new(),
     }));
     let middle_id = middle.id.clone();
     let below = paragraph_with_run_text("below");
@@ -1749,15 +1728,12 @@ fn navigation_math_block(align: bool) -> (Block, NodeId) {
             rows: vec![caret_doc::MathAlignRow {
                 id: NodeId::generate(),
                 cells: vec![math_tree],
-                extra: BTreeMap::new(),
             }],
-            extra: BTreeMap::new(),
         })
     } else {
         Block::Equation(caret_doc::Equation {
             id: id.clone(),
             math_tree,
-            extra: BTreeMap::new(),
         })
     };
     (block, id)
@@ -2025,7 +2001,6 @@ fn equation_block_for_unit_navigation() -> (Block, NodeId) {
         Block::Equation(caret_doc::Equation {
             id: id.clone(),
             math_tree,
-            extra: Default::default(),
         }),
         id,
     )
@@ -2046,7 +2021,6 @@ fn section_block_for_unit_navigation(title: &str, body: &str) -> (Block, NodeId,
             title: Some(title_paragraph),
             children: vec![Block::Paragraph(body_paragraph)],
             alignment: None,
-            extra: std::collections::BTreeMap::new(),
         }),
         id,
         title_id,
@@ -2067,7 +2041,6 @@ fn horizontal_navigation_skips_an_empty_block_environment() {
         title: None,
         children: Vec::new(),
         alignment: None,
-        extra: Default::default(),
     });
     let Block::Environment(environment) = &empty_environment else {
         unreachable!();
@@ -2145,7 +2118,6 @@ fn table_arrow_skips_a_trailing_empty_environment_when_changing_cells() {
                             title: None,
                             children: Vec::new(),
                             alignment: None,
-                            extra: Default::default(),
                         }),
                     ],
                 },
@@ -3550,9 +3522,7 @@ fn pointer_math_ranges_extend_in_gesture_direction_after_reverse_or_rtl_drag()
             text: "q".to_owned(),
             language: None,
             props: BTreeMap::new(),
-            extra: BTreeMap::new(),
         }],
-        extra: BTreeMap::new(),
     })];
     let paragraph_id = paragraph.id.clone();
     let math_id = math.id.clone();

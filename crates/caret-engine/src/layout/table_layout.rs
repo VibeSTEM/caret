@@ -572,9 +572,7 @@ mod tests {
                 text: text.to_owned(),
                 language: Some("en".to_owned()),
                 props: BTreeMap::new(),
-                extra: BTreeMap::new(),
             }],
-            extra: BTreeMap::new(),
         })];
         paragraph
     }
@@ -611,7 +609,6 @@ mod tests {
             alignment: Some(BlockAlignment::Left),
             title: None,
             children: vec![Block::Paragraph(nested)],
-            extra: BTreeMap::new(),
         };
         let row_paragraph = paragraph("shared cell text");
         let row_id = row_paragraph.id.clone();
@@ -630,9 +627,7 @@ mod tests {
                     text: column_prefix.to_owned(),
                     language: Some("en".to_owned()),
                     props: BTreeMap::new(),
-                    extra: BTreeMap::new(),
                 }],
-                extra: BTreeMap::new(),
             }),
             ParagraphContent::Environment(InlineEnvironment {
                 id: NodeId::generate(),
@@ -647,20 +642,15 @@ mod tests {
                         text: "Label".to_owned(),
                         language: Some("en".to_owned()),
                         props: BTreeMap::new(),
-                        extra: BTreeMap::new(),
                     }],
-                    extra: BTreeMap::new(),
                 })],
-                extra: BTreeMap::new(),
             }),
             ParagraphContent::Text(TextFlow {
                 runs: vec![Run {
                     text: "!".to_owned(),
                     language: Some("en".to_owned()),
                     props: BTreeMap::new(),
-                    extra: BTreeMap::new(),
                 }],
-                extra: BTreeMap::new(),
             }),
         ];
         let column_id = column_paragraph.id.clone();
@@ -714,7 +704,6 @@ mod tests {
             alignment: Some(BlockAlignment::Left),
             title: None,
             children: vec![Block::Table(table)],
-            extra: BTreeMap::new(),
         })];
         let section_text = "section prefix Label!";
         let section_prefix = "section prefix ";
@@ -729,9 +718,7 @@ mod tests {
                     text: section_prefix.to_owned(),
                     language: Some("en".to_owned()),
                     props: BTreeMap::new(),
-                    extra: BTreeMap::new(),
                 }],
-                extra: BTreeMap::new(),
             }),
             ParagraphContent::Environment(InlineEnvironment {
                 id: NodeId::generate(),
@@ -746,20 +733,15 @@ mod tests {
                         text: "Label".to_owned(),
                         language: Some("en".to_owned()),
                         props: BTreeMap::new(),
-                        extra: BTreeMap::new(),
                     }],
-                    extra: BTreeMap::new(),
                 })],
-                extra: BTreeMap::new(),
             }),
             ParagraphContent::Text(TextFlow {
                 runs: vec![Run {
                     text: "!".to_owned(),
                     language: Some("en".to_owned()),
                     props: BTreeMap::new(),
-                    extra: BTreeMap::new(),
                 }],
-                extra: BTreeMap::new(),
             }),
         ];
         let section_paragraph_id = section_paragraph.id.clone();
@@ -771,7 +753,6 @@ mod tests {
             alignment: Some(BlockAlignment::Center),
             title: None,
             children: vec![Block::Paragraph(section_paragraph)],
-            extra: BTreeMap::new(),
         }));
         let mut service = DocumentLayoutService::new();
         let mut catalog = FontCatalog::system()

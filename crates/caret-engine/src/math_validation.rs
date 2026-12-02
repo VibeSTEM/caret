@@ -481,7 +481,6 @@ pub(crate) fn empty_tree_flow_matches_parsed_placeholder(
                     && node.text.is_none()
                     && node.attributes.is_empty()
                     && node.children.is_empty()
-                    && node.extra.is_empty()
         )
     }
 

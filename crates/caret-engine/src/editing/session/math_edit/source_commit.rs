@@ -614,7 +614,6 @@ impl Session {
             (false, caret_math::ProjectedMath::Tree(math_tree)) => Block::Equation(Equation {
                 id: block_id.clone(),
                 math_tree,
-                extra: Default::default(),
             }),
             (true, caret_math::ProjectedMath::Align(parsed)) => Block::Align(Align {
                 id: block_id.clone(),

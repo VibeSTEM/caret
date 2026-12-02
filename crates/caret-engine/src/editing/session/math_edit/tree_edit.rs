@@ -245,7 +245,6 @@ impl Session {
                 MathAlignRow {
                     id: id.clone(),
                     cells,
-                    extra: BTreeMap::new(),
                 },
             );
             Some(id)

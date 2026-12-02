@@ -41,11 +41,9 @@ impl Fixture {
                         text: text.to_owned(),
                         language: None,
                         props: BTreeMap::new(),
-                        extra: BTreeMap::new(),
                     })],
                     mark_style: BTreeMap::new(),
                     props: BTreeMap::new(),
-                    extra: BTreeMap::new(),
                 })
             })
             .collect();
@@ -73,10 +71,7 @@ impl Drop for Fixture {
 }
 
 fn text_flow(run: Run) -> ParagraphContent {
-    ParagraphContent::Text(TextFlow {
-        runs: vec![run],
-        extra: BTreeMap::new(),
-    })
+    ParagraphContent::Text(TextFlow { runs: vec![run] })
 }
 
 fn place_caret_in_middle(session: &mut DocumentSessionService, paragraph_index: usize) {

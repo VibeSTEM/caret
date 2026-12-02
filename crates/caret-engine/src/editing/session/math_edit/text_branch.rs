@@ -3,7 +3,6 @@
 // SPDX-License-Identifier: Apache-2.0
 // 署名：Yuki Lu
 
-use super::super::super::flow_edit::insertion_template_with_affinity;
 use super::super::super::flow_edit::{normalize_text_flow_runs_at_offset, replace_text_flow_range};
 use super::super::super::flow_format::InheritedInlineStyle;
 use super::super::super::grapheme::GraphemeMap;
@@ -230,13 +229,9 @@ pub(super) fn snap_text_cursor(text: &str, offset: usize, forward: bool) -> Opti
     )
 }
 
-/// 拒绝无法安全迁移到新源码位置的 Run 扩展字段。
-pub(super) fn validate_text_flow_edit(
-    text: &caret_doc::TextFlow,
+/// 拒绝无法安全迁移到新位置的源码映射元数据。
+fn validate_text_flow_edit(
     source_map: Option<&caret_math::MathTextSourceMap>,
-    range: Range<usize>,
-    affinity: Affinity,
-    inserts: bool,
 ) -> Result<(), EditError> {
     if source_map.is_some_and(|map| {
         !map.range_extra().is_empty()
@@ -247,30 +242,7 @@ pub(super) fn validate_text_flow_edit(
     }) {
         return Err(EditError::UnsupportedOpaqueContent);
     }
-    let insertion_run = inserts
-        .then(|| insertion_template_with_affinity(&text.runs, range.start, affinity))
-        .flatten();
-    let mut offset = 0;
-    for run in &text.runs {
-        let end = offset + run.text.len();
-        let overlaps = range.start < range.end && offset < range.end && range.start < end;
-        if overlaps && !run.extra.is_empty() {
-            return Err(EditError::UnsupportedOpaqueContent);
-        }
-        if run.text.is_empty()
-            && range.start <= offset
-            && offset <= range.end
-            && !run.extra.is_empty()
-            && (!range.is_empty()
-                || insertion_run.is_some_and(|candidate| std::ptr::eq(candidate, run)))
-        {
-            return Err(EditError::UnsupportedOpaqueContent);
-        }
-        offset = end;
-    }
-    if !range.is_empty() && insertion_run.is_some_and(|run| !run.extra.is_empty()) {
-        return Err(EditError::UnsupportedOpaqueContent);
-    }
+
     Ok(())
 }
 
@@ -621,17 +593,7 @@ impl Session {
                     .resolve_in_projection(tree, projection)
                     .map(|(_, source_map)| source_map)
             });
-            validate_text_flow_edit(
-                &text,
-                source_map,
-                local_range.clone(),
-                if candidate_is_insertion {
-                    insertion_affinity
-                } else {
-                    Affinity::Downstream
-                },
-                candidate_is_insertion && !inserted.is_empty(),
-            )?;
+            validate_text_flow_edit(source_map)?;
             let mut updated = text;
             replace_text_flow_range(
                 &mut updated,
@@ -682,13 +644,7 @@ impl Session {
                     .resolve_in_projection(tree, projection)
                     .map(|(_, source_map)| source_map)
             });
-            validate_text_flow_edit(
-                &text,
-                source_map,
-                local_range.clone(),
-                insertion_affinity,
-                true,
-            )?;
+            validate_text_flow_edit(source_map)?;
             let mut text = text;
             super::text_run_property::apply_pending_run_properties(
                 &mut text,
@@ -881,13 +837,7 @@ impl Session {
                     .resolve_in_projection(tree, projection)
                     .map(|(_, source_map)| source_map)
             });
-            validate_text_flow_edit(
-                &text,
-                source_map,
-                local_range.clone(),
-                Affinity::Downstream,
-                false,
-            )?;
+            validate_text_flow_edit(source_map)?;
             let mut updated = text;
             replace_text_flow_range(&mut updated, local_range, Affinity::Downstream, "")?;
             candidate

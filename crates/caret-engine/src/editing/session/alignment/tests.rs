@@ -195,9 +195,7 @@ fn clipped_paste_keeps_aligned_suffix_identity_at_the_start_of_a_block()
             text: "prefix".into(),
             language: None,
             props: Default::default(),
-            extra: Default::default(),
         }],
-        extra: Default::default(),
     })];
     let fragment = ClipboardFragment {
         shape: ClipboardFragmentShape::Blocks,
@@ -235,7 +233,6 @@ fn section_inserted_from_an_alignment_block_stays_in_its_table_cell()
         alignment: Some(BlockAlignment::Right),
         title: None,
         children: vec![Block::Paragraph(paragraph())],
-        extra: Default::default(),
     });
     let table = Table {
         id: NodeId::generate(),
@@ -310,7 +307,6 @@ fn alignment_targets_innermost_custom_environment() {
         alignment: None,
         title: None,
         children: vec![Block::Paragraph(paragraph)],
-        extra: Default::default(),
     });
     let outer = Block::Environment(BlockEnvironment {
         id: outer_id,
@@ -320,7 +316,6 @@ fn alignment_targets_innermost_custom_environment() {
         alignment: None,
         title: None,
         children: vec![inner],
-        extra: Default::default(),
     });
     let mut session = Session::new(Document {
         body: vec![outer],
@@ -362,7 +357,6 @@ fn enter_drops_only_explicit_paragraph_alignment_inside_aligned_section()
         alignment: Some(BlockAlignment::Left),
         title: None,
         children: vec![Block::Paragraph(paragraph)],
-        extra: Default::default(),
     });
     let mut session = Session::new(Document {
         body: vec![section],
@@ -410,7 +404,6 @@ fn section_block_edge_targets_section_environment() {
         alignment: None,
         title: None,
         children: vec![Block::Paragraph(paragraph())],
-        extra: Default::default(),
     });
     let mut session = Session::new(Document {
         body: vec![section],
@@ -482,7 +475,6 @@ fn section_title_targets_its_innermost_section_and_undo_restores_it() {
         alignment: None,
         title: Some(title),
         children: vec![Block::Paragraph(paragraph())],
-        extra: Default::default(),
     });
     let outer = Block::Environment(BlockEnvironment {
         id: outer_id,
@@ -492,7 +484,6 @@ fn section_title_targets_its_innermost_section_and_undo_restores_it() {
         alignment: None,
         title: None,
         children: vec![inner],
-        extra: Default::default(),
     });
     let mut session = Session::new(Document {
         body: vec![outer],
@@ -575,9 +566,7 @@ fn parked_equation_edge_disables_alignment_without_falling_back_to_paragraph() {
         root: MathFlow {
             id: NodeId::generate(),
             content: Vec::new(),
-            extra: Default::default(),
         },
-        extra: Default::default(),
     };
     let mut session = Session::new(Document {
         body: vec![
@@ -585,7 +574,6 @@ fn parked_equation_edge_disables_alignment_without_falling_back_to_paragraph() {
             Block::Equation(Equation {
                 id: equation_id.clone(),
                 math_tree,
-                extra: Default::default(),
             }),
         ],
         ..Document::blank()

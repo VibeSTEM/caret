@@ -9,7 +9,7 @@ use super::super::super::environment::inline_adapter::{
 use super::super::super::flow_edit::{merge_run_pair, runs_can_merge};
 use super::super::super::flow_format::{
     InheritedInlineStyle, InlineFormatChange, InlineFormatContext, format_flow_range,
-    format_flow_run_property, reject_text_flow_extensions_in_range,
+    format_flow_run_property,
 };
 use super::super::super::text_map::{EditNode, from_edit_nodes, to_edit_nodes};
 use super::super::{Affinity, EditError};
@@ -240,7 +240,6 @@ pub(super) fn set_run_property_to_range(
     property: RunPropertyEnvironment,
     enabled: bool,
 ) -> Result<(), EditError> {
-    reject_text_flow_extensions_in_range(nodes, start..end)?;
     *nodes = format_flow_run_property(nodes, start..end, property, Some(enabled))?;
     Ok(())
 }
@@ -251,7 +250,6 @@ pub(super) fn clear_run_property_to_range(
     end: usize,
     property: RunPropertyEnvironment,
 ) -> Result<(), EditError> {
-    reject_text_flow_extensions_in_range(nodes, start..end)?;
     *nodes = format_flow_run_property(nodes, start..end, property, None)?;
     Ok(())
 }
@@ -323,8 +321,6 @@ fn merge_adjacent_inline_nodes(nodes: &mut Vec<EditNode>, index: usize) -> bool 
             left.kind == right.kind
                 && left.definition_id == right.definition_id
                 && left.props == right.props
-                && left.extra.is_empty()
-                && right.extra.is_empty()
         }
         _ => false,
     };

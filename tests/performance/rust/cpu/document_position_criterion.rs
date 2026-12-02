@@ -36,7 +36,6 @@ fn position_fixture() -> PositionFixture {
             title: None,
             children,
             alignment: None,
-            extra: BTreeMap::new(),
         })];
     }
     environment_path.reverse();

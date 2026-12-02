@@ -258,9 +258,7 @@ mod tests {
                 text: value.to_owned(),
                 language: None,
                 props: Default::default(),
-                extra: Default::default(),
             }],
-            extra: Default::default(),
         })
     }
 
@@ -273,16 +271,13 @@ mod tests {
                         text: String::new(),
                         language: None,
                         props: Default::default(),
-                        extra: Default::default(),
                     },
                     Run {
                         text: "e".to_owned(),
                         language: None,
                         props: Default::default(),
-                        extra: Default::default(),
                     },
                 ],
-                extra: Default::default(),
             }),
             FlowContent::Environment(InlineEnvironment {
                 id: NodeId::generate(),
@@ -293,7 +288,6 @@ mod tests {
                     text("\u{301}"),
                     FlowContent::SoftBreak(SoftBreak::default()),
                 ],
-                extra: Default::default(),
             }),
             FlowContent::Math(()),
             FlowContent::Environment(InlineEnvironment {
@@ -302,7 +296,6 @@ mod tests {
                 definition_id: None,
                 props: Default::default(),
                 children: Vec::new(),
-                extra: Default::default(),
             }),
         ];
 

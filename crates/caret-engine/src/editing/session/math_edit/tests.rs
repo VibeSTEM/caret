@@ -600,31 +600,7 @@ fn append_test_literal_symbol(session: &mut Session, text: &str) -> Result<(), E
                     .to_owned(),
             )]),
             children: Vec::new(),
-            extra: BTreeMap::new(),
         }));
-    Ok(())
-}
-
-fn mutate_active_math_text_flow(
-    session: &mut Session,
-    mutate: impl FnOnce(&mut caret_doc::TextFlow) -> Result<(), EditError>,
-) -> Result<(), EditError> {
-    let Some(Block::Equation(equation)) = std::sync::Arc::make_mut(&mut session.document)
-        .body
-        .first_mut()
-    else {
-        panic!("test should use an equation block");
-    };
-    let Some(text) = equation
-        .math_tree
-        .root
-        .content
-        .iter_mut()
-        .find_map(first_math_content_text_mut)
-    else {
-        panic!("test formula should contain a TextFlow");
-    };
-    mutate(text)?;
     Ok(())
 }
 
@@ -746,9 +722,7 @@ fn session_with_text(text: &str) -> Result<Session, Box<dyn std::error::Error>> 
                     text: text.to_owned(),
                     language: None,
                     props: BTreeMap::new(),
-                    extra: BTreeMap::new(),
                 }],
-                extra: BTreeMap::new(),
             }));
     }
     let mut document = Document::blank();
@@ -857,9 +831,7 @@ fn paragraph_with_run_text(text: &str) -> Paragraph {
                 text: text.to_owned(),
                 language: None,
                 props: BTreeMap::new(),
-                extra: BTreeMap::new(),
             }],
-            extra: BTreeMap::new(),
         }));
     paragraph
 }
@@ -870,7 +842,6 @@ fn equation_with_inline_math_tree(source: &str) -> (Block, NodeId) {
         Block::Equation(Equation {
             id: id.clone(),
             math_tree: parsed_inline_tree(source),
-            extra: Default::default(),
         }),
         id,
     )
@@ -955,7 +926,6 @@ fn inline_math_node(source: &str) -> ParagraphContent {
     ParagraphContent::Math(InlineMath {
         id: NodeId::generate(),
         math_tree: parsed_inline_tree(source),
-        extra: Default::default(),
     })
 }
 
@@ -965,9 +935,7 @@ fn text_content(text: &str) -> ParagraphContent {
             text: text.to_owned(),
             language: None,
             props: BTreeMap::new(),
-            extra: BTreeMap::new(),
         }],
-        extra: BTreeMap::new(),
     })
 }
 
@@ -1010,11 +978,8 @@ fn math_locators_resolve_blocks_and_inline_math_inside_table_cells() {
             root: caret_doc::MathFlow {
                 id: NodeId::generate(),
                 content: Vec::new(),
-                extra: Default::default(),
             },
-            extra: Default::default(),
         },
-        extra: Default::default(),
     };
     let inline_id = inline.id.clone();
     let mut paragraph = Paragraph::empty(NodeId::generate());

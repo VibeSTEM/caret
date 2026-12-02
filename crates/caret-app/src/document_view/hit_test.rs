@@ -225,9 +225,7 @@ mod tests {
                             text: "a".to_owned(),
                             language: None,
                             props: BTreeMap::new(),
-                            extra: BTreeMap::new(),
                         }],
-                        extra: BTreeMap::new(),
                     }),
                     caret_doc::ParagraphContent::Math(caret_doc::InlineMath {
                         id: caret_doc::NodeId::generate(),
@@ -245,36 +243,26 @@ mod tests {
                                         content: vec![
                                             caret_doc::MathContent::Text(TextFlow {
                                                 runs: Vec::new(),
-                                                extra: BTreeMap::new(),
                                             }),
                                             caret_doc::MathContent::Text(TextFlow {
                                                 runs: vec![Run {
                                                     text: "\u{200b}".to_owned(),
                                                     language: None,
                                                     props: BTreeMap::new(),
-                                                    extra: BTreeMap::new(),
                                                 }],
-                                                extra: BTreeMap::new(),
                                             }),
                                         ],
-                                        extra: BTreeMap::new(),
                                     }],
-                                    extra: BTreeMap::new(),
                                 })],
-                                extra: BTreeMap::new(),
                             },
-                            extra: BTreeMap::new(),
                         },
-                        extra: BTreeMap::new(),
                     }),
                     caret_doc::ParagraphContent::Text(TextFlow {
                         runs: vec![Run {
                             text: "\u{0301}a".to_owned(),
                             language: None,
                             props: BTreeMap::new(),
-                            extra: BTreeMap::new(),
                         }],
-                        extra: BTreeMap::new(),
                     }),
                 ];
                 paragraph_id

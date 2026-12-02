@@ -150,7 +150,6 @@ impl Session {
                     ParagraphContent::Math(InlineMath {
                         id: NodeId::generate(),
                         math_tree: tree,
-                        extra: Default::default(),
                     }),
                 ]))
             }
@@ -184,9 +183,7 @@ impl Session {
                                         text,
                                         language: None,
                                         props: Default::default(),
-                                        extra: Default::default(),
                                     }],
-                                    extra: Default::default(),
                                 }));
                             }
                         }
@@ -197,7 +194,6 @@ impl Session {
                             nodes.push(ParagraphContent::Math(InlineMath {
                                 id: NodeId::generate(),
                                 math_tree: tree,
-                                extra: Default::default(),
                             }));
                         }
                     }
@@ -423,9 +419,6 @@ impl Session {
             .cloned()
             .ok_or(EditError::InvalidPosition)?;
         let paragraph = self.paragraph_for(&focus)?.clone();
-        if !paragraph.extra.is_empty() {
-            return Err(EditError::UnsupportedOpaqueContent);
-        }
         let map = TextMap::new(&paragraph)?;
         map.validate_pos(&focus)?;
         let (parent_environment_ids, sibling_index) =
@@ -435,7 +428,6 @@ impl Session {
             ParsedMath::Tree(tree) => Block::Equation(Equation {
                 id: NodeId::generate(),
                 math_tree: tree,
-                extra: Default::default(),
             }),
             ParsedMath::Align(align) => Block::Align(align),
         };
@@ -453,7 +445,6 @@ impl Session {
             let mut right = paragraph;
             right.id = NodeId::generate();
             right.inlines = right_inlines;
-            right.extra.clear();
             let position = Pos {
                 story: StoryId::Body,
                 paragraph_id: right.id.clone(),

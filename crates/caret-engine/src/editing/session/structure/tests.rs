@@ -24,7 +24,6 @@ fn paragraph_with_text(text: &str) -> Paragraph {
         text: text.to_owned(),
         language: None,
         props: BTreeMap::new(),
-        extra: BTreeMap::new(),
     }));
     paragraph
 }
@@ -60,7 +59,6 @@ fn environment(kind: BlockEnvironmentKind, children: Vec<Block>) -> Block {
         title: None,
         children,
         alignment: None,
-        extra: BTreeMap::new(),
     })
 }
 
@@ -77,13 +75,10 @@ fn math_tree(text: Option<&str>) -> MathTree {
                         text: Some(text.to_owned()),
                         attributes: BTreeMap::new(),
                         children: Vec::new(),
-                        extra: BTreeMap::new(),
                     })]
                 })
                 .unwrap_or_default(),
-            extra: BTreeMap::new(),
         },
-        extra: BTreeMap::new(),
     }
 }
 
@@ -92,16 +87,13 @@ fn formula_environment(empty_formula: bool, use_align: bool) -> Block {
     let equation = Block::Equation(Equation {
         id: NodeId::generate(),
         math_tree: math_tree(text),
-        extra: BTreeMap::new(),
     });
     let align = Block::Align(Align {
         id: NodeId::generate(),
         rows: vec![MathAlignRow {
             id: NodeId::generate(),
             cells: vec![math_tree(text)],
-            extra: BTreeMap::new(),
         }],
-        extra: BTreeMap::new(),
     });
     let formula = if use_align { align } else { equation };
     let nested = environment(BlockEnvironmentKind::Custom, vec![formula]);
@@ -114,10 +106,7 @@ fn formula_environment(empty_formula: bool, use_align: bool) -> Block {
 }
 
 fn text_flow(run: Run) -> ParagraphContent {
-    ParagraphContent::Text(TextFlow {
-        runs: vec![run],
-        extra: Default::default(),
-    })
+    ParagraphContent::Text(TextFlow { runs: vec![run] })
 }
 
 fn empty_display_formula(align: bool) -> (Block, MathEditTarget, MathPositionHost) {
@@ -128,9 +117,7 @@ fn empty_display_formula(align: bool) -> (Block, MathEditTarget, MathPositionHos
         root: MathFlow {
             id: NodeId::generate(),
             content: Vec::new(),
-            extra: BTreeMap::new(),
         },
-        extra: BTreeMap::new(),
     };
     if align {
         let host = MathPositionHost::AlignCell {
@@ -143,9 +130,7 @@ fn empty_display_formula(align: bool) -> (Block, MathEditTarget, MathPositionHos
                 rows: vec![MathAlignRow {
                     id: row_id,
                     cells: vec![math_tree],
-                    extra: BTreeMap::new(),
                 }],
-                extra: BTreeMap::new(),
             }),
             MathEditTarget::Block {
                 block_id: formula_id,
@@ -161,7 +146,6 @@ fn empty_display_formula(align: bool) -> (Block, MathEditTarget, MathPositionHos
             Block::Equation(Equation {
                 id: formula_id.clone(),
                 math_tree,
-                extra: BTreeMap::new(),
             }),
             MathEditTarget::Block {
                 block_id: formula_id,
@@ -186,9 +170,7 @@ fn backspace_deletes_sole_empty_block_math_in_table_cell_and_round_trips()
             root: MathFlow {
                 id: NodeId::generate(),
                 content: Vec::new(),
-                extra: BTreeMap::new(),
             },
-            extra: BTreeMap::new(),
         };
         let (formula, target, host) = if align {
             let host = MathPositionHost::AlignCell {
@@ -201,9 +183,7 @@ fn backspace_deletes_sole_empty_block_math_in_table_cell_and_round_trips()
                     rows: vec![MathAlignRow {
                         id: row_id,
                         cells: vec![math_tree],
-                        extra: BTreeMap::new(),
                     }],
-                    extra: BTreeMap::new(),
                 }),
                 MathEditTarget::Block {
                     block_id: formula_id,
@@ -219,7 +199,6 @@ fn backspace_deletes_sole_empty_block_math_in_table_cell_and_round_trips()
                 Block::Equation(Equation {
                     id: formula_id.clone(),
                     math_tree,
-                    extra: BTreeMap::new(),
                 }),
                 MathEditTarget::Block {
                     block_id: formula_id,
@@ -517,7 +496,6 @@ fn current_environment_view_keeps_parent_after_virtual_inner_block_boundary_stop
             title: None,
             children: vec![Block::Paragraph(paragraph())],
             alignment: None,
-            extra: BTreeMap::new(),
         })],
     ) {
         Block::Environment(section) => section,
@@ -576,7 +554,6 @@ fn formula_block_exit_uses_host_parent_not_hidden_paragraph_anchor()
             Block::Equation(Equation {
                 id: formula_id.clone(),
                 math_tree: math_tree(None),
-                extra: BTreeMap::new(),
             }),
             Block::Paragraph(paragraph()),
         ],
@@ -1418,34 +1395,6 @@ fn deleting_nested_environments_with_identical_paragraph_ranges_is_atomic()
 }
 
 #[test]
-fn known_softbreak_metadata_is_rejected_before_structure_deletion()
--> Result<(), Box<dyn std::error::Error>> {
-    let before = paragraph_with_text("before");
-    let environment = environment(
-        BlockEnvironmentKind::Custom,
-        vec![Block::Paragraph(paragraph_with_text("inside"))],
-    );
-    let mut after = paragraph_with_text("after");
-    after
-        .inlines
-        .push(ParagraphContent::SoftBreak(caret_doc::SoftBreak {
-            extra: BTreeMap::from([("futureMetadata".to_owned(), serde_json::Value::Bool(true))]),
-        }));
-    let mut document = Document::blank();
-    document.body = vec![
-        Block::Paragraph(before),
-        environment,
-        Block::Paragraph(after),
-    ];
-    // SoftBreak 上的未知字段已不属于当前模型；拒绝发生在删除命令之前。
-    let before_document = document.clone();
-    assert!(document.validate().is_err());
-    assert!(Session::new(document.clone()).is_err());
-    assert_eq!(document, before_document);
-    Ok(())
-}
-
-#[test]
 fn deleting_the_only_selected_environment_keeps_an_editable_blank_paragraph()
 -> Result<(), Box<dyn std::error::Error>> {
     let custom = environment(
@@ -1827,7 +1776,6 @@ fn environment_content_classifies_each_block_variant_conservatively()
             Block::Equation(Equation {
                 id: NodeId::generate(),
                 math_tree: empty_tree.clone(),
-                extra: BTreeMap::new(),
             }),
             true,
         ),
@@ -1837,9 +1785,7 @@ fn environment_content_classifies_each_block_variant_conservatively()
                 rows: vec![MathAlignRow {
                     id: NodeId::generate(),
                     cells: vec![empty_tree],
-                    extra: BTreeMap::new(),
                 }],
-                extra: BTreeMap::new(),
             }),
             true,
         ),
@@ -1885,7 +1831,6 @@ fn unsupported_inline_content_keeps_backspace_failure_atomic()
             Block::Equation(Equation {
                 id: NodeId::generate(),
                 math_tree: math_tree(Some("x")),
-                extra: BTreeMap::new(),
             }),
         ],
     ) {
@@ -2402,7 +2347,6 @@ fn custom_environment_command_wraps_current_paragraph_and_focus_index_tracks_it(
         text: "content".to_owned(),
         language: None,
         props: BTreeMap::new(),
-        extra: BTreeMap::new(),
     }));
     let content_id = content.id.clone();
     document.body = vec![Block::Paragraph(content)];
@@ -2468,7 +2412,6 @@ fn equation_block() -> Block {
     Block::Equation(Equation {
         id: NodeId::generate(),
         math_tree: math_tree(Some("x")),
-        extra: BTreeMap::new(),
     })
 }
 
@@ -2478,9 +2421,7 @@ fn align_block() -> Block {
         rows: vec![MathAlignRow {
             id: NodeId::generate(),
             cells: vec![math_tree(Some("y"))],
-            extra: BTreeMap::new(),
         }],
-        extra: BTreeMap::new(),
     })
 }
 
@@ -3132,31 +3073,6 @@ fn deleting_selected_math_block_object_keeps_neighbouring_paragraph()
 }
 
 #[test]
-fn known_softbreak_metadata_is_rejected_before_math_range_deletion()
--> Result<(), Box<dyn std::error::Error>> {
-    let before = paragraph_with_text("before");
-    let equation = equation_block();
-    let mut after = paragraph_with_text("after");
-    after
-        .inlines
-        .push(ParagraphContent::SoftBreak(caret_doc::SoftBreak {
-            extra: BTreeMap::from([("futureMetadata".to_owned(), serde_json::Value::Bool(true))]),
-        }));
-    let mut document = Document::blank();
-    document.body = vec![
-        Block::Paragraph(before.clone()),
-        equation,
-        Block::Paragraph(after.clone()),
-    ];
-    // 保留公式区间场景，但已知节点的额外字段先被文档模型拒绝。
-    let before_document = document.clone();
-    assert!(document.validate().is_err());
-    assert!(Session::new(document.clone()).is_err());
-    assert_eq!(document, before_document);
-    Ok(())
-}
-
-#[test]
 fn typing_over_cross_host_structure_selection_replaces_range_in_one_step()
 -> Result<(), Box<dyn std::error::Error>> {
     let before = paragraph_with_text("ab");
@@ -3600,7 +3516,6 @@ fn failed_replace_over_structure_selection_rolls_back_every_interaction_field()
         title: Some(title),
         children: vec![equation],
         alignment: None,
-        extra: BTreeMap::new(),
     })];
     let mut session = Session::new(document)?;
     // 让待用行内样式处于活动状态，回滚后必须原样保留而不是被静默清空。

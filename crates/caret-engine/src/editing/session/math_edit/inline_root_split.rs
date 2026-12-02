@@ -13,7 +13,6 @@ use caret_doc::{
 use caret_math::{
     MathContentSourceMap, MathInputKind, MathRangeSourceMap, MathTextSourceMap, MathTreeSourceMap,
 };
-use std::collections::BTreeMap;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(in crate::editing::session) enum InlineRootFocus {
@@ -47,11 +46,7 @@ pub(in crate::editing::session) fn split_inline_math_root_with_map(
     if !has_promotable_text(&math.math_tree.root.content) {
         return Ok(None);
     }
-    if !math.extra.is_empty()
-        || !math.math_tree.extra.is_empty()
-        || !math.math_tree.root.extra.is_empty()
-        || !source_map.root().range_extra().is_empty()
-    {
+    if !source_map.root().range_extra().is_empty() {
         return Err(EditError::UnsupportedOpaqueContent);
     }
     if source_anchor > source.len()
@@ -314,8 +309,7 @@ impl SplitContext<'_> {
                         .iter()
                         .any(|flow| has_promotable_text(&flow.content)) =>
                 {
-                    if !node.extra.is_empty()
-                        || !node.attributes.is_empty()
+                    if !node.attributes.is_empty()
                         || node.text.is_some()
                         || !range.extra().is_empty()
                         || node.children.len() != operands.len()
@@ -323,7 +317,7 @@ impl SplitContext<'_> {
                         return Err(EditError::UnsupportedOpaqueContent);
                     }
                     for (flow, map) in node.children.iter().zip(operands) {
-                        if !flow.extra.is_empty() || !map.range_extra().is_empty() {
+                        if !map.range_extra().is_empty() {
                             return Err(EditError::UnsupportedOpaqueContent);
                         }
                         self.convert_items_into(&flow.content, map.content(), math_items)?;
@@ -448,7 +442,6 @@ impl SplitContext<'_> {
         self.contents.push(FlowContent::Math(InlineMath {
             id: math_id,
             math_tree: parsed,
-            extra: BTreeMap::new(),
         }));
         self.paragraph_offset = self
             .paragraph_offset
@@ -534,7 +527,6 @@ impl SplitContext<'_> {
                 definition_id: environment.definition_id.clone(),
                 props: environment.props.clone(),
                 children: child_context.contents,
-                extra: environment.extra.clone(),
             }));
         Ok(())
     }
@@ -591,6 +583,7 @@ fn nearest_source_to_display_in_map(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::collections::BTreeMap;
 
     fn wrap_root_in_row(math: &mut InlineMath, flow_count: usize) {
         assert!(flow_count > 0);
@@ -604,7 +597,6 @@ mod tests {
             flows.push(caret_doc::MathFlow {
                 id: caret_doc::NodeId::generate(),
                 content: contents[offset..offset + count].to_vec(),
-                extra: BTreeMap::new(),
             });
             offset += count;
         }
@@ -614,7 +606,6 @@ mod tests {
             text: None,
             attributes: BTreeMap::new(),
             children: flows,
-            extra: BTreeMap::new(),
         })];
     }
 
@@ -629,7 +620,6 @@ mod tests {
         InlineMath {
             id: caret_doc::NodeId::generate(),
             math_tree,
-            extra: BTreeMap::new(),
         }
     }
 
@@ -669,7 +659,6 @@ mod tests {
                     text: None,
                     attributes: BTreeMap::new(),
                     children: Vec::new(),
-                    extra: BTreeMap::new(),
                 }),
                 source_maps[0].clone(),
             ),
@@ -680,7 +669,6 @@ mod tests {
                     text: Some("x".to_owned()),
                     attributes: BTreeMap::from([("atomClass".to_owned(), "ord".to_owned())]),
                     children: Vec::new(),
-                    extra: BTreeMap::new(),
                 }),
                 source_maps[1].clone(),
             ),
@@ -915,10 +903,6 @@ mod tests {
                         };
                         run.props
                             .insert("underline".to_owned(), serde_json::Value::Bool(true));
-                        text.extra.insert(
-                            "vendorText".to_owned(),
-                            serde_json::Value::String("kept".to_owned()),
-                        );
                         return true;
                     }
                     MathContent::Math(node) => {
@@ -941,12 +925,9 @@ mod tests {
 
         fn has_marked_text(content: &[MathContent]) -> bool {
             content.iter().any(|item| match item {
-                MathContent::Text(text) => {
-                    text.runs.first().is_some_and(|run| {
-                        run.props.get("underline") == Some(&serde_json::Value::Bool(true))
-                    }) && text.extra.get("vendorText")
-                        == Some(&serde_json::Value::String("kept".to_owned()))
-                }
+                MathContent::Text(text) => text.runs.first().is_some_and(|run| {
+                    run.props.get("underline") == Some(&serde_json::Value::Bool(true))
+                }),
                 MathContent::Math(node) => node
                     .children
                     .iter()

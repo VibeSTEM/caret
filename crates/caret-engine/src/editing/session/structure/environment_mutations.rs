@@ -153,7 +153,6 @@ impl Session {
             title: Some(Paragraph::empty(NodeId::generate())),
             children: Vec::new(),
             alignment: None,
-            extra: BTreeMap::new(),
         };
         let Some(siblings) = paragraph_ops::block_list_in_container_mut(
             &mut std::sync::Arc::make_mut(&mut self.document).body,

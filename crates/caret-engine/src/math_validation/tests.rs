@@ -42,7 +42,6 @@ fn source_projection_is_not_stored_in_the_persistent_tree() {
             paragraph.inlines = vec![ParagraphContent::Math(InlineMath {
                 id: NodeId::generate(),
                 math_tree: tree,
-                extra: Default::default(),
             })];
             paragraph
         }
@@ -63,7 +62,6 @@ fn parsed_formula_source_and_tree_are_accepted() {
         paragraph.inlines = vec![ParagraphContent::Math(InlineMath {
             id: NodeId::generate(),
             math_tree: tree,
-            extra: Default::default(),
         })];
     }
 
@@ -162,7 +160,6 @@ fn edit_projection_retains_document_font_family_not_represented_by_tex() {
             definition_id: None,
             props: BTreeMap::from([("fontFamily".to_owned(), serde_json::json!("Noto Serif"))]),
             children: vec![MathContent::Text(text)],
-            extra: BTreeMap::new(),
         }));
 
     let (projection, projected) = project_tree_for_edit(&tree, MathInputKind::Inline)
@@ -191,7 +188,6 @@ fn source_projection_rejects_a_different_font_style_class_atomically() {
             definition_id: None,
             props: BTreeMap::from([("fontFamily".to_owned(), serde_json::json!("Noto Serif"))]),
             children: vec![MathContent::Text(text)],
-            extra: BTreeMap::new(),
         }));
     let before = serde_json::to_value(&tree)
         .unwrap_or_else(|error| panic!("math tree should serialize: {error}"));
@@ -212,9 +208,6 @@ fn history_projection_rejects_a_missing_empty_math_anchor_in_a_text_flow() {
     text.runs[0]
         .props
         .insert("underline".to_owned(), serde_json::json!(true));
-    text.runs[0]
-        .extra
-        .insert("vendorRun".to_owned(), serde_json::json!("kept"));
     let persistent_before = tree.clone();
 
     for source in [r"\text{$$abcd}", r"\text{ab$$cd}", r"\text{abcd$$}"] {
@@ -231,10 +224,6 @@ fn history_projection_rejects_a_missing_empty_math_anchor_in_a_text_flow() {
     assert_eq!(
         unchanged.runs[0].props["underline"],
         serde_json::json!(true)
-    );
-    assert_eq!(
-        unchanged.runs[0].extra["vendorRun"],
-        serde_json::json!("kept")
     );
 }
 
@@ -295,7 +284,6 @@ fn history_projection_does_not_expand_placeholders_into_math_nodes() {
         text: None,
         attributes: BTreeMap::new(),
         children: Vec::new(),
-        extra: BTreeMap::new(),
     }));
     for source in ["x", r"\frac{a}{b}"] {
         assert!(
@@ -314,7 +302,6 @@ fn source_history_rejects_uncommitted_placeholder_shape() {
         text: None,
         attributes: BTreeMap::new(),
         children: Vec::new(),
-        extra: BTreeMap::new(),
     };
     tree.root
         .content
@@ -326,7 +313,6 @@ fn source_history_rejects_uncommitted_placeholder_shape() {
     };
     assert_eq!(unchanged.kind, caret_doc::MathNodeKind::Placeholder);
     assert_eq!(unchanged.id, placeholder.id);
-    assert_eq!(unchanged.extra, placeholder.extra);
 }
 
 #[test]
@@ -416,9 +402,6 @@ fn source_history_uses_sidecar_when_the_tree_has_no_temporary_ranges() {
     text.runs[0]
         .props
         .insert("underline".to_owned(), serde_json::json!(true));
-    text.runs[0]
-        .extra
-        .insert("vendorRun".to_owned(), serde_json::json!("retained"));
     let before = tree.clone();
 
     let (restored, map) = tree_for_source_history_projection_with_map(
@@ -523,13 +506,11 @@ fn formula_text_metadata_and_run_splits_do_not_change_source_semantics() {
             text: "a".to_owned(),
             language: Some("en".to_owned()),
             props: BTreeMap::from([("underline".to_owned(), serde_json::json!(true))]),
-            extra: BTreeMap::from([("vendorRun".to_owned(), serde_json::json!("kept"))]),
         },
         caret_doc::Run {
             text: "b".to_owned(),
             language: None,
             props: BTreeMap::new(),
-            extra: BTreeMap::new(),
         },
     ];
     assert_eq!(validate_tree(&tree, MathInputKind::Inline, "text"), Ok(()));
@@ -587,7 +568,6 @@ fn formula_text_environment_semantics_match_source() {
     paragraph.inlines = vec![ParagraphContent::Math(InlineMath {
         id: NodeId::generate(),
         math_tree: tree,
-        extra: Default::default(),
     })];
     assert!(crate::Session::new(document).is_ok());
 }
@@ -639,7 +619,6 @@ fn edited_text_style_is_the_source_projection_authority() {
     paragraph.inlines = vec![ParagraphContent::Math(InlineMath {
         id: NodeId::generate(),
         math_tree: tree,
-        extra: Default::default(),
     })];
     assert!(crate::Session::new(document).is_ok());
 }
@@ -655,7 +634,6 @@ fn matrix_flows_with_rows_and_markers_round_trip_through_cdoc() {
     paragraph.inlines = vec![ParagraphContent::Math(InlineMath {
         id: NodeId::generate(),
         math_tree: tree,
-        extra: Default::default(),
     })];
     let features = document.required_features();
     let envelope = serde_json::json!({
