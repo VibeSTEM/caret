@@ -1051,6 +1051,7 @@ fn clear_cached_math_fragments(runtime: &mut DocumentViewRuntime) -> Result<(), 
         .last_snapshot
         .as_mut()
         .ok_or_else(|| "layout snapshot is missing".to_owned())?;
+    let snapshot = std::sync::Arc::make_mut(snapshot);
     for page in &mut snapshot.pages {
         page.layout.math_fragments.clear();
     }

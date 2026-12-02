@@ -39,6 +39,6 @@ pub use page_geometry::{
     points_to_millimeters,
 };
 pub use storage_format::{
-    CURRENT_FORMAT_VERSION, CURRENT_THEME_FORMAT_VERSION, CdocFile, DocumentError, OpenedDocument,
-    PreviewReason, ReadOnlyPreview, open,
+    CURRENT_FORMAT_VERSION, CURRENT_THEME_FORMAT_VERSION, CdocFile, CdocFileMetadata,
+    DocumentError, OpenedDocument, PreviewReason, ReadOnlyPreview, open,
 };

@@ -5,24 +5,26 @@
 
 use super::DocumentViewRuntime;
 use caret_engine::{Command, CompositionRange, DocumentLayoutSnapshot, Session};
+use std::sync::Arc;
 
+/// 保留原预览会话与不可变布局，失败时直接恢复。
 struct ImeCommitCheckpoint {
     session: caret_engine::SessionCheckpoint,
-    last_snapshot: Option<caret_engine::DocumentLayoutSnapshot>,
+    last_snapshot: Option<Arc<DocumentLayoutSnapshot>>,
     preferred_visual_x_pt: Option<f32>,
     composition_id: Option<u64>,
     next_composition_id: u64,
     composition_revision: Option<u64>,
     next_composition_revision: u64,
     preedit_cursor_position_utf16: usize,
-    composition_preview_session: Option<caret_engine::SessionCheckpoint>,
-    composition_snapshot: Option<caret_engine::DocumentLayoutSnapshot>,
+    composition_preview_session: Option<Session>,
+    composition_snapshot: Option<Arc<DocumentLayoutSnapshot>>,
     composition_range: Option<caret_engine::CompositionRange>,
     last_interaction_context: Option<super::InteractionContext>,
 }
 
 impl ImeCommitCheckpoint {
-    fn capture(runtime: &DocumentViewRuntime) -> Self {
+    fn capture(runtime: &mut DocumentViewRuntime) -> Self {
         Self {
             session: runtime.session.checkpoint(),
             last_snapshot: runtime.last_snapshot.clone(),
@@ -32,10 +34,8 @@ impl ImeCommitCheckpoint {
             composition_revision: runtime.composition_revision,
             next_composition_revision: runtime.next_composition_revision,
             preedit_cursor_position_utf16: runtime.preedit_cursor_position_utf16,
-            composition_preview_session: runtime
-                .composition_preview_session
-                .as_ref()
-                .map(caret_engine::Session::checkpoint),
+            // 同步事务只读取旧预览的布局来计算增量，安装或清空预览后才发布。
+            composition_preview_session: runtime.composition_preview_session.take(),
             composition_snapshot: runtime.composition_snapshot.clone(),
             composition_range: runtime.composition_range.clone(),
             last_interaction_context: runtime.last_interaction_context.clone(),
@@ -51,9 +51,7 @@ impl ImeCommitCheckpoint {
         runtime.composition_revision = self.composition_revision;
         runtime.next_composition_revision = self.next_composition_revision;
         runtime.preedit_cursor_position_utf16 = self.preedit_cursor_position_utf16;
-        runtime.composition_preview_session = self
-            .composition_preview_session
-            .map(caret_engine::SessionCheckpoint::into_session);
+        runtime.composition_preview_session = self.composition_preview_session;
         runtime.composition_snapshot = self.composition_snapshot;
         runtime.composition_range = self.composition_range;
         runtime.last_interaction_context = self.last_interaction_context;
@@ -79,7 +77,7 @@ impl DocumentViewRuntime {
         self.composition_id = Some(id);
         self.composition_revision = Some(revision);
         self.composition_preview_session = Some(preview_session);
-        self.composition_snapshot = Some(snapshot);
+        self.composition_snapshot = Some(Arc::new(snapshot));
         self.composition_range = Some(range);
         Ok(())
     }
@@ -196,7 +194,8 @@ impl DocumentViewRuntime {
         let replacement_without_commit = !had_composition && !has_commit && has_replacement;
         let commit_current = has_commit || replace_active_composition || replacement_without_commit;
         let previous_layout = if commit_current {
-            Some(self.base_snapshot()?.clone())
+            self.base_snapshot()?;
+            self.last_snapshot.clone()
         } else {
             None
         };
@@ -306,11 +305,11 @@ impl DocumentViewRuntime {
             if FAIL_NEXT_IME_RELAYOUT.with(|fail| fail.replace(false)) {
                 return Err("layout.injected_ime_relayout_failure".to_owned());
             }
-            self.last_snapshot = Some(
+            self.last_snapshot = Some(Arc::new(
                 self.layout
                     .layout_session_reusing_all_paragraphs(&self.session, previous)
                     .map_err(|error| error.to_string())?,
-            );
+            ));
         }
 
         if !preedit.is_empty() {

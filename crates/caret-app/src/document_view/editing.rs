@@ -7,6 +7,7 @@ use super::DocumentViewRuntime;
 use caret_engine::{
     Command, Direction, DocumentLayoutDeltaView, EditorKey, Effect, TableDeleteBase,
 };
+use std::sync::Arc;
 
 impl DocumentViewRuntime {
     /// 按 Session 效果统一更新交互状态并选择布局或交互快照。
@@ -171,7 +172,7 @@ impl DocumentViewRuntime {
             &updated,
             &paragraph_id,
         );
-        self.last_snapshot = Some(updated);
+        self.last_snapshot = Some(Arc::new(updated));
         match page_start_index {
             Some(page_start_index) => self.layout_snapshot_json_with_delta(Some((
                 &paragraph_id,
@@ -259,7 +260,7 @@ impl DocumentViewRuntime {
             if page_start_index.is_none() {
                 return Err("layout.changed_paragraph_page_unavailable".to_owned());
             }
-            self.last_snapshot = Some(updated);
+            self.last_snapshot = Some(Arc::new(updated));
         } else if reuse_all_paragraphs {
             let previous = self
                 .last_snapshot
@@ -269,7 +270,7 @@ impl DocumentViewRuntime {
                 .layout
                 .layout_session_reusing_all_paragraphs(&self.session, previous)
                 .map_err(|error| error.to_string())?;
-            self.last_snapshot = Some(updated);
+            self.last_snapshot = Some(Arc::new(updated));
         } else {
             self.last_snapshot = None;
         }
@@ -389,7 +390,7 @@ impl DocumentViewRuntime {
                 .ok_or_else(|| "layout.changed_paragraph_page_unavailable".to_owned())?;
                 delete_delta = Some((paragraph_id, page_start_index, base_generation));
             }
-            self.last_snapshot = Some(updated);
+            self.last_snapshot = Some(Arc::new(updated));
         }
         self.layout_snapshot_json_with_delta(delete_delta)
     }

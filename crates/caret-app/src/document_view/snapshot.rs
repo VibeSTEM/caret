@@ -833,15 +833,7 @@ impl DocumentViewRuntime {
         let selected_environment_ids = self.session.selected_block_environments().to_vec();
         let selected_atomic_block_ids = self.session.selected_atomic_blocks().to_vec();
         let structure_text_bounds = self.session.structure_selection_text_bounds();
-        let snapshot = if composing {
-            self.composition_snapshot
-                .as_ref()
-                .ok_or_else(|| "ime.composition_layout_unavailable".to_owned())?
-        } else {
-            self.last_snapshot
-                .as_ref()
-                .ok_or_else(|| "layout.snapshot_unavailable".to_owned())?
-        };
+        let snapshot = self.current_snapshot_ref()?;
         let expected_font_generation = self.layout.font_generation();
         require_current_snapshot(snapshot, &self.session, expected_font_generation)?;
         let mut view = match changed_paragraph {
