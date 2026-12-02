@@ -1,6 +1,6 @@
 # Task 索引
 
-更新日期：2026-12-01。非平凡改动先从[模板](task/_template.md)建 task，在本索引登记，然后再动代码。行为规格在[架构](architecture/README.md)和[规范](standards/README.md)。2026-10-25 删去未执行的旧队列，现行任务从 001 重新编号。
+更新日期：2026-12-02。非平凡改动先从[模板](task/_template.md)建 task，在本索引登记，然后再动代码。行为规格在[架构](architecture/README.md)和[规范](standards/README.md)。2026-10-25 删去未执行的旧队列，现行任务从 001 重新编号。
 
 ## 使用方式
 
@@ -160,5 +160,6 @@
 | 126 | 质量清理 | [公式删除、增量 lint 与行为测试](task/126-health-followup.md) | P1 | 106、125 | M | done |
 | 127 | 质量清理 | [块粘贴历史、CI 全量回退与滚动验证](task/127-clipboard-ci-followup.md) | P1 | 006、018、091、126 | M | done |
 | 128 | 质量清理 | [文档往返、格内粘贴与保存完成协议](task/128-health-followup.md) | P1 | 021、037、085、106、127 | M | done |
+| 129 | 性能 | [长文档保存与输入法性能](task/129-editor-save-and-ime-performance.md) | P2 | 030、041、128 | S | done |
 
 分类描述任务主题；里程碑和实施边界写在对应任务中。任务拆分、状态变更及执行记录以各任务文档为准。

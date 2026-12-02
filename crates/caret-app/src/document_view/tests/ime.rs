@@ -737,7 +737,7 @@ fn math_textflow_short_preedit_replacement_publishes_preview_caret_and_underline
 
 #[cfg_attr(miri, ignore = "Miri 不支持文档视图初始化调用的系统字体 FFI")]
 #[test]
-fn failed_math_text_preedit_publication_restores_the_committed_session() -> Result<(), String> {
+fn failed_math_text_preedit_publication_restores_the_previous_state() -> Result<(), String> {
     let mut runtime = DocumentViewRuntime::new_blank()?;
     enter_math_text(&mut runtime, r"\frac{1}{\text{abcdef}}")?;
     let document_before = runtime.session.document().clone();
@@ -770,6 +770,20 @@ fn failed_math_text_preedit_publication_restores_the_committed_session() -> Resu
         )),
         last_snapshot_before
     );
+
+    runtime.input_method_event_json("preedit".to_owned(), String::new(), 0, 0, 4)?;
+    let published_before = runtime.layout_snapshot_json()?;
+    let revision_before = runtime.composition_revision;
+    super::super::composition::fail_next_ime_preview_publish_for_test();
+    assert_eq!(
+        runtime.input_method_event_json("updated".to_owned(), String::new(), 0, 0, 5),
+        Err("layout.injected_ime_preview_publish_failure".to_owned())
+    );
+    assert_eq!(runtime.composition_revision, revision_before);
+    assert_eq!(runtime.layout_snapshot_json()?, published_before);
+
+    runtime.input_method_event_json("updated".to_owned(), String::new(), 0, 0, 5)?;
+    assert_ne!(runtime.composition_revision, revision_before);
     Ok(())
 }
 
@@ -917,7 +931,7 @@ fn ime_commit_reuses_unchanged_paragraph_layouts() -> Result<(), Box<dyn std::er
 
     let reused = runtime
         .last_snapshot
-        .as_ref()
+        .as_deref()
         .ok_or("IME commit did not install a layout snapshot")?;
     let full = runtime.layout.layout_session(&runtime.session)?;
     assert_eq!(
@@ -974,7 +988,7 @@ fn ime_preedit_updates_only_the_composition_paragraph() -> Result<(), Box<dyn st
 
     let reused = runtime
         .composition_snapshot
-        .as_ref()
+        .as_deref()
         .ok_or("IME composition snapshot was not installed")?;
     assert!(std::sync::Arc::ptr_eq(
         &previous_unchanged_layout,

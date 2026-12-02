@@ -71,10 +71,12 @@ fn failed_open_preserves_the_active_session_and_save_snapshot() -> Result<(), St
 fn rejected_snapshot_does_not_split_the_next_typing_undo_group() -> Result<(), String> {
     let mut service = DocumentSessionService::new_blank()?;
     service.view_mut().insert_text_json("a".to_owned())?;
-    service
-        .file
+    let mut incompatible_file =
+        CdocFile::new(caret_doc::Document::blank()).map_err(|error| error.to_string())?;
+    incompatible_file
         .required_features
         .push("vendor.future".to_owned());
+    (service.file, _) = incompatible_file.into_parts();
 
     assert_eq!(
         service.save_snapshot(),

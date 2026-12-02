@@ -4,7 +4,7 @@
 // 署名：Yuki Lu
 
 use crate::document_view::DocumentViewRuntime;
-use caret_doc::{CdocFile, Document, OpenedDocument, open};
+use caret_doc::{CdocFile, CdocFileMetadata, Document, OpenedDocument, open};
 use serde_json::json;
 use sha2::{Digest, Sha256};
 use std::path::{Path, PathBuf};
@@ -26,7 +26,7 @@ pub struct DocumentSaveSnapshot {
 /// 应用层文档会话；权威持有编辑视图、文件身份和成功保存点。
 pub struct DocumentSessionService {
     view: DocumentViewRuntime,
-    file: DocumentFileMetadata,
+    file: CdocFileMetadata,
     path: Option<PathBuf>,
     session_generation: u64,
     saved_generation: u64,
@@ -38,43 +38,11 @@ pub struct DocumentSessionService {
     recovery_baseline_digest: Option<String>,
 }
 
-/// 保存文档信封信息，正文只由编辑会话持有，避免打开时复制整棵文档树。
-struct DocumentFileMetadata {
-    format: String,
-    version: u32,
-    required_features: Vec<String>,
-    media: Vec<caret_doc::Media>,
-    extra: std::collections::BTreeMap<String, serde_json::Value>,
-}
-
-impl DocumentFileMetadata {
-    fn from_file(file: CdocFile) -> (Self, Document) {
-        let CdocFile {
-            format,
-            version,
-            required_features,
-            media,
-            document,
-            extra,
-        } = file;
-        (
-            Self {
-                format,
-                version,
-                required_features,
-                media,
-                extra,
-            },
-            document,
-        )
-    }
-}
-
 impl DocumentSessionService {
     /// 创建新的未命名文档。
     pub fn new_blank() -> Result<Self, String> {
         let file = CdocFile::new(Document::blank()).map_err(|error| error.to_string())?;
-        let (file, document) = DocumentFileMetadata::from_file(file);
+        let (file, document) = file.into_parts();
         let view = DocumentViewRuntime::from_document(document)?;
         Ok(Self {
             view,
@@ -201,7 +169,7 @@ impl DocumentSessionService {
         let OpenedDocument::Editable(file) = opened else {
             return Err("cdoc.safe_preview_read_only".to_owned());
         };
-        let (file, document) = DocumentFileMetadata::from_file(file);
+        let (file, document) = file.into_parts();
         let mut candidate_view = DocumentViewRuntime::from_document(document)?;
         let layout_snapshot = candidate_view.layout_snapshot_json()?;
         Ok((
@@ -233,7 +201,7 @@ impl DocumentSessionService {
         let OpenedDocument::Editable(file) = open(bytes).map_err(|error| error.to_string())? else {
             return Err("cdoc.safe_preview_read_only".to_owned());
         };
-        let (file, document) = DocumentFileMetadata::from_file(file);
+        let (file, document) = file.into_parts();
         let mut view = DocumentViewRuntime::from_document(document)?;
         let history_state_id = view.history_state_id();
         let layout_snapshot = view.layout_snapshot_json()?;
@@ -325,15 +293,10 @@ impl DocumentSessionService {
         if self.view.has_uncommitted_math_source_draft() {
             return Err("document.save_incomplete_math_source_draft".to_owned());
         }
-        let file = CdocFile {
-            format: self.file.format.clone(),
-            version: self.file.version,
-            required_features: self.file.required_features.clone(),
-            media: self.file.media.clone(),
-            document: self.view.document().clone(),
-            extra: self.file.extra.clone(),
-        };
-        let bytes = file.to_bytes().map_err(|error| error.to_string())?;
+        let bytes = self
+            .file
+            .to_bytes(self.view.document())
+            .map_err(|error| error.to_string())?;
         self.view
             .begin_save_checkpoint()
             .map_err(|error| error.to_string())?;

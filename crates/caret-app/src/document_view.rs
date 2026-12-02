@@ -8,6 +8,7 @@ use caret_engine::{
     CompositionRange, DocumentLayoutRuntime, DocumentLayoutSnapshot, EditError, MathEditTarget,
     MathTextPosition, MathTreePosition, PageGlyphRasterizer, Session,
 };
+use std::sync::Arc;
 
 mod composition;
 mod editing;
@@ -66,7 +67,7 @@ pub struct DocumentViewRuntime {
     session: Session,
     layout: DocumentLayoutRuntime,
     glyph_rasterizer: PageGlyphRasterizer,
-    last_snapshot: Option<DocumentLayoutSnapshot>,
+    last_snapshot: Option<Arc<DocumentLayoutSnapshot>>,
     preferred_visual_x_pt: Option<f32>,
     composition_id: Option<u64>,
     next_composition_id: u64,
@@ -74,7 +75,7 @@ pub struct DocumentViewRuntime {
     next_composition_revision: u64,
     preedit_cursor_position_utf16: usize,
     composition_preview_session: Option<Session>,
-    composition_snapshot: Option<DocumentLayoutSnapshot>,
+    composition_snapshot: Option<Arc<DocumentLayoutSnapshot>>,
     composition_range: Option<CompositionRange>,
     last_interaction_context: Option<InteractionContext>,
 }

@@ -73,6 +73,29 @@ pub struct CdocFile {
     pub extra: BTreeMap<String, Value>,
 }
 
+/// `.cdoc` 容器信息。编辑会话可单独持有正文，在保存时借用其当前版本。
+pub struct CdocFileMetadata {
+    format: String,
+    version: u32,
+    required_features: Vec<String>,
+    media: Vec<Media>,
+    extra: BTreeMap<String, Value>,
+}
+
+impl CdocFileMetadata {
+    /// 校验并编码当前正文与原容器信息，按当前正文重新生成必需能力声明。
+    pub fn to_bytes(&self, document: &Document) -> Result<Vec<u8>, DocumentError> {
+        CdocFileRaw {
+            format: &self.format,
+            version: self.version,
+            required_features: &self.required_features,
+            media: &self.media,
+            document,
+        }
+        .encode(&self.extra)
+    }
+}
+
 impl CdocFile {
     pub fn new(document: Document) -> Result<Self, DocumentError> {
         let mut file = Self {
@@ -100,21 +123,23 @@ impl CdocFile {
         &self.required_features
     }
 
+    /// 将正文移交给编辑会话，同时保留保存所需的文件元数据。
+    pub fn into_parts(self) -> (CdocFileMetadata, Document) {
+        (
+            CdocFileMetadata {
+                format: self.format,
+                version: self.version,
+                required_features: self.required_features,
+                media: self.media,
+                extra: self.extra,
+            },
+            self.document,
+        )
+    }
+
     pub fn validate(&self) -> Result<(), DocumentError> {
-        if let Some(field) = self.extra.keys().next() {
-            return Err(DocumentError::InvalidDocument(format!(
-                "unsupported field in current schema: {field}"
-            )));
-        }
-        if self.format != "caret" {
-            return Err(DocumentError::InvalidFormat(self.format.clone()));
-        }
-        if self.version != CURRENT_FORMAT_VERSION {
-            return Err(DocumentError::UnsupportedDocumentVersion(self.version));
-        }
-        self.document.validate()?;
-        validate_media(&self.media)?;
-        validate_feature_list(&self.required_features)?;
+        let raw = CdocFileRaw::from(self);
+        raw.validate_fields(&self.extra)?;
         let declared_features = self
             .required_features
             .iter()
@@ -126,55 +151,15 @@ impl CdocFile {
         }) {
             return Err(DocumentError::ReadOnlyPreview);
         }
-        if self
-            .required_features
-            .iter()
-            .any(|feature| !KNOWN_FEATURES.contains(&feature.as_str()))
-            || contains_opaque_block(&self.document.body)
-        {
-            return Err(DocumentError::ReadOnlyPreview);
-        }
-        if self
-            .document
-            .global_settings
-            .theme
-            .as_ref()
-            .is_some_and(|theme| theme.format_version != CURRENT_THEME_FORMAT_VERSION)
-        {
-            return Err(DocumentError::UnsupportedThemeVersion(
-                self.document
-                    .global_settings
-                    .theme
-                    .as_ref()
-                    .map_or(0, |theme| theme.format_version),
-            ));
-        }
-        Ok(())
+        raw.validate_supported()
     }
 
     pub fn to_bytes(&self) -> Result<Vec<u8>, DocumentError> {
-        validate_feature_list(&self.required_features)?;
-        if self
-            .required_features
-            .iter()
-            .any(|feature| !KNOWN_FEATURES.contains(&feature.as_str()))
-        {
-            return Err(DocumentError::ReadOnlyPreview);
-        }
-        let mut candidate = self.clone();
-        candidate.refresh_required_features();
-        candidate.validate()?;
-        let bytes = serde_json::to_vec_pretty(&CdocFileRaw::from(&candidate))
-            .map_err(|error| DocumentError::Serialization(error.to_string()))?;
-        validate_json_nesting_depth(&bytes)
-            .map_err(|error| DocumentError::Serialization(error.to_string()))?;
-        Ok(bytes)
+        CdocFileRaw::from(self).encode(&self.extra)
     }
 
     fn refresh_required_features(&mut self) {
         self.required_features = self.document.required_features();
-        self.required_features.sort();
-        self.required_features.dedup();
     }
 }
 
@@ -196,6 +181,69 @@ struct CdocFileRaw<'a> {
     required_features: &'a [String],
     media: &'a [Media],
     document: &'a Document,
+}
+
+impl CdocFileRaw<'_> {
+    fn validate_fields(&self, extra: &BTreeMap<String, Value>) -> Result<(), DocumentError> {
+        if let Some(field) = extra.keys().next() {
+            return Err(DocumentError::InvalidDocument(format!(
+                "unsupported field in current schema: {field}"
+            )));
+        }
+        if self.format != "caret" {
+            return Err(DocumentError::InvalidFormat(self.format.to_owned()));
+        }
+        if self.version != CURRENT_FORMAT_VERSION {
+            return Err(DocumentError::UnsupportedDocumentVersion(self.version));
+        }
+        self.document.validate()?;
+        validate_media(self.media)?;
+        validate_feature_list(self.required_features)
+    }
+
+    fn validate_supported(&self) -> Result<(), DocumentError> {
+        if self
+            .required_features
+            .iter()
+            .any(|feature| !KNOWN_FEATURES.contains(&feature.as_str()))
+            || contains_opaque_block(&self.document.body)
+        {
+            return Err(DocumentError::ReadOnlyPreview);
+        }
+        if let Some(theme) = self
+            .document
+            .global_settings
+            .theme
+            .as_ref()
+            .filter(|theme| theme.format_version != CURRENT_THEME_FORMAT_VERSION)
+        {
+            return Err(DocumentError::UnsupportedThemeVersion(theme.format_version));
+        }
+        Ok(())
+    }
+
+    fn encode(self, extra: &BTreeMap<String, Value>) -> Result<Vec<u8>, DocumentError> {
+        validate_feature_list(self.required_features)?;
+        if self
+            .required_features
+            .iter()
+            .any(|feature| !KNOWN_FEATURES.contains(&feature.as_str()))
+        {
+            return Err(DocumentError::ReadOnlyPreview);
+        }
+        let required_features = self.document.required_features();
+        let candidate = CdocFileRaw {
+            required_features: &required_features,
+            ..self
+        };
+        candidate.validate_fields(extra)?;
+        candidate.validate_supported()?;
+        let bytes = serde_json::to_vec_pretty(&candidate)
+            .map_err(|error| DocumentError::Serialization(error.to_string()))?;
+        validate_json_nesting_depth(&bytes)
+            .map_err(|error| DocumentError::Serialization(error.to_string()))?;
+        Ok(bytes)
+    }
 }
 
 impl<'a> From<&'a CdocFile> for CdocFileRaw<'a> {

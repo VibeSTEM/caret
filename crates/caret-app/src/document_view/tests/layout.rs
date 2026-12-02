@@ -1867,7 +1867,7 @@ fn ordinary_same_paragraph_input_reuses_the_rest_of_the_document_layout()
 
     let incremental = runtime
         .last_snapshot
-        .as_ref()
+        .as_deref()
         .ok_or("incremental layout snapshot was not installed")?;
     let full = runtime.layout.layout_session(&runtime.session)?;
     assert_eq!(
@@ -1890,7 +1890,7 @@ fn paragraph_split_and_single_paragraph_paste_reuse_untouched_layouts()
     assert_eq!(split["paragraphs"].as_array().map(Vec::len), Some(3));
     let split_layout = runtime
         .last_snapshot
-        .as_ref()
+        .as_deref()
         .ok_or("split layout snapshot was not installed")?;
     let full_after_split = runtime.layout.layout_session(&runtime.session)?;
     assert_eq!(
@@ -1903,7 +1903,7 @@ fn paragraph_split_and_single_paragraph_paste_reuse_untouched_layouts()
     assert_eq!(pasted["paragraphs"].as_array().map(Vec::len), Some(4));
     let paste_layout = runtime
         .last_snapshot
-        .as_ref()
+        .as_deref()
         .ok_or("paste layout snapshot was not installed")?;
     let full_after_paste = runtime.layout.layout_session(&runtime.session)?;
     assert_eq!(
