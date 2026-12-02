@@ -1,6 +1,6 @@
 # 136 — 按实测耗时平衡 Nightly 基准分片
 
-- 状态：implemented
+- 状态：done
 - 依赖：122
 - 优先级：P2
 - 创建 / 更新：2026-12-03 / 2026-12-03
@@ -26,14 +26,14 @@
 ## 验收标准
 
 - [x] 分片分配完整、互斥，三个 1M 目标分居各片，并记录了 cron 偏差观察方式。
-- [ ] 分片测试；在适用分支分片运行后记录实际用时。
+- [x] 分片测试通过，已在工作分支运行 Nightly 并记录实际用时。
 
 ## 验证计划与结果
 
 | 日期 | 环境 / 命令 | 预期 | 实际结果 |
 | --- | --- | --- | --- |
 | 2026-12-03 | macOS arm64，`cargo test --offline --locked -p caret-tests --bin caret-tests performance::tests` | 分片分配完整、互斥并均衡 | 旧算法的重型场景分片用例失败，改动后五项通过。 |
-| 2026-12-03 | GitHub Nightly workflow_dispatch | 三片实测差距缩小 | 待运行并记录 job started_at 至 completed_at。 |
+| 2026-12-03 | GitHub Nightly workflow_dispatch | 三片实测差距缩小 | [Nightly 46984918698](https://github.com/VibeSTEM/caret/actions/runs/46984918698) 三片均成功，20 分 03 秒、14 分 28 秒、12 分 17 秒。 |
 
 ## 风险与回退
 
@@ -43,6 +43,7 @@
 
 - 2026-12-03：对照 main 确认仍有上述问题，登记任务。
 - 2026-12-03：Terra/medium 已核对极大分片数、空片、覆盖完整性和 Nightly 调度变化。Sol/medium 独立检查权重与历史日志、调度命令和回归用例，无阻断项。
+- 2026-12-03：同基线比，三片最长与最短差距由 14 分 47 秒降至 7 分 46 秒。最长分片只缩短 18 秒，整体 Nightly 时长还受其他作业影响。
 
 ## 完成摘要
 
