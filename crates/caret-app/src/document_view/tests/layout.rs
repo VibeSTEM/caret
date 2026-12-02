@@ -55,6 +55,100 @@ fn blank_document_snapshot_contains_page_and_paragraph_layout()
 
 #[cfg_attr(miri, ignore = "Miri 不支持文档视图初始化调用的系统字体 FFI")]
 #[test]
+fn formatting_commands_reshape_the_selection_and_reuse_other_paragraphs()
+-> Result<(), Box<dyn std::error::Error>> {
+    for command in ["underline", "bold", "italic"] {
+        let selected = paragraph_with_text("Selected text");
+        let mut document = Document::blank();
+        let start = caret_engine::Pos {
+            story: caret_engine::StoryId::Body,
+            paragraph_id: selected.id.clone(),
+            offset: 0,
+            affinity: caret_engine::Affinity::Downstream,
+        };
+        document.body = vec![
+            Block::Paragraph(selected),
+            Block::Paragraph(paragraph_with_text("An independent paragraph")),
+        ];
+        let original = document.clone();
+        let mut runtime = DocumentViewRuntime::new(document)?;
+        runtime
+            .session
+            .run(caret_engine::Command::SetSelection(Some(
+                caret_engine::Selection {
+                    anchor: start.clone(),
+                    focus: caret_engine::Pos { offset: 8, ..start },
+                },
+            )))?;
+        runtime.layout_snapshot_json()?;
+        let before = runtime
+            .last_snapshot
+            .clone()
+            .ok_or("initial layout missing")?;
+        let selection = runtime.session.selection().clone();
+
+        runtime.command_line_command_json("begin", String::new())?;
+        runtime.command_line_command_json("type", command.to_owned())?;
+        runtime.command_line_command_json("accept", String::new())?;
+
+        let after = runtime
+            .last_snapshot
+            .clone()
+            .ok_or("updated layout missing")?;
+        assert!(
+            after.document_generation > before.document_generation,
+            "{command}"
+        );
+        assert!(
+            !std::sync::Arc::ptr_eq(&before.paragraphs[0].layout, &after.paragraphs[0].layout,),
+            "{command}: formatting must reshape the selected paragraph"
+        );
+        assert!(
+            std::sync::Arc::ptr_eq(&before.paragraphs[1].layout, &after.paragraphs[1].layout,),
+            "{command}: unchanged paragraphs must reuse shaping"
+        );
+        let formatted = runtime.session.document().clone();
+        assert_ne!(
+            formatted, original,
+            "{command}: formatting changes the document"
+        );
+
+        runtime.undo_json()?;
+        assert_eq!(
+            runtime.session.document(),
+            &original,
+            "{command}: undo formats"
+        );
+        assert_eq!(
+            runtime.session.selection(),
+            &selection,
+            "{command}: undo selection"
+        );
+        runtime.redo_json()?;
+        assert_eq!(
+            runtime.session.document(),
+            &formatted,
+            "{command}: redo formats"
+        );
+        assert_eq!(
+            runtime.session.selection(),
+            &selection,
+            "{command}: redo selection"
+        );
+        let redone = runtime
+            .last_snapshot
+            .as_ref()
+            .ok_or("redo layout missing")?;
+        assert!(
+            std::sync::Arc::ptr_eq(&before.paragraphs[1].layout, &redone.paragraphs[1].layout),
+            "{command}: undo and redo should reuse unchanged shaping"
+        );
+    }
+    Ok(())
+}
+
+#[cfg_attr(miri, ignore = "Miri 不支持文档视图初始化调用的系统字体 FFI")]
+#[test]
 fn block_environment_highlight_geometry_tracks_the_active_block_environment()
 -> Result<(), Box<dyn std::error::Error>> {
     let mut document = Document::blank();

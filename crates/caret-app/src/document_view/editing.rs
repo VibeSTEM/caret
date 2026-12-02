@@ -34,9 +34,7 @@ impl DocumentViewRuntime {
             self.preferred_visual_x_pt = None;
         }
         if effect.document_changed {
-            if effect.reuse_shaped_paragraphs {
-                self.relayout_reusing_shaped_paragraphs()?;
-            }
+            self.relayout_reusing_shaped_paragraphs()?;
             self.layout_snapshot_json()
         } else {
             self.interaction_state_json()

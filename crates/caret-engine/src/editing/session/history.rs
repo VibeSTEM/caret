@@ -649,7 +649,7 @@ impl DocumentPatch {
     fn reuse_shaped_paragraphs(&self) -> bool {
         matches!(
             self,
-            Self::Alignment { .. } | Self::TableAlignmentRanges { .. }
+            Self::Paragraphs { .. } | Self::Alignment { .. } | Self::TableAlignmentRanges { .. }
         )
     }
 
