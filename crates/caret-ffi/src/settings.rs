@@ -10,12 +10,38 @@ pub struct SettingsRuntime {
     pub(crate) runtime: caret_app::settings::SettingsRuntime,
 }
 
-/// 成功时是 JSON。失败时以 `error:` 开头，调用方不要把它当成快照。
-pub(crate) fn builtin_theme_catalog() -> String {
-    match caret_app::settings::theme::builtin_theme_catalog() {
-        Ok(json) => json,
-        Err(error) => format!("error:{error}"),
+/// 内置主题目录的 JSON 载荷与失败诊断使用独立字段。
+pub(crate) fn builtin_theme_catalog() -> bridge::ThemeCatalogResult {
+    theme_catalog_result(caret_app::settings::theme::builtin_theme_catalog())
+}
+
+fn theme_catalog_result(
+    result: Result<String, caret_app::settings::theme::ThemeError>,
+) -> bridge::ThemeCatalogResult {
+    match result {
+        Ok(json) => bridge::ThemeCatalogResult {
+            json,
+            error_code: String::new(),
+            error_message: String::new(),
+        },
+        Err(error) => bridge::ThemeCatalogResult {
+            json: String::new(),
+            error_code: error.code.to_owned(),
+            error_message: error.detail,
+        },
     }
+}
+
+#[cfg(test)]
+#[test]
+fn theme_catalog_failure_preserves_the_code_and_leaves_the_json_empty() {
+    let result = theme_catalog_result(Err(caret_app::settings::theme::ThemeError {
+        code: "theme.invalid_definition",
+        detail: "invalid theme token".to_owned(),
+    }));
+    assert_eq!(result.error_code, "theme.invalid_definition");
+    assert_eq!(result.error_message, "invalid theme token");
+    assert!(result.json.is_empty());
 }
 
 pub(crate) fn new_settings_runtime(settings_path: String) -> Box<SettingsRuntime> {
@@ -57,11 +83,8 @@ pub(crate) fn settings_snapshot(runtime: &mut SettingsRuntime) -> bridge::Settin
     }
 }
 
-pub(crate) fn settings_theme_catalog(runtime: &mut SettingsRuntime) -> String {
-    match runtime.runtime.theme_catalog_json() {
-        Ok(json) => json,
-        Err(error) => format!("error:{error}"),
-    }
+pub(crate) fn settings_theme_catalog(runtime: &mut SettingsRuntime) -> bridge::ThemeCatalogResult {
+    theme_catalog_result(runtime.runtime.theme_catalog_json())
 }
 
 pub(crate) fn settings_language_catalog(runtime: &mut SettingsRuntime) -> String {

@@ -70,10 +70,11 @@ fn ffi_crash_handler_reports_an_unusable_log_directory() -> std::io::Result<()> 
 #[test]
 fn ffi_theme_catalog_contains_the_builtin_theme_snapshots() {
     let catalog = builtin_theme_catalog();
-    assert!(!catalog.starts_with("error:"));
-    assert!(catalog.contains("\"light\""));
-    assert!(catalog.contains("\"dark\""));
-    assert!(catalog.contains("\"colorPanel\""));
+    assert!(catalog.error_code.is_empty());
+    assert!(catalog.error_message.is_empty());
+    assert!(catalog.json.contains("\"light\""));
+    assert!(catalog.json.contains("\"dark\""));
+    assert!(catalog.json.contains("\"colorPanel\""));
 }
 
 #[test]
@@ -93,8 +94,9 @@ fn ffi_settings_runtime_round_trips_preferences_and_reports_constraints() -> std
     assert!(defaults.window_height >= constraints.minimum_window_height);
 
     let themes = settings_theme_catalog(&mut runtime);
-    assert!(!themes.starts_with("error:"));
-    assert!(themes.contains("\"light\""));
+    assert!(themes.error_code.is_empty());
+    assert!(themes.error_message.is_empty());
+    assert!(themes.json.contains("\"light\""));
 
     let updated = set_caret_blink_enabled(&mut runtime, false);
     assert!(updated.error.is_empty());

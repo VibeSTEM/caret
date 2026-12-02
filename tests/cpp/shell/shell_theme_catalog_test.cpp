@@ -17,19 +17,9 @@ namespace {
 
 class BuiltinThemeRestorer final {
   public:
-    BuiltinThemeRestorer() {
-        const rust::String catalog = caret::ffi::builtin_theme_catalog();
-        m_catalog = QByteArray(catalog.data(), static_cast<qsizetype>(catalog.size()));
-    }
-
     ~BuiltinThemeRestorer() {
-        if (!m_catalog.isEmpty()) {
-            (void)caret::install_theme_catalog(m_catalog);
-        }
+        (void)caret::install_theme_catalog(caret::ffi::builtin_theme_catalog());
     }
-
-  private:
-    QByteArray m_catalog;
 };
 
 } // namespace
@@ -57,8 +47,15 @@ void ShellThemeCatalogTest::themeCatalogInstallsTypedTokensAndRejectsInvalidSnap
     QCOMPARE(tokens.value(QStringLiteral("ratio")).toDouble(), 1.5);
     QVERIFY(tokens.value(QStringLiteral("enabled")).toBool());
 
+    auto failed_catalog = caret::ffi::builtin_theme_catalog();
+    QVERIFY(failed_catalog.error_code.empty());
+    failed_catalog.error_code = "theme.test_unavailable";
+    failed_catalog.error_message = "structured failure";
+    QVERIFY(!caret::install_theme_catalog(failed_catalog));
+    QCOMPARE(view_model.activeTheme(), QStringLiteral("custom"));
+    QCOMPARE(tokens.value(QStringLiteral("count")).toInt(), 3);
+
     const QList<QByteArray> invalid_catalogs = {
-        QByteArrayLiteral("error:theme unavailable"),
         QByteArrayLiteral("not json"),
         QByteArrayLiteral("[]"),
         QByteArrayLiteral(R"({"themes":{}})"),

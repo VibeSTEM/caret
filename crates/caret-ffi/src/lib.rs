@@ -169,6 +169,12 @@ mod generated {
             error: String,
         }
 
+        struct ThemeCatalogResult {
+            json: String,
+            error_code: String,
+            error_message: String,
+        }
+
         struct DocumentSaveRecoveryBinding {
             id: String,
             original_path: String,
@@ -251,7 +257,7 @@ mod generated {
             fn command_line_wire_valid(mode: &str, prefix: &str) -> bool;
             /// 安装进程级崩溃处理器；空目录使用系统临时目录。
             fn install_crash_handler(log_dir: &str) -> Result<String>;
-            fn builtin_theme_catalog() -> String;
+            fn builtin_theme_catalog() -> ThemeCatalogResult;
             /// Rust 分配运行时；C++ 通过 rust::Box 持有并负责析构，句柄有效期随 Box。
             fn new_blank_document_runtime() -> Box<DocumentRuntime>;
             /// 创建由保存 worker 共享持有的 Rust 保存批次。
@@ -398,7 +404,7 @@ mod generated {
             /// 获取 Rust SettingsService 派生的界面快照。
             fn settings_snapshot(runtime: &mut SettingsRuntime) -> SettingsSnapshot;
             /// 获取当前 SettingsService 中活动主题对应的完整主题目录。
-            fn settings_theme_catalog(runtime: &mut SettingsRuntime) -> String;
+            fn settings_theme_catalog(runtime: &mut SettingsRuntime) -> ThemeCatalogResult;
             /// 返回由 Rust LanguageService 提供的语言标识与原生显示名称。
             fn settings_language_catalog(runtime: &mut SettingsRuntime) -> String;
             /// 返回由 Rust Preferences 校验的窗口尺寸约束。

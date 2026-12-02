@@ -168,11 +168,8 @@ int main(int argc, char* argv[]) try {
         rust::String(settings_path.constData(), static_cast<std::size_t>(settings_path.size())));
     const caret::ffi::SettingsSnapshot settings_snapshot =
         caret::ffi::settings_snapshot(*settings_runtime);
-    const rust::String theme_catalog = caret::ffi::settings_theme_catalog(*settings_runtime);
-    const QByteArray theme_catalog_bytes(theme_catalog.data(),
-                                         static_cast<qsizetype>(theme_catalog.size()));
-    if (!settings_snapshot.error.empty() || theme_catalog_bytes.startsWith("error:") ||
-        !caret::install_theme_catalog(theme_catalog_bytes)) {
+    if (!settings_snapshot.error.empty() ||
+        !caret::install_theme_catalog(caret::ffi::settings_theme_catalog(*settings_runtime))) {
         return kExitUnavailable;
     }
     const QString initial_language =

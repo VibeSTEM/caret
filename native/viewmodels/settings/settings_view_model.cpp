@@ -63,8 +63,9 @@ SettingsViewModel::SettingsViewModel(QObject* parent) : QObject(parent) {
     m_active_theme = rust_string(snapshot.theme_id);
     m_language = rust_string(snapshot.language);
 
+    const ffi::ThemeCatalogResult catalog = ffi::settings_theme_catalog(*settings_runtime());
     QJsonObject theme_catalog;
-    if (!read_object(ffi::settings_theme_catalog(*settings_runtime()), theme_catalog)) {
+    if (!catalog.error_code.empty() || !read_object(catalog.json, theme_catalog)) {
         setError(QStringLiteral("settings.theme_catalog_invalid"));
         return;
     }
@@ -133,9 +134,7 @@ bool SettingsViewModel::applySettings(const QString& theme_id, const QString& la
         return false;
     }
 
-    const rust::String theme_json = ffi::settings_theme_catalog(*settings_runtime());
-    const QByteArray theme_bytes(theme_json.data(), static_cast<qsizetype>(theme_json.size()));
-    if (!install_theme_catalog(theme_bytes)) {
+    if (!install_theme_catalog(ffi::settings_theme_catalog(*settings_runtime()))) {
         setError(QStringLiteral("settings.theme_projection_failed"));
         return false;
     }

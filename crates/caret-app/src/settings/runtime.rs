@@ -76,10 +76,13 @@ impl SettingsRuntime {
         self.service().map(SettingsService::current)
     }
 
-    pub fn theme_catalog_json(&self) -> Result<String, String> {
-        self.service()?
+    pub fn theme_catalog_json(&self) -> Result<String, super::theme::ThemeError> {
+        self.service()
+            .map_err(|detail| super::theme::ThemeError {
+                code: "settings.theme_catalog_unavailable",
+                detail,
+            })?
             .theme_catalog_json()
-            .map_err(|error| error.to_string())
     }
 
     pub fn language_catalog_json(&self) -> Result<String, String> {
@@ -253,7 +256,11 @@ mod tests {
 
         assert_eq!(runtime.status(), SettingsStatus::Unavailable);
         assert_eq!(runtime.snapshot(), Err(diagnostic.to_owned()));
-        assert_eq!(runtime.theme_catalog_json(), Err(diagnostic.to_owned()));
+        assert!(matches!(
+            runtime.theme_catalog_json(),
+            Err(error)
+                if error.code == "settings.theme_catalog_unavailable" && error.detail == diagnostic
+        ));
         assert_eq!(runtime.load_warning(), Some(diagnostic));
         assert_eq!(runtime.persistence_warning(), None);
         assert_eq!(

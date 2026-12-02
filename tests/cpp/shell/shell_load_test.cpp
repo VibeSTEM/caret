@@ -509,10 +509,8 @@ void ShellLoadTest::settingsSelectionUpdatesThemeLanguageAndPersistsAtomically()
     auto runtime = caret::ffi::new_settings_runtime(
         rust::String(path.constData(), static_cast<std::size_t>(path.size())));
     QVERIFY(caret::install_settings_runtime(std::move(runtime)));
-    const rust::String initial_theme_json =
-        caret::ffi::settings_theme_catalog(*caret::settings_runtime());
     QVERIFY(caret::install_theme_catalog(
-        QByteArray(initial_theme_json.data(), static_cast<qsizetype>(initial_theme_json.size()))));
+        caret::ffi::settings_theme_catalog(*caret::settings_runtime())));
     QVERIFY(caret::install_application_translator(
         caret::prepare_application_translator(QStringLiteral("en"))));
 
@@ -740,9 +738,8 @@ void ShellLoadTest::settingsSelectionUpdatesThemeLanguageAndPersistsAtomically()
     auto reset_runtime = caret::ffi::new_settings_runtime(
         rust::String(reset_path.constData(), static_cast<std::size_t>(reset_path.size())));
     QVERIFY(caret::install_settings_runtime(std::move(reset_runtime)));
-    const rust::String theme_json = caret::ffi::settings_theme_catalog(*caret::settings_runtime());
     QVERIFY(caret::install_theme_catalog(
-        QByteArray(theme_json.data(), static_cast<qsizetype>(theme_json.size()))));
+        caret::ffi::settings_theme_catalog(*caret::settings_runtime())));
     QVERIFY(caret::install_application_translator(
         caret::prepare_application_translator(QStringLiteral("en"))));
     caret::set_application_qml_engine(nullptr);
