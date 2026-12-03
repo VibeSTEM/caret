@@ -495,7 +495,8 @@ pub(super) fn expand_table_fragments(
                                     paragraph.layout.paragraph.lines.iter().enumerate()
                                 {
                                     if let Some(location) =
-                                        paragraph.line_locations.get_mut(line_index)
+                                        std::sync::Arc::make_mut(&mut paragraph.line_locations)
+                                            .get_mut(line_index)
                                     {
                                         *location = Some(CaretLineLocation {
                                             page_index,

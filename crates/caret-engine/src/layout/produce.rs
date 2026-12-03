@@ -43,7 +43,7 @@ impl LaidOutParagraph {
             inline_math_source_ranges: Arc::from(input.inline_math_source_ranges),
             inline_math_text_layouts: Arc::from(input.inline_math_text_layouts),
             utf16_checkpoints: Arc::from(utf16_checkpoints),
-            line_locations,
+            line_locations: Arc::new(line_locations),
         }
     }
 
@@ -79,7 +79,7 @@ impl LaidOutParagraph {
             inline_math_source_ranges: Arc::clone(&self.inline_math_source_ranges),
             inline_math_text_layouts: Arc::clone(&self.inline_math_text_layouts),
             utf16_checkpoints: Arc::clone(&self.utf16_checkpoints),
-            line_locations: vec![None; self.layout.paragraph.lines.len()],
+            line_locations: Arc::new(vec![None; self.layout.paragraph.lines.len()]),
         }
     }
 
@@ -136,6 +136,122 @@ pub(super) struct ParagraphShapingRequest<'a> {
     pub(super) inherited_alignment: Option<caret_doc::BlockAlignment>,
     pub(super) reuse: Option<(&'a DocumentLayoutSnapshot, Option<&'a NodeId>)>,
     pub(super) settings: &'a ParagraphShapingSettings<'a>,
+}
+
+fn changed_root_paragraph<'a>(
+    old: &Document,
+    new: &'a Document,
+    changed_id: &NodeId,
+) -> Option<&'a Paragraph> {
+    let mut changed = None;
+    for (before, after) in old.body.iter().zip(&new.body) {
+        if Arc::ptr_eq(before, after) {
+            continue;
+        }
+        if changed.is_some() {
+            return None;
+        }
+        let (Block::Paragraph(before), Block::Paragraph(after)) = (before.as_ref(), after.as_ref())
+        else {
+            return None;
+        };
+        if before.id != *changed_id || after.id != *changed_id {
+            return None;
+        }
+        changed = Some(after);
+    }
+    changed
+}
+
+/// 在变化段落之前的完整段落页边界重启，直至变化后的完整页与原分页再次一致。
+fn repaginate_changed_root_paragraph(
+    snapshot: &mut DocumentLayoutSnapshot,
+    previous: &DocumentLayoutSnapshot,
+    changed_index: usize,
+) -> Result<(), DocumentLayoutError> {
+    let before_paragraph = &previous.paragraphs[changed_index];
+    let old_first_page = before_paragraph
+        .line_locations
+        .iter()
+        .flatten()
+        .next()
+        .map_or(0, |location| location.page_index);
+    // 首段变短时可能回到上一页。跨页段落不能从中间作为新分页的第一项。
+    let (start_page, start_paragraph) = (1..=old_first_page.saturating_sub(1))
+        .rev()
+        .find_map(|page_index| {
+            let fragment = previous.pages.get(page_index)?.layout.fragments.first()?;
+            let paragraph = previous.paragraph_lookup.get(&fragment.paragraph_id)?;
+            (fragment.line_range.start == 0).then_some((page_index, *paragraph))
+        })
+        .unwrap_or((0, 0));
+    let first_page = previous
+        .pages
+        .first()
+        .ok_or_else(|| DocumentLayoutError::Pagination("layout.missing_page".into()))?;
+    let mut prior_pages = (start_page..).zip(previous.pages.iter().skip(start_page));
+    let mut reuse_from = None;
+    let inputs: Vec<_> = snapshot.paragraphs[start_paragraph..]
+        .iter()
+        .map(|paragraph| {
+            PaginationItem::Paragraph(ParagraphPaginationInput::with_style(
+                &paragraph.id,
+                &paragraph.layout.paragraph,
+                paragraph.resolved_style,
+            ))
+        })
+        .collect();
+    let page_height =
+        (first_page.height_pt - first_page.margin_top_pt - first_page.margin_bottom_pt) as f32;
+    let changed_pages = caret_layout::paginate_paragraphs_until(&inputs, page_height, |page| {
+        let Some((index, previous_page)) = prior_pages.next() else {
+            return false;
+        };
+        let after_changed_paragraph = page
+            .fragments
+            .first()
+            .and_then(|fragment| previous.paragraph_lookup.get(&fragment.paragraph_id))
+            .is_some_and(|&paragraph| paragraph > changed_index);
+        if after_changed_paragraph && page == &previous_page.layout {
+            reuse_from = Some(index + 1);
+            return true;
+        }
+        false
+    })
+    .map_err(|error| DocumentLayoutError::Pagination(error.to_string()))?;
+    let mut pages = previous.pages[..start_page].to_vec();
+    for layout in changed_pages {
+        let page_index = pages.len();
+        for fragment in &layout.fragments {
+            let paragraph_index = snapshot.paragraph_lookup[&fragment.paragraph_id];
+            let paragraph = &mut snapshot.paragraphs[paragraph_index];
+            let positions = Arc::make_mut(&mut paragraph.line_locations);
+            let mut y0_pt = first_page.margin_top_pt + f64::from(fragment.y_offset_pt);
+            for line_index in fragment.line_range.clone() {
+                positions[line_index] = Some(CaretLineLocation {
+                    page_index,
+                    x0_pt: first_page.margin_left_pt + f64::from(fragment.x_offset_pt),
+                    y0_pt,
+                    clip: None,
+                    hit_clip: None,
+                });
+                y0_pt += f64::from(
+                    paragraph.layout.paragraph.lines[line_index]
+                        .metrics
+                        .height_pt,
+                );
+            }
+        }
+        pages.push(PageLayoutSnapshot {
+            layout,
+            ..first_page.clone()
+        });
+    }
+    if let Some(index) = reuse_from {
+        pages.extend_from_slice(&previous.pages[index..]);
+    }
+    snapshot.pages = Arc::new(pages);
+    Ok(())
 }
 
 struct LayoutReuseOptions<'a> {
@@ -201,6 +317,7 @@ impl DocumentLayoutService {
             },
         )?;
         snapshot.session_id = Some(session.session_id().clone());
+        snapshot.source_document = Some(session.shared_document());
         Ok(snapshot)
     }
 
@@ -260,6 +377,17 @@ impl DocumentLayoutService {
         {
             return self.layout_session(session, catalog, base_style);
         }
+        if let Some(changed_paragraph_id) = changed_paragraph_id
+            && let Some(snapshot) = self.reuse_single_paragraph_layout(
+                session,
+                previous,
+                changed_paragraph_id,
+                catalog,
+                base_style,
+            )?
+        {
+            return Ok(snapshot);
+        }
         let mut snapshot = self.layout_with_reuse(
             session.document(),
             catalog,
@@ -271,7 +399,94 @@ impl DocumentLayoutService {
             },
         )?;
         snapshot.session_id = Some(session.session_id().clone());
+        snapshot.source_document = Some(session.shared_document());
         Ok(snapshot)
+    }
+
+    /// 仅重塑一个顶层段落，并复用几何不变的页。
+    fn reuse_single_paragraph_layout(
+        &mut self,
+        session: &Session,
+        previous: &DocumentLayoutSnapshot,
+        changed_id: &NodeId,
+        catalog: &mut FontCatalog,
+        base_style: &ShapingStyle,
+    ) -> Result<Option<DocumentLayoutSnapshot>, DocumentLayoutError> {
+        let Some(source) = &previous.source_document else {
+            return Ok(None);
+        };
+        let document = session.document();
+        if source.global_settings != document.global_settings
+            || source.page_sections != document.page_sections
+            || source.body.len() != document.body.len()
+            || !previous.text_diagnostics.is_empty()
+        {
+            return Ok(None);
+        }
+        let Some(paragraph) = changed_root_paragraph(source, document, changed_id) else {
+            return Ok(None);
+        };
+        let Some(&index) = previous.paragraph_lookup.get(changed_id) else {
+            return Ok(None);
+        };
+        let Some(old) = previous.paragraphs.get(index) else {
+            return Ok(None);
+        };
+        if !old.inline_math_ids.is_empty() || contains_inline_math(&paragraph.inlines) {
+            return Ok(None);
+        }
+        let (mut shaped, _) = self.shape_paragraph(
+            catalog,
+            ParagraphShapingRequest {
+                document,
+                paragraph,
+                story: StoryId::Body,
+                container: &BlockContainerPath::default(),
+                width_pt: previous.content_width_pt,
+                inherited_alignment: None,
+                reuse: None,
+                settings: &ParagraphShapingSettings {
+                    base_style,
+                    text_settings: &previous.resolved_text_settings,
+                    content_width_pt: previous.content_width_pt,
+                },
+            },
+        )?;
+        let old_lines = &old.layout.paragraph.lines;
+        let new_lines = &shaped.layout.paragraph.lines;
+        let pagination_unchanged = old.resolved_style == shaped.resolved_style
+            && old_lines.len() == new_lines.len()
+            && old_lines
+                .iter()
+                .zip(new_lines)
+                .all(|(left, right)| left.metrics.height_pt == right.metrics.height_pt);
+        if !pagination_unchanged
+            && (!document
+                .body
+                .iter()
+                .all(|block| matches!(block.as_ref(), Block::Paragraph(_)))
+                || !previous.math_hosts.is_empty()
+                || previous
+                    .paragraphs
+                    .iter()
+                    .any(|paragraph| paragraph.resolved_style.keep_with_next)
+                || shaped.resolved_style.keep_with_next)
+        {
+            return Ok(None);
+        }
+        if pagination_unchanged {
+            shaped.line_locations = Arc::clone(&old.line_locations);
+        }
+        let mut snapshot = previous.clone();
+        snapshot.document_generation = session.document_generation();
+        snapshot.source_document = Some(session.shared_document());
+        snapshot.text_diagnostics =
+            collect_text_layout_diagnostics(std::slice::from_ref(&shaped), &HashMap::new());
+        snapshot.paragraphs[index] = shaped;
+        if !pagination_unchanged {
+            repaginate_changed_root_paragraph(&mut snapshot, previous, index)?;
+        }
+        Ok(Some(snapshot))
     }
 
     /// 根据单一 PageSection 布局正文。未知块先拒绝整次布局，避免静默漏画内容。
@@ -531,7 +746,8 @@ impl DocumentLayoutService {
         let text_settings =
             ResolvedDocumentTextSettings::from_document_settings(&document.global_settings)
                 .map_err(|error| DocumentLayoutError::FontPreferences(error.to_string()))?;
-        let math_font_diagnostic = document_contains_math(&document.body)
+        let contains_math = document_contains_math(&document.body);
+        let math_font_diagnostic = contains_math
             .then(|| text_settings.font_preferences().math_family())
             .flatten()
             .filter(|family| {
@@ -549,7 +765,7 @@ impl DocumentLayoutService {
                 },
                 requested_family: requested_family.to_owned(),
             });
-        if document_contains_math(&document.body) && self.math_layout_engine.is_none() {
+        if contains_math && self.math_layout_engine.is_none() {
             self.math_layout_engine = Some(
                 caret_math::layout::MathLayoutEngine::new()
                     .map_err(|error| DocumentLayoutError::Math(error.to_string()))?,
@@ -608,6 +824,7 @@ impl DocumentLayoutService {
         );
         Ok(DocumentLayoutSnapshot {
             session_id: None,
+            source_document: None,
             document_generation,
             font_generation: catalog.generation(),
             math_font_diagnostic,
@@ -616,9 +833,9 @@ impl DocumentLayoutService {
             content_width_pt: content_width_pt as f32,
             resolved_text_settings: text_settings,
             base_style: base_style.clone(),
-            paragraph_lookup: page_geometries.paragraph_lookup,
+            paragraph_lookup: Arc::new(page_geometries.paragraph_lookup),
             paragraphs,
-            pages: page_geometries.pages,
+            pages: Arc::new(page_geometries.pages),
             environment_ranges: page_geometries.environment_ranges,
             math_blocks: indexes.math_blocks,
             table_layouts: indexes.table_layouts,
@@ -927,7 +1144,9 @@ impl PageGeometries {
                     let Some(line) = paragraph.layout.paragraph.lines.get(line_index) else {
                         continue;
                     };
-                    if let Some(location) = paragraph.line_locations.get_mut(line_index) {
+                    if let Some(location) =
+                        Arc::make_mut(&mut paragraph.line_locations).get_mut(line_index)
+                    {
                         *location = Some(CaretLineLocation {
                             page_index,
                             x0_pt,

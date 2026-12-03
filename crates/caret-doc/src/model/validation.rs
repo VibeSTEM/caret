@@ -326,10 +326,10 @@ fn validate_line_spacing(spacing: &ParagraphLineSpacing) -> Result<(), ModelErro
 
 fn insert_id<'a>(ids: &mut HashSet<&'a str>, id: &'a NodeId) -> Result<(), ModelError> {
     if id.0.is_empty() || id.0.len() > 128 || id.0.chars().any(char::is_control) {
-        return Err(ModelError::InvalidNodeId(id.0.clone()));
+        return Err(ModelError::InvalidNodeId(id.to_string()));
     }
-    if !ids.insert(id.0.as_str()) {
-        return Err(ModelError::DuplicateNodeId(id.0.clone()));
+    if !ids.insert(id.as_str()) {
+        return Err(ModelError::DuplicateNodeId(id.to_string()));
     }
     Ok(())
 }

@@ -800,7 +800,7 @@ fn table_to_value(table: &Table) -> Result<Value, ModelError> {
                 .map(|block| block_to_value(block.as_ref()))
                 .collect::<Result<Vec<_>, _>>()?;
             let mut cell_object = Map::new();
-            cell_object.insert("id".to_owned(), Value::String(cell.id.0.clone()));
+            cell_object.insert("id".to_owned(), Value::String(cell.id.to_string()));
             if let Some(alignment) = cell.alignment {
                 cell_object.insert(
                     "alignment".to_owned(),
@@ -812,13 +812,13 @@ fn table_to_value(table: &Table) -> Result<Value, ModelError> {
             cells.push(Value::Object(cell_object));
         }
         let mut row_object = Map::new();
-        row_object.insert("id".to_owned(), Value::String(row.id.0.clone()));
+        row_object.insert("id".to_owned(), Value::String(row.id.to_string()));
         row_object.insert("cells".to_owned(), Value::Array(cells));
         rows.push(Value::Object(row_object));
     }
     let mut object = Map::new();
     object.insert("type".to_owned(), Value::String("table".to_owned()));
-    object.insert("id".to_owned(), Value::String(table.id.0.clone()));
+    object.insert("id".to_owned(), Value::String(table.id.to_string()));
     object.insert("rows".to_owned(), Value::Array(rows));
     if !table.alignment_ranges.is_empty() {
         object.insert(
@@ -1122,7 +1122,7 @@ fn environment_to_value<K: EnvironmentKindName, T>(
         "scope".to_owned(),
         Value::String(environment.scope.to_owned()),
     );
-    object.insert("id".to_owned(), Value::String(environment.id.0.clone()));
+    object.insert("id".to_owned(), Value::String(environment.id.to_string()));
     object.insert(
         "kind".to_owned(),
         Value::String(environment.kind.name().to_owned()),

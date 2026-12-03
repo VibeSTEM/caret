@@ -2178,6 +2178,111 @@ fn minimum_document_font_size_keeps_scaled_math_text_layout_valid() {
 }
 
 #[test]
+fn equal_line_heights_reuse_pages_and_match_a_full_layout() -> Result<(), Box<dyn std::error::Error>>
+{
+    let first = paragraph("A pencil on a desk");
+    let changed_id = first.id.clone();
+    let unchanged = paragraph("The second paragraph");
+    let unchanged_id = unchanged.id.clone();
+    let mut document = Document::blank();
+    document.body = vec![
+        Block::Paragraph(first).into(),
+        Block::Paragraph(unchanged).into(),
+    ];
+    let mut session = crate::Session::new(document)?;
+    let mut service = DocumentLayoutService::new();
+    let mut catalog = test_system_font_catalog();
+    let style = ShapingStyle::new(1200);
+    let previous = service.layout_session(&session, &mut catalog, &style)?;
+
+    session.run(crate::Command::InsertText("X".to_owned()))?;
+    let reused =
+        service.layout_session_reusing(&session, &previous, &changed_id, &mut catalog, &style)?;
+    let fresh = service.layout_session(&session, &mut catalog, &style)?;
+    assert!(std::sync::Arc::ptr_eq(&previous.pages, &reused.pages));
+    assert!(std::sync::Arc::ptr_eq(
+        &previous
+            .paragraph_by_id(&unchanged_id)
+            .ok_or(crate::EditError::InvalidPosition)?
+            .layout,
+        &reused
+            .paragraph_by_id(&unchanged_id)
+            .ok_or(crate::EditError::InvalidPosition)?
+            .layout,
+    ));
+    assert_eq!(
+        crate::DocumentLayoutView::from(&reused),
+        crate::DocumentLayoutView::from(&fresh)
+    );
+    let focus = &session.selection().focus;
+    assert_eq!(
+        reused.caret_geometry(focus, session.selection_visual_affinity()),
+        fresh.caret_geometry(focus, session.selection_visual_affinity()),
+    );
+    Ok(())
+}
+
+#[test]
+fn changed_line_count_restarts_pagination_and_preserves_the_aligned_suffix()
+-> Result<(), Box<dyn std::error::Error>> {
+    let mut document = Document::blank();
+    let mut ids = Vec::new();
+    document.body = (0..64)
+        .map(|index| {
+            let mut item = paragraph("A paragraph in the fixed-length test document.");
+            if index % 8 == 0 {
+                item.layout = Some(ParagraphLayoutOverrides {
+                    page_break_before: Some(true),
+                    ..Default::default()
+                });
+            }
+            ids.push(item.id.clone());
+            Block::Paragraph(item).into()
+        })
+        .collect();
+    let mut session = crate::Session::new(document)?;
+    let mut layout = DocumentLayoutService::new();
+    let mut catalog = test_system_font_catalog();
+    let style = ShapingStyle::new(1200);
+    let before = layout.layout_session(&session, &mut catalog, &style)?;
+    let last = before
+        .paragraph_by_id(&ids[63])
+        .ok_or(crate::EditError::InvalidPosition)?;
+    let focus = crate::Pos {
+        story: crate::StoryId::Body,
+        paragraph_id: ids[25].clone(),
+        offset: 1,
+        affinity: crate::Affinity::Downstream,
+    };
+    session.run(crate::Command::SetSelection(Some(crate::Selection {
+        anchor: focus.clone(),
+        focus,
+    })))?;
+    session.run(crate::Command::InsertSoftBreak)?;
+    let incremental =
+        layout.layout_session_reusing(&session, &before, &ids[25], &mut catalog, &style)?;
+    let fresh = layout.layout_session(&session, &mut catalog, &style)?;
+    assert_eq!(
+        crate::DocumentLayoutView::from(&incremental),
+        crate::DocumentLayoutView::from(&fresh)
+    );
+    assert!(!std::sync::Arc::ptr_eq(&before.pages, &incremental.pages));
+    let last_after = incremental
+        .paragraph_by_id(&ids[63])
+        .ok_or(crate::EditError::InvalidPosition)?;
+    assert!(std::sync::Arc::ptr_eq(
+        &last.line_locations,
+        &last_after.line_locations
+    ));
+    let focus = &session.selection().focus;
+    assert_eq!(
+        incremental.caret_geometry(focus, session.selection_visual_affinity()),
+        fresh.caret_geometry(focus, session.selection_visual_affinity()),
+    );
+    Ok(())
+}
+
+#[test]
 fn stale_snapshot_after_multiple_edits_is_not_reused_for_a_single_changed_paragraph() {
     let first = paragraph("first");
     let first_id = first.id.clone();

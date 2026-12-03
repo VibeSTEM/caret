@@ -1418,14 +1418,14 @@ fn long_paragraph_keeps_local_combining_glyph_offsets() {
 fn invalid_fragment_or_glyph_source_rejects_the_page_atomically() {
     let mut snapshot = layout(&document_with_text("A valid source"));
     let original = snapshot.clone();
-    snapshot.pages[0].layout.fragments[0].line_range = 0..usize::MAX;
+    Arc::make_mut(&mut snapshot.pages)[0].layout.fragments[0].line_range = 0..usize::MAX;
     assert_eq!(
         snapshot.page_glyphs(0),
         Err(PageGlyphError::InvalidLineRange)
     );
 
     snapshot = original.clone();
-    snapshot.pages[0].layout.fragments[0].paragraph_id = NodeId::generate();
+    Arc::make_mut(&mut snapshot.pages)[0].layout.fragments[0].paragraph_id = NodeId::generate();
     assert_eq!(
         snapshot.page_glyphs(0),
         Err(PageGlyphError::MissingParagraph)

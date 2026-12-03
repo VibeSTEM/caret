@@ -7,6 +7,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::collections::BTreeMap;
 use std::fmt::{Display, Formatter};
+use std::sync::Arc;
 use std::sync::OnceLock;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -83,7 +84,7 @@ static NEXT_ID: AtomicU64 = AtomicU64::new(1);
 /// 文档中稳定且唯一的节点标识。
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 #[serde(transparent)]
-pub struct NodeId(String);
+pub struct NodeId(Arc<str>);
 
 impl NodeId {
     /// 验证并构造文件中读取的 ID。
@@ -92,7 +93,7 @@ impl NodeId {
         if value.is_empty() || value.len() > 128 || value.chars().any(char::is_control) {
             return Err(ModelError::InvalidNodeId(value));
         }
-        Ok(Self(value))
+        Ok(Self(value.into()))
     }
 
     /// 为新建节点生成进程内唯一 ID。
@@ -101,10 +102,7 @@ impl NodeId {
             .duration_since(UNIX_EPOCH)
             .map_or(0, |duration| duration.as_nanos());
         let sequence = NEXT_ID.fetch_add(1, Ordering::Relaxed);
-        Self(format!(
-            "n-{}-{timestamp:x}-{sequence:x}",
-            std::process::id()
-        ))
+        Self(format!("n-{}-{timestamp:x}-{sequence:x}", std::process::id()).into())
     }
 
     pub fn as_str(&self) -> &str {

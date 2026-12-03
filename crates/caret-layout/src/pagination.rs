@@ -236,6 +236,15 @@ pub fn paginate_paragraphs(
     items: &[PaginationItem<'_>],
     page_height_pt: f32,
 ) -> Result<Vec<PageLayout>, PaginationError> {
+    paginate_paragraphs_until(items, page_height_pt, |_| false)
+}
+
+/// 分页时允许调用方在已完成的页处停止。最后一页始终返回。
+pub fn paginate_paragraphs_until(
+    items: &[PaginationItem<'_>],
+    page_height_pt: f32,
+    mut stop_after_page: impl FnMut(&PageLayout) -> bool,
+) -> Result<Vec<PageLayout>, PaginationError> {
     if !page_height_pt.is_finite() || page_height_pt <= 0.0 {
         return Err(PaginationError::InvalidPageHeight);
     }
@@ -245,10 +254,18 @@ pub fn paginate_paragraphs(
     let mut previous_space_after_pt = 0.0_f32;
     let keep_group_heights = build_keep_group_heights(items);
 
+    let mut finish_page = |page: PageLayout| {
+        let should_stop = stop_after_page(&page);
+        pages.push(page);
+        should_stop
+    };
+
     for (item_index, item) in items.iter().enumerate() {
         let paragraph = match item {
             PaginationItem::ExplicitPageBreak => {
-                pages.push(std::mem::take(&mut current));
+                if finish_page(std::mem::take(&mut current)) {
+                    return Ok(pages);
+                }
                 previous_space_after_pt = 0.0;
                 continue;
             }
@@ -280,8 +297,9 @@ pub fn paginate_paragraphs(
                 };
                 if page_has_content(&current)
                     && current.used_height_pt + pending_space_pt + math.height_pt > page_height_pt
+                    && finish_page(std::mem::take(&mut current))
                 {
-                    pages.push(std::mem::take(&mut current));
+                    return Ok(pages);
                 }
                 let page = &mut current;
                 let pending_space_pt = if page_has_content(page) {
@@ -337,8 +355,9 @@ pub fn paginate_paragraphs(
                     };
                     if page_has_content(&current)
                         && current.used_height_pt + pending_space_pt + row_height > page_height_pt
+                        && finish_page(std::mem::take(&mut current))
                     {
-                        pages.push(std::mem::take(&mut current));
+                        return Ok(pages);
                     }
                     let page = &mut current;
                     let pending_space_pt = if page_has_content(page) {
@@ -391,7 +410,9 @@ pub fn paginate_paragraphs(
         }
 
         if paragraph.page_break_before && page_has_content(&current) {
-            pages.push(std::mem::take(&mut current));
+            if finish_page(std::mem::take(&mut current)) {
+                return Ok(pages);
+            }
             previous_space_after_pt = 0.0;
         }
 
@@ -407,7 +428,9 @@ pub fn paginate_paragraphs(
             && page_has_content(&current)
             && current.used_height_pt + pending_space_pt + group_height > page_height_pt
         {
-            pages.push(std::mem::take(&mut current));
+            if finish_page(std::mem::take(&mut current)) {
+                return Ok(pages);
+            }
             pending_space_pt = 0.0;
         }
 
@@ -422,7 +445,9 @@ pub fn paginate_paragraphs(
                 && page_has_content(&current)
                 && current.used_height_pt + pending_space_pt + paragraph_height > page_height_pt
             {
-                pages.push(std::mem::take(&mut current));
+                if finish_page(std::mem::take(&mut current)) {
+                    return Ok(pages);
+                }
                 pending_space_pt = 0.0;
             }
         }
@@ -446,7 +471,9 @@ pub fn paginate_paragraphs(
                 fitting_lines += 1;
             }
             if fitting_lines == 0 {
-                pages.push(std::mem::take(&mut current));
+                if finish_page(std::mem::take(&mut current)) {
+                    return Ok(pages);
+                }
                 pending_space_pt = 0.0;
                 continue;
             }
@@ -459,7 +486,9 @@ pub fn paginate_paragraphs(
             let mut lines_to_place = fitting_lines;
             if paragraph.widow_orphan_control && fitting_lines < remaining_count {
                 if fitting_lines == 1 && !page_has_paragraph && page_has_content(page) {
-                    pages.push(std::mem::take(&mut current));
+                    if finish_page(std::mem::take(&mut current)) {
+                        return Ok(pages);
+                    }
                     pending_space_pt = 0.0;
                     continue;
                 }
@@ -475,7 +504,9 @@ pub fn paginate_paragraphs(
                     } else if page_has_content(page)
                         && (!page_has_paragraph || previous_fragment_lines >= 2)
                     {
-                        pages.push(std::mem::take(&mut current));
+                        if finish_page(std::mem::take(&mut current)) {
+                            return Ok(pages);
+                        }
                         pending_space_pt = 0.0;
                         continue;
                     } else {

@@ -195,6 +195,11 @@ impl Session {
         &self.document
     }
 
+    /// 共享当前文档给需要跨代比较块身份的布局快照。
+    pub(crate) fn shared_document(&self) -> Arc<Document> {
+        Arc::clone(&self.document)
+    }
+
     /// 当前打开会话的唯一标识，用于区分被新 Session 替换的同代文档快照。
     pub fn session_id(&self) -> &NodeId {
         &self.session_id

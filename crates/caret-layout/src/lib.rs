@@ -30,7 +30,7 @@ pub use line_metrics::{
 pub use pagination::{
     FragmentClip, FragmentHost, MathBlockFragment, MathBlockPaginationInput, PageLayout,
     PaginationError, PaginationItem, ParagraphFragment, ParagraphPaginationInput, TableFragment,
-    TablePaginationInput, paginate_paragraphs,
+    TablePaginationInput, paginate_paragraphs, paginate_paragraphs_until,
 };
 pub use paragraph::{
     HitAffinity, InlineObjectLayout, ParagraphHit, ParagraphLayout, ParagraphLayoutError,
