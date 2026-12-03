@@ -27,24 +27,94 @@ impl PreparedLayoutFrames {
         };
         let pages = take_array(fields.remove("pages"))?;
         let paragraphs = take_array(fields.remove("paragraphs"))?;
-        let encode = |value: &serde_json::Value| encode_layout_frame(value);
         Ok(Self {
             metadata: encode_layout_frame(&layout)?,
             has_more_pages: false,
-            pages: pages.iter().map(encode).collect::<Result<_, _>>()?,
-            paragraph_batches: paragraphs
-                .chunks(PARAGRAPHS_PER_BATCH)
+            pages: pages
+                .iter()
                 .map(encode_layout_frame)
                 .collect::<Result<_, _>>()?,
+            paragraph_batches: paragraphs
+                .chunks(PARAGRAPHS_PER_BATCH)
+                .map(|batch| {
+                    let mut frame = Vec::new();
+                    write_layout_array(batch, &mut frame)?;
+                    Ok(frame)
+                })
+                .collect::<Result<_, String>>()?,
         })
     }
 }
 
-fn encode_layout_frame(value: &(impl serde::Serialize + ?Sized)) -> Result<Vec<u8>, String> {
+fn encode_layout_frame(value: &serde_json::Value) -> Result<Vec<u8>, String> {
     let mut frame = Vec::new();
-    ciborium::ser::into_writer(value, &mut frame)
-        .map_err(|error| format!("layout.serialize: {error}"))?;
+    write_layout_value(value, &mut frame)?;
     Ok(frame)
+}
+
+// 布局帧只编码 JSON 数据模型。CBOR 浮点使用 binary64，保持精度并避免依赖
+// 宿主的半精度转换指令。类型编码见 RFC 8949 §3.1 和 §3.3。
+fn write_layout_value(value: &serde_json::Value, frame: &mut Vec<u8>) -> Result<(), String> {
+    use serde_json::Value;
+    match value {
+        Value::Null => frame.push(0xf6),
+        Value::Bool(flag) => frame.push(if *flag { 0xf5 } else { 0xf4 }),
+        Value::String(text) => write_layout_text(text, frame),
+        Value::Array(values) => write_layout_array(values, frame)?,
+        Value::Object(fields) => {
+            write_cbor_head(5, fields.len() as u64, frame);
+            for (key, value) in fields {
+                write_layout_text(key, frame);
+                write_layout_value(value, frame)?;
+            }
+        }
+        Value::Number(number) => {
+            if let Some(integer) = number.as_u64() {
+                write_cbor_head(0, integer, frame);
+            } else if let Some(negative) = number.as_i64() {
+                write_cbor_head(1, (-1 - negative) as u64, frame);
+            } else if let Some(float) = number.as_f64() {
+                frame.push(0xfb);
+                frame.extend_from_slice(&float.to_be_bytes());
+            } else {
+                return Err("layout.invalid_view_number".to_owned());
+            }
+        }
+    }
+    Ok(())
+}
+
+fn write_layout_text(text: &str, frame: &mut Vec<u8>) {
+    write_cbor_head(3, text.len() as u64, frame);
+    frame.extend_from_slice(text.as_bytes());
+}
+
+fn write_layout_array(values: &[serde_json::Value], frame: &mut Vec<u8>) -> Result<(), String> {
+    write_cbor_head(4, values.len() as u64, frame);
+    for value in values {
+        write_layout_value(value, frame)?;
+    }
+    Ok(())
+}
+
+fn write_cbor_head(major: u8, length: u64, frame: &mut Vec<u8>) {
+    let tag = major << 5;
+    match length {
+        0..=23 => frame.push(tag | length as u8),
+        24..=0xff => frame.extend_from_slice(&[tag | 24, length as u8]),
+        0x100..=0xffff => {
+            frame.push(tag | 25);
+            frame.extend_from_slice(&(length as u16).to_be_bytes());
+        }
+        0x1_0000..=0xffff_ffff => {
+            frame.push(tag | 26);
+            frame.extend_from_slice(&(length as u32).to_be_bytes());
+        }
+        _ => {
+            frame.push(tag | 27);
+            frame.extend_from_slice(&length.to_be_bytes());
+        }
+    }
 }
 
 /// 后台排版的可发布结果。
@@ -149,6 +219,37 @@ impl DocumentViewRuntime {
 mod tests {
     use super::*;
     use caret_doc::{Block, Document, NodeId, Paragraph};
+
+    #[test]
+    fn binary_layout_frame_uses_the_expected_cbor_data_types()
+    -> Result<(), Box<dyn std::error::Error>> {
+        use serde_json::json;
+        for (value, bytes) in [
+            (json!(0), vec![0x00]),
+            (json!(23), vec![0x17]),
+            (json!(24), vec![0x18, 24]),
+            (json!(256), vec![0x19, 1, 0]),
+            (json!(65_536), vec![0x1a, 0, 1, 0, 0]),
+            (
+                json!(u64::MAX),
+                vec![0x1b, 255, 255, 255, 255, 255, 255, 255, 255],
+            ),
+            (
+                json!(i64::MIN),
+                vec![0x3b, 127, 255, 255, 255, 255, 255, 255, 255],
+            ),
+            (json!(-2), vec![0x21]),
+            (json!(1.5), vec![0xfb, 0x3f, 0xf8, 0, 0, 0, 0, 0, 0]),
+            (
+                json!({"a": [null, true, false]}),
+                vec![0xa1, 0x61, b'a', 0x83, 0xf6, 0xf5, 0xf4],
+            ),
+            (json!("页"), vec![0x63, 0xe9, 0xa1, 0xb5]),
+        ] {
+            assert_eq!(encode_layout_frame(&value)?, bytes);
+        }
+        Ok(())
+    }
 
     #[test]
     fn disconnected_layout_worker_rebuilds_the_complete_snapshot()
