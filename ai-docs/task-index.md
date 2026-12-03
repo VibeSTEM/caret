@@ -176,7 +176,7 @@
 | 142 | 架构 | [封装会话历史的状态和生命周期](task/142-session-history-state.md) | P1 | 095 | M | done |
 | 143 | 依赖 | [统一字体读取和轮廓栅格化依赖](task/143-unify-font-reader-versions.md) | P1 | 041 | L | done |
 | 144 | 架构 | [按职责拆分横向光标导航](task/144-split-horizontal-navigation.md) | P2 | 030 | M | done |
-| 145 | Miri | [使用内置字体扩大 caret-app 的 Miri 覆盖](task/145-miri-builtin-font-catalog.md) | P2 | 120、138 | M | in-progress |
+| 145 | Miri | [使用内置字体扩大 caret-app 的 Miri 覆盖](task/145-miri-builtin-font-catalog.md) | P2 | 120、138 | M | done |
 | 146 | 架构 | [拆分历史补丁应用与字节估算模块](task/146-history-patch-modules.md) | P1 | 142 | M | done |
 | 147 | 性能 | [将编辑与撤销的正文复制限制在受影响块](task/147-document-block-copy-on-write.md) | P1 | 129、142、146 | L | done |
 | 148 | 性能 | [将单键布局维护限制在受影响的页和索引](task/148-incremental-page-layout.md) | P1 | 134、147 | L | done |
