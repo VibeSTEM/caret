@@ -72,11 +72,31 @@ if(CARET_ENABLE_PERFORMANCE)
 endif()
 find_package(Qt6 6.12 REQUIRED COMPONENTS ${_caret_qt_components} PATHS "${QT_STAGING}"
                                           NO_DEFAULT_PATH)
-if(CARET_ENABLE_APP
-   AND UNIX
-   AND NOT APPLE)
-  find_package(PkgConfig REQUIRED)
-  pkg_check_modules(Fontconfig REQUIRED IMPORTED_TARGET fontconfig)
+if(CARET_ENABLE_APP)
+  if(NOT EXISTS "${CARET_FFI_INCLUDE_DIR}/caret_ffi.h"
+     OR NOT EXISTS "${CARET_FFI_STATIC_LIB}"
+     OR IS_DIRECTORY "${CARET_FFI_STATIC_LIB}")
+    message(
+      FATAL_ERROR
+        "CARET_ENABLE_APP requires CARET_FFI_INCLUDE_DIR/caret_ffi.h and CARET_FFI_STATIC_LIB; build via Cargo"
+    )
+  endif()
+
+  # Rust 静态库的系统依赖随链接接口传给桌面程序和测试程序。
+  add_library(caret_ffi STATIC IMPORTED)
+  set_target_properties(caret_ffi PROPERTIES IMPORTED_LOCATION "${CARET_FFI_STATIC_LIB}")
+  if(UNIX)
+    find_package(Threads REQUIRED)
+    target_link_libraries(caret_ffi INTERFACE Threads::Threads ${CMAKE_DL_LIBS})
+    if(NOT APPLE)
+      find_package(PkgConfig REQUIRED)
+      pkg_check_modules(Fontconfig REQUIRED IMPORTED_TARGET fontconfig)
+      target_link_libraries(caret_ffi INTERFACE PkgConfig::Fontconfig)
+    endif()
+  elseif(WIN32)
+    # Rust 标准库依赖 WaitOnAddress 和 WakeByAddress*。
+    target_link_libraries(caret_ffi INTERFACE ws2_32 userenv ntdll synchronization)
+  endif()
 endif()
 qt_standard_project_setup()
 qt_policy(SET QTP0001 NEW)
@@ -93,17 +113,9 @@ add_subdirectory(viewmodels)
 add_subdirectory("${CMAKE_CURRENT_SOURCE_DIR}/../qml" qml)
 
 if(CARET_ENABLE_APP)
-  if(NOT EXISTS "${CARET_FFI_INCLUDE_DIR}/caret_ffi.h"
-     OR NOT EXISTS "${CARET_FFI_STATIC_LIB}"
-     OR IS_DIRECTORY "${CARET_FFI_STATIC_LIB}")
-    message(
-      FATAL_ERROR
-        "CARET_ENABLE_APP requires CARET_FFI_INCLUDE_DIR/caret_ffi.h and CARET_FFI_STATIC_LIB; build via Cargo"
-    )
-  endif()
   target_compile_definitions(caret_viewmodels PRIVATE CARET_ENABLE_APP=1)
   target_include_directories(caret_viewmodels PRIVATE "${CARET_FFI_INCLUDE_DIR}")
-  target_link_libraries(caret_viewmodels PRIVATE "${CARET_FFI_STATIC_LIB}")
+  target_link_libraries(caret_viewmodels PRIVATE caret_ffi)
   add_subdirectory(app)
 endif()
 

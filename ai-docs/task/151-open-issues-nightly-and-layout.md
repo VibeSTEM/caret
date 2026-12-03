@@ -51,4 +51,10 @@
 
 对照分片结果、桌面链接及长文档编辑协议，按行为撤回对应变更。Nightly 未完成时保留最后一套实测权重。背景任务的取消、发布与输入法交互都需要在回退时复验。
 
-远程验收仍需 Windows 链接、12 个 Miri 分片全部成功与实测权重导入、三个 Rust CPU 分片的新墙钟，以及托管 CI 摘要。当前工作在专用分支的本地工作区。
+## 远端复验
+
+- [PR #243](https://github.com/VibeSTEM/caret/pull/243) 的首轮 Nightly 中，Windows workspace 和 ASan 在链接 `caret_shell_load_test.exe` 时均缺少 `WaitOnAddress` / `WakeByAddress*`。将平台库放到 `caret_ffi` 导入目标的链接接口，由桌面、ViewModel 和测试程序共同使用。领域检查与完整差异复审通过。[Windows workspace 日志](https://github.com/VibeSTEM/caret/actions/runs/47108413825/job/144260310222) · [Windows ASan 日志](https://github.com/VibeSTEM/caret/actions/runs/47108413825/job/144260310264)
+- 同轮三个 Rust CPU 分片作业墙钟分别为 5 分 47 秒、6 分 31 秒和 7 分 15 秒，全部通过。三片时间差由原来的约 2 分 18 秒降为 1 分 28 秒。
+- [PR CI 的 Miri 烟测](https://github.com/VibeSTEM/caret/actions/runs/47108391799/job/144260713330) 通过，日志发出 `main` 最新 Nightly 的失败 warning，并链接到对应运行。
+- 共享链接接口改动在 macOS 通过 20 个 CTest 目标、`cargo lint layering --no-build --check` 和 `cargo format --check`。
+- Windows 链接、完整 12 个 Miri 分片及实测权重刷新仍待复验。
