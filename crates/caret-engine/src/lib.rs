@@ -31,7 +31,7 @@ pub use editing::{
 };
 pub use layout::{
     DocumentLayoutError, DocumentLayoutRuntime, DocumentLayoutService, DocumentLayoutSnapshot,
-    FragmentHost, LaidOutParagraph, MathTextVerticalTarget, MathTreeVerticalTarget,
+    FontCatalog, FragmentHost, LaidOutParagraph, MathTextVerticalTarget, MathTreeVerticalTarget,
     PageCaretGeometry, PageCellHitRegion, PageEnvironmentRange, PageHit, PageLayoutSnapshot,
     PageMathStructureHit, PageMathTextDragStop, PageMathTextHit, PageMathTreeDragStop,
     PageSelectionRect, TextLayoutDiagnostic,

@@ -2221,6 +2221,328 @@ fn equal_line_heights_reuse_pages_and_match_a_full_layout() -> Result<(), Box<dy
 }
 
 #[test]
+fn incremental_reuse_updates_diagnostics_in_a_mixed_document()
+-> Result<(), Box<dyn std::error::Error>> {
+    let changed = paragraph("before \u{10ffff}");
+    let changed_id = changed.id.clone();
+    let unchanged = paragraph("unaffected \u{10ffff}");
+    let equation_id = NodeId::generate();
+    let mut math_tree = empty_math_tree();
+    math_tree.root.content = vec![caret_doc::MathContent::Text(TextFlow {
+        runs: vec![Run {
+            text: "formula \u{10ffff}".to_owned(),
+            language: None,
+            props: BTreeMap::new(),
+        }],
+    })];
+    let equation = Block::Equation(Equation {
+        id: equation_id.clone(),
+        math_tree,
+    });
+    let mut document = Document::blank();
+    document.body = vec![
+        Block::Paragraph(changed).into(),
+        Block::Paragraph(unchanged).into(),
+        equation.into(),
+    ];
+    let mut session = Session::new(document)?;
+    let mut service = DocumentLayoutService::new();
+    let mut catalog = test_system_font_catalog();
+    let base_style = ShapingStyle::new(1200);
+    let previous = service.layout_session(&session, &mut catalog, &base_style)?;
+    assert!(
+        previous
+            .text_diagnostics
+            .iter()
+            .any(|diagnostic| diagnostic.node_id == changed_id)
+    );
+    assert!(
+        previous
+            .text_diagnostics
+            .iter()
+            .any(|diagnostic| diagnostic.node_id == equation_id)
+    );
+    let anchor = Pos {
+        story: StoryId::Body,
+        paragraph_id: changed_id.clone(),
+        offset: "before ".len(),
+        affinity: Affinity::Downstream,
+    };
+    let focus = Pos {
+        offset: anchor.offset + '\u{10ffff}'.len_utf8(),
+        ..anchor.clone()
+    };
+    session.run(Command::SetSelection(Some(Selection { anchor, focus })))?;
+    session.run(Command::InsertText("x".to_owned()))?;
+
+    let incremental = service.layout_session_reusing(
+        &session,
+        &previous,
+        &changed_id,
+        &mut catalog,
+        &base_style,
+    )?;
+    let fresh = service.layout_session(&session, &mut catalog, &base_style)?;
+    assert!(std::sync::Arc::ptr_eq(&previous.pages, &incremental.pages));
+    assert_eq!(incremental.text_diagnostics, fresh.text_diagnostics);
+    assert!(
+        !incremental
+            .text_diagnostics
+            .iter()
+            .any(|diagnostic| diagnostic.node_id == changed_id)
+    );
+    assert!(
+        incremental
+            .text_diagnostics
+            .iter()
+            .any(|diagnostic| diagnostic.node_id == equation_id)
+    );
+    assert_eq!(
+        crate::DocumentLayoutView::from(&incremental),
+        crate::DocumentLayoutView::from(&fresh)
+    );
+    Ok(())
+}
+
+#[test]
+fn mixed_document_reflow_falls_back_and_preserves_formula_diagnostics()
+-> Result<(), Box<dyn std::error::Error>> {
+    let changed = paragraph(&"long paragraph ".repeat(80));
+    let changed_id = changed.id.clone();
+    let equation_id = NodeId::generate();
+    let mut math_tree = empty_math_tree();
+    math_tree.root.content = vec![caret_doc::MathContent::Text(TextFlow {
+        runs: vec![Run {
+            text: "formula \u{10ffff}".to_owned(),
+            language: None,
+            props: BTreeMap::new(),
+        }],
+    })];
+    let mut document = Document::blank();
+    document.body = vec![
+        Block::Paragraph(changed).into(),
+        Block::Equation(Equation {
+            id: equation_id.clone(),
+            math_tree,
+        })
+        .into(),
+        Block::Paragraph(paragraph("trailing text")).into(),
+    ];
+    let mut session = Session::new(document)?;
+    let mut service = DocumentLayoutService::new();
+    let mut catalog = test_system_font_catalog();
+    let style = ShapingStyle::new(1200);
+    let previous = service.layout_session(&session, &mut catalog, &style)?;
+    let position = Pos {
+        story: StoryId::Body,
+        paragraph_id: changed_id.clone(),
+        offset: 20,
+        affinity: Affinity::Downstream,
+    };
+    session.run(Command::SetSelection(Some(Selection {
+        anchor: position.clone(),
+        focus: position,
+    })))?;
+    session.run(Command::InsertSoftBreak)?;
+
+    assert!(
+        service
+            .reuse_single_paragraph_layout(&session, &previous, &changed_id, &mut catalog, &style)?
+            .is_none()
+    );
+    let incremental =
+        service.layout_session_reusing(&session, &previous, &changed_id, &mut catalog, &style)?;
+    let fresh = service.layout_session(&session, &mut catalog, &style)?;
+    assert_eq!(
+        crate::DocumentLayoutView::from(&incremental),
+        crate::DocumentLayoutView::from(&fresh)
+    );
+    assert_ne!(
+        laid_out_paragraph(&previous, &changed_id)
+            .layout
+            .paragraph
+            .lines
+            .len(),
+        laid_out_paragraph(&incremental, &changed_id)
+            .layout
+            .paragraph
+            .lines
+            .len()
+    );
+    assert!(incremental.math_blocks.contains_key(&equation_id));
+    assert_eq!(incremental.text_diagnostics, fresh.text_diagnostics);
+    Ok(())
+}
+
+#[test]
+fn text_suffix_reflow_preserves_a_formula_prefix_and_matches_cold_layout()
+-> Result<(), Box<dyn std::error::Error>> {
+    let equation_id = NodeId::generate();
+    let table_id = NodeId::generate();
+    let table_math_id = NodeId::generate();
+    let mut document = Document::blank();
+    document.body.clear();
+    let mut changed_id = None;
+    for index in 0..256 {
+        if index == 0 {
+            document.body.push(
+                Block::Table(Table {
+                    alignment_ranges: Vec::new(),
+                    id: table_id.clone(),
+                    rows: vec![TableRow {
+                        id: NodeId::generate(),
+                        cells: vec![TableCell {
+                            id: NodeId::generate(),
+                            alignment: None,
+                            blocks: vec![
+                                Block::Paragraph(paragraph("table lead")).into(),
+                                Block::Equation(Equation {
+                                    id: table_math_id.clone(),
+                                    math_tree: empty_math_tree(),
+                                })
+                                .into(),
+                            ],
+                        }],
+                    }],
+                })
+                .into(),
+            );
+        }
+        if index == 8 {
+            document.body.push(
+                Block::Equation(Equation {
+                    id: equation_id.clone(),
+                    math_tree: empty_math_tree(),
+                })
+                .into(),
+            );
+        }
+        let item = if index == 208 {
+            let item = paragraph(&"long paragraph ".repeat(80));
+            changed_id = Some(item.id.clone());
+            item
+        } else {
+            paragraph(&format!(
+                "Paragraph {index} provides a stable page prefix with enough words to paginate."
+            ))
+        };
+        document.body.push(Block::Paragraph(item).into());
+    }
+    let changed_id = changed_id.ok_or("changed paragraph fixture is missing")?;
+    let mut session = Session::new(document)?;
+    let mut service = DocumentLayoutService::new();
+    let mut catalog = test_system_font_catalog();
+    let style = ShapingStyle::new(1200);
+    let previous = service.layout_session(&session, &mut catalog, &style)?;
+    assert!(!previous.pages[0].table_cell_hit_regions.is_empty());
+    assert!(!previous.pages[0].table_math_placements.is_empty());
+    let formula_page = previous
+        .pages
+        .iter()
+        .position(|page| {
+            page.layout
+                .math_fragments
+                .iter()
+                .any(|fragment| fragment.math_id == equation_id)
+        })
+        .ok_or("equation page is missing")?;
+    let position = Pos {
+        story: StoryId::Body,
+        paragraph_id: changed_id.clone(),
+        offset: 20,
+        affinity: Affinity::Downstream,
+    };
+    session.run(Command::SetSelection(Some(Selection {
+        anchor: position.clone(),
+        focus: position,
+    })))?;
+    session.run(Command::InsertSoftBreak)?;
+
+    let fast_path = service
+        .reuse_single_paragraph_layout(&session, &previous, &changed_id, &mut catalog, &style)?
+        .ok_or("safe formula-prefix suffix should use bounded repagination")?;
+    let fresh = service.layout_session(&session, &mut catalog, &style)?;
+    assert_eq!(
+        crate::DocumentLayoutView::from(&fast_path),
+        crate::DocumentLayoutView::from(&fresh)
+    );
+    let incremental =
+        service.layout_session_reusing(&session, &previous, &changed_id, &mut catalog, &style)?;
+    assert_eq!(
+        crate::DocumentLayoutView::from(&incremental),
+        crate::DocumentLayoutView::from(&fresh)
+    );
+    let projection_summary = |snapshot: &super::DocumentLayoutSnapshot| {
+        snapshot
+            .math_page_projections()
+            .iter()
+            .map(|projection| {
+                (
+                    projection.math_id.clone(),
+                    projection.page_index,
+                    projection.object_x_pt,
+                    projection.baseline_y_pt,
+                    projection.caret_line_top_pt,
+                    projection.caret_baseline_y_pt,
+                    projection.caret_height_pt,
+                    projection.clip_y_pt,
+                    projection.clip_x_pt,
+                    projection
+                        .row_clips
+                        .iter()
+                        .map(|clip| (clip.row_id.clone(), clip.y0_pt, clip.y1_pt))
+                        .collect::<Vec<_>>(),
+                    projection
+                        .row_baselines
+                        .iter()
+                        .map(|baseline| baseline.baseline_y_pt)
+                        .collect::<Vec<_>>(),
+                )
+            })
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(projection_summary(&incremental), projection_summary(&fresh));
+    assert!(incremental.pages.len() >= previous.pages.len());
+    assert_eq!(
+        incremental.pages[formula_page],
+        previous.pages[formula_page]
+    );
+    assert!(incremental.pages.iter().skip(formula_page + 1).all(|page| {
+        page.table_cell_hit_regions.is_empty() && page.table_math_placements.is_empty()
+    }));
+    assert!(std::sync::Arc::ptr_eq(
+        previous
+            .math_blocks
+            .get(&equation_id)
+            .ok_or("equation layout is missing")?,
+        incremental
+            .math_blocks
+            .get(&equation_id)
+            .ok_or("incremental equation layout is missing")?
+    ));
+
+    session.run(Command::Undo)?;
+    let shrunk = service
+        .reuse_single_paragraph_layout(&session, &incremental, &changed_id, &mut catalog, &style)?
+        .ok_or("safe formula-prefix shrink should use bounded repagination")?;
+    let fresh_shrunk = service.layout_session(&session, &mut catalog, &style)?;
+    assert_eq!(
+        crate::DocumentLayoutView::from(&shrunk),
+        crate::DocumentLayoutView::from(&fresh_shrunk)
+    );
+    assert!(shrunk.pages.len() <= incremental.pages.len());
+    assert!(!std::sync::Arc::ptr_eq(
+        &laid_out_paragraph(&incremental, &changed_id).layout,
+        &laid_out_paragraph(&shrunk, &changed_id).layout
+    ));
+    assert_eq!(
+        projection_summary(&shrunk),
+        projection_summary(&fresh_shrunk)
+    );
+    Ok(())
+}
+
+#[test]
 fn changed_line_count_restarts_pagination_and_preserves_the_aligned_suffix()
 -> Result<(), Box<dyn std::error::Error>> {
     let mut document = Document::blank();
@@ -2344,6 +2666,57 @@ fn stale_snapshot_after_multiple_edits_is_not_reused_for_a_single_changed_paragr
         &laid_out_paragraph(&previous, &second_id).layout,
         &laid_out_paragraph(&snapshot, &second_id).layout,
     ));
+}
+
+#[test]
+fn all_paragraph_reuse_invalidates_rolled_back_same_id_content()
+-> Result<(), Box<dyn std::error::Error>> {
+    let changed = paragraph("paragraph before history edit");
+    let changed_id = changed.id.clone();
+    let unchanged = paragraph("unaffected paragraph");
+    let unchanged_id = unchanged.id.clone();
+    let mut document = Document::blank();
+    document.body = vec![
+        Block::Paragraph(changed).into(),
+        Block::Paragraph(unchanged).into(),
+    ];
+    let mut session = Session::new(document)?;
+    let mut service = DocumentLayoutService::new();
+    let mut catalog = test_system_font_catalog();
+    let style = ShapingStyle::new(1200);
+    let before = service.layout_session(&session, &mut catalog, &style)?;
+    let offset = "paragraph before history edit".len();
+    let position = Pos {
+        story: StoryId::Body,
+        paragraph_id: changed_id.clone(),
+        offset,
+        affinity: Affinity::Downstream,
+    };
+    session.run(Command::SetSelection(Some(Selection {
+        anchor: position.clone(),
+        focus: position,
+    })))?;
+    session.run(Command::InsertText(" changed".to_owned()))?;
+    let edited =
+        service.layout_session_reusing_all_paragraphs(&session, &before, &mut catalog, &style)?;
+
+    session.run(Command::Undo)?;
+    let restored =
+        service.layout_session_reusing_all_paragraphs(&session, &edited, &mut catalog, &style)?;
+    let fresh = service.layout_session(&session, &mut catalog, &style)?;
+    assert_eq!(
+        crate::DocumentLayoutView::from(&restored),
+        crate::DocumentLayoutView::from(&fresh)
+    );
+    assert!(!std::sync::Arc::ptr_eq(
+        &laid_out_paragraph(&edited, &changed_id).layout,
+        &laid_out_paragraph(&restored, &changed_id).layout
+    ));
+    assert!(std::sync::Arc::ptr_eq(
+        &laid_out_paragraph(&before, &unchanged_id).layout,
+        &laid_out_paragraph(&restored, &unchanged_id).layout
+    ));
+    Ok(())
 }
 
 #[test]

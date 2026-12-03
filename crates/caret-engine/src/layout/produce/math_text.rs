@@ -506,13 +506,16 @@ pub(super) fn collect_text_layout_diagnostics(
                 detail: diagnostic.detail.clone(),
             })
     }));
+    sort_text_layout_diagnostics(&mut diagnostics);
+    diagnostics
+}
+
+pub(super) fn sort_text_layout_diagnostics(diagnostics: &mut [TextLayoutDiagnostic]) {
     diagnostics.sort_by(|left, right| {
         left.node_id
-            .to_string()
-            .cmp(&right.node_id.to_string())
+            .cmp(&right.node_id)
             .then_with(|| left.node_kind.cmp(right.node_kind))
             .then_with(|| left.code.cmp(right.code))
             .then_with(|| left.detail.cmp(&right.detail))
     });
-    diagnostics
 }

@@ -8,7 +8,13 @@ Rust suite 只测 CPU：文档模型、Unicode 文本、字体回退、Parley �
 
 `document_history_save_criterion` 使用相同语料的前 500 段（100,000 个正文 Unicode 字符）和全部 5,000 段（1,000,000 个正文 Unicode 字符），分别测撤销、重做和 `.cdoc` 保存快照序列化。会话打开、光标定位和编辑状态准备在 Criterion 计时区间外；撤销/重做计时包含 Rust 布局更新及 UI 快照生成，不包含 Qt 渲染或磁盘 I/O。该基准用于比较 history 操作规模，不设置吞吐量，因为每次只撤销或重做一项编辑。
 
+该基准另含 `rust/history_save/structural_block_range/undo_equation_from_256_paragraphs`。在 256 段正文中删除并撤销一个 Equation `BlockRange`，计时含 Session 历史撤销和按撤销效果选择布局更新，文档、字体目录、删除态布局和撤销状态准备均在计时外。此组测 Rust Engine 快照更新，不含 DocumentView JSON、Qt 或绘制。2026-12-03 macOS Darwin 27.2 arm64、`rustc 1.100.0`、Criterion release、10 样本、1 秒 warm-up/measurement 下，原完整布局区间为 19.573–25.197 ms（估计均值 22.184 ms）。补丁复用未变段落后的区间为 0.853–1.649 ms（估计均值 1.161 ms，Criterion 比较 p < 0.05，约减少 94.8%）。CPU 型号未读取。数据来自同一台机器对同一结构场景的单次对照。
+
 `document_open_delete_criterion` 仅为完整文档解码和打开准备报告按实际 Unicode 字符数计算的 Criterion throughput；单字素删除独立分组，不标注整篇吞吐量。若设置 `CARET_PERF_CDOC`，基准会记录实际文件字节数和可见文本 Unicode 字符数，结果不能按默认一百万字符语料解读。
+
+大/小字体目录的布局对照由现有打开基准直接运行。设置 `CARET_PERF_OPEN_ONCE=complete`、`CARET_PERF_FONT_COMPARE=1`、`CARET_PERF_FONT_DIR=<font-directory>` 和 `CARET_PERF_FONT_SMALL_LIMIT=16` 后，运行 `cargo bench --locked -p caret-app --bench document_open_delete_criterion -- --noplot`。基准递归收集并排序目录中的 TTF/OTF/TTC/OTC 文件，以均匀间隔路径确定小子集，并在同一进程和同一 `.cdoc` 上按 full→small 和 small→full 顺序各测一次。每次报告选中文件数、Fontique 唯一字体面数、加载目录耗时、完整打开的 `first_ms` / `total_ms` 及缺字诊断数和代码分布。在多个进程或构建版本间比较时，可用 `CARET_PERF_CDOC` 指定同一个输入文件。
+
+在 PowerShell 中可运行 `$env:CARET_PERF_OPEN_ONCE='complete'; $env:CARET_PERF_FONT_COMPARE='1'; $env:CARET_PERF_FONT_DIR="$env:WINDIR\Fonts"; $env:CARET_PERF_FONT_SMALL_LIMIT='16'; cargo bench --locked -p caret-app --bench document_open_delete_criterion -- --noplot`。macOS 和 Linux 分别将 `CARET_PERF_FONT_DIR` 设为适合的字体目录。显式目录通过 Fontique 非系统集合加载，用于比较字体目录规模对文档打开和排版的影响。CoreText 和 Fontconfig 系统回退各自需要平台采样。
 
 `document_view_input_criterion` 还测量在 100,499 个 Unicode 字符、500 段的多语言文档中，对中间段选区执行 `\underline` 命令并生成更新快照的耗时。文档构建和段落选择在计时区间外；命令行 begin/type/accept、Rust 格式事务、布局更新和快照生成在计时区间内。它不包含字体栅格化、Qt 场景图更新或 GPU 呈现。2026-10-30 macOS arm64 release 本机 10 样本的 Criterion 回归斜率估计为 1.5899 ms，95% 置信区间为 1.5742–1.6245 ms；这是当前实现的单次测量，没有历史对照组，因此不据此声称性能提升。
 

@@ -1,8 +1,15 @@
-//! 测量 10 万与 100 万字符文档的撤销、重做和保存快照。
+//! 测量长文档的撤销、重做、结构历史排版与保存快照。
 
 use caret_app::document_session::DocumentSessionService;
-use caret_doc::{Block, CdocFile, Document, NodeId, Paragraph, ParagraphContent, Run, TextFlow};
-use criterion::{Criterion, criterion_group, criterion_main};
+use caret_doc::{
+    Block, CdocFile, Document, Equation, MathFlow, MathTree, NodeId, Paragraph, ParagraphContent,
+    Run, TextFlow,
+};
+use caret_engine::{
+    Command, Direction, DocumentLayoutRuntime, DocumentRangeEndpoint, Session, StructureSelection,
+    VisualAffinity,
+};
+use criterion::{BatchSize, Criterion, criterion_group, criterion_main};
 use std::collections::BTreeMap;
 use std::hint::black_box;
 use std::path::PathBuf;
@@ -208,9 +215,119 @@ fn benchmark_size(criterion: &mut Criterion, paragraph_count: usize, size_label:
     group.finish();
 }
 
+fn structural_undo_document() -> (Document, NodeId) {
+    let mut document = Document::blank();
+    let mut blocks = Vec::with_capacity(257);
+    for index in 0..256 {
+        let mut paragraph = Paragraph::empty(NodeId::generate());
+        paragraph.inlines = vec![text_flow(Run {
+            text: format!(
+                "Structural history benchmark paragraph {index}: stable text to shape and paginate."
+            ),
+            language: Some("en-US".to_owned()),
+            props: BTreeMap::new(),
+        })];
+        blocks.push(Block::Paragraph(paragraph));
+    }
+    let equation_id = NodeId::generate();
+    blocks.insert(
+        blocks.len() / 2,
+        Block::Equation(Equation {
+            id: equation_id.clone(),
+            math_tree: MathTree {
+                schema_version: caret_doc::MATH_TREE_SCHEMA_VERSION,
+                root: MathFlow {
+                    id: NodeId::generate(),
+                    content: Vec::new(),
+                },
+            },
+        }),
+    );
+    document.body = blocks.into_iter().map(std::sync::Arc::new).collect();
+    (document, equation_id)
+}
+
+struct StructuralUndoFixture {
+    session: Session,
+    layout: DocumentLayoutRuntime,
+    deleted_snapshot: caret_engine::DocumentLayoutSnapshot,
+}
+
+fn prepare_structural_undo(document: &Document, equation_id: &NodeId) -> StructuralUndoFixture {
+    let mut session = Session::new(document.clone())
+        .unwrap_or_else(|error| panic!("无法创建结构撤销基准会话：{error}"));
+    let mut layout = DocumentLayoutRuntime::new_system()
+        .unwrap_or_else(|error| panic!("无法创建结构撤销布局运行时：{error}"));
+    let initial = layout
+        .layout_session(&session)
+        .unwrap_or_else(|error| panic!("无法排版结构撤销基准文档：{error}"));
+    session
+        .set_pointer_structure_selection(
+            StructureSelection {
+                anchor: DocumentRangeEndpoint::BlockEdge {
+                    block_id: equation_id.clone(),
+                    side: Direction::Backward,
+                },
+                focus: DocumentRangeEndpoint::BlockEdge {
+                    block_id: equation_id.clone(),
+                    side: Direction::Forward,
+                },
+            },
+            VisualAffinity::Downstream,
+            VisualAffinity::Downstream,
+        )
+        .unwrap_or_else(|error| panic!("无法选择显示公式：{error}"));
+    session
+        .run(Command::Delete(Direction::Backward))
+        .unwrap_or_else(|error| panic!("无法删除显示公式：{error}"));
+    let deleted_snapshot = layout
+        .layout_session_reusing_all_paragraphs(&session, &initial)
+        .unwrap_or_else(|error| panic!("无法排版公式删除状态：{error}"));
+    StructuralUndoFixture {
+        session,
+        layout,
+        deleted_snapshot,
+    }
+}
+
+fn benchmark_structural_undo(criterion: &mut Criterion) {
+    let (document, equation_id) = structural_undo_document();
+    let mut group = criterion.benchmark_group("rust/history_save/structural_block_range");
+    group.bench_function("undo_equation_from_256_paragraphs", |bencher| {
+        bencher.iter_batched(
+            || prepare_structural_undo(&document, &equation_id),
+            |mut fixture| {
+                let effect = fixture
+                    .session
+                    .run(Command::Undo)
+                    .unwrap_or_else(|error| panic!("结构撤销失败：{error}"));
+                let snapshot =
+                    if effect.reuse_shaped_paragraphs && effect.changed_paragraph_id.is_none() {
+                        fixture
+                            .layout
+                            .layout_session_reusing_all_paragraphs(
+                                &fixture.session,
+                                &fixture.deleted_snapshot,
+                            )
+                            .unwrap_or_else(|error| panic!("结构撤销复用排版失败：{error}"))
+                    } else {
+                        fixture
+                            .layout
+                            .layout_session(&fixture.session)
+                            .unwrap_or_else(|error| panic!("结构撤销完整排版失败：{error}"))
+                    };
+                black_box(snapshot.pages.len());
+            },
+            BatchSize::SmallInput,
+        )
+    });
+    group.finish();
+}
+
 fn benchmark_history_and_save(criterion: &mut Criterion) {
     benchmark_size(criterion, 500, "100k_chars");
     benchmark_size(criterion, 5_000, "1m_chars");
+    benchmark_structural_undo(criterion);
 }
 
 criterion_group!(benches, benchmark_history_and_save);

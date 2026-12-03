@@ -1,11 +1,12 @@
 //! 测量百万字符 `.cdoc` 的打开准备和单字素删除。
 
-use caret_app::document_session::DocumentSessionService;
+use caret_app::document_session::{DocumentSessionService, OpenLayoutPoll};
 use caret_app::document_storage::DocumentStorage;
 use caret_doc::{
     Block, CdocFile, Document, NodeId, OpenedDocument, Paragraph, ParagraphContent, Run, TextFlow,
     open,
 };
+use caret_engine::{DocumentLayoutRuntime, FontCatalog};
 use criterion::{Criterion, Throughput, criterion_group, criterion_main};
 use std::collections::BTreeMap;
 use std::hint::black_box;
@@ -17,6 +18,10 @@ const NOVEL_SOURCE: &str = include_str!("../../fixtures/novel-1m-multilingual.tx
 const PARAGRAPH_LANGUAGES: [&str; 7] =
     ["zh-Hans", "en-US", "fr-FR", "ar", "ru-RU", "el-GR", "ja-JP"];
 const PROFILE_DOCUMENT_ENV: &str = "CARET_PERF_CDOC";
+const PROFILE_ONCE_ENV: &str = "CARET_PERF_OPEN_ONCE";
+const FONT_DIRECTORY_ENV: &str = "CARET_PERF_FONT_DIR";
+const FONT_SMALL_LIMIT_ENV: &str = "CARET_PERF_FONT_SMALL_LIMIT";
+const FONT_COMPARE_ENV: &str = "CARET_PERF_FONT_COMPARE";
 
 struct BenchmarkDocument {
     path: PathBuf,
@@ -140,6 +145,188 @@ fn place_caret_after_first_grapheme(
     grapheme
 }
 
+fn measure_open_once(document: &BenchmarkDocument, mode: &str) {
+    if mode == "complete" && std::env::var_os(FONT_COMPARE_ENV).is_some() {
+        let directory = std::env::var_os(FONT_DIRECTORY_ENV)
+            .map(PathBuf::from)
+            .unwrap_or_else(|| panic!("{FONT_COMPARE_ENV} requires {FONT_DIRECTORY_ENV}"));
+        let small_limit = std::env::var(FONT_SMALL_LIMIT_ENV)
+            .unwrap_or_else(|_| panic!("{FONT_COMPARE_ENV} requires {FONT_SMALL_LIMIT_ENV}"))
+            .parse::<usize>()
+            .unwrap_or_else(|_| panic!("{FONT_SMALL_LIMIT_ENV} must be a positive integer"));
+        let all_fonts = font_files(&directory);
+        assert!(small_limit > 0, "{FONT_SMALL_LIMIT_ENV} must be positive");
+        assert!(
+            small_limit < all_fonts.len(),
+            "small font subset must be smaller than the full directory ({} files)",
+            all_fonts.len()
+        );
+        let small_fonts = deterministic_subset(&all_fonts, small_limit);
+        eprintln!(
+            "font_comparison directory={} small_limit={} selection=evenly_spaced_sorted_paths",
+            directory.display(),
+            small_limit
+        );
+        let profiles = [
+            ("full", all_fonts.as_slice()),
+            ("small", small_fonts.as_slice()),
+        ];
+        for (round, reverse) in [false, true].into_iter().enumerate() {
+            for index in 0..profiles.len() {
+                let (name, paths) = profiles[(index + usize::from(reverse)) % profiles.len()];
+                eprintln!("comparison_round={} profile={name}", round + 1);
+                measure_open_with_catalog(document, mode, name, paths);
+            }
+        }
+        return;
+    }
+    measure_open_once_with_runtime(document, mode, "system", None, None);
+}
+
+fn measure_open_with_catalog(
+    document: &BenchmarkDocument,
+    mode: &str,
+    profile: &str,
+    font_paths: &[PathBuf],
+) {
+    let catalog_start = Instant::now();
+    let mut catalog = FontCatalog::from_paths(font_paths)
+        .unwrap_or_else(|error| panic!("无法加载 {profile} 字体目录：{error}"));
+    let catalog_elapsed = catalog_start.elapsed();
+    eprintln!(
+        "profile={profile} font_files={} font_faces={} font_families={} catalog_ms={:.3}",
+        font_paths.len(),
+        catalog.face_count(),
+        catalog.families().len(),
+        catalog_elapsed.as_secs_f64() * 1000.0
+    );
+    let runtime = DocumentLayoutRuntime::with_catalog(catalog);
+    measure_open_once_with_runtime(
+        document,
+        mode,
+        profile,
+        Some(runtime),
+        Some(catalog_elapsed),
+    );
+}
+
+fn measure_open_once_with_runtime(
+    document: &BenchmarkDocument,
+    mode: &str,
+    profile: &str,
+    runtime: Option<DocumentLayoutRuntime>,
+    catalog_elapsed: Option<Duration>,
+) {
+    let start = Instant::now();
+    let bytes = DocumentStorage
+        .read_file_bytes(&document.path)
+        .unwrap_or_else(|error| panic!("读取性能文档失败：{error}"));
+    let (mut session, first) = match runtime {
+        Some(runtime) => DocumentSessionService::prepare_open_frames_with_layout(
+            &bytes,
+            &document.path,
+            1,
+            runtime,
+        )
+        .unwrap_or_else(|error| panic!("使用 {profile} 字体目录打开失败：{error}")),
+        None => DocumentSessionService::prepare_open_frames(&bytes, &document.path, 1)
+            .unwrap_or_else(|error| panic!("打开性能文档失败：{error}")),
+    };
+    let mut completed_metadata = None;
+    let first_elapsed = start.elapsed();
+    let (pages, edit_elapsed) = match mode {
+        "complete" => {
+            let mut pages = first.pages.len();
+            if first.has_more_pages {
+                loop {
+                    match session
+                        .view_mut()
+                        .poll_open_layout()
+                        .unwrap_or_else(|error| panic!("后台补页失败：{error}"))
+                    {
+                        OpenLayoutPoll::Complete(frames) => {
+                            pages = frames.pages.len();
+                            completed_metadata = Some(frames.metadata);
+                            break;
+                        }
+                        OpenLayoutPoll::Pending => std::thread::sleep(Duration::from_millis(1)),
+                        OpenLayoutPoll::Idle => panic!("首屏发布后的补页任务意外失效"),
+                    }
+                }
+            }
+            (pages, None)
+        }
+        "edit" => {
+            let edit_start = Instant::now();
+            let response = session
+                .view_mut()
+                .insert_text_json("x".to_owned())
+                .unwrap_or_else(|error| panic!("编辑首段失败：{error}"));
+            black_box(response.len());
+            (first.pages.len(), Some(edit_start.elapsed()))
+        }
+        _ => panic!("{PROFILE_ONCE_ENV} 必须为 complete 或 edit"),
+    };
+    let total_elapsed = start.elapsed();
+    let metadata = completed_metadata.as_deref().unwrap_or(&first.metadata);
+    let snapshot: serde_json::Value = ciborium::de::from_reader(metadata)
+        .unwrap_or_else(|error| panic!("解析 {profile} 布局元数据失败：{error}"));
+    let mut diagnostic_counts = std::collections::BTreeMap::<String, usize>::new();
+    if let Some(diagnostics) = snapshot["textDiagnostics"].as_array() {
+        for diagnostic in diagnostics {
+            if let Some(code) = diagnostic["code"].as_str() {
+                *diagnostic_counts.entry(code.to_owned()).or_default() += 1;
+            }
+        }
+    }
+    eprintln!(
+        "profile={profile} catalog_ms={catalog_elapsed:?} first_ms={:.3}, total_ms={:.3}, pages={pages}, progressive={}, text_diagnostics={}, diagnostic_codes={diagnostic_counts:?}, edit_time={edit_elapsed:?}",
+        first_elapsed.as_secs_f64() * 1000.0,
+        total_elapsed.as_secs_f64() * 1000.0,
+        first.has_more_pages,
+        diagnostic_counts.values().sum::<usize>(),
+    );
+}
+
+fn font_files(directory: &Path) -> Vec<PathBuf> {
+    let mut pending = vec![directory.to_path_buf()];
+    let mut paths = Vec::new();
+    while let Some(path) = pending.pop() {
+        let entries = std::fs::read_dir(&path)
+            .unwrap_or_else(|error| panic!("无法枚举字体路径 {}：{error}", path.display()));
+        for entry in entries {
+            let entry = entry.unwrap_or_else(|error| panic!("无法读取字体目录项：{error}"));
+            let path = entry.path();
+            if path.is_dir() {
+                pending.push(path);
+            } else if is_font_file(&path) {
+                paths.push(path);
+            }
+        }
+    }
+    paths.sort();
+    paths.dedup();
+    assert!(!paths.is_empty(), "字体目录中没有受支持的字体文件");
+    paths
+}
+
+fn is_font_file(path: &Path) -> bool {
+    path.extension()
+        .and_then(|extension| extension.to_str())
+        .is_some_and(|extension| {
+            matches!(
+                extension.to_ascii_lowercase().as_str(),
+                "ttf" | "otf" | "ttc" | "otc"
+            )
+        })
+}
+
+fn deterministic_subset(paths: &[PathBuf], limit: usize) -> Vec<PathBuf> {
+    (0..limit)
+        .map(|index| paths[index * paths.len() / limit].clone())
+        .collect()
+}
+
 fn document_character_count(blocks: &[std::sync::Arc<Block>]) -> usize {
     blocks
         .iter()
@@ -179,6 +366,10 @@ fn inline_character_count(inline: &ParagraphContent) -> usize {
 
 fn benchmark_open_and_delete(criterion: &mut Criterion) {
     let document = BenchmarkDocument::load();
+    if let Ok(mode) = std::env::var(PROFILE_ONCE_ENV) {
+        measure_open_once(&document, &mode);
+        return;
+    }
     let document_bytes = DocumentStorage
         .read_file_bytes(&document.path)
         .unwrap_or_else(|error| panic!("无法读取性能文档：{error}"));

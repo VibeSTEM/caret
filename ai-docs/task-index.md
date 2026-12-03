@@ -181,5 +181,6 @@
 | 147 | 性能 | [将编辑与撤销的正文复制限制在受影响块](task/147-document-block-copy-on-write.md) | P1 | 129、142、146 | L | done |
 | 148 | 性能 | [将单键布局维护限制在受影响的页和索引](task/148-incremental-page-layout.md) | P1 | 134、147 | L | done |
 | 149 | 性能 | [先显示大文档的可见页并按页传输布局](task/149-first-page-document-open.md) | P2 | 134、137、147、148 | L | done |
+| 150 | 质量清理 | [复查并处理开放 Issue #220–#234](task/150-open-issues-followup.md) | P1 | 131–149 | L | in-progress |
 
 分类描述任务主题；里程碑和实施边界写在对应任务中。任务拆分、状态变更及执行记录以各任务文档为准。

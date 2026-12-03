@@ -87,17 +87,26 @@ impl DocumentViewRuntime {
     }
 
     pub(super) fn base_snapshot(&mut self) -> Result<&DocumentLayoutSnapshot, String> {
+        let pending_prefix = self.pending_layout_prefix();
         let font_generation = self.layout.font_generation();
         let current = self
             .last_snapshot
             .as_ref()
             .is_some_and(|snapshot| snapshot.is_current_for(&self.session, font_generation));
         if !current {
-            self.last_snapshot = Some(Arc::new(
+            let updated = if let Some(previous) = pending_prefix.as_deref()
+                && let Some(prefix) = self
+                    .layout
+                    .layout_open_prefix_reusing(&self.session, Some(previous))
+                    .map_err(|error| error.to_string())?
+            {
+                prefix
+            } else {
                 self.layout
                     .layout_session(&self.session)
-                    .map_err(|error| error.to_string())?,
-            ));
+                    .map_err(|error| error.to_string())?
+            };
+            self.last_snapshot = Some(Arc::new(updated));
         }
         self.last_snapshot
             .as_deref()
