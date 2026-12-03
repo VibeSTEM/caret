@@ -76,7 +76,6 @@ fn session_with_template_paragraphs(paragraphs: Vec<Paragraph>) -> Session {
             ("italic".to_owned(), serde_json::json!("italic-template")),
             ("font".to_owned(), serde_json::json!("font-template")),
         ]),
-        extra: BTreeMap::new(),
     });
     Session::new(document).unwrap_or_else(|error| panic!("session creation failed: {error}"))
 }
@@ -2466,7 +2465,6 @@ fn theme_template_variant_controls_body_toggle_and_inserted_text() -> Result<(),
             "bold".to_owned(),
             serde_json::json!("body-bold"),
         )]),
-        extra: BTreeMap::new(),
     });
     let mut session = Session::new(document)
         .unwrap_or_else(|error| panic!("valid template session should be accepted: {error}"));

@@ -1626,7 +1626,6 @@ fn math_backend_resolves_nested_theme_font_templates_like_body_styles() {
             "font".to_owned(),
             serde_json::json!("math-font"),
         )]),
-        extra: BTreeMap::new(),
     };
     let templates = caret_doc::InlineEnvironmentTemplates::from_theme(Some(&theme))
         .unwrap_or_else(|error| panic!("valid math font templates should parse: {error}"));
@@ -1721,7 +1720,6 @@ fn no_shaper_font_environment_preserves_inherited_math_emphasis() {
             "font".to_owned(),
             serde_json::json!("body-font"),
         )]),
-        extra: BTreeMap::new(),
     };
     let templates = caret_doc::InlineEnvironmentTemplates::from_theme(Some(&theme))
         .unwrap_or_else(|error| panic!("valid math font templates should parse: {error}"));

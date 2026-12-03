@@ -489,7 +489,6 @@ mod tests {
                 ("bold".to_owned(), serde_json::json!("body-bold")),
                 ("font".to_owned(), serde_json::json!("body-font")),
             ]),
-            extra: BTreeMap::new(),
         };
         let templates = InlineEnvironmentTemplates::from_theme(Some(&theme))
             .unwrap_or_else(|error| panic!("valid inline templates should parse: {error}"));
@@ -560,7 +559,6 @@ mod tests {
                 "bold".to_owned(),
                 serde_json::json!("body-bold"),
             )]),
-            extra: BTreeMap::new(),
         };
         let templates = InlineEnvironmentTemplates::from_theme(Some(&theme))
             .unwrap_or_else(|error| panic!("valid inline templates should parse: {error}"));
@@ -611,7 +609,6 @@ mod tests {
                 "bold".to_owned(),
                 serde_json::json!("body-italic"),
             )]),
-            extra: BTreeMap::new(),
         };
         assert!(InlineEnvironmentTemplates::from_theme(Some(&theme)).is_err());
 
@@ -627,7 +624,6 @@ mod tests {
                 "bold".to_owned(),
                 serde_json::json!({"template": "body-bold"}),
             )]),
-            extra: BTreeMap::new(),
         };
         assert!(InlineEnvironmentTemplates::from_theme(Some(&object_reference)).is_err());
 
@@ -662,7 +658,6 @@ mod tests {
                     "bold".to_owned(),
                     serde_json::json!("bold"),
                 )]),
-                extra: BTreeMap::new(),
             };
             assert!(InlineEnvironmentTemplates::from_theme(Some(&theme)).is_err());
         }
@@ -677,7 +672,6 @@ mod tests {
                 named_styles: BTreeMap::new(),
                 environment_templates: BTreeMap::from([("template".to_owned(), template)]),
                 default_inline_environment_templates: BTreeMap::from([(kind.to_owned(), mapping)]),
-                extra: BTreeMap::new(),
             }
         }
 

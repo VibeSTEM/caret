@@ -1720,27 +1720,6 @@ fn strict_document_dtos_reject_unknown_fields_at_every_level()
 }
 
 #[test]
-fn theme_extras_are_version_scoped_for_document_validation() {
-    let theme = |format_version| super::ThemeSnapshot {
-        format_version,
-        source_id: None,
-        named_styles: BTreeMap::new(),
-        environment_templates: BTreeMap::new(),
-        default_inline_environment_templates: BTreeMap::new(),
-        extra: BTreeMap::from([("vendorField".to_owned(), serde_json::json!(true))]),
-    };
-
-    let mut current = Document::blank();
-    current.global_settings.theme = Some(theme(crate::CURRENT_THEME_FORMAT_VERSION));
-    assert!(current.validate().is_err());
-    assert!(current.validate_for_safe_preview().is_err());
-
-    let mut future = Document::blank();
-    future.global_settings.theme = Some(theme(crate::CURRENT_THEME_FORMAT_VERSION + 1));
-    assert!(future.validate_for_safe_preview().is_ok());
-}
-
-#[test]
 fn non_current_math_schema_versions_are_rejected_by_typed_paths() {
     // 直接 serde 解码（不经过 .cdoc envelope 的 raw 检查）也必须拒绝不匹配版本，
     // 不做向前兼容；更高版本不得退化为 Opaque。

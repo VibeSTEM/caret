@@ -2290,7 +2290,6 @@ fn theme_template_variant_controls_math_text_toggle_and_inserted_text()
             "bold".to_owned(),
             serde_json::json!("math-bold"),
         )]),
-        extra: BTreeMap::new(),
     });
     let mut session = Session::new(document)
         .unwrap_or_else(|error| panic!("valid math template session should be accepted: {error}"));
