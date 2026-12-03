@@ -270,7 +270,7 @@ fn broken_colr_falls_back_to_png_and_broken_png_to_outline()
             png[0] = 0;
         }
         sbix.extend_from_slice(&png);
-        let font = font_with_bitmap_and_color(&face, &sbix, &colr)?;
+        let font = font_with_tables(&face, &[(b"sbix", &sbix), (b"COLR", &colr)])?;
         let face = skrifa::FontRef::new(font.data.as_ref())?;
         assert!(face.color_glyphs().get(glyph).is_some());
         assert!(
@@ -291,10 +291,64 @@ fn broken_colr_falls_back_to_png_and_broken_png_to_outline()
     Ok(())
 }
 
-fn font_with_bitmap_and_color(
+#[test]
+fn colr_composite_keeps_translated_layers_inside_the_clip_box()
+-> Result<(), Box<dyn std::error::Error>> {
+    use skrifa::{MetadataProvider, raw::TableProvider};
+
+    let face = skrifa::FontRef::new(caret_font_roles::default_math_font())?;
+    let glyph = face.charmap().map('I').ok_or("expected a layer glyph")?;
+    let glyph_bytes = u16::try_from(glyph.to_u32())?.to_be_bytes();
+    assert_eq!(face.head()?.units_per_em(), 1000);
+
+    let mut colr = vec![0, 1];
+    colr.extend([0; 12]); // Empty COLRv0 fields.
+    colr.extend([0, 0, 0, 34, 0, 0, 0, 0, 0, 0, 0, 82]); // BaseGlyphList, LayerList, ClipList.
+    colr.extend([0; 8]); // No variation index map or item data.
+    colr.extend([0, 0, 0, 1]);
+    colr.extend(glyph_bytes);
+    colr.extend([0, 0, 0, 10]); // Root paint at the end of the single base record.
+    colr.extend([32, 0, 0, 8, 3, 0, 0, 27]); // PaintComposite, source-over.
+    colr.extend([14, 0, 0, 8, 1, 244, 0, 100]); // PaintTranslate by (500, 100).
+    for palette_index in [1, 0] {
+        colr.extend([10, 0, 0, 6]); // PaintGlyph.
+        colr.extend(glyph_bytes);
+        colr.extend([2, 0, palette_index, 64, 0]); // Opaque PaintSolid.
+    }
+    assert_eq!(colr.len(), 82);
+    colr.extend([1, 0, 0, 0, 1]); // ClipList, one record.
+    colr.extend(glyph_bytes);
+    colr.extend(glyph_bytes);
+    colr.extend([0, 0, 12, 1]); // Offset, then ClipBox format.
+    for edge in [0_i16, 0, 700, 625] {
+        colr.extend(edge.to_be_bytes());
+    }
+    let cpal = [
+        0, 0, 0, 2, 0, 1, 0, 2, 0, 0, 0, 14, 0, 0, // Header and first palette index.
+        0, 0, 255, 255, 255, 0, 0, 255, // Red and blue.
+    ];
+    let font = font_with_tables(&face, &[(b"COLR", &colr), (b"CPAL", &cpal)])?;
+    let image = GlyphRasterizer::default()
+        .rasterize(
+            &font,
+            glyph.to_u32(),
+            GlyphRasterOptions {
+                pixels_per_em: 100.0,
+                ..glyph_options()
+            },
+        )
+        .ok_or("expected a rendered color glyph")?;
+    let (pixels, _) = image.pixels.as_chunks::<4>();
+    assert!(pixels.contains(&[255, 0, 0, 255]));
+    assert!(pixels.contains(&[0, 0, 255, 255]));
+    assert_eq!(image.left + i32::try_from(image.width)?, 70);
+    assert!(image.top <= 63);
+    Ok(())
+}
+
+fn font_with_tables(
     face: &skrifa::FontRef<'_>,
-    sbix: &[u8],
-    colr: &[u8],
+    added: &[(&[u8; 4], &[u8])],
 ) -> Result<FontData, Box<dyn std::error::Error>> {
     use skrifa::raw::types::Tag;
 
@@ -307,7 +361,7 @@ fn font_with_bitmap_and_color(
             Some((tag, face.table_data(tag)?.as_bytes()))
         })
         .collect();
-    tables.extend([(Tag::new(b"sbix"), sbix), (Tag::new(b"COLR"), colr)]);
+    tables.extend(added.iter().map(|(tag, bytes)| (Tag::new(tag), *bytes)));
     tables.sort_unstable_by_key(|(tag, _)| *tag);
     let header = face
         .data()

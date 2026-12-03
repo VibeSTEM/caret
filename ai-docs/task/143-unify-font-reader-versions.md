@@ -33,7 +33,7 @@
 | 日期 | 环境 / 命令 | 预期 | 实际结果 |
 | --- | --- | --- | --- |
 | 2026-12-03 | 统一依赖候选的 Rust 测试与 Clippy | 保留布局和交互契约 | caret-layout 178、caret-engine 1019、caret-app 424、caret-ffi 26 项通过。受影响 crate 的全目标 Clippy 通过。 |
-| 2026-12-03 | macOS 栅格专用测试、Miri 字体目录 | 保留彩色、合成与相位 | 10 项栅格测试通过，覆盖 sbix、TTC、BGRA、单色遮罩、损坏彩色资源回退、合成粗体和正负倾角。内置 Miri 字体目录通过。 |
+| 2026-12-03 | macOS 栅格专用测试、Miri 字体目录 | 保留彩色、合成与相位 | 栅格测试覆盖 sbix、TTC、BGRA、单色遮罩、损坏彩色资源回退、COLRv1 合成和裁切、合成粗体和正负倾角。内置 Miri 字体目录通过。 |
 | 2026-12-03 | `cargo tree --workspace --target all -d` 与 `cargo deny --offline check` | 统一读取版本并通过审计 | 锁文件仅有 read-fonts 0.46 和 skrifa 0.49，Swash 已移除。依赖审计通过。 |
 | 2026-12-03 | Apple M4，同机 Criterion release 复测 Parley 0.13 候选与原实现 | 检查正文排版和栅格热点 | 字形缓存命中从 356.38 到 352.79 ns，未命中从 16.04 到 15.85 µs。两组 100k 空格密集正文置信区间重叠，机器负载下存在波动。 |
 
