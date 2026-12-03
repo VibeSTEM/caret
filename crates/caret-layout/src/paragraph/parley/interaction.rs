@@ -17,6 +17,60 @@ type ParleySelectionRects = Vec<(parley::BoundingBox, usize)>;
 type ParleySelectionResult = (ParleySelectionRects, Range<usize>);
 
 impl ParleyParagraphLayout {
+    /// 返回逻辑源文本的 UTF-8 长度；底层 Parley layout 的长度包含合成 spacer 标记。
+    pub fn logical_text_len(&self) -> usize {
+        self.shaping_offsets.as_ref().map_or_else(
+            || self.layout.text_len(),
+            |map| map.to_logical(self.layout.text_len()),
+        )
+    }
+
+    /// 将底层 Parley 的塑形字节范围映射回逻辑源文本范围。
+    pub fn logical_range_for_shaping(&self, range: Range<usize>) -> Range<usize> {
+        self.shaping_offsets.as_ref().map_or(range.clone(), |map| {
+            map.to_logical(range.start)..map.to_logical(range.end)
+        })
+    }
+
+    fn shaping_boundaries(&self) -> std::borrow::Cow<'_, [usize]> {
+        self.shaping_offsets.as_ref().map_or_else(
+            || std::borrow::Cow::Borrowed(self.grapheme_boundaries.as_slice()),
+            |map| std::borrow::Cow::Owned(map.shaped_boundaries(&self.grapheme_boundaries)),
+        )
+    }
+
+    fn shaping_cursor(&self, cursor: VisualCursor) -> VisualCursor {
+        let byte_index =
+            self.shaping_offsets
+                .as_ref()
+                .map_or(cursor.byte_index, |map| match cursor.affinity {
+                    VisualAffinity::Upstream => map.before(cursor.byte_index),
+                    VisualAffinity::Downstream => map.after(cursor.byte_index),
+                });
+        VisualCursor {
+            byte_index,
+            ..cursor
+        }
+    }
+
+    fn logical_cursor(&self, cursor: VisualCursor) -> VisualCursor {
+        let byte_index = self
+            .shaping_offsets
+            .as_ref()
+            .map_or(cursor.byte_index, |map| map.to_logical(cursor.byte_index));
+        VisualCursor {
+            byte_index,
+            ..cursor
+        }
+    }
+
+    fn shaping_range(&self, range: &Range<usize>) -> Range<usize> {
+        self.shaping_offsets.as_ref().map_or_else(
+            || range.clone(),
+            |map| map.after(range.start)..map.before(range.end),
+        )
+    }
+
     fn underline_top_pt(baseline: f32, offset: f32, line_top: f32, adjustment: f32) -> f64 {
         f64::from(baseline) - f64::from(offset) - f64::from(line_top) + f64::from(adjustment)
     }
@@ -120,17 +174,27 @@ impl ParleyParagraphLayout {
         byte_index: usize,
         affinity: VisualAffinity,
     ) -> Option<HitAffinity> {
-        logical_affinity_for_cursor(
-            &self.layout,
-            &self.grapheme_boundaries,
-            byte_index,
-            affinity,
-        )
+        let boundaries = self.shaping_boundaries();
+        let shaped_index = self
+            .shaping_offsets
+            .as_ref()
+            .map_or(byte_index, |map| match affinity {
+                VisualAffinity::Upstream => map.before(byte_index),
+                VisualAffinity::Downstream => map.after(byte_index),
+            });
+        logical_affinity_for_cursor(&self.layout, &boundaries, shaped_index, affinity)
     }
 
     /// 按视觉顺序移动，并跳过 Parley 在 Run 内部暴露的字素停靠点。
     pub fn move_visual(&self, cursor: VisualCursor, forward: bool) -> Option<VisualCursor> {
-        move_visual_cursor(&self.layout, &self.grapheme_boundaries, cursor, forward)
+        let boundaries = self.shaping_boundaries();
+        move_visual_cursor(
+            &self.layout,
+            &boundaries,
+            self.shaping_cursor(cursor),
+            forward,
+        )
+        .map(|cursor| self.logical_cursor(cursor))
     }
 
     /// 在相邻视觉行按期望 x 命中，返回更新后的视觉光标和可继续复用的 x。
@@ -161,7 +225,9 @@ impl ParleyParagraphLayout {
         cursor: VisualCursor,
         end: bool,
     ) -> Option<VisualCursor> {
-        move_to_visual_line_edge(&self.layout, &self.grapheme_boundaries, cursor, end)
+        let boundaries = self.shaping_boundaries();
+        move_to_visual_line_edge(&self.layout, &boundaries, self.shaping_cursor(cursor), end)
+            .map(|cursor| self.logical_cursor(cursor))
     }
 
     /// 点击命中时将内部字素停靠点吸附到视觉距离最近的完整字素边缘。
@@ -218,7 +284,13 @@ impl ParleyParagraphLayout {
                 },
             });
         }
-        parley_hit_from_point(&self.layout, &self.grapheme_boundaries, x, raw_y)
+        parley_hit_from_point_with_offsets(
+            &self.layout,
+            &self.grapheme_boundaries,
+            self.shaping_offsets.as_deref(),
+            x,
+            raw_y,
+        )
     }
 
     /// 返回字素安全的 Parley selection 几何，并映射到 Caret 自定义行框。
@@ -226,10 +298,25 @@ impl ParleyParagraphLayout {
         &self,
         range: Range<usize>,
     ) -> Option<Vec<(parley::BoundingBox, usize)>> {
+        let boundaries = self.shaping_boundaries();
+        let shaped_range = self.shaping_range(&range);
+        if shaped_range.start > shaped_range.end {
+            return Some(Vec::new());
+        }
         let (mut rectangles, normalized_range) =
-            parley_selection_geometry(&self.layout, &self.grapheme_boundaries, range)?;
-        let start = normalized_range.start;
-        let end = normalized_range.end;
+            parley_selection_geometry(&self.layout, &boundaries, shaped_range)?;
+        let start = self
+            .shaping_offsets
+            .as_ref()
+            .map_or(normalized_range.start, |map| {
+                map.to_logical(normalized_range.start)
+            });
+        let end = self
+            .shaping_offsets
+            .as_ref()
+            .map_or(normalized_range.end, |map| {
+                map.to_logical(normalized_range.end)
+            });
         for (bounds, line_index) in &mut rectangles {
             if let (Some(line_top), Some(line)) = (
                 self.line_box_tops_pt.get(*line_index),
@@ -314,7 +401,10 @@ impl ParleyParagraphLayout {
     pub fn cursor_geometry(&self, cursor: VisualCursor, width_pt: f32) -> parley::BoundingBox {
         self.cursor_geometry_with_line(cursor, width_pt)
             .map(|(bounds, _)| bounds)
-            .unwrap_or_else(|| parley_cursor(&self.layout, cursor).geometry(&self.layout, width_pt))
+            .unwrap_or_else(|| {
+                parley_cursor(&self.layout, self.shaping_cursor(cursor))
+                    .geometry(&self.layout, width_pt)
+            })
     }
 
     /// 返回插入点矩形和所属的 Caret 行索引。
@@ -342,7 +432,7 @@ impl ParleyParagraphLayout {
                 line_index,
             ));
         }
-        let cursor = parley_cursor(&self.layout, cursor);
+        let cursor = parley_cursor(&self.layout, self.shaping_cursor(cursor));
         if self.layout.text_len() == 0
             && let Some(line) = self.paragraph.lines.first()
         {
@@ -502,6 +592,10 @@ impl ParleyParagraphLayout {
             }
             if let Some(run) = line.runs().find(|run| {
                 let range = run.text_range();
+                let source_range = self.shaping_offsets.as_ref().map_or_else(
+                    || source_range.clone(),
+                    |map| map.range_to_shaping(source_range),
+                );
                 range.start <= source_range.start && source_range.end <= range.end
             }) {
                 return run.is_rtl();
@@ -716,11 +810,23 @@ fn parley_hit_from_point(
     x: f32,
     y: f32,
 ) -> Option<ParagraphHit> {
+    parley_hit_from_point_with_offsets(layout, grapheme_boundaries, None, x, y)
+}
+
+fn parley_hit_from_point_with_offsets(
+    layout: &Layout<[u8; 4]>,
+    grapheme_boundaries: &[usize],
+    shaping_offsets: Option<&super::ShapingOffsetMap>,
+    x: f32,
+    y: f32,
+) -> Option<ParagraphHit> {
     use parley::editing::Cursor;
 
     if !x.is_finite() || !y.is_finite() {
         return None;
     }
+    let shaped_boundaries = shaping_offsets.map(|map| map.shaped_boundaries(grapheme_boundaries));
+    let grapheme_boundaries = shaped_boundaries.as_deref().unwrap_or(grapheme_boundaries);
     let raw = Cursor::from_point(layout, x, y);
     let raw_index = raw.index();
     let original_affinity = match raw.affinity() {
@@ -745,6 +851,7 @@ fn parley_hit_from_point(
     } else {
         hit_affinity(raw.affinity())
     };
+    let byte_index = shaping_offsets.map_or(byte_index, |map| map.to_logical(byte_index));
     Some(ParagraphHit {
         cursor: VisualCursor {
             byte_index,

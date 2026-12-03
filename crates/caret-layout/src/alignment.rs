@@ -48,16 +48,19 @@ pub(crate) fn align_paragraph(
     layout: &mut Layout<[u8; 4]>,
     alignment: Option<BlockAlignment>,
     has_first_line_indent: bool,
+    max_advance: f32,
 ) {
     if let Some(mode) = alignment.map(physical_alignment) {
-        layout.align(
+        layout.set_alignment(
             mode.paragraph,
             AlignmentOptions {
                 align_when_overflowing: true,
                 ..AlignmentOptions::default()
             },
         );
+        layout.break_all_lines(Some(max_advance));
     } else if has_first_line_indent {
-        layout.align(Alignment::Start, AlignmentOptions::default());
+        layout.set_alignment(Alignment::Start, AlignmentOptions::default());
+        layout.break_all_lines(Some(max_advance));
     }
 }

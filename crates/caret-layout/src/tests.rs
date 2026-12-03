@@ -380,6 +380,38 @@ fn selection_skips_adjacent_unselected_inline_objects() {
     );
 }
 
+#[test]
+fn repeated_inline_objects_with_identical_context_keep_ordered_break_routes() {
+    let text = "a\u{fffc}a\u{fffc}a";
+    let objects = text
+        .match_indices('\u{fffc}')
+        .enumerate()
+        .map(|(index, (start, marker))| InlineObjectLayout {
+            id: 50 + index as u64,
+            source_bytes: start..start + marker.len(),
+            advance_pt: 18.0,
+            ascent_pt: 12.0,
+            descent_pt: 3.0,
+        })
+        .collect::<Vec<_>>();
+
+    let layout = paragraph_layout_with_inline_objects(text, Some("en"), &objects);
+
+    assert_eq!(layout.logical_text_len(), text.len());
+    for object in &objects {
+        let (x0, x1) = inline_object_box(&layout, object.id);
+        assert!(x1 > x0, "inline object {} should retain its box", object.id);
+    }
+    assert_eq!(
+        layout
+            .selection_text_geometry(text, 1..8)
+            .unwrap_or_else(|| panic!("both inline objects should be selectable"))
+            .len(),
+        1,
+        "both repeated-context object ranges should remain in one selection span"
+    );
+}
+
 fn selection_union(rectangles: &[(parley::BoundingBox, usize)]) -> (f64, f64) {
     let mut union = (f64::INFINITY, f64::NEG_INFINITY);
     for (bounds, _) in rectangles {
@@ -1825,7 +1857,7 @@ fn parley_layout_matches_icu_line_ranges_for_english_chinese_and_bidi() {
 }
 
 #[test]
-fn swash_rasterizes_the_font_face_and_glyph_selected_by_parley() {
+fn rasterizer_uses_the_font_face_and_glyph_selected_by_parley() {
     let mut catalog = font_catalog();
     let mut layouter = ParagraphLayouter::new();
     let (_, layout) = layouter
@@ -1994,7 +2026,16 @@ fn inline_left_and_right_alignment_keep_right_marker_and_logical_geometry() {
         )
         .unwrap_or_else(|error| panic!("aligned paragraph failed to layout: {error}"));
     assert_eq!(text, full_text);
-    assert_eq!(result.layout.text_len(), text.len());
+    assert_eq!(result.logical_text_len(), text.len());
+    assert!(
+        result
+            .cursor_at(text.len() + 1, VisualAffinity::Downstream)
+            .is_none()
+    );
+    for run in result.layout.lines().flat_map(|line| line.runs()) {
+        let source_range = result.logical_range_for_shaping(run.text_range());
+        assert!(text.get(source_range).is_some());
+    }
     let suffix_start = prefix.len();
     let suffix_end = suffix_start + "Label".len();
     let aligned = result
@@ -2100,7 +2141,7 @@ fn inline_alignment_falls_back_to_natural_flow_when_range_wraps() {
         )
         .unwrap_or_else(|error| panic!("narrow paragraph failed to layout: {error}"));
     assert!(result.paragraph.lines.len() > 1);
-    assert_eq!(result.layout.text_len(), full_text.len());
+    assert_eq!(result.logical_text_len(), full_text.len());
 }
 
 #[test]
@@ -4138,6 +4179,7 @@ fn unicode_17_bidi_character_corpus_checks_levels_and_visual_order() {
                 ..AnalysisOptions::default()
             },
             &mut analysis,
+            &parley_engine::AnalysisDataSources::default(),
         );
         assert_eq!(
             analysis.paragraph_level().to_u8(),

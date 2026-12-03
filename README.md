@@ -27,7 +27,7 @@ Caret 是轻量的所见即所得结构化编辑器，用 Rust 实现领域规�
 - [read-fonts / skrifa](https://github.com/googlefonts/fontations)（MIT / Apache-2.0）：OpenType MATH 表与字形度量读取。
 - [Parley / Fontique](https://github.com/linebender/parley)（Apache-2.0 / MIT）：段落塑形、换行与系统字体发现。
 - [HarfRust](https://github.com/harfbuzz/harfrust)（MIT）：Parley 使用的 OpenType 塑形引擎。
-- [swash](https://github.com/dfrg/swash)（Apache-2.0 / MIT）：字形轮廓与栅格化。
+- [Zeno](https://github.com/dfrg/zeno) 与 [Glifo / Vello CPU](https://github.com/linebender/vello)（Apache-2.0 / MIT）负责轮廓、彩色与位图字形栅格化。
 - [ICU4X](https://github.com/unicode-org/icu4x)（Unicode-3.0）：`icu_segmenter`、`icu_properties`，用于断行与 Unicode 属性。
 - [unicode-segmentation](https://github.com/unicode-rs/unicode-segmentation)（MIT / Apache-2.0）：字素簇边界。
 - [undo](https://github.com/evenorog/undo)（MIT / Apache-2.0）：撤销/重做历史。

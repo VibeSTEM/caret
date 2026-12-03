@@ -4,14 +4,25 @@
 // 署名：Yuki Lu
 
 use parley::FontData;
+use skrifa::{
+    FontRef, GlyphId, MetadataProvider,
+    bitmap::{BitmapGlyph, Origin},
+    color::{Brush, ColorGlyph, ColorPainter, CompositeMode, Transform},
+    instance::{LocationRef, NormalizedCoord, Size},
+    outline::{DrawSettings, OutlinePen, pen::ControlBoundsPen},
+    raw::TableProvider,
+};
 use std::{
     collections::{HashMap, VecDeque},
     sync::Arc,
 };
-use swash::{
-    FontRef,
-    scale::{Render, ScaleContext, Source, StrikeWith},
-    zeno::{Angle, Transform, Vector},
+use vello_cpu::{
+    Glyph, Pixmap, RenderContext, Resources,
+    color::{AlphaColor, Srgb},
+    kurbo::Affine,
+};
+use zeno::{
+    Angle, Command, Mask, Origin as MaskOrigin, PathBuilder, Transform as ZenoTransform, Vector,
 };
 
 /// 已栅格化字形；位置是相对基线的像素偏移，像素大小由请求方决定。
@@ -21,7 +32,7 @@ pub struct RasterizedGlyph {
     pub height: u32,
     pub left: i32,
     pub top: i32,
-    /// false 表示字体位图源未烘焙相位，绘制时须保留请求的小数放置偏移。
+    /// true 表示小数相位已经进入像素，绘制方不可再次平移。
     pub pixel_phase_applied: bool,
     pub pixels: Vec<u8>,
 }
@@ -29,22 +40,15 @@ pub struct RasterizedGlyph {
 /// 一次字形栅格化的像素尺寸、亚像素相位、字体实例和前景色。
 #[derive(Debug, Clone, Copy)]
 pub struct GlyphRasterOptions<'a> {
-    /// 每 em 的目标像素数，有效范围为 `(0, 4096]`。
     pub pixels_per_em: f32,
-    /// Qt 设备像素坐标的小数相位，每轴必须位于 `[0, 1)`；y 轴向下。
     pub pixel_phase: [f32; 2],
-    /// Parley 字体实例的 F2Dot14 规范化坐标原始位值。
     pub normalized_coords: &'a [i16],
-    /// Parley 为当前字体面选择的合成提示。
     pub synthesis: fontique::Synthesis,
-    /// 用于 COLR 前景层和普通轮廓字形的 RGBA 前景色。
     pub foreground: [u8; 4],
 }
 
-/// 复用 Swash 的字体缩放和临时缓冲区处理 Parley 输出的字形。
 #[derive(Default)]
 pub struct GlyphRasterizer {
-    context: ScaleContext,
     cache: HashMap<GlyphRasterKey, CachedGlyph>,
     insertion_order: VecDeque<GlyphRasterKey>,
     cache_bytes: usize,
@@ -53,6 +57,8 @@ pub struct GlyphRasterizer {
 const MAX_GLYPH_CACHE_BYTES: usize = 16 * 1024 * 1024;
 const MAX_GLYPH_CACHE_ENTRIES: usize = 8192;
 const MAX_PIXELS_PER_EM: f32 = 4096.0;
+const MAX_RENDER_PIXELS: usize = 16 * 1024 * 1024;
+const RENDER_PADDING: i64 = 2;
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 struct GlyphRasterKey {
@@ -67,12 +73,10 @@ struct GlyphRasterKey {
     skew_degrees: Option<u32>,
 }
 
-/// 字形栅格身份；调用方可在一页范围内按此键去重，不依赖缓存驻留状态。
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct RasterizedGlyphKey(GlyphRasterKey);
 
 impl RasterizedGlyphKey {
-    /// 为准确字体实例和渲染参数构造稳定栅格键；参数非法时返回 `None`。
     pub fn new(font: &FontData, glyph_id: u32, options: GlyphRasterOptions<'_>) -> Option<Self> {
         if !options.pixels_per_em.is_finite()
             || options.pixels_per_em <= 0.0
@@ -80,7 +84,7 @@ impl RasterizedGlyphKey {
             || options
                 .pixel_phase
                 .iter()
-                .any(|phase| !phase.is_finite() || !(0.0..1.0).contains(phase))
+                .any(|p| !p.is_finite() || !(0.0..1.0).contains(p))
         {
             return None;
         }
@@ -103,10 +107,6 @@ struct CachedGlyph {
 }
 
 impl GlyphRasterizer {
-    /// 按准确字体集合索引、可变轴坐标和 Parley 合成提示栅格化 glyph ID。
-    ///
-    /// 无效字体索引、glyph ID、尺寸/相位或不受支持的字形来源返回 `None`；相同键的
-    /// 图片以共享 `Arc` 返回，缓存总像素数据不超过 16 MiB。
     pub fn rasterize(
         &mut self,
         font: &FontData,
@@ -117,7 +117,6 @@ impl GlyphRasterizer {
             .map(|(_, image)| image)
     }
 
-    /// 返回与实际栅格缓存相同的稳定键和图片，供页面快照跨缓存淘汰去重。
     pub fn rasterize_with_key(
         &mut self,
         font: &FontData,
@@ -125,76 +124,29 @@ impl GlyphRasterizer {
         options: GlyphRasterOptions<'_>,
     ) -> Option<(RasterizedGlyphKey, Arc<RasterizedGlyph>)> {
         let key = RasterizedGlyphKey::new(font, glyph_id, options)?;
-        let GlyphRasterOptions {
-            pixels_per_em,
-            pixel_phase,
-            normalized_coords,
-            synthesis,
-            foreground,
-        } = options;
-        let glyph_id = u16::try_from(glyph_id).ok()?;
-        let bytes = font.data.as_ref();
         if let Some(cached) = self.cache.get(&key.0) {
             return Some((key, Arc::clone(&cached.image)));
         }
-        let index = usize::try_from(font.index).ok()?;
-        let font_ref = FontRef::from_index(bytes, index)?;
-        let identity = font.data.id();
-        let mut scaler = self
-            .context
-            .builder_with_id(font_ref, [identity, u64::from(font.index)])
-            .size(pixels_per_em)
-            .normalized_coords(normalized_coords.iter().copied())
-            .build();
-
-        let mut render = Render::new(&[
-            Source::ColorOutline(0),
-            Source::ColorBitmap(StrikeWith::BestFit),
-            Source::Outline,
-            Source::Bitmap(StrikeWith::ExactSize),
-        ]);
-        render.default_color(foreground);
-        if synthesis.embolden() {
-            render.embolden(pixels_per_em * 0.03);
-        }
-        render.offset(Vector::new(pixel_phase[0], -pixel_phase[1]));
-        if let Some(skew_degrees) = synthesis.skew() {
-            render.transform(Some(synthesis_skew(skew_degrees)));
-        }
-        let image = render.render(&mut scaler, glyph_id)?;
-        let source = image.source;
-        let pixel_phase_applied = !matches!(source, Source::ColorBitmap(_) | Source::Bitmap(_));
-        let channels = match image.content {
-            swash::scale::image::Content::Mask => 1usize,
-            swash::scale::image::Content::Color => 4usize,
-            swash::scale::image::Content::SubpixelMask => return None,
+        let face = FontRef::from_index(font.data.as_ref(), font.index).ok()?;
+        let glyph = GlyphId::new(u32::from(key.0.glyph_id));
+        let coords: Vec<_> = options
+            .normalized_coords
+            .iter()
+            .copied()
+            .map(NormalizedCoord::from_bits)
+            .collect();
+        let location = LocationRef::new(&coords);
+        let image = if let Some(color) = face.color_glyphs().get(glyph) {
+            rasterize_color_glyph(font, &face, color, glyph, location, options)?
+        } else if let Some(bitmap) = face
+            .bitmap_strikes()
+            .glyph_for_size(Size::new(options.pixels_per_em), glyph)
+        {
+            rasterize_bitmap_glyph(font, &face, bitmap, glyph, options)?
+        } else {
+            rasterize_outline_glyph(font, &face, glyph, location, options)?
         };
-        let expected_size = usize::try_from(image.placement.width)
-            .ok()?
-            .checked_mul(usize::try_from(image.placement.height).ok()?)?
-            .checked_mul(channels)?;
-        if expected_size != image.data.len() {
-            return None;
-        }
-        let pixels = match image.content {
-            swash::scale::image::Content::Mask => colorize_alpha(&image.data, foreground)?,
-            swash::scale::image::Content::Color => {
-                let mut pixels = image.data;
-                if matches!(source, Source::ColorBitmap(_)) {
-                    premultiply_rgba(&mut pixels);
-                }
-                pixels
-            }
-            swash::scale::image::Content::SubpixelMask => return None,
-        };
-        let image = Arc::new(RasterizedGlyph {
-            width: image.placement.width,
-            height: image.placement.height,
-            left: image.placement.left,
-            top: image.placement.top,
-            pixel_phase_applied,
-            pixels,
-        });
+        let image = Arc::new(image);
         if image.pixels.len() <= MAX_GLYPH_CACHE_BYTES {
             while self.cache_bytes.saturating_add(image.pixels.len()) > MAX_GLYPH_CACHE_BYTES
                 || self.cache.len() >= MAX_GLYPH_CACHE_ENTRIES
@@ -206,7 +158,7 @@ impl GlyphRasterizer {
                     self.cache_bytes = self.cache_bytes.saturating_sub(removed.image.pixels.len());
                 }
             }
-            self.cache_bytes = self.cache_bytes.saturating_add(image.pixels.len());
+            self.cache_bytes += image.pixels.len();
             self.insertion_order.push_back(key.0.clone());
             self.cache.insert(
                 key.0.clone(),
@@ -219,29 +171,416 @@ impl GlyphRasterizer {
     }
 }
 
-fn premultiply_rgba(pixels: &mut [u8]) {
-    for pixel in pixels.as_chunks_mut::<4>().0 {
-        let alpha = u16::from(pixel[3]);
-        for channel in &mut pixel[..3] {
-            *channel = u8::try_from((u16::from(*channel) * alpha + 127) / 255).unwrap_or(0);
+#[derive(Clone, Copy, Debug)]
+struct Bounds {
+    min_x: f32,
+    min_y: f32,
+    max_x: f32,
+    max_y: f32,
+}
+
+impl Bounds {
+    fn new(min_x: f32, min_y: f32, max_x: f32, max_y: f32) -> Option<Self> {
+        (min_x.is_finite()
+            && min_y.is_finite()
+            && max_x.is_finite()
+            && max_y.is_finite()
+            && max_x > min_x
+            && max_y > min_y)
+            .then_some(Self {
+                min_x,
+                min_y,
+                max_x,
+                max_y,
+            })
+    }
+    fn union(self, other: Self) -> Self {
+        Self {
+            min_x: self.min_x.min(other.min_x),
+            min_y: self.min_y.min(other.min_y),
+            max_x: self.max_x.max(other.max_x),
+            max_y: self.max_y.max(other.max_y),
         }
+    }
+    fn intersect(self, other: Self) -> Option<Self> {
+        Self::new(
+            self.min_x.max(other.min_x),
+            self.min_y.max(other.min_y),
+            self.max_x.min(other.max_x),
+            self.max_y.min(other.max_y),
+        )
+    }
+    fn skew_horizontally(self, shear: f32) -> Option<Self> {
+        let x_at_min_y = shear * self.min_y;
+        let x_at_max_y = shear * self.max_y;
+        Self::new(
+            self.min_x + x_at_min_y.min(x_at_max_y),
+            self.min_y,
+            self.max_x + x_at_min_y.max(x_at_max_y),
+            self.max_y,
+        )
+    }
+
+    fn transform(self, t: Transform) -> Option<Self> {
+        let points = [
+            t.transform(self.min_x, self.min_y),
+            t.transform(self.min_x, self.max_y),
+            t.transform(self.max_x, self.min_y),
+            t.transform(self.max_x, self.max_y),
+        ];
+        let mut min_x = f32::INFINITY;
+        let mut min_y = f32::INFINITY;
+        let mut max_x = f32::NEG_INFINITY;
+        let mut max_y = f32::NEG_INFINITY;
+        for (x, y) in points {
+            min_x = min_x.min(x);
+            min_y = min_y.min(y);
+            max_x = max_x.max(x);
+            max_y = max_y.max(y);
+        }
+        Self::new(min_x, min_y, max_x, max_y)
     }
 }
 
-fn colorize_alpha(coverage: &[u8], foreground: [u8; 4]) -> Option<Vec<u8>> {
-    let mut pixels = Vec::with_capacity(coverage.len().checked_mul(4)?);
-    for coverage in coverage {
-        let alpha = (u16::from(*coverage) * u16::from(foreground[3]) + 127) / 255;
-        for channel in &foreground[..3] {
-            pixels.push(u8::try_from((u16::from(*channel) * alpha + 127) / 255).ok()?);
+struct ColorBounds<'a> {
+    font: &'a FontRef<'a>,
+    location: LocationRef<'a>,
+    transforms: Vec<Transform>,
+    clips: Vec<Option<Bounds>>,
+    bounds: Option<Bounds>,
+}
+impl<'a> ColorBounds<'a> {
+    fn new(font: &'a FontRef<'a>, location: LocationRef<'a>) -> Self {
+        Self {
+            font,
+            location,
+            transforms: vec![Transform::IDENTITY],
+            clips: Vec::new(),
+            bounds: None,
         }
-        pixels.push(u8::try_from(alpha).ok()?);
     }
-    Some(pixels)
+    fn transform(&self) -> Transform {
+        self.transforms
+            .last()
+            .copied()
+            .unwrap_or(Transform::IDENTITY)
+    }
+    fn push_clip(&mut self, clip: Option<Bounds>) {
+        let clipped = match (self.clips.last().copied(), clip) {
+            (Some(Some(parent)), Some(child)) => parent.intersect(child),
+            (Some(Some(parent)), None) => Some(parent),
+            (Some(None), _) => None,
+            (None, child) => child,
+        };
+        if let Some(b) = clipped {
+            self.bounds = Some(self.bounds.map_or(b, |old| old.union(b)));
+        }
+        self.clips.push(clipped);
+    }
+}
+impl ColorPainter for ColorBounds<'_> {
+    fn push_transform(&mut self, t: Transform) {
+        self.transforms.push(self.transform() * t);
+    }
+    fn pop_transform(&mut self) {
+        if self.transforms.len() > 1 {
+            self.transforms.pop();
+        }
+    }
+    fn push_clip_glyph(&mut self, id: GlyphId) {
+        let b = self.font.outline_glyphs().get(id).and_then(|glyph| {
+            let mut pen = ControlBoundsPen::new();
+            glyph
+                .draw(
+                    DrawSettings::unhinted(Size::unscaled(), self.location),
+                    &mut pen,
+                )
+                .ok()?;
+            let b = pen.bounding_box()?;
+            Bounds::new(b.x_min, b.y_min, b.x_max, b.y_max)?.transform(self.transform())
+        });
+        self.push_clip(b);
+    }
+    fn push_clip_box(&mut self, b: skrifa::raw::types::BoundingBox<f32>) {
+        self.push_clip(
+            Bounds::new(b.x_min, b.y_min, b.x_max, b.y_max)
+                .and_then(|b| b.transform(self.transform())),
+        );
+    }
+    fn pop_clip(&mut self) {
+        self.clips.pop();
+    }
+    fn fill(&mut self, _brush: Brush<'_>) {}
+    fn push_layer(&mut self, _mode: CompositeMode) {}
 }
 
-fn synthesis_skew(degrees: f32) -> Transform {
-    Transform::skew(Angle::from_degrees(degrees), Angle::ZERO)
+fn rasterize_color_glyph(
+    font: &FontData,
+    face: &FontRef<'_>,
+    color: ColorGlyph<'_>,
+    gid: GlyphId,
+    location: LocationRef<'_>,
+    options: GlyphRasterOptions<'_>,
+) -> Option<RasterizedGlyph> {
+    let mut bounds = ColorBounds::new(face, location);
+    color.paint(location, &mut bounds).ok()?;
+    let bounds = bounds
+        .bounds
+        .or_else(|| outline_bounds(face, gid, location, 1.0))?;
+    let upem = f32::from(face.head().ok()?.units_per_em());
+    render_vello(
+        font,
+        gid,
+        scale_bounds(bounds, options.pixels_per_em / upem)?,
+        options,
+    )
+}
+
+fn rasterize_bitmap_glyph(
+    font: &FontData,
+    face: &FontRef<'_>,
+    bitmap: BitmapGlyph<'_>,
+    gid: GlyphId,
+    options: GlyphRasterOptions<'_>,
+) -> Option<RasterizedGlyph> {
+    let upem = f32::from(face.head().ok()?.units_per_em());
+    let x_scale = options.pixels_per_em / bitmap.ppem_x;
+    let y_scale = options.pixels_per_em / bitmap.ppem_y;
+    let outer_x = bitmap.bearing_x * options.pixels_per_em / upem;
+    let outer_y = -bitmap.bearing_y * options.pixels_per_em / upem;
+    let origin_y = match bitmap.placement_origin {
+        Origin::TopLeft => 0.0,
+        Origin::BottomLeft => -(bitmap.height as f32),
+    };
+    let min_x = outer_x + x_scale * bitmap.inner_bearing_x;
+    let max_x = min_x + x_scale * bitmap.width as f32;
+    let min_y_down = outer_y + y_scale * (-bitmap.inner_bearing_y + origin_y);
+    let max_y_down = min_y_down + y_scale * bitmap.height as f32;
+    let bounds = Bounds::new(min_x, -max_y_down, max_x, -min_y_down)?;
+    render_vello(font, gid, bounds, options)
+}
+
+fn rasterize_outline_glyph(
+    font: &FontData,
+    face: &FontRef<'_>,
+    gid: GlyphId,
+    location: LocationRef<'_>,
+    options: GlyphRasterOptions<'_>,
+) -> Option<RasterizedGlyph> {
+    if options.synthesis.embolden()
+        && let Some(bounds) = outline_bounds(face, gid, location, options.pixels_per_em)
+    {
+        return render_vello(font, gid, bounds, options);
+    }
+    let Some(outline) = face.outline_glyphs().get(gid) else {
+        let ink = face
+            .glyph_metrics(Size::new(options.pixels_per_em), location)
+            .bounds(gid)
+            .is_some_and(|b| b.x_max > b.x_min && b.y_max > b.y_min);
+        return (!ink).then(empty_glyph);
+    };
+    let mut path = Vec::<Command>::new();
+    outline
+        .draw(
+            DrawSettings::unhinted(Size::new(options.pixels_per_em), location),
+            &mut ZenoPath(&mut path),
+        )
+        .ok()?;
+    if path.is_empty() {
+        return Some(empty_glyph());
+    }
+    let skew = options.synthesis.skew().unwrap_or(0.0);
+    let t = synthesis_skew(skew);
+    let offset = Vector::new(options.pixel_phase[0], -options.pixel_phase[1]);
+    let mut mask = Mask::new(path.as_slice());
+    mask.origin(MaskOrigin::BottomLeft)
+        .transform(Some(t))
+        .offset(offset);
+    let mut coverage_len = None;
+    mask.inspect(|_, width, height| {
+        coverage_len = checked_surface(width, height, 4).and_then(|()| pixel_len(width, height, 1));
+    });
+    let mut coverage = vec![0; coverage_len?];
+    let placement = mask.render_into(&mut coverage, None);
+    let pixels = colorize_alpha(&coverage, options.foreground)?;
+    Some(RasterizedGlyph {
+        width: placement.width,
+        height: placement.height,
+        left: placement.left,
+        top: placement.top,
+        pixel_phase_applied: true,
+        pixels,
+    })
+}
+
+struct ZenoPath<'a>(&'a mut Vec<Command>);
+impl OutlinePen for ZenoPath<'_> {
+    fn move_to(&mut self, x: f32, y: f32) {
+        self.0.move_to([x, y]);
+    }
+    fn line_to(&mut self, x: f32, y: f32) {
+        self.0.line_to([x, y]);
+    }
+    fn quad_to(&mut self, cx: f32, cy: f32, x: f32, y: f32) {
+        self.0.quad_to([cx, cy], [x, y]);
+    }
+    fn curve_to(&mut self, cx: f32, cy: f32, c0: f32, c1: f32, x: f32, y: f32) {
+        self.0.curve_to([cx, cy], [c0, c1], [x, y]);
+    }
+    fn close(&mut self) {
+        self.0.close();
+    }
+}
+
+fn render_vello(
+    font: &FontData,
+    gid: GlyphId,
+    mut bounds: Bounds,
+    options: GlyphRasterOptions<'_>,
+) -> Option<RasterizedGlyph> {
+    if options.synthesis.embolden() {
+        let e = options.pixels_per_em * 0.03;
+        bounds = Bounds::new(
+            bounds.min_x - e,
+            bounds.min_y - e,
+            bounds.max_x + e,
+            bounds.max_y + e,
+        )?;
+    }
+    let skew_radians = options.synthesis.skew().map(f32::to_radians);
+    if let Some(skew) = skew_radians {
+        bounds = bounds.skew_horizontally(skew.tan())?;
+    }
+    let min_x = f64::from(bounds.min_x).floor() as i64;
+    let max_x = f64::from(bounds.max_x).ceil() as i64;
+    let min_y = f64::from(bounds.min_y).floor() as i64;
+    let max_y = f64::from(bounds.max_y).ceil() as i64;
+    let w = u32::try_from(max_x.checked_sub(min_x)?.checked_add(2 * RENDER_PADDING)?).ok()?;
+    let h = u32::try_from(max_y.checked_sub(min_y)?.checked_add(2 * RENDER_PADDING)?).ok()?;
+    checked_surface(w, h, 4)?;
+    let bx = RENDER_PADDING.checked_sub(min_x)?;
+    let by = RENDER_PADDING.checked_add(max_y)?;
+    let width = u16::try_from(w).ok()?;
+    let height = u16::try_from(h).ok()?;
+    let mut context = RenderContext::new(width, height);
+    let mut resources = Resources::new();
+    context.set_paint(AlphaColor::<Srgb>::from_rgba8(
+        options.foreground[0],
+        options.foreground[1],
+        options.foreground[2],
+        options.foreground[3],
+    ));
+    let glyph = Glyph {
+        id: gid.to_u32(),
+        x: bx as f32 + options.pixel_phase[0],
+        y: by as f32 + options.pixel_phase[1],
+    };
+    let mut run = context
+        .glyph_run(&mut resources, font)
+        .font_size(options.pixels_per_em)
+        .normalized_coords(options.normalized_coords)
+        .hint(false);
+    if let Some(skew) = skew_radians {
+        // 字体边界是 Y 向上，Vello 的设备坐标是 Y 向下。
+        run = run.glyph_transform(Affine::skew(-f64::from(skew), 0.0));
+    }
+    if options.synthesis.embolden() {
+        run = run.font_embolden(glifo::FontEmbolden::new(vello_cpu::kurbo::Diagonal2::new(
+            f64::from(options.pixels_per_em * 0.03),
+            f64::from(options.pixels_per_em * 0.03),
+        )));
+    }
+    run.fill_glyphs([glyph].into_iter()).ok()?;
+    context.flush();
+    let mut target = Pixmap::new(width, height);
+    context.render(&mut target, &mut resources);
+    crop_pixmap(target, bx, by)
+}
+
+fn crop_pixmap(target: Pixmap, baseline_x: i64, baseline_y: i64) -> Option<RasterizedGlyph> {
+    let width = usize::from(target.width());
+    let height = usize::from(target.height());
+    let (mut x0, mut y0, mut x1, mut y1) = (width, height, 0usize, 0usize);
+    let mut found = false;
+    for (i, p) in target.data().iter().enumerate() {
+        if p.a > 0 {
+            let x = i % width;
+            let y = i / width;
+            x0 = x0.min(x);
+            y0 = y0.min(y);
+            x1 = x1.max(x);
+            y1 = y1.max(y);
+            found = true;
+        }
+    }
+    if !found {
+        return Some(empty_glyph());
+    }
+    let w = u32::try_from(x1.checked_sub(x0)?.checked_add(1)?).ok()?;
+    let h = u32::try_from(y1.checked_sub(y0)?.checked_add(1)?).ok()?;
+    checked_surface(w, h, 4)?;
+    let mut pixels = Vec::with_capacity(pixel_len(w, h, 4)?);
+    for y in y0..=y1 {
+        for x in x0..=x1 {
+            let p = target.data().get(y.checked_mul(width)?.checked_add(x)?)?;
+            pixels.extend_from_slice(&[p.r, p.g, p.b, p.a]);
+        }
+    }
+    Some(RasterizedGlyph {
+        width: w,
+        height: h,
+        left: i32::try_from(i64::try_from(x0).ok()?.checked_sub(baseline_x)?).ok()?,
+        top: i32::try_from(baseline_y.checked_sub(i64::try_from(y0).ok()?)?).ok()?,
+        pixel_phase_applied: true,
+        pixels,
+    })
+}
+
+fn outline_bounds(
+    face: &FontRef<'_>,
+    gid: GlyphId,
+    location: LocationRef<'_>,
+    size: f32,
+) -> Option<Bounds> {
+    let b = face.glyph_metrics(Size::new(size), location).bounds(gid)?;
+    Bounds::new(b.x_min, b.y_min, b.x_max, b.y_max)
+}
+fn scale_bounds(b: Bounds, s: f32) -> Option<Bounds> {
+    Bounds::new(b.min_x * s, b.min_y * s, b.max_x * s, b.max_y * s)
+}
+fn checked_surface(w: u32, h: u32, c: usize) -> Option<()> {
+    let n = pixel_len(w, h, 1)?;
+    (n <= MAX_RENDER_PIXELS && pixel_len(w, h, c)? <= MAX_RENDER_PIXELS * 4).then_some(())
+}
+fn pixel_len(w: u32, h: u32, c: usize) -> Option<usize> {
+    usize::try_from(w)
+        .ok()?
+        .checked_mul(usize::try_from(h).ok()?)?
+        .checked_mul(c)
+}
+fn empty_glyph() -> RasterizedGlyph {
+    RasterizedGlyph {
+        width: 0,
+        height: 0,
+        left: 0,
+        top: 0,
+        pixel_phase_applied: true,
+        pixels: Vec::new(),
+    }
+}
+fn colorize_alpha(a: &[u8], fg: [u8; 4]) -> Option<Vec<u8>> {
+    let mut out = Vec::with_capacity(a.len().checked_mul(4)?);
+    for v in a {
+        let alpha = (u16::from(*v) * u16::from(fg[3]) + 127) / 255;
+        for c in &fg[..3] {
+            out.push(u8::try_from((u16::from(*c) * alpha + 127) / 255).ok()?);
+        }
+        out.push(alpha as u8);
+    }
+    Some(out)
+}
+fn synthesis_skew(degrees: f32) -> ZenoTransform {
+    ZenoTransform::skew(Angle::from_degrees(degrees), Angle::ZERO)
 }
 
 #[cfg(test)]

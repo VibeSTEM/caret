@@ -880,7 +880,7 @@ fn inline_math_uses_one_box_and_preserves_logical_source_positions() {
     assert_eq!(layout.paragraph.lines[0].source_bytes, 0..7);
 
     let mut boxes = Vec::new();
-    let mut math_placeholder_advances = Vec::new();
+    let mut formula_glyph_cluster_count = 0;
     let mut item_advance = 0.0f32;
     for line in layout.layout.lines() {
         for item in line.items() {
@@ -891,21 +891,19 @@ fn inline_math_uses_one_box_and_preserves_logical_source_positions() {
                 }
                 caret_layout::PositionedGlyphLayoutItem::GlyphRun(run) => {
                     item_advance += run.advance();
-                    math_placeholder_advances.extend(
-                        run.run()
-                            .clusters()
-                            .filter(|cluster| cluster.text_range() == (2..5))
-                            .map(|cluster| cluster.advance()),
-                    );
+                    formula_glyph_cluster_count += run
+                        .run()
+                        .clusters()
+                        .filter(|cluster| cluster.text_range() == (2..5))
+                        .count();
                 }
             }
         }
     }
     assert_eq!(boxes.len(), 1, "the formula contributes one inline box");
-    assert_eq!(math_placeholder_advances.len(), 1);
     assert_eq!(
-        math_placeholder_advances[0], 0.0,
-        "the zero-width shaping placeholder contributes no advance"
+        formula_glyph_cluster_count, 0,
+        "the inline formula must not contribute an independent glyph cluster"
     );
     assert!((layout.paragraph.lines[0].advance_pt - item_advance).abs() < 0.01);
     assert!(boxes[0].width.is_finite() && boxes[0].width >= 0.0);

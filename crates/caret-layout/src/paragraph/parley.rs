@@ -76,7 +76,7 @@ impl VisualCursor {
 /// Parley 的完整段落布局及 Caret 行框/Unicode 映射。
 #[derive(Debug, Clone)]
 pub struct ParleyParagraphLayout {
-    /// 绘制、命中和选择几何的唯一 shaping/layout 结果。
+    /// 绘制与视觉 run 几何的 Parley shaping/layout 结果；包含合成 spacer 时其文本偏移属于塑形副本。
     pub layout: Layout<[u8; 4]>,
     /// Caret 分页消费的行范围和自定义行框。
     pub paragraph: ParagraphLayout,
@@ -102,6 +102,7 @@ pub struct ParleyParagraphLayout {
     inline_object_source_ranges: Vec<(u64, Range<usize>)>,
     /// 零源字节行内对齐推进盒与其覆盖的逻辑范围。
     inline_alignment_spacer_ranges: Vec<(u64, Range<usize>)>,
+    shaping_offsets: Option<Arc<ShapingOffsetMap>>,
 }
 
 impl ParleyParagraphLayout {
@@ -245,6 +246,86 @@ impl TextShapingCache {
     }
 }
 
+#[derive(Debug, Clone)]
+struct ShapingOffsetMap {
+    placeholders: Vec<ShapingPlaceholder>,
+}
+
+#[derive(Debug, Clone, Copy)]
+struct ShapingPlaceholder {
+    logical: usize,
+    shaped: usize,
+}
+
+impl ShapingOffsetMap {
+    const PLACEHOLDER: char = '\u{fffc}';
+    const PLACEHOLDER_BYTES: usize = Self::PLACEHOLDER.len_utf8();
+
+    fn insert_alignment_placeholders(
+        text: &str,
+        spacers: &[InlineAlignmentSpacer],
+    ) -> (String, Arc<Self>) {
+        let mut positions: Vec<_> = spacers.iter().map(|spacer| spacer.index).collect();
+        positions.sort_unstable();
+        let mut shaped =
+            String::with_capacity(text.len() + positions.len() * Self::PLACEHOLDER_BYTES);
+        let mut placeholders = Vec::with_capacity(positions.len());
+        let mut start = 0;
+        for logical in positions {
+            shaped.push_str(&text[start..logical]);
+            placeholders.push(ShapingPlaceholder {
+                logical,
+                shaped: shaped.len(),
+            });
+            shaped.push(Self::PLACEHOLDER);
+            start = logical;
+        }
+        shaped.push_str(&text[start..]);
+        (shaped, Arc::new(Self { placeholders }))
+    }
+
+    fn before(&self, logical: usize) -> usize {
+        let count = self
+            .placeholders
+            .partition_point(|placeholder| placeholder.logical < logical);
+        logical + count * Self::PLACEHOLDER_BYTES
+    }
+
+    fn after(&self, logical: usize) -> usize {
+        let count = self
+            .placeholders
+            .partition_point(|placeholder| placeholder.logical <= logical);
+        logical + count * Self::PLACEHOLDER_BYTES
+    }
+
+    fn to_logical(&self, shaped: usize) -> usize {
+        let count = self
+            .placeholders
+            .partition_point(|placeholder| placeholder.shaped <= shaped);
+        if let Some(last) = count.checked_sub(1).map(|index| &self.placeholders[index])
+            && shaped < last.shaped + Self::PLACEHOLDER_BYTES
+        {
+            return last.logical;
+        }
+        shaped - count * Self::PLACEHOLDER_BYTES
+    }
+
+    fn range_to_shaping(&self, logical: &Range<usize>) -> Range<usize> {
+        self.before(logical.start)..self.before(logical.end)
+    }
+
+    fn shaped_boundaries(&self, logical: &[usize]) -> Vec<usize> {
+        let mut shaped = Vec::with_capacity(logical.len() * 2);
+        for &boundary in logical {
+            shaped.push(self.before(boundary));
+            shaped.push(self.after(boundary));
+        }
+        shaped.sort_unstable();
+        shaped.dedup();
+        shaped
+    }
+}
+
 impl ParagraphLayouter {
     /// 将连续 spans 拼成一个 UTF-8 文本后整体塑形，跨 span 的 grapheme 与连字保持完整。
     /// 空输入返回零度量的空布局；mandatory break 按正文 shaping 规则形成视觉行。
@@ -314,6 +395,7 @@ impl ParagraphLayouter {
         let PreparedShaping {
             text,
             layout,
+            shaping_offsets: _,
             grapheme_boundaries,
             requested_family_missing,
             missing_requested_families,
@@ -460,7 +542,7 @@ impl ParagraphLayouter {
 
     /// 使用同一 Parley 布局排正文和行内对象。
     ///
-    /// `inline_objects` 的 ID 必须唯一，源范围不得重复或重叠且必须恰好覆盖逻辑文本中的一个 U+FFFC；盒推进、上升和下降度量必须有限且非负。塑形时以等 UTF-8 长度的零宽占位符代替 U+FFFC，所以 Parley 的字节索引仍直接对应返回的逻辑文本，只有 inline box 为对象提供推进。
+    /// `inline_objects` 的 ID 必须唯一，源范围不得重复或重叠且必须恰好覆盖逻辑文本中的一个 U+FFFC；盒推进、上升和下降度量必须有限且非负。Parley inline box 对应源 U+FFFC；若插入对齐 spacer，底层 shaping 索引通过可逆映射转换回逻辑源字节偏移。
     ///
     /// 成功时返回逻辑源文本及其 Parley 塑形布局。宽度、字号、对象范围或对象度量无效，以及塑形结果无法映射回源文本时返回 `ParagraphLayoutError`；目录和 Parley 上下文仍由 `self` 管理。
     pub fn layout_with_inline_objects(
@@ -506,6 +588,7 @@ impl ParagraphLayouter {
                 &mut measured_layout,
                 alignment,
                 first_line_indent_chars.is_some(),
+                width_pt,
             );
             spacers_for_paragraph(
                 paragraph,
@@ -536,12 +619,28 @@ impl ParagraphLayouter {
             let previous_lines = prepared
                 .layout
                 .lines()
-                .map(|line| line.text_range())
+                .map(|line| {
+                    let range = line.text_range();
+                    prepared
+                        .shaping_offsets
+                        .as_ref()
+                        .map_or(range.clone(), |map| {
+                            map.to_logical(range.start)..map.to_logical(range.end)
+                        })
+                })
                 .collect::<Vec<_>>();
             let candidate_lines = candidate
                 .layout
                 .lines()
-                .map(|line| line.text_range())
+                .map(|line| {
+                    let range = line.text_range();
+                    candidate
+                        .shaping_offsets
+                        .as_ref()
+                        .map_or(range.clone(), |map| {
+                            map.to_logical(range.start)..map.to_logical(range.end)
+                        })
+                })
                 .collect::<Vec<_>>();
             if previous_lines == candidate_lines {
                 prepared = candidate;
@@ -552,6 +651,7 @@ impl ParagraphLayouter {
         let PreparedShaping {
             text,
             mut layout,
+            shaping_offsets,
             grapheme_boundaries,
             requested_family_missing,
             missing_requested_families,
@@ -561,6 +661,7 @@ impl ParagraphLayouter {
             &mut layout,
             alignment,
             first_line_indent_chars.is_some(),
+            width_pt,
         );
         let ParagraphLineMapping {
             paragraph: paragraph_layout,
@@ -572,6 +673,7 @@ impl ParagraphLayouter {
         } = make_paragraph_lines(
             &text,
             &layout,
+            shaping_offsets.as_deref(),
             spacing,
             line_grid_metrics,
             line_grid_font_size_centipoints,
@@ -599,6 +701,7 @@ impl ParagraphLayouter {
                     .iter()
                     .map(|spacer| (spacer.id, spacer.source_range.clone()))
                     .collect(),
+                shaping_offsets,
             },
         ))
     }
@@ -678,6 +781,8 @@ struct PreparedLayoutOptions<'a> {
     alignment_spacers: &'a [InlineAlignmentSpacer],
 }
 
+type BuiltParleyLayout = (Layout<[u8; 4]>, Option<Arc<ShapingOffsetMap>>);
+
 fn build_prepared_layout(
     context: &mut LayoutContext<[u8; 4]>,
     catalog: &mut FontCatalog,
@@ -686,7 +791,7 @@ fn build_prepared_layout(
     prepared: &PreparedTextShaping,
     space_adjustments_pt: &mut std::collections::HashMap<SpaceStyleKey, f32>,
     options: PreparedLayoutOptions<'_>,
-) -> Result<Layout<[u8; 4]>, ParagraphLayoutError> {
+) -> Result<BuiltParleyLayout, ParagraphLayoutError> {
     let PreparedLayoutOptions {
         width_pt,
         first_line_indent_chars,
@@ -712,24 +817,158 @@ fn build_prepared_layout(
             };
             build_parley_layout(context, catalog, &input)
         };
-    let (mut layout, mut callback_count) = build(context, space_adjustments_pt);
+    let (
+        mut layout,
+        mut callback_count,
+        mut decision_count,
+        mut expected_callback_count,
+        mut shaping_offsets,
+    ) = build(context, space_adjustments_pt);
     if prepared
         .space_samples
         .iter()
         .any(|(_, key)| !space_adjustments_pt.contains_key(key))
     {
-        cache_space_adjustments(
-            &layout,
-            &prepared.space_samples,
-            &prepared.space_style_font_sizes_pt,
-            space_adjustments_pt,
-        );
-        (layout, callback_count) = build(context, space_adjustments_pt);
+        if let Some(map) = shaping_offsets.as_deref() {
+            let samples = prepared
+                .space_samples
+                .iter()
+                .map(|(range, key)| (map.range_to_shaping(range), *key))
+                .collect::<Vec<_>>();
+            cache_space_adjustments(
+                &layout,
+                &samples,
+                &prepared.space_style_font_sizes_pt,
+                space_adjustments_pt,
+            );
+        } else {
+            cache_space_adjustments(
+                &layout,
+                &prepared.space_samples,
+                &prepared.space_style_font_sizes_pt,
+                space_adjustments_pt,
+            );
+        }
+        (
+            layout,
+            callback_count,
+            decision_count,
+            expected_callback_count,
+            shaping_offsets,
+        ) = build(context, space_adjustments_pt);
     }
-    if callback_count != prepared.decisions.len {
+    if callback_count != expected_callback_count {
         return Err(ParagraphLayoutError::InconsistentShaping);
     }
-    Ok(layout)
+    if decision_count != prepared.decisions.len {
+        return Err(ParagraphLayoutError::InconsistentShaping);
+    }
+    Ok((layout, shaping_offsets))
+}
+
+type BreakContextKey = (Option<char>, char, char);
+
+#[derive(Clone)]
+struct CallbackRoute {
+    key: BreakContextKey,
+    response: Option<bool>,
+}
+
+fn build_callback_routes(
+    text: &str,
+    shaping_text: &str,
+    shaping_offsets: Option<&ShapingOffsetMap>,
+    inline_objects: &[InlineObjectLayout],
+    alignment_spacers: &[InlineAlignmentSpacer],
+    decisions: &PackedLineBreakDecisions,
+) -> Vec<CallbackRoute> {
+    use icu_properties::props::LineBreak;
+
+    let mandatory = CodePointMapData::<LineBreak>::new();
+    let mut source_decisions = std::collections::HashMap::new();
+    let source_chars = text.char_indices().collect::<Vec<_>>();
+    let mut decision_index = 0;
+    for pair in source_chars.windows(2) {
+        let (boundary, next) = pair[1];
+        if is_mandatory_line_break(mandatory.get(pair[0].1))
+            || is_mandatory_line_break(mandatory.get(next))
+        {
+            continue;
+        }
+        if let Some(decision) = decisions.get(decision_index) {
+            source_decisions.insert(boundary, decision);
+        }
+        decision_index += 1;
+    }
+
+    let mut box_positions = Vec::with_capacity(inline_objects.len() + alignment_spacers.len());
+    for object in inline_objects {
+        box_positions.push(shaping_offsets.map_or(object.source_bytes.start, |map| {
+            map.after(object.source_bytes.start)
+        }));
+    }
+    for spacer in alignment_spacers {
+        box_positions.push(shaping_offsets.map_or(spacer.index, |map| map.before(spacer.index)));
+    }
+    box_positions.sort_unstable();
+    box_positions.dedup();
+    let box_position_set = box_positions
+        .iter()
+        .copied()
+        .collect::<std::collections::HashSet<_>>();
+    let shaped_chars = shaping_text.char_indices().collect::<Vec<_>>();
+    let mut primary_routes = Vec::with_capacity(shaped_chars.len().saturating_sub(1));
+    let mut pair_routes = Vec::with_capacity(shaped_chars.len().saturating_sub(1));
+    for (index, pair) in shaped_chars.windows(2).enumerate() {
+        let left = pair[0].1;
+        let right = pair[1].1;
+        if is_mandatory_line_break(mandatory.get(left))
+            || is_mandatory_line_break(mandatory.get(right))
+        {
+            pair_routes.push(None);
+            continue;
+        }
+        let logical_boundary = shaping_offsets.map_or(pair[1].0, |map| map.to_logical(pair[1].0));
+        let forced = box_position_set.contains(&pair[0].0) || box_position_set.contains(&pair[1].0);
+        let before_before = index
+            .checked_sub(1)
+            .map(|previous| shaped_chars[previous].1);
+        let route = CallbackRoute {
+            key: (before_before, left, right),
+            response: if forced {
+                Some(true)
+            } else {
+                source_decisions.get(&logical_boundary).copied()
+            },
+        };
+        pair_routes.push(Some(route.clone()));
+        primary_routes.push(route);
+    }
+
+    // Parley asks once for ordinary pairs and once more for every eligible edge touching an
+    // in-flow box. Append those duplicate events in box order; position, not character text,
+    // determines which repeated context the callback consumes.
+    let mut routes = primary_routes;
+    for &box_position in &box_positions {
+        let Some(box_index) = shaped_chars
+            .binary_search_by_key(&box_position, |(start, _)| *start)
+            .ok()
+        else {
+            continue;
+        };
+        for pair_index in [
+            box_index.checked_sub(1),
+            (box_index + 1 < shaped_chars.len()).then_some(box_index),
+        ]
+        .into_iter()
+        .flatten()
+        {
+            if let Some(Some(route)) = pair_routes.get(pair_index) {
+                routes.push(route.clone());
+            }
+        }
+    }
+    routes
 }
 
 /// 正文段落与公式文本岛共用的塑形准备结果。
@@ -739,6 +978,7 @@ fn build_prepared_layout(
 struct PreparedShaping {
     text: String,
     layout: Layout<[u8; 4]>,
+    shaping_offsets: Option<Arc<ShapingOffsetMap>>,
     grapheme_boundaries: Vec<usize>,
     requested_family_missing: bool,
     missing_requested_families: Vec<String>,
@@ -790,7 +1030,7 @@ impl ParagraphLayouter {
         let space_adjustments = self
             .shaping_cache
             .space_adjustments_for(space_style_signature);
-        let layout = build_prepared_layout(
+        let (layout, shaping_offsets) = build_prepared_layout(
             &mut self.context,
             catalog,
             layout_text.as_ref(),
@@ -803,6 +1043,7 @@ impl ParagraphLayouter {
         Ok(PreparedShaping {
             text,
             layout,
+            shaping_offsets,
             grapheme_boundaries,
             requested_family_missing,
             missing_requested_families,
@@ -833,8 +1074,7 @@ fn normalized_grapheme_boundaries(
 
 /// 校验行内对象的源范围、ID 和度量，返回按起点排序的源范围。
 ///
-/// 每个对象必须恰好覆盖一个 U+FFFC 且互不重叠；塑形时用等长零宽占位符替换，
-/// Parley 的字节索引因此仍能直接映射回逻辑文本。
+/// 每个对象必须恰好覆盖一个 U+FFFC 且互不重叠；Parley 0.13 将该字符直接作为对象占位符。
 fn inline_object_source_ranges(
     text: &str,
     inline_objects: &[InlineObjectLayout],
@@ -1290,7 +1530,13 @@ fn build_parley_layout(
     context: &mut LayoutContext<[u8; 4]>,
     catalog: &mut FontCatalog,
     input: &ParleyLayoutInput<'_>,
-) -> (Layout<[u8; 4]>, usize) {
+) -> (
+    Layout<[u8; 4]>,
+    usize,
+    usize,
+    usize,
+    Option<Arc<ShapingOffsetMap>>,
+) {
     let ParleyLayoutInput {
         text,
         base_style,
@@ -1305,12 +1551,15 @@ fn build_parley_layout(
         inline_objects,
         alignment_spacers,
     } = *input;
-    // Parley 会把 inline box 插入指定索引，但不会替换该索引上的文本。保留三字节宽度，
-    // 将逻辑 U+FFFC 换成等长、零推进的 U+200B；避免原替换字符贡献独立 advance，并保持源字节偏移不变。
-    let mut shaping_text = text.to_owned();
-    for object in inline_objects {
-        shaping_text.replace_range(object.source_bytes.clone(), "\u{200b}");
-    }
+    // .13 的 in-flow box 必须对应 U+FFFC；对齐 spacer 只在 shaping 副本插入该占位符，
+    // 逻辑源文本和公开偏移仍由 ShapingOffsetMap 还原。
+    let (shaping_text, shaping_offsets) = if alignment_spacers.is_empty() {
+        (Cow::Borrowed(text), None)
+    } else {
+        let (text, offsets) =
+            ShapingOffsetMap::insert_alignment_placeholders(text, alignment_spacers);
+        (Cow::Owned(text), Some(offsets))
+    };
     #[cfg(not(miri))]
     for (style, script, _) in family_names_by_key.keys() {
         catalog.cache_default_fallback(*script, style.language.as_deref());
@@ -1337,11 +1586,16 @@ fn build_parley_layout(
         );
         builder.push(
             StyleProperty::FontFamily(families.as_slice().into()),
-            range.clone(),
+            shaping_offsets
+                .as_ref()
+                .map_or_else(|| range.clone(), |map| map.range_to_shaping(range)),
         );
+        let style_range = shaping_offsets
+            .as_ref()
+            .map_or_else(|| range.clone(), |map| map.range_to_shaping(range));
         builder.push(
             StyleProperty::FontSize(*resolved_font_size_pt),
-            range.clone(),
+            style_range.clone(),
         );
         builder.push(
             StyleProperty::FontWeight(if style.bold {
@@ -1349,7 +1603,7 @@ fn build_parley_layout(
             } else {
                 fontique::FontWeight::NORMAL
             }),
-            range.clone(),
+            style_range.clone(),
         );
         builder.push(
             StyleProperty::FontStyle(if style.italic {
@@ -1357,9 +1611,9 @@ fn build_parley_layout(
             } else {
                 fontique::FontStyle::Normal
             }),
-            range.clone(),
+            style_range.clone(),
         );
-        builder.push(StyleProperty::Underline(*underline), range.clone());
+        builder.push(StyleProperty::Underline(*underline), style_range.clone());
         builder.push(
             StyleProperty::Locale(
                 style
@@ -1367,7 +1621,7 @@ fn build_parley_layout(
                     .as_deref()
                     .and_then(|language| Language::parse(language).ok()),
             ),
-            range.clone(),
+            style_range.clone(),
         );
     }
     for (range, key) in word_spacing_ranges {
@@ -1378,20 +1632,30 @@ fn build_parley_layout(
         let Some(adjustment_pt) = space_adjustments_pt.get(&key).copied() else {
             continue;
         };
-        builder.push(StyleProperty::WordSpacing(adjustment_pt), range.clone());
+        let range = shaping_offsets
+            .as_ref()
+            .map_or_else(|| range.clone(), |map| map.range_to_shaping(range));
+        builder.push(StyleProperty::WordSpacing(adjustment_pt), range);
     }
     for (range, key) in em_space_ranges {
         let Some(adjustment_pt) = space_adjustments_pt.get(key).copied() else {
             continue;
         };
-        builder.push(StyleProperty::LetterSpacing(adjustment_pt), range.clone());
+        let range = shaping_offsets
+            .as_ref()
+            .map_or_else(|| range.clone(), |map| map.range_to_shaping(range));
+        builder.push(StyleProperty::LetterSpacing(adjustment_pt), range);
     }
     for object in inline_objects {
         builder.push_inline_box(InlineBox {
             id: object.id,
             kind: InlineBoxKind::InFlow,
-            // 放在零宽占位符之后，避免 Parley 的超宽独占行将前后文本范围算到错误一侧。
-            index: object.source_bytes.end,
+            // Parley 0.13 的 inline box 必须指向逻辑文本中的 U+FFFC 字符。
+            index: shaping_offsets
+                .as_ref()
+                .map_or(object.source_bytes.start, |map| {
+                    map.after(object.source_bytes.start)
+                }),
             width: object.advance_pt,
             height: object.ascent_pt.max(0.0) + object.descent_pt.max(0.0),
             baseline: Some(object.ascent_pt.max(0.0)),
@@ -1402,7 +1666,9 @@ fn build_parley_layout(
         builder.push_inline_box(InlineBox {
             id: spacer.id,
             kind: InlineBoxKind::InFlow,
-            index: spacer.index,
+            index: shaping_offsets
+                .as_ref()
+                .map_or(spacer.index, |map| map.before(spacer.index)),
             width: spacer.width_pt,
             height: 0.0,
             baseline: Some(0.0),
@@ -1411,18 +1677,66 @@ fn build_parley_layout(
     }
 
     let callback_index = Arc::new(AtomicUsize::new(0));
-    let callback_cursor = Arc::clone(&callback_index);
+    let callback_cursor = Arc::new(AtomicUsize::new(0));
+    let callback_cursor_result = Arc::clone(&callback_cursor);
+    let callback_routes =
+        (!inline_objects.is_empty() || !alignment_spacers.is_empty()).then(|| {
+            Arc::new(build_callback_routes(
+                text,
+                shaping_text.as_ref(),
+                shaping_offsets.as_deref(),
+                inline_objects,
+                alignment_spacers,
+                decisions,
+            ))
+        });
+    let route_cursor = Arc::new(AtomicUsize::new(0));
+    let route_mismatch = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let callback_count = Arc::clone(&callback_index);
     let callback_decisions = Arc::clone(decisions);
-    let line_break_override =
-        move |_| callback_decisions.get(callback_cursor.fetch_add(1, Ordering::Relaxed));
+    let callback_routes_for_closure = callback_routes.clone();
+    let route_cursor_for_closure = Arc::clone(&route_cursor);
+    let route_mismatch_for_closure = Arc::clone(&route_mismatch);
+    let line_break_override = move |context: parley::LineBreakContext| {
+        callback_count.fetch_add(1, Ordering::Relaxed);
+        if let Some(routes) = &callback_routes_for_closure {
+            let index = route_cursor_for_closure.fetch_add(1, Ordering::Relaxed);
+            let key = (context.before_before, context.before, context.after);
+            if let Some(route) = routes.get(index).filter(|route| route.key == key) {
+                route.response
+            } else {
+                route_mismatch_for_closure.store(true, Ordering::Relaxed);
+                None
+            }
+        } else {
+            callback_decisions.get(callback_cursor.fetch_add(1, Ordering::Relaxed))
+        }
+    };
     builder.set_line_break_override(Some(&line_break_override));
-    let mut layout = builder.build(&shaping_text);
+    let mut layout = builder.build(shaping_text.as_ref());
     if let Some(chars) = first_line_indent_chars {
         let indent_pt = font_size_pt(base_style.font_size_centipoints) * f32::from(chars);
         layout.set_text_indent(indent_pt, IndentOptions::default());
     }
     layout.break_all_lines(width_pt);
-    (layout, callback_index.load(Ordering::Relaxed))
+    let expected_callback_count = callback_routes.as_ref().map_or(decisions.len, |routes| {
+        if route_mismatch.load(Ordering::Relaxed) {
+            usize::MAX
+        } else {
+            routes.len()
+        }
+    });
+    let decision_count = callback_routes.as_ref().map_or_else(
+        || callback_cursor_result.load(Ordering::Relaxed),
+        |_| decisions.len,
+    );
+    (
+        layout,
+        callback_index.load(Ordering::Relaxed),
+        decision_count,
+        expected_callback_count,
+        shaping_offsets,
+    )
 }
 
 /// 从未校准布局的实际塑形 advance 缓存 U+0020 与 U+2003 的目标宽度修正。
@@ -1599,7 +1913,64 @@ fn is_emoji_grapheme(text: &str, emoji_presentation: &CodePointSetDataBorrowed<'
 #[cfg(test)]
 mod tests {
     use super::font_families;
+    use super::{InlineAlignmentSpacer, ShapingOffsetMap};
     use parley::{FontFamilyName, GenericFamily};
+
+    #[test]
+    fn alignment_placeholders_preserve_multibyte_logical_positions() {
+        use super::{InlineAlignmentSpacer, ShapingOffsetMap};
+
+        let text = "é中a";
+        let spacers = [
+            InlineAlignmentSpacer {
+                id: 1,
+                index: 2,
+                source_range: 2..5,
+                width_pt: 10.0,
+            },
+            InlineAlignmentSpacer {
+                id: 2,
+                index: 5,
+                source_range: 5..6,
+                width_pt: 10.0,
+            },
+        ];
+        let (shaped, map) = ShapingOffsetMap::insert_alignment_placeholders(text, &spacers);
+        assert_eq!(shaped, "é\u{fffc}中\u{fffc}a");
+        assert_eq!(map.before(2)..map.after(2), 2..5);
+        assert_eq!(map.before(5)..map.after(5), 8..11);
+        for offset in 0..=text.len() {
+            assert_eq!(map.to_logical(map.before(offset)), offset);
+            assert_eq!(map.to_logical(map.after(offset)), offset);
+        }
+    }
+
+    #[test]
+    fn alignment_shaping_offsets_roundtrip_utf8_boundaries() {
+        let spacers = [
+            InlineAlignmentSpacer {
+                id: 1,
+                index: 1,
+                source_range: 1..4,
+                width_pt: 8.0,
+            },
+            InlineAlignmentSpacer {
+                id: 2,
+                index: 4,
+                source_range: 4..5,
+                width_pt: 12.0,
+            },
+        ];
+        let (shaped, offsets) = ShapingOffsetMap::insert_alignment_placeholders("A汉B", &spacers);
+        assert_eq!(shaped, "A\u{fffc}汉\u{fffc}B");
+        assert_eq!((offsets.before(1), offsets.after(1)), (1, 4));
+        assert_eq!((offsets.before(4), offsets.after(4)), (7, 10));
+        assert_eq!(offsets.to_logical(1), 1);
+        assert_eq!(offsets.to_logical(4), 1);
+        assert_eq!(offsets.to_logical(7), 4);
+        assert_eq!(offsets.to_logical(10), 4);
+        assert_eq!(offsets.to_logical(11), 5);
+    }
 
     #[test]
     fn emoji_generic_family_precedes_named_preferences() {
