@@ -262,7 +262,18 @@ jobs:
 
       - name: Run Miri on pure Rust crates
         shell: bash
-        run: cargo ub-check --shard ${{ matrix.shard }}/12
+        run: >-
+          cargo ub-check --shard ${{ matrix.shard }}/12
+          --report target/miri-reports/shard-${{ matrix.shard }}.tsv
+          --report-set "$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+
+      - name: Save successful shard timings
+        uses: actions/upload-artifact@v4
+        with:
+          name: miri-timing-${{ github.run_attempt }}-${{ matrix.shard }}
+          path: target/miri-reports/shard-${{ matrix.shard }}.tsv
+          if-no-files-found: error
+          retention-days: 30
 
   sanitize:
     name: sanitizer matrix (${{ matrix.os }})

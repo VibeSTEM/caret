@@ -13,6 +13,10 @@ use std::sync::{
     atomic::{AtomicBool, Ordering},
 };
 use std::thread::JoinHandle;
+use std::time::{Duration, Instant};
+
+// 从轮询首次看到新代际时开始计时，合并一轮连续编辑触发的补页请求。
+const OPEN_LAYOUT_QUIET_WINDOW: Duration = Duration::from_millis(75);
 
 /// 文档打开使用的二进制布局数据。页面与段落批次可独立解码。
 pub struct PreparedLayoutFrames {
@@ -74,8 +78,15 @@ pub enum OpenLayoutPoll {
 pub(super) struct PendingOpenLayout {
     generation: u64,
     prefix: Arc<DocumentLayoutSnapshot>,
+    stale_revision: Option<StaleLayoutRevision>,
     cancellation: CancelLayoutOnDrop,
     worker: JoinHandle<Result<CompletedLayout, String>>,
+}
+
+struct StaleLayoutRevision {
+    document_generation: u64,
+    font_generation: u64,
+    observed_at: Instant,
 }
 
 struct CancelLayoutOnDrop(Arc<AtomicBool>);
@@ -91,9 +102,47 @@ impl PendingOpenLayout {
         self.cancellation.0.store(true, Ordering::Relaxed);
     }
 
-    fn is_current_for(&self, view: &DocumentViewRuntime) -> bool {
-        self.generation == view.session.document_generation()
-            && self.prefix.font_generation == view.layout.font_generation()
+    fn is_current_for(&self, document_generation: u64, font_generation: u64) -> bool {
+        self.generation == document_generation && self.prefix.font_generation == font_generation
+    }
+
+    fn note_stale_revision(&mut self, document_generation: u64, font_generation: u64) {
+        self.cancel();
+        observe_stale_revision(
+            &mut self.stale_revision,
+            document_generation,
+            font_generation,
+            Instant::now(),
+        );
+    }
+
+    fn retry_quiet_period_elapsed(&self, now: Instant) -> bool {
+        self.stale_revision
+            .as_ref()
+            .is_some_and(|revision| quiet_window_elapsed(revision.observed_at, now))
+    }
+}
+
+fn quiet_window_elapsed(observed_at: Instant, now: Instant) -> bool {
+    now.duration_since(observed_at) >= OPEN_LAYOUT_QUIET_WINDOW
+}
+
+fn observe_stale_revision(
+    stale_revision: &mut Option<StaleLayoutRevision>,
+    document_generation: u64,
+    font_generation: u64,
+    now: Instant,
+) {
+    let changed = stale_revision.as_ref().is_none_or(|revision| {
+        revision.document_generation != document_generation
+            || revision.font_generation != font_generation
+    });
+    if changed {
+        *stale_revision = Some(StaleLayoutRevision {
+            document_generation,
+            font_generation,
+            observed_at: now,
+        });
     }
 }
 
@@ -147,6 +196,7 @@ impl DocumentViewRuntime {
         Some(PendingOpenLayout {
             generation,
             prefix,
+            stale_revision: None,
             cancellation: CancelLayoutOnDrop(flag),
             worker,
         })
@@ -154,7 +204,10 @@ impl DocumentViewRuntime {
 
     pub(super) fn pending_layout_prefix(&self) -> Option<Arc<DocumentLayoutSnapshot>> {
         let pending = self.pending_open_layout.as_ref()?;
-        if !pending.is_current_for(self) {
+        if !pending.is_current_for(
+            self.session.document_generation(),
+            self.layout.font_generation(),
+        ) {
             pending.cancel();
         }
         Some(Arc::clone(&pending.prefix))
@@ -162,12 +215,29 @@ impl DocumentViewRuntime {
 
     /// GUI 线程接受后台布局。文档变更或临时输入不会被旧结果覆盖。
     pub fn poll_open_layout(&mut self) -> Result<OpenLayoutPoll, String> {
-        let Some(pending) = self.pending_open_layout.as_ref() else {
+        let Some(pending) = self.pending_open_layout.as_mut() else {
             return Ok(OpenLayoutPoll::Idle);
         };
-        if !pending.is_current_for(self) {
-            pending.cancel();
+        let current_generation = self.session.document_generation();
+        let current_font_generation = self.layout.font_generation();
+        if !pending.is_current_for(current_generation, current_font_generation) {
+            pending.note_stale_revision(current_generation, current_font_generation);
             if !pending.worker.is_finished() {
+                return Ok(OpenLayoutPoll::Pending);
+            }
+            if self.last_snapshot.as_ref().is_some_and(|snapshot| {
+                snapshot.is_current_for(&self.session, current_font_generation)
+                    && !snapshot.is_open_prefix()
+            }) {
+                if let Some(stale) = self.pending_open_layout.take() {
+                    let _ = stale.worker.join();
+                }
+                return Ok(OpenLayoutPoll::Idle);
+            }
+            if !pending.retry_quiet_period_elapsed(Instant::now())
+                || self.composition_snapshot.is_some()
+                || self.session.composition().is_some()
+            {
                 return Ok(OpenLayoutPoll::Pending);
             }
             self.base_snapshot()?;
@@ -183,10 +253,10 @@ impl DocumentViewRuntime {
                 if self.pending_open_layout.is_some() {
                     return Ok(OpenLayoutPoll::Pending);
                 }
+                // 新任务未能启动，清除仍有效的前缀以触发同步完整排版。
                 self.last_snapshot = None;
-                return self.open_layout_frames().map(OpenLayoutPoll::Complete);
             }
-            return Ok(OpenLayoutPoll::Idle);
+            return self.open_layout_frames().map(OpenLayoutPoll::Complete);
         }
         if self.composition_snapshot.is_some()
             || self.session.composition().is_some()
@@ -286,6 +356,7 @@ mod tests {
         runtime.pending_open_layout = Some(PendingOpenLayout {
             generation: runtime.session.document_generation(),
             prefix,
+            stale_revision: None,
             cancellation: CancelLayoutOnDrop(Arc::new(AtomicBool::new(false))),
             worker: std::thread::spawn(|| Err("injected worker failure".to_owned())),
         });
@@ -356,7 +427,7 @@ mod tests {
         use caret_doc::{ParagraphContent, ParagraphLineSpacing, Run, TextFlow};
         use serde_json::{Value, json};
 
-        let long_text = "paragraph words ".repeat(1300);
+        let long_text = "paragraph words ".repeat(20);
         let mut first = Paragraph::empty(NodeId::generate());
         let first_id = first.id.to_string();
         first.inlines = vec![ParagraphContent::Text(TextFlow {
@@ -371,9 +442,16 @@ mod tests {
         paragraph_style.line_spacing = ParagraphLineSpacing::Exactly { centipoints: 500 };
         paragraph_style.space_before_centipoints = 0;
         paragraph_style.space_after_centipoints = 0;
+        // 页边距用 pt，行距用厘点。保留触发打开前缀所需的 97 块，确保缩短首段后剩余空段可装入首屏。
+        let mut page_geometry = document.page_sections[0].geometry()?;
+        page_geometry.margins.top = 160.0;
+        page_geometry.margins.bottom = 160.0;
+        page_geometry.margins.left = 280.0;
+        page_geometry.margins.right = 280.0;
+        document.page_sections[0].set_geometry(page_geometry)?;
         document.body = vec![Block::Paragraph(first).into()];
         document.body.extend(
-            (1..160).map(|_| Arc::new(Block::Paragraph(Paragraph::empty(NodeId::generate())))),
+            (1..97).map(|_| Arc::new(Block::Paragraph(Paragraph::empty(NodeId::generate())))),
         );
         let bytes = caret_doc::CdocFile::new(document)?.to_bytes()?;
         let (mut session, first) =
@@ -397,7 +475,7 @@ mod tests {
         )?;
         let response: Value = serde_json::from_str(&view.insert_text_delta_json("x".to_owned())?)?;
         assert_ne!(response.get("partial").and_then(Value::as_bool), Some(true));
-        assert_eq!(response["paragraphs"].as_array().map(Vec::len), Some(160));
+        assert_eq!(response["paragraphs"].as_array().map(Vec::len), Some(97));
         assert_eq!(response["paragraphs"][0]["text"], "x");
         wait_for_worker(view)?;
         assert!(matches!(view.poll_open_layout()?, OpenLayoutPoll::Idle));
@@ -470,6 +548,8 @@ mod tests {
 
         wait_for_worker(view)?;
         assert!(matches!(view.poll_open_layout()?, OpenLayoutPoll::Pending));
+        std::thread::sleep(OPEN_LAYOUT_QUIET_WINDOW + std::time::Duration::from_millis(5));
+        assert!(matches!(view.poll_open_layout()?, OpenLayoutPoll::Pending));
         wait_for_worker(view)?;
         let OpenLayoutPoll::Complete(frames) = view.poll_open_layout()? else {
             panic!("edited generation must complete");
@@ -482,6 +562,135 @@ mod tests {
             current_generation.to_string()
         );
         assert!(matches!(view.poll_open_layout()?, OpenLayoutPoll::Idle));
+        Ok(())
+    }
+
+    #[test]
+    fn stale_revision_debounce_tracks_document_and_font_generations() -> Result<(), String> {
+        use std::time::{Duration, Instant};
+
+        let mut stale = None;
+        let first_observation = Instant::now();
+        for generation in 1..=8 {
+            let observed_at = first_observation + Duration::from_millis(generation * 10);
+            observe_stale_revision(&mut stale, generation, 0, observed_at);
+            let revision = stale.as_ref().ok_or("expected pending edit revision")?;
+            assert_eq!(revision.observed_at, observed_at);
+            assert!(!quiet_window_elapsed(revision.observed_at, observed_at));
+        }
+
+        let font_change = first_observation + Duration::from_millis(90);
+        observe_stale_revision(&mut stale, 8, 1, font_change);
+        let revision = stale.as_ref().ok_or("expected pending font revision")?;
+        assert_eq!(revision.observed_at, font_change);
+        assert!(!quiet_window_elapsed(
+            revision.observed_at,
+            font_change + OPEN_LAYOUT_QUIET_WINDOW - Duration::from_millis(1)
+        ));
+        assert!(quiet_window_elapsed(
+            revision.observed_at,
+            font_change + OPEN_LAYOUT_QUIET_WINDOW
+        ));
+        Ok(())
+    }
+
+    // 实机样例使用约 51 万字符测量交互墙钟。Miri 运行上面的确定性代际回归。
+    #[cfg(not(miri))]
+    #[test]
+    #[ignore = "连贯输入的实机性能采样"]
+    fn repeated_edits_converge_after_a_quiet_window() -> Result<(), Box<dyn std::error::Error>> {
+        use caret_doc::{ParagraphContent, Run, TextFlow};
+        use std::time::{Duration, Instant};
+
+        let mut document = Document::blank();
+        document.body = (0..400)
+            .map(|_| {
+                let mut paragraph = Paragraph::empty(NodeId::generate());
+                paragraph.inlines = vec![ParagraphContent::Text(TextFlow {
+                    runs: vec![Run {
+                        text: "paragraph words ".repeat(80),
+                        language: None,
+                        props: Default::default(),
+                    }],
+                })];
+                Block::Paragraph(paragraph).into()
+            })
+            .collect();
+        let bytes = caret_doc::CdocFile::new(document)?.to_bytes()?;
+        let path = std::path::Path::new("multipage-edit-stream.cdoc");
+        let open_started = Instant::now();
+        let (mut session, first) =
+            crate::document_session::DocumentSessionService::prepare_open_frames(&bytes, path, 2)?;
+        assert!(first.has_more_pages);
+        let view = session.view_mut();
+        let generation_before = view.document_generation();
+        let mut restarts = 0usize;
+        let initial_worker = view
+            .pending_open_layout
+            .as_ref()
+            .ok_or("expected open layout worker")?;
+        let mut last_worker_generation = initial_worker.generation;
+        let mut last_worker_cancelled = Arc::clone(&initial_worker.cancellation.0);
+        let mut cancellation_counted = false;
+        let mut cancellations = 0usize;
+        let mut poll = |view: &mut DocumentViewRuntime| -> Result<OpenLayoutPoll, String> {
+            let result = view.poll_open_layout()?;
+            // 成功发布也会释放任务句柄。仅在仍待补页时统计取消。
+            if matches!(result, OpenLayoutPoll::Pending) {
+                if last_worker_cancelled.load(Ordering::Relaxed) && !cancellation_counted {
+                    cancellations += 1;
+                    cancellation_counted = true;
+                }
+                if let Some(pending) = view.pending_open_layout.as_ref()
+                    && pending.generation != last_worker_generation
+                {
+                    restarts += 1;
+                    last_worker_generation = pending.generation;
+                    last_worker_cancelled = Arc::clone(&pending.cancellation.0);
+                    cancellation_counted = false;
+                }
+            }
+            Ok(result)
+        };
+
+        for _ in 0..7 {
+            view.insert_text_json("x".to_owned())?;
+            assert!(matches!(poll(view)?, OpenLayoutPoll::Pending));
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        view.insert_text_json("x".to_owned())?;
+        let last_edit_at = Instant::now();
+        let last_edit_elapsed = last_edit_at.duration_since(open_started);
+        let deadline = last_edit_at + Duration::from_secs(20);
+        let completed_at = loop {
+            match poll(view)? {
+                OpenLayoutPoll::Complete(frames) => {
+                    assert!(frames.pages.len() > first.pages.len());
+                    break Instant::now();
+                }
+                OpenLayoutPoll::Pending if Instant::now() < deadline => {
+                    std::thread::sleep(Duration::from_millis(10));
+                }
+                _ => return Err("edited document layout did not converge".into()),
+            }
+        };
+        let last_edit_to_complete = completed_at.duration_since(last_edit_at);
+        eprintln!(
+            "open_layout_edit_stream: open_to_last_edit_ms={:.3} last_edit_to_complete_ms={:.3} cancellations={} restarts={} document_generation_delta={}",
+            last_edit_elapsed.as_secs_f64() * 1000.0,
+            last_edit_to_complete.as_secs_f64() * 1000.0,
+            cancellations,
+            restarts,
+            view.document_generation() - generation_before,
+        );
+        assert_eq!(
+            view.last_snapshot
+                .as_ref()
+                .map(|snapshot| snapshot.document_generation),
+            Some(view.document_generation())
+        );
+        assert!(matches!(view.poll_open_layout()?, OpenLayoutPoll::Idle));
+        assert_eq!(view.document_generation() - generation_before, 8);
         Ok(())
     }
 }

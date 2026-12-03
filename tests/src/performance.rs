@@ -34,18 +34,24 @@ impl Shard {
     }
 }
 
-/// Package、目标和墙钟秒数，取自 Nightly 46903416414 的目标运行日志。
+/// Cargo 包名、基准目标和墙钟秒数，取自 Nightly 47078099822（2026-12-03）的目标运行日志。
 /// 权重包括基准准备和 Criterion 测量时间，编译和 runner 排队另计。
 const RUST_CPU_BENCHES: &[(&str, &str, u32)] = &[
-    ("caret-engine", "novel_document_criterion", 375),
-    ("caret-app", "document_view_input_criterion", 105),
-    ("caret-app", "document_open_delete_criterion", 322),
-    ("caret-layout", "layout_criterion", 83),
-    ("caret-engine", "table_layout_criterion", 62),
-    ("caret-app", "document_history_save_criterion", 739),
-    ("caret-engine", "math_edit_criterion", 240),
-    ("caret-engine", "document_position_criterion", 22),
+    ("caret-engine", "novel_document_criterion", 65),
+    ("caret-app", "document_view_input_criterion", 106),
+    ("caret-app", "document_open_delete_criterion", 97),
+    ("caret-layout", "layout_criterion", 91),
+    ("caret-engine", "table_layout_criterion", 55),
+    ("caret-app", "document_history_save_criterion", 210),
+    ("caret-engine", "math_edit_criterion", 170),
+    ("caret-engine", "document_position_criterion", 20),
     ("caret-dsl-core", "dsl_core_criterion", 29),
+];
+
+const MILLION_CHARACTER_BENCHES: &[&str] = &[
+    "document_history_save_criterion",
+    "novel_document_criterion",
+    "document_open_delete_criterion",
 ];
 
 fn rust_cpu_benches_for_shard(shard: Option<Shard>) -> Vec<(&'static str, &'static str)> {
@@ -60,7 +66,13 @@ fn rust_cpu_benches_for_shard(shard: Option<Shard>) -> Vec<(&'static str, &'stat
     if index > shard_count {
         return Vec::new();
     }
-    benches.sort_by_key(|&(_, _, duration)| std::cmp::Reverse(duration));
+    // 百万字夹具先分到不同 runner，再按实测耗时将其他目标放入最短分片。
+    benches.sort_by_key(|&(_, target, duration)| {
+        (
+            !MILLION_CHARACTER_BENCHES.contains(&target),
+            std::cmp::Reverse(duration),
+        )
+    });
     let mut shard_durations = vec![0; shard_count];
     let mut selected = Vec::new();
     for (package, target, duration) in benches {
@@ -252,7 +264,10 @@ fn verify_qt_xcb_runtime_dependencies() -> Result<(), Box<dyn Error>> {
 
 #[cfg(test)]
 mod tests {
-    use super::{Options, RUST_CPU_BENCHES, Shard, Suite, rust_cpu_benches_for_shard};
+    use super::{
+        MILLION_CHARACTER_BENCHES, Options, RUST_CPU_BENCHES, Shard, Suite,
+        rust_cpu_benches_for_shard,
+    };
     use std::collections::BTreeSet;
 
     #[test]
@@ -336,17 +351,12 @@ mod tests {
 
     #[test]
     fn three_shards_split_the_million_character_benchmarks() {
-        let heavy_benches = [
-            "document_history_save_criterion",
-            "novel_document_criterion",
-            "document_open_delete_criterion",
-        ];
         for index in 1..=3 {
             let benches = rust_cpu_benches_for_shard(Some(Shard { index, total: 3 }));
             assert_eq!(
                 benches
                     .iter()
-                    .filter(|(_, bench)| heavy_benches.contains(bench))
+                    .filter(|(_, bench)| MILLION_CHARACTER_BENCHES.contains(bench))
                     .count(),
                 1,
                 "shard {index}/3: {benches:?}",

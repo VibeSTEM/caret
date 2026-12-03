@@ -22,6 +22,16 @@ const PROFILE_ONCE_ENV: &str = "CARET_PERF_OPEN_ONCE";
 const FONT_DIRECTORY_ENV: &str = "CARET_PERF_FONT_DIR";
 const FONT_SMALL_LIMIT_ENV: &str = "CARET_PERF_FONT_SMALL_LIMIT";
 const FONT_COMPARE_ENV: &str = "CARET_PERF_FONT_COMPARE";
+const FONT_COMPARE_REPEATS_ENV: &str = "CARET_PERF_FONT_COMPARE_REPEATS";
+
+struct OpenMeasurement {
+    first: Duration,
+    total: Duration,
+    edit: Option<Duration>,
+    pages: usize,
+    progressive: bool,
+    diagnostic_counts: std::collections::BTreeMap<String, usize>,
+}
 
 struct BenchmarkDocument {
     path: PathBuf,
@@ -146,7 +156,7 @@ fn place_caret_after_first_grapheme(
 }
 
 fn measure_open_once(document: &BenchmarkDocument, mode: &str) {
-    if mode == "complete" && std::env::var_os(FONT_COMPARE_ENV).is_some() {
+    if matches!(mode, "complete" | "edit") && std::env::var_os(FONT_COMPARE_ENV).is_some() {
         let directory = std::env::var_os(FONT_DIRECTORY_ENV)
             .map(PathBuf::from)
             .unwrap_or_else(|| panic!("{FONT_COMPARE_ENV} requires {FONT_DIRECTORY_ENV}"));
@@ -162,21 +172,42 @@ fn measure_open_once(document: &BenchmarkDocument, mode: &str) {
             all_fonts.len()
         );
         let small_fonts = deterministic_subset(&all_fonts, small_limit);
+        let repeats = std::env::var(FONT_COMPARE_REPEATS_ENV)
+            .map(|value| {
+                value.parse::<usize>().unwrap_or_else(|_| {
+                    panic!("{FONT_COMPARE_REPEATS_ENV} must be a positive integer")
+                })
+            })
+            .unwrap_or(5);
+        assert!(repeats > 0, "{FONT_COMPARE_REPEATS_ENV} must be positive");
         eprintln!(
-            "font_comparison directory={} small_limit={} selection=evenly_spaced_sorted_paths",
+            "font_comparison directory={} small_limit={} repeats={} selection=evenly_spaced_sorted_paths",
             directory.display(),
-            small_limit
+            small_limit,
+            repeats,
         );
         let profiles = [
             ("full", all_fonts.as_slice()),
             ("small", small_fonts.as_slice()),
         ];
-        for (round, reverse) in [false, true].into_iter().enumerate() {
+        for (name, paths) in profiles {
+            eprintln!("comparison_warmup profile={name}");
+            let _ = measure_open_with_catalog(document, mode, name, paths);
+        }
+        let mut measurements = std::collections::BTreeMap::<&str, Vec<OpenMeasurement>>::new();
+        for round in 0..repeats {
+            let reverse = round % 2 == 1;
             for index in 0..profiles.len() {
                 let (name, paths) = profiles[(index + usize::from(reverse)) % profiles.len()];
-                eprintln!("comparison_round={} profile={name}", round + 1);
-                measure_open_with_catalog(document, mode, name, paths);
+                eprintln!("comparison_sample={} profile={name}", round + 1);
+                measurements
+                    .entry(name)
+                    .or_default()
+                    .push(measure_open_with_catalog(document, mode, name, paths));
             }
+        }
+        for (name, samples) in measurements {
+            report_open_measurements(name, &samples);
         }
         return;
     }
@@ -188,7 +219,7 @@ fn measure_open_with_catalog(
     mode: &str,
     profile: &str,
     font_paths: &[PathBuf],
-) {
+) -> OpenMeasurement {
     let catalog_start = Instant::now();
     let mut catalog = FontCatalog::from_paths(font_paths)
         .unwrap_or_else(|error| panic!("无法加载 {profile} 字体目录：{error}"));
@@ -207,7 +238,7 @@ fn measure_open_with_catalog(
         profile,
         Some(runtime),
         Some(catalog_elapsed),
-    );
+    )
 }
 
 fn measure_open_once_with_runtime(
@@ -216,7 +247,7 @@ fn measure_open_once_with_runtime(
     profile: &str,
     runtime: Option<DocumentLayoutRuntime>,
     catalog_elapsed: Option<Duration>,
-) {
+) -> OpenMeasurement {
     let start = Instant::now();
     let bytes = DocumentStorage
         .read_file_bytes(&document.path)
@@ -232,11 +263,11 @@ fn measure_open_once_with_runtime(
         None => DocumentSessionService::prepare_open_frames(&bytes, &document.path, 1)
             .unwrap_or_else(|error| panic!("打开性能文档失败：{error}")),
     };
-    let mut completed_metadata = None;
     let first_elapsed = start.elapsed();
-    let (pages, edit_elapsed) = match mode {
+    let (pages, completed_metadata, edit_elapsed) = match mode {
         "complete" => {
             let mut pages = first.pages.len();
+            let mut completed_metadata = None;
             if first.has_more_pages {
                 loop {
                     match session
@@ -254,7 +285,7 @@ fn measure_open_once_with_runtime(
                     }
                 }
             }
-            (pages, None)
+            (pages, completed_metadata, None)
         }
         "edit" => {
             let edit_start = Instant::now();
@@ -263,7 +294,7 @@ fn measure_open_once_with_runtime(
                 .insert_text_json("x".to_owned())
                 .unwrap_or_else(|error| panic!("编辑首段失败：{error}"));
             black_box(response.len());
-            (first.pages.len(), Some(edit_start.elapsed()))
+            (first.pages.len(), None, Some(edit_start.elapsed()))
         }
         _ => panic!("{PROFILE_ONCE_ENV} 必须为 complete 或 edit"),
     };
@@ -280,11 +311,55 @@ fn measure_open_once_with_runtime(
         }
     }
     eprintln!(
-        "profile={profile} catalog_ms={catalog_elapsed:?} first_ms={:.3}, total_ms={:.3}, pages={pages}, progressive={}, text_diagnostics={}, diagnostic_codes={diagnostic_counts:?}, edit_time={edit_elapsed:?}",
+        "profile={profile} catalog_ms={catalog_elapsed:?} first_ms={:.3} total_ms={:.3} pages={pages} progressive={} text_diagnostics={} diagnostic_codes={diagnostic_counts:?} edit_time={edit_elapsed:?}",
         first_elapsed.as_secs_f64() * 1000.0,
         total_elapsed.as_secs_f64() * 1000.0,
         first.has_more_pages,
         diagnostic_counts.values().sum::<usize>(),
+    );
+    OpenMeasurement {
+        first: first_elapsed,
+        total: total_elapsed,
+        edit: edit_elapsed,
+        pages,
+        progressive: first.has_more_pages,
+        diagnostic_counts,
+    }
+}
+
+fn report_open_measurements(profile: &str, samples: &[OpenMeasurement]) {
+    fn summarize(values: impl Iterator<Item = Duration>) -> (f64, f64, f64) {
+        let mut values = values
+            .map(|value| value.as_secs_f64() * 1000.0)
+            .collect::<Vec<_>>();
+        values.sort_by(f64::total_cmp);
+        let middle = values.len() / 2;
+        let median = if values.len() % 2 == 0 {
+            (values[middle - 1] + values[middle]) / 2.0
+        } else {
+            values[middle]
+        };
+        (values[0], median, values[values.len() - 1])
+    }
+
+    let (first_min, first_median, first_max) = summarize(samples.iter().map(|sample| sample.first));
+    let (total_min, total_median, total_max) = summarize(samples.iter().map(|sample| sample.total));
+    let edit_summary = if samples.iter().any(|sample| sample.edit.is_some()) {
+        let (edit_min, edit_median, edit_max) =
+            summarize(samples.iter().filter_map(|sample| sample.edit));
+        format!("edit_ms_min_median_max={edit_min:.3}/{edit_median:.3}/{edit_max:.3}")
+    } else {
+        "edit_ms=n/a".to_owned()
+    };
+    let last = samples
+        .last()
+        .unwrap_or_else(|| panic!("字体目录对照必须包含测量样本"));
+    let diagnostic_count = last.diagnostic_counts.values().sum::<usize>();
+    eprintln!(
+        "profile_summary={profile} samples={} first_ms_min_median_max={first_min:.3}/{first_median:.3}/{first_max:.3} total_ms_min_median_max={total_min:.3}/{total_median:.3}/{total_max:.3} {edit_summary} pages={} progressive={} text_diagnostics={diagnostic_count}",
+        samples.len(),
+        last.pages,
+        last.progressive,
     );
 }
 

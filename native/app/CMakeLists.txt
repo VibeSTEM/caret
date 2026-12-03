@@ -41,7 +41,8 @@ if(UNIX)
     target_link_libraries(caret_native_app PRIVATE PkgConfig::Fontconfig)
   endif()
 elseif(WIN32)
-  target_link_libraries(caret_native_app PRIVATE ws2_32 userenv ntdll)
+  # 桌面目标直接链接 Rust 静态库，须在此补齐标准库所用的 WaitOnAddress 和 WakeByAddress*。
+  target_link_libraries(caret_native_app PRIVATE ws2_32 userenv ntdll synchronization)
 endif()
 # QML 实际位于静态 shell 模块，而不是本目录；显式提供扫描根和文件依赖。
 # 否则安装脚本得到空 imports 清单，开发机可运行而可搬迁包缺少 QtQuick 模块。

@@ -6,19 +6,22 @@ use caret_doc::{
     Run, TextFlow,
 };
 use caret_engine::{
-    Command, Direction, DocumentLayoutRuntime, DocumentRangeEndpoint, Session, StructureSelection,
-    VisualAffinity,
+    Command, Direction, DocumentLayoutRuntime, DocumentRangeEndpoint, FontCatalog, Session,
+    StructureSelection, VisualAffinity,
 };
 use criterion::{BatchSize, Criterion, criterion_group, criterion_main};
 use std::collections::BTreeMap;
 use std::hint::black_box;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 use unicode_segmentation::UnicodeSegmentation;
 
 const NOVEL_SOURCE: &str = include_str!("../../fixtures/novel-1m-multilingual.txt");
 const PARAGRAPH_LANGUAGES: [&str; 7] =
     ["zh-Hans", "en-US", "fr-FR", "ar", "ru-RU", "el-GR", "ja-JP"];
+const HISTORY_FONT_DIR_ENV: &str = "CARET_PERF_HISTORY_FONT_DIR";
+const HISTORY_FONT_PROFILE_ENV: &str = "CARET_PERF_HISTORY_FONT_PROFILE";
+const HISTORY_FONT_SMALL_LIMIT_ENV: &str = "CARET_PERF_HISTORY_FONT_SMALL_LIMIT";
 
 struct Fixture {
     path: PathBuf,
@@ -253,11 +256,14 @@ struct StructuralUndoFixture {
     deleted_snapshot: caret_engine::DocumentLayoutSnapshot,
 }
 
-fn prepare_structural_undo(document: &Document, equation_id: &NodeId) -> StructuralUndoFixture {
+fn prepare_structural_undo(
+    document: &Document,
+    equation_id: &NodeId,
+    catalog: FontCatalog,
+) -> StructuralUndoFixture {
     let mut session = Session::new(document.clone())
         .unwrap_or_else(|error| panic!("无法创建结构撤销基准会话：{error}"));
-    let mut layout = DocumentLayoutRuntime::new_system()
-        .unwrap_or_else(|error| panic!("无法创建结构撤销布局运行时：{error}"));
+    let mut layout = DocumentLayoutRuntime::with_catalog(catalog);
     let initial = layout
         .layout_session(&session)
         .unwrap_or_else(|error| panic!("无法排版结构撤销基准文档：{error}"));
@@ -292,11 +298,19 @@ fn prepare_structural_undo(document: &Document, equation_id: &NodeId) -> Structu
 
 fn benchmark_structural_undo(criterion: &mut Criterion) {
     let (document, equation_id) = structural_undo_document();
-    let mut group = criterion.benchmark_group("rust/history_save/structural_block_range");
+    let (catalog, catalog_name) = structural_undo_font_catalog();
+    let group_name = if catalog_name == "system" {
+        "rust/history_save/structural_block_range".to_owned()
+    } else {
+        format!("rust/history_save/structural_block_range_{catalog_name}")
+    };
+    let mut group = criterion.benchmark_group(group_name);
+    eprintln!("structural_undo_font_profile={catalog_name}");
     group.bench_function("undo_equation_from_256_paragraphs", |bencher| {
-        bencher.iter_batched(
-            || prepare_structural_undo(&document, &equation_id),
-            |mut fixture| {
+        // 借用已准备的夹具并返回新快照，使计时区间排除夹具和快照的析构。
+        bencher.iter_batched_ref(
+            || prepare_structural_undo(&document, &equation_id, catalog.clone()),
+            |fixture| {
                 let effect = fixture
                     .session
                     .run(Command::Undo)
@@ -316,12 +330,94 @@ fn benchmark_structural_undo(criterion: &mut Criterion) {
                             .layout_session(&fixture.session)
                             .unwrap_or_else(|error| panic!("结构撤销完整排版失败：{error}"))
                     };
-                black_box(snapshot.pages.len());
+                black_box(snapshot)
             },
             BatchSize::SmallInput,
         )
     });
     group.finish();
+}
+
+fn structural_undo_font_catalog() -> (FontCatalog, String) {
+    let profile = std::env::var(HISTORY_FONT_PROFILE_ENV).unwrap_or_else(|_| "system".to_owned());
+    if profile == "system" {
+        let mut catalog = FontCatalog::system()
+            .unwrap_or_else(|error| panic!("无法创建结构撤销系统字体目录：{error}"));
+        eprintln!(
+            "structural_undo_font_catalog profile=system faces={} families={}",
+            catalog.face_count(),
+            catalog.families().len(),
+        );
+        return (catalog, profile);
+    }
+
+    let directory = std::env::var_os(HISTORY_FONT_DIR_ENV)
+        .map(PathBuf::from)
+        .unwrap_or_else(|| panic!("{HISTORY_FONT_PROFILE_ENV} requires {HISTORY_FONT_DIR_ENV}"));
+    let all_fonts = history_font_files(&directory);
+    let paths = match profile.as_str() {
+        "full" => all_fonts,
+        "small" => {
+            let limit = std::env::var(HISTORY_FONT_SMALL_LIMIT_ENV)
+                .unwrap_or_else(|_| {
+                    panic!(
+                        "{HISTORY_FONT_PROFILE_ENV}=small requires {HISTORY_FONT_SMALL_LIMIT_ENV}"
+                    )
+                })
+                .parse::<usize>()
+                .unwrap_or_else(|_| panic!("{HISTORY_FONT_SMALL_LIMIT_ENV} must be positive"));
+            assert!(limit > 0, "{HISTORY_FONT_SMALL_LIMIT_ENV} must be positive");
+            assert!(
+                limit < all_fonts.len(),
+                "small font subset must be smaller than the full directory"
+            );
+            (0..limit)
+                .map(|index| all_fonts[index * all_fonts.len() / limit].clone())
+                .collect()
+        }
+        _ => panic!("{HISTORY_FONT_PROFILE_ENV} must be system, small or full"),
+    };
+    let mut catalog = FontCatalog::from_paths(&paths)
+        .unwrap_or_else(|error| panic!("无法创建结构撤销 {profile} 字体目录：{error}"));
+    eprintln!(
+        "structural_undo_font_catalog profile={profile} directory={} files={} faces={} families={}",
+        directory.display(),
+        paths.len(),
+        catalog.face_count(),
+        catalog.families().len(),
+    );
+    (catalog, profile)
+}
+
+fn history_font_files(directory: &Path) -> Vec<PathBuf> {
+    let mut pending = vec![directory.to_path_buf()];
+    let mut paths = Vec::new();
+    while let Some(path) = pending.pop() {
+        let entries = std::fs::read_dir(&path)
+            .unwrap_or_else(|error| panic!("无法枚举字体路径 {}：{error}", path.display()));
+        for entry in entries {
+            let entry = entry.unwrap_or_else(|error| panic!("无法读取字体目录项：{error}"));
+            let path = entry.path();
+            if path.is_dir() {
+                pending.push(path);
+            } else if path
+                .extension()
+                .and_then(|extension| extension.to_str())
+                .is_some_and(|extension| {
+                    matches!(
+                        extension.to_ascii_lowercase().as_str(),
+                        "ttf" | "otf" | "ttc" | "otc"
+                    )
+                })
+            {
+                paths.push(path);
+            }
+        }
+    }
+    paths.sort();
+    paths.dedup();
+    assert!(!paths.is_empty(), "字体目录中没有受支持的字体文件");
+    paths
 }
 
 fn benchmark_history_and_save(criterion: &mut Criterion) {
