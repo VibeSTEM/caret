@@ -12,6 +12,7 @@
 #include "layout_view_model_support.hpp"
 #endif
 
+#include <QCborError>
 #include <QCborParserError>
 #include <QCborValue>
 #include <QDebug>
