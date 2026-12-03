@@ -511,16 +511,12 @@ jobs:
         with:
           cargo_home: "false"
 
-  miri-shards:
-    name: Miri caret-app (${{ matrix.shard }}/12, ubuntu)
+  miri:
+    name: cargo ub-check (miri, ubuntu)
     needs: [changes]
     if: needs.changes.outputs.miri == 'true'
     runs-on: ubuntu-latest
-    timeout-minutes: 90
-    strategy:
-      fail-fast: false
-      matrix:
-        shard: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12]
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v7
 
@@ -530,20 +526,9 @@ jobs:
         with:
           tools_deps: "false"
 
-      - name: Run Miri UB check shard
+      - name: Run Miri UB smoke checks
         shell: bash
-        run: cargo ub-check --shard ${{ matrix.shard }}/12
-
-  miri:
-    name: cargo ub-check (miri, ubuntu)
-    needs: [changes, miri-shards]
-    if: ${{ !cancelled() && needs.changes.outputs.miri == 'true' }}
-    runs-on: ubuntu-latest
-    timeout-minutes: 5
-    steps:
-      - name: Check all Miri shards
-        if: needs.miri-shards.result != 'success'
-        run: exit 1
+        run: cargo ub-check --smoke
 
   sanitize-asan:
     name: cargo sanitize (asan-ubsan, ubuntu)

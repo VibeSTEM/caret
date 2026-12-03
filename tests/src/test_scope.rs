@@ -1029,7 +1029,12 @@ fn derive_ci_flags(
     plan.miri = plan.full
         || packages_union.contains("caret-app")
         || packages_union.contains("caret-dsl-core")
-        || paths.iter().any(|path| path == "tests/src/miri.rs");
+        || paths.iter().any(|path| {
+            matches!(
+                path.as_str(),
+                "tests/src/miri.rs" | "tests/src/miri_test_weights.tsv"
+            )
+        });
     plan.sanitize_asan = plan.full
         || plan.native
         || plan.cpp
