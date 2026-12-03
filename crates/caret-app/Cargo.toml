@@ -14,6 +14,7 @@ caret-doc.workspace = true
 caret-engine.workspace = true
 serde.workspace = true
 serde_json.workspace = true
+ciborium.workspace = true
 sha2.workspace = true
 unicode-segmentation.workspace = true
 

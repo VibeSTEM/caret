@@ -1275,6 +1275,69 @@ impl DocumentLayoutRuntime {
         })
     }
 
+    /// 使用同一字体代际创建后台布局运行时，各自维护塑形状态。
+    pub fn clone_for_worker(&self) -> Self {
+        Self {
+            catalog: self.catalog.clone(),
+            service: DocumentLayoutService::new(),
+        }
+    }
+
+    /// 对足够长的普通正文优先排版可见部分；开放的尾页交给完整布局。
+    pub fn layout_open_prefix(
+        &mut self,
+        session: &Session,
+    ) -> Result<Option<DocumentLayoutSnapshot>, DocumentLayoutError> {
+        const PREFIX_BLOCKS: usize = 96;
+        let document = session.document();
+        if document.body.len() <= PREFIX_BLOCKS {
+            return Ok(None);
+        }
+        for block in &document.body[..PREFIX_BLOCKS] {
+            let Block::Paragraph(paragraph) = block.as_ref() else {
+                return Ok(None);
+            };
+            if contains_inline_math(&paragraph.inlines) {
+                return Ok(None);
+            }
+            let style =
+                resolve_paragraph_style(&document.global_settings, paragraph.layout.as_ref())
+                    .map_err(|error| DocumentLayoutError::Paragraph(error.to_string()))?;
+            if style.keep_with_next {
+                return Ok(None);
+            }
+        }
+        let prefix = Document {
+            body: document.body[..PREFIX_BLOCKS].to_vec(),
+            global_settings: document.global_settings.clone(),
+            page_sections: document.page_sections.clone(),
+        };
+        let base_style = ShapingStyle::new(document.global_settings.default_font_size_centipoints);
+        let mut snapshot = self.service.layout_with_reuse(
+            &prefix,
+            &mut self.catalog,
+            &base_style,
+            LayoutReuseOptions {
+                document_generation: session.document_generation(),
+                reuse: None,
+                validate_document: false,
+            },
+        )?;
+        if snapshot.pages.len() < 2 {
+            return Ok(None);
+        }
+        std::sync::Arc::make_mut(&mut snapshot.pages).pop();
+        for paragraph in &mut snapshot.paragraphs {
+            for location in std::sync::Arc::make_mut(&mut paragraph.line_locations) {
+                if location.is_some_and(|position| position.page_index >= snapshot.pages.len()) {
+                    *location = None;
+                }
+            }
+        }
+        snapshot.session_id = Some(session.session_id().clone());
+        Ok(Some(snapshot))
+    }
+
     /// 使用当前文档和字体代际生成布局快照。
     pub fn layout_session(
         &mut self,

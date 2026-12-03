@@ -202,6 +202,17 @@ pub struct PageCaretView {
 
 impl From<&DocumentLayoutSnapshot> for DocumentLayoutView {
     fn from(snapshot: &DocumentLayoutSnapshot) -> Self {
+        Self::build(snapshot, true)
+    }
+}
+
+impl DocumentLayoutView {
+    /// 只投影布局头部，供已经在后台编码页面和段落的调用方。
+    pub fn metadata(snapshot: &DocumentLayoutSnapshot) -> Self {
+        Self::build(snapshot, false)
+    }
+
+    fn build(snapshot: &DocumentLayoutSnapshot, include_pages: bool) -> Self {
         Self {
             session_id: snapshot.session_id.as_ref().map(ToString::to_string),
             document_generation: snapshot.document_generation.to_string(),
@@ -209,8 +220,16 @@ impl From<&DocumentLayoutSnapshot> for DocumentLayoutView {
             math_font_diagnostic: math_font_diagnostic_view(snapshot),
             text_diagnostics: text_layout_diagnostics_view(snapshot),
             margins_pt: margins_view(snapshot),
-            pages: page_views(snapshot, 0),
-            paragraphs: snapshot.paragraphs.iter().map(paragraph_view).collect(),
+            pages: if include_pages {
+                page_views(snapshot, 0)
+            } else {
+                Vec::new()
+            },
+            paragraphs: if include_pages {
+                snapshot.paragraphs.iter().map(paragraph_view).collect()
+            } else {
+                Vec::new()
+            },
             environment_ranges: environment_ranges(snapshot, 0),
         }
     }

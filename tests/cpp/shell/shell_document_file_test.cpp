@@ -8,6 +8,7 @@
 #include "shell_test_support.hpp"
 #include <QDir>
 #include <QFile>
+#include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QJsonParseError>
@@ -121,6 +122,55 @@ QJsonObject recoveryEntryWithKind(const QString& recovery_root, const char* kind
 
 } // namespace
 #endif
+
+void ShellDocumentFileTest::largeDocumentPublishesItsFirstPagesBeforeTheRest() {
+    AppFixture fixture;
+    QString error;
+    QVERIFY2(initializeWindow(fixture, &error), qPrintable(error));
+    QVERIFY(waitForStartupScan(fixture));
+
+    const QString sample_path = QString::fromUtf8(CARET_SOURCE_DIR) +
+                                QStringLiteral("/tests/fixtures/document/v1-minimal.cdoc");
+    auto sample = QJsonDocument::fromJson(readFile(sample_path)).object();
+    auto document = sample.value(QStringLiteral("document")).toObject();
+    const auto paragraph = document.value(QStringLiteral("body")).toArray().first().toObject();
+    constexpr qsizetype paragraph_count = 160;
+    QJsonArray body;
+    for (qsizetype index = 0; index < paragraph_count; ++index) {
+        QJsonObject copy = paragraph;
+        copy.insert(QStringLiteral("id"), QStringLiteral("paragraph-%1").arg(index));
+        body.append(copy);
+    }
+    document.insert(QStringLiteral("body"), body);
+    sample.insert(QStringLiteral("document"), document);
+    const QString path = fixture.directory.filePath(QStringLiteral("multipage.cdoc"));
+    QVERIFY(writeFile(path, QJsonDocument(sample).toJson(QJsonDocument::Compact)));
+
+    QSignalSpy operations(fixture.view_model,
+                          &caret::LayoutViewModel::documentFileOperationFinished);
+    qsizetype first_page_count = 0;
+    connect(fixture.view_model, &caret::LayoutViewModel::documentFileOperationFinished,
+            fixture.window, [&](bool succeeded) {
+                if (succeeded && first_page_count == 0) {
+                    first_page_count = fixture.view_model->pageSizesPt().size();
+                }
+            });
+    const QVariantMap requested = fixture.view_model->openDocument(path);
+    QVERIFY(requested.value(QStringLiteral("valid")).toBool());
+    const QList<QVariant> opened = waitForOperation(operations);
+    QVERIFY(!opened.isEmpty());
+    QVERIFY2(opened.at(0).toBool(), qPrintable(opened.at(1).toString()));
+    QVERIFY(first_page_count > 0);
+    QVERIFY(!fixture.view_model->caretGeometry().isEmpty());
+    const auto session = fixture.view_model->sessionId();
+    const auto generation = fixture.view_model->documentGeneration();
+
+    QTRY_COMPARE_WITH_TIMEOUT(fixture.view_model->paragraphLayouts().size(), paragraph_count,
+                              10000);
+    QVERIFY(fixture.view_model->pageSizesPt().size() > first_page_count);
+    QCOMPARE(fixture.view_model->sessionId(), session);
+    QCOMPARE(fixture.view_model->documentGeneration(), generation);
+}
 
 void ShellDocumentFileTest::documentFileFlowPreservesSaveStateAndReopens() {
     QTemporaryDir directory;

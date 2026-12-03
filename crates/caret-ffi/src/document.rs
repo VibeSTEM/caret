@@ -121,6 +121,86 @@ pub(crate) fn prepare_document_file(
     }
 }
 
+/// 文件打开使用分离的二进制布局数据；恢复候选和小范围更新继续使用 JSON。
+pub(crate) fn prepare_document_file_frames(
+    path: String,
+    expected_session_generation: u64,
+    expected_document_generation: u64,
+) -> bridge::PreparedDocumentFrames {
+    let result = (|| {
+        let bytes = DocumentStorage
+            .read_file_bytes(Path::new(&path))
+            .map_err(|error| error.to_string())?;
+        let next_generation = expected_session_generation
+            .checked_add(1)
+            .ok_or_else(|| "document.session_generation_exhausted".to_owned())?;
+        let (session, frames) =
+            DocumentSessionService::prepare_open_frames(&bytes, Path::new(&path), next_generation)?;
+        let prepared = PreparedDocument::plain(
+            session,
+            String::new(),
+            expected_session_generation,
+            expected_document_generation,
+        );
+        let (ticket, _) = register_prepared_document(prepared)?;
+        Ok::<_, String>((ticket, frames))
+    })();
+    match result {
+        Ok((ticket, frames)) => into_open_frames(ticket, frames),
+        Err(error) => empty_open_frames(false, error),
+    }
+}
+
+/// GUI 线程读取后台补页；只有当前会话及布局代次允许发布。
+pub(crate) fn poll_document_layout_frames(
+    runtime: &mut DocumentRuntime,
+) -> bridge::PreparedDocumentFrames {
+    use caret_app::document_session::OpenLayoutPoll;
+
+    match runtime.runtime.as_mut() {
+        Ok(session) => match session.view_mut().poll_open_layout() {
+            Ok(OpenLayoutPoll::Pending) => empty_open_frames(true, String::new()),
+            Ok(OpenLayoutPoll::Idle) => empty_open_frames(false, String::new()),
+            Ok(OpenLayoutPoll::Complete(frames)) => into_open_frames(0, frames),
+            Err(error) => empty_open_frames(false, error),
+        },
+        Err(error) => empty_open_frames(false, error.clone()),
+    }
+}
+
+fn into_open_frames(
+    ticket: u64,
+    frames: caret_app::document_session::PreparedLayoutFrames,
+) -> bridge::PreparedDocumentFrames {
+    bridge::PreparedDocumentFrames {
+        ticket,
+        layout_pending: frames.has_more_pages,
+        metadata: frames.metadata,
+        pages: frames
+            .pages
+            .into_iter()
+            .map(|data| bridge::LayoutSnapshotFrame { data })
+            .collect(),
+        paragraphs: frames
+            .paragraph_batches
+            .into_iter()
+            .map(|data| bridge::LayoutSnapshotFrame { data })
+            .collect(),
+        error: String::new(),
+    }
+}
+
+fn empty_open_frames(layout_pending: bool, error: String) -> bridge::PreparedDocumentFrames {
+    bridge::PreparedDocumentFrames {
+        ticket: 0,
+        layout_pending,
+        metadata: Vec::new(),
+        pages: Vec::new(),
+        paragraphs: Vec::new(),
+        error,
+    }
+}
+
 /// 释放尚未安装的候选会话。
 pub(crate) fn cancel_prepared_document(ticket: u64) {
     let prepared = prepared_documents()

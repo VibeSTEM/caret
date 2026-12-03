@@ -226,6 +226,47 @@ fn benchmark_open_and_delete(criterion: &mut Criterion) {
             elapsed
         });
     });
+    group.bench_function(
+        "open_read_validate_first_pages_and_binary_frame",
+        |bencher| {
+            bencher.iter_custom(|iterations| {
+                let mut elapsed = Duration::ZERO;
+                for _ in 0..iterations {
+                    let start = Instant::now();
+                    let bytes = DocumentStorage
+                        .read_file_bytes(&document.path)
+                        .unwrap_or_else(|error| panic!("无法读取性能文档：{error}"));
+                    let (mut session, first) =
+                        DocumentSessionService::prepare_open_frames(&bytes, &document.path, 1)
+                            .unwrap_or_else(|error| panic!("无法准备首屏：{error}"));
+                    elapsed += start.elapsed();
+                    black_box((
+                        first.metadata.len(),
+                        first.pages.len(),
+                        first.paragraph_batches.len(),
+                    ));
+                    let mut pending = first.has_more_pages;
+                    while pending {
+                        match session
+                            .view_mut()
+                            .poll_open_layout()
+                            .unwrap_or_else(|error| panic!("后台补页失败：{error}"))
+                        {
+                            caret_app::document_session::OpenLayoutPoll::Complete(frames) => {
+                                black_box(frames.pages.len());
+                                pending = false;
+                            }
+                            caret_app::document_session::OpenLayoutPoll::Pending => {
+                                std::thread::sleep(Duration::from_millis(2));
+                            }
+                            caret_app::document_session::OpenLayoutPoll::Idle => pending = false,
+                        }
+                    }
+                }
+                elapsed
+            });
+        },
+    );
     group.finish();
 
     let mut group = criterion.benchmark_group("rust/cdoc_edit");

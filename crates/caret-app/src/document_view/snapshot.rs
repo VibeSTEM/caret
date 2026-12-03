@@ -823,6 +823,32 @@ impl DocumentViewRuntime {
         &mut self,
         changed_paragraph: Option<(&NodeId, usize, u64)>,
     ) -> Result<String, String> {
+        let view = self.layout_snapshot_value(changed_paragraph)?;
+        serde_json::to_string(&view).map_err(|error| format!("layout.serialize: {error}"))
+    }
+
+    pub(crate) fn layout_snapshot_value(
+        &mut self,
+        changed_paragraph: Option<(&NodeId, usize, u64)>,
+    ) -> Result<Value, String> {
+        self.layout_value(changed_paragraph, true)
+    }
+
+    pub(super) fn layout_metadata_value(&mut self) -> Result<Value, String> {
+        let mut value = self.layout_value(None, false)?;
+        let fields = value
+            .as_object_mut()
+            .ok_or_else(|| "layout.invalid_view_object".to_owned())?;
+        fields.remove("pages");
+        fields.remove("paragraphs");
+        Ok(value)
+    }
+
+    fn layout_value(
+        &mut self,
+        changed_paragraph: Option<(&NodeId, usize, u64)>,
+        include_pages: bool,
+    ) -> Result<Value, String> {
         if self.composition_snapshot.is_none() {
             self.base_snapshot()?;
         }
@@ -846,7 +872,10 @@ impl DocumentViewRuntime {
                 )
                 .ok_or_else(|| "layout.changed_paragraph_unavailable".to_owned())?,
             ),
-            None => serde_json::to_value(caret_engine::DocumentLayoutView::from(snapshot)),
+            None if include_pages => {
+                serde_json::to_value(caret_engine::DocumentLayoutView::from(snapshot))
+            }
+            None => serde_json::to_value(caret_engine::DocumentLayoutView::metadata(snapshot)),
         }
         .map_err(|error| format!("layout.serialize: {error}"))?;
         view.as_object_mut()
@@ -1034,7 +1063,7 @@ impl DocumentViewRuntime {
         view.as_object_mut()
             .ok_or_else(|| "layout.invalid_view_object".to_owned())?
             .insert("inputMethodContext".to_owned(), input_method_context);
-        serde_json::to_string(&view).map_err(|error| format!("layout.serialize: {error}"))
+        Ok(view)
     }
 
     /// 只序列化 caret、选区与 IME 上下文，供不改变正文布局的交互更新使用。

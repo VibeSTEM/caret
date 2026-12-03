@@ -48,7 +48,8 @@ mod generated {
         install_prepared_document, interaction_state_json, layout_snapshot_json,
         mark_document_saved_json, move_structure_json, move_to_visual_line_edge_json,
         move_vertical_caret_json, move_visual_caret_json, new_blank_document_runtime,
-        new_document_write_batch, paste_text_json, place_caret_at_page_json, prepare_document_file,
+        new_document_write_batch, paste_text_json, place_caret_at_page_json,
+        poll_document_layout_frames, prepare_document_file, prepare_document_file_frames,
         prepare_recovery_document, rasterize_page_glyphs, recovery_entries_json,
         recovery_update_deadline_fired, recovery_update_write_finished_with_binding, redo_json,
         selected_text_json, set_document_auto_save_enabled, set_document_recovery_id,
@@ -169,6 +170,19 @@ mod generated {
             error: String,
         }
 
+        struct LayoutSnapshotFrame {
+            data: Vec<u8>,
+        }
+
+        struct PreparedDocumentFrames {
+            ticket: u64,
+            layout_pending: bool,
+            metadata: Vec<u8>,
+            pages: Vec<LayoutSnapshotFrame>,
+            paragraphs: Vec<LayoutSnapshotFrame>,
+            error: String,
+        }
+
         struct ThemeCatalogResult {
             json: String,
             error_code: String,
@@ -263,6 +277,13 @@ mod generated {
             /// 创建由保存 worker 共享持有的 Rust 保存批次。
             fn new_document_write_batch() -> Box<DocumentWriteBatch>;
             /// 后台解析文档、构建 Session 并完成首次布局；返回临时 ticket。
+            fn poll_document_layout_frames(runtime: &mut DocumentRuntime)
+            -> PreparedDocumentFrames;
+            fn prepare_document_file_frames(
+                path: String,
+                expected_session_generation: u64,
+                expected_document_generation: u64,
+            ) -> PreparedDocumentFrames;
             fn prepare_document_file(
                 path: String,
                 expected_session_generation: u64,

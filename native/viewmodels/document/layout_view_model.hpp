@@ -42,6 +42,7 @@ struct DocumentOpenTicketOwner;
 
 struct DocumentOpenTaskResult final {
     qulonglong ticket = 0;
+    bool layout_pending = false;
     std::shared_ptr<DocumentOpenTicketOwner> ticket_owner;
     std::shared_ptr<layout_snapshot::ParsedLayoutSnapshot> snapshot;
     QString error;
@@ -246,6 +247,7 @@ class LayoutViewModel final : public QObject {
     // 校验当前状态快照代际后，在 IO 池准备候选文档，再回到 GUI 线程安装。
     QVariantMap beginPreparedDocumentInstall(PreparedDocumentSource source,
                                              const QString& source_id);
+    void pollOpenLayout(qulonglong session_generation);
     bool installSnapshot(const QString& snapshot_json, bool replace_document = false);
     bool installSnapshot(const QJsonDocument& snapshot_document, bool replace_document = false);
     bool installSnapshot(layout_snapshot::ParsedLayoutSnapshot parsed_snapshot);

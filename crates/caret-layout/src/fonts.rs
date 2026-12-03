@@ -52,6 +52,7 @@ impl std::fmt::Display for FontCatalogError {
 impl std::error::Error for FontCatalogError {}
 
 /// 缓存系统字体和已加载字体数据；输入/塑形路径不会扫描目录。
+#[derive(Clone)]
 pub struct FontCatalog {
     pub(crate) font_context: parley::FontContext,
     generation: u64,
