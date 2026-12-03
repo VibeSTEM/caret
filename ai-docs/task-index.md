@@ -175,6 +175,7 @@
 | 141 | 性能 | [定位大量系统字体下的长文档排版耗时](task/141-macos-large-font-profile.md) | P1 | 041 | L | done |
 | 142 | 架构 | [封装会话历史的状态和生命周期](task/142-session-history-state.md) | P1 | 095 | M | done |
 | 144 | 架构 | [按职责拆分横向光标导航](task/144-split-horizontal-navigation.md) | P2 | 030 | M | done |
+| 145 | Miri | [使用内置字体扩大 caret-app 的 Miri 覆盖](task/145-miri-builtin-font-catalog.md) | P2 | 120、138 | M | in-progress |
 | 146 | 架构 | [拆分历史补丁应用与字节估算模块](task/146-history-patch-modules.md) | P1 | 142 | M | done |
 
 分类描述任务主题；里程碑和实施边界写在对应任务中。任务拆分、状态变更及执行记录以各任务文档为准。

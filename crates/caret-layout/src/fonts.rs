@@ -9,7 +9,7 @@ use std::sync::{
     Arc,
     atomic::{AtomicU64, Ordering},
 };
-#[cfg(windows)]
+#[cfg(all(windows, not(miri)))]
 use std::{env, fs, path::PathBuf};
 
 static NEXT_FONT_CATALOG_GENERATION: AtomicU64 = AtomicU64::new(0);
@@ -62,7 +62,7 @@ pub struct FontCatalog {
 }
 
 impl FontCatalog {
-    /// 枚举当前系统与用户字体并构建初始目录。
+    /// 普通构建枚举当前系统与用户字体；Miri 下仅装载仓库内置字体。
     pub fn system() -> Result<Self, FontCatalogError> {
         Self::build()
     }
@@ -122,23 +122,7 @@ impl FontCatalog {
             })
             .map_err(|_| FontCatalogError::GenerationExhausted)?
             + 1;
-        let mut collection = Collection::new(CollectionOptions {
-            shared: false,
-            system_fonts: true,
-        });
-        collection.load_system_fonts();
-        if collection.family_names().next().is_none() {
-            return Err(FontCatalogError::Empty);
-        }
-        for face in caret_font_roles::default_code_font_faces() {
-            let data: Arc<dyn AsRef<[u8]> + Send + Sync> = Arc::new(face.bytes);
-            collection.register_fonts(Blob::new(data), None);
-        }
-        let math_font: Arc<dyn AsRef<[u8]> + Send + Sync> =
-            Arc::new(caret_font_roles::default_math_font());
-        collection.register_fonts(Blob::new(math_font), None);
-        #[cfg(windows)]
-        collection.load_fonts_from_paths(installed_font_paths());
+        let collection = build_font_collection()?;
         let mut font_context = parley::FontContext {
             collection,
             source_cache: SourceCache::new(Default::default()),
@@ -170,8 +154,66 @@ impl FontCatalog {
     }
 }
 
+#[cfg(not(miri))]
+fn build_font_collection() -> Result<Collection, FontCatalogError> {
+    let mut collection = Collection::new(CollectionOptions {
+        shared: false,
+        system_fonts: true,
+    });
+    collection.load_system_fonts();
+    if collection.family_names().next().is_none() {
+        return Err(FontCatalogError::Empty);
+    }
+    register_embedded_fonts(&mut collection);
+    #[cfg(windows)]
+    collection.load_fonts_from_paths(installed_font_paths());
+    Ok(collection)
+}
+
+#[cfg(miri)]
+fn build_font_collection() -> Result<Collection, FontCatalogError> {
+    // Miri 解释执行字体注册的代价较高。每个目录仍拥有自己的查询和来源缓存。
+    static BUNDLED_COLLECTION: std::sync::OnceLock<Result<Collection, FontCatalogError>> =
+        std::sync::OnceLock::new();
+    BUNDLED_COLLECTION
+        .get_or_init(|| {
+            let mut collection = Collection::new(CollectionOptions {
+                shared: false,
+                system_fonts: false,
+            });
+            register_embedded_fonts(&mut collection);
+            let code_family = collection
+                .family_id(caret_font_roles::DEFAULT_CODE_FONT_FAMILY)
+                .ok_or(FontCatalogError::Empty)?;
+            let math_family = collection
+                .family_id(caret_font_roles::DEFAULT_MATH_FONT_FAMILY)
+                .ok_or(FontCatalogError::Empty)?;
+            for generic in [
+                parley::GenericFamily::SystemUi,
+                parley::GenericFamily::SansSerif,
+                parley::GenericFamily::Serif,
+                parley::GenericFamily::Monospace,
+            ] {
+                collection.set_generic_families(generic, [code_family].into_iter());
+            }
+            collection.set_generic_families(parley::GenericFamily::Math, [math_family].into_iter());
+            Ok(collection)
+        })
+        .clone()
+}
+
+fn register_embedded_fonts(collection: &mut Collection) {
+    for face in caret_font_roles::default_code_font_faces() {
+        let data: Arc<dyn AsRef<[u8]> + Send + Sync> = Arc::new(face.bytes);
+        collection.register_fonts(Blob::new(data), None);
+    }
+    let math_font: Arc<dyn AsRef<[u8]> + Send + Sync> =
+        Arc::new(caret_font_roles::default_math_font());
+    collection.register_fonts(Blob::new(math_font), None);
+}
+
 /// DirectWrite 返回进程缓存的系统集合；显式刷新时再扫描 Windows 标准字体目录，纳入新安装字体。
-#[cfg(windows)]
+#[cfg(all(windows, not(miri)))]
 fn installed_font_paths() -> Vec<PathBuf> {
     let mut paths = Vec::new();
     if let Some(windows) = env::var_os("WINDIR") {

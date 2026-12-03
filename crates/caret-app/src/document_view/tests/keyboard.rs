@@ -37,7 +37,6 @@ fn document_with_paragraph_section_paragraph() -> (Document, String, String) {
     (document, body_id, after_id)
 }
 
-#[cfg_attr(miri, ignore = "Miri 不支持文档视图初始化调用的系统字体 FFI")]
 #[test]
 fn editor_enter_publishes_the_new_paragraph_layout() -> Result<(), Box<dyn std::error::Error>> {
     let mut runtime = DocumentViewRuntime::new_blank()?;
@@ -52,7 +51,6 @@ fn editor_enter_publishes_the_new_paragraph_layout() -> Result<(), Box<dyn std::
     Ok(())
 }
 
-#[cfg_attr(miri, ignore = "Miri 不支持文档视图初始化调用的系统字体 FFI")]
 #[test]
 fn editor_enter_accepts_command_candidate_and_publishes_its_document_change()
 -> Result<(), Box<dyn std::error::Error>> {
@@ -69,7 +67,6 @@ fn editor_enter_accepts_command_candidate_and_publishes_its_document_change()
     Ok(())
 }
 
-#[cfg_attr(miri, ignore = "Miri 不支持文档视图初始化调用的系统字体 FFI")]
 #[test]
 fn editor_escape_cancels_ime_preview_and_publishes_the_base_layout()
 -> Result<(), Box<dyn std::error::Error>> {
@@ -93,7 +90,6 @@ fn editor_escape_cancels_ime_preview_and_publishes_the_base_layout()
     Ok(())
 }
 
-#[cfg_attr(miri, ignore = "Miri 不支持文档视图初始化调用的系统字体 FFI")]
 #[test]
 fn editor_escape_cancels_command_line_ime_preedit_without_starting_document_composition()
 -> Result<(), Box<dyn std::error::Error>> {
@@ -121,7 +117,6 @@ fn editor_escape_cancels_command_line_ime_preedit_without_starting_document_comp
     Ok(())
 }
 
-#[cfg_attr(miri, ignore = "Miri 不支持文档视图初始化调用的系统字体 FFI")]
 #[test]
 fn command_line_cancel_api_publishes_ime_cancellation() -> Result<(), Box<dyn std::error::Error>> {
     let mut runtime = DocumentViewRuntime::new_blank()?;
@@ -137,7 +132,6 @@ fn command_line_cancel_api_publishes_ime_cancellation() -> Result<(), Box<dyn st
     Ok(())
 }
 
-#[cfg_attr(miri, ignore = "Miri 不支持文档视图初始化调用的系统字体 FFI")]
 #[test]
 fn invalid_empty_preedit_replacement_can_be_cancelled_and_recovered()
 -> Result<(), Box<dyn std::error::Error>> {
@@ -177,7 +171,6 @@ fn invalid_empty_preedit_replacement_can_be_cancelled_and_recovered()
     Ok(())
 }
 
-#[cfg_attr(miri, ignore = "Miri 不支持文档视图初始化调用的系统字体 FFI")]
 #[test]
 fn tab_with_empty_query_inserts_literal_slash_even_when_font_candidate_is_selected()
 -> Result<(), Box<dyn std::error::Error>> {
@@ -202,7 +195,6 @@ fn tab_with_empty_query_inserts_literal_slash_even_when_font_candidate_is_select
     Ok(())
 }
 
-#[cfg_attr(miri, ignore = "Miri 不支持文档视图初始化调用的系统字体 FFI")]
 #[test]
 fn font_command_uses_system_catalog_and_applies_the_selected_family_locally()
 -> Result<(), Box<dyn std::error::Error>> {
@@ -249,7 +241,6 @@ fn font_command_uses_system_catalog_and_applies_the_selected_family_locally()
     Ok(())
 }
 
-#[cfg_attr(miri, ignore = "Miri 不支持文档视图初始化调用的系统字体 FFI")]
 #[test]
 fn pointer_selection_cancels_command_line_preedit_before_returning_to_document_input()
 -> Result<(), Box<dyn std::error::Error>> {
@@ -283,7 +274,6 @@ fn pointer_selection_cancels_command_line_preedit_before_returning_to_document_i
     Ok(())
 }
 
-#[cfg_attr(miri, ignore = "Miri 不支持文档视图初始化调用的系统字体 FFI")]
 #[test]
 fn accepting_font_candidate_during_preedit_keeps_the_ime_context_active()
 -> Result<(), Box<dyn std::error::Error>> {
@@ -308,7 +298,6 @@ fn accepting_font_candidate_during_preedit_keeps_the_ime_context_active()
     Ok(())
 }
 
-#[cfg_attr(miri, ignore = "Miri 不支持文档视图初始化调用的系统字体 FFI")]
 #[test]
 fn keyboard_text_insertion_updates_rust_document_and_caret_geometry()
 -> Result<(), Box<dyn std::error::Error>> {
@@ -328,7 +317,6 @@ fn keyboard_text_insertion_updates_rust_document_and_caret_geometry()
     Ok(())
 }
 
-#[cfg_attr(miri, ignore = "Miri 不支持文档视图初始化调用的系统字体 FFI")]
 #[test]
 fn interaction_positions_use_compact_utf16_checkpoints_for_unicode_text()
 -> Result<(), Box<dyn std::error::Error>> {
@@ -343,7 +331,6 @@ fn interaction_positions_use_compact_utf16_checkpoints_for_unicode_text()
     Ok(())
 }
 
-#[cfg_attr(miri, ignore = "Miri 不支持文档视图初始化调用的系统字体 FFI")]
 #[test]
 fn keyboard_commands_split_and_merge_paragraphs_and_delete_text()
 -> Result<(), Box<dyn std::error::Error>> {
@@ -378,7 +365,6 @@ fn keyboard_commands_split_and_merge_paragraphs_and_delete_text()
     Ok(())
 }
 
-#[cfg_attr(miri, ignore = "Miri 不支持文档视图初始化调用的系统字体 FFI")]
 #[test]
 fn single_paragraph_undo_and_redo_publish_incremental_layout_deltas()
 -> Result<(), Box<dyn std::error::Error>> {
@@ -400,7 +386,6 @@ fn single_paragraph_undo_and_redo_publish_incremental_layout_deltas()
     Ok(())
 }
 
-#[cfg_attr(miri, ignore = "Miri 不支持文档视图初始化调用的系统字体 FFI")]
 #[test]
 fn deleting_within_a_paragraph_reuses_layout_and_returns_a_delta()
 -> Result<(), Box<dyn std::error::Error>> {
@@ -432,7 +417,6 @@ fn deleting_within_a_paragraph_reuses_layout_and_returns_a_delta()
     Ok(())
 }
 
-#[cfg_attr(miri, ignore = "Miri 不支持文档视图初始化调用的系统字体 FFI")]
 #[test]
 fn arrow_leaves_section_before_entering_following_paragraph()
 -> Result<(), Box<dyn std::error::Error>> {
@@ -483,7 +467,6 @@ fn arrow_leaves_section_before_entering_following_paragraph()
     Ok(())
 }
 
-#[cfg_attr(miri, ignore = "Miri 不支持文档视图初始化调用的系统字体 FFI")]
 #[test]
 fn backspace_at_start_after_nonempty_section_does_not_delete_section_or_paragraph()
 -> Result<(), Box<dyn std::error::Error>> {
@@ -510,7 +493,6 @@ fn backspace_at_start_after_nonempty_section_does_not_delete_section_or_paragrap
     Ok(())
 }
 
-#[cfg_attr(miri, ignore = "Miri 不支持文档视图初始化调用的系统字体 FFI")]
 #[test]
 fn backspace_after_empty_section_merges_into_the_section_title()
 -> Result<(), Box<dyn std::error::Error>> {
@@ -592,7 +574,6 @@ fn backspace_after_empty_section_merges_into_the_section_title()
     Ok(())
 }
 
-#[cfg_attr(miri, ignore = "Miri 不支持文档视图初始化调用的系统字体 FFI")]
 #[test]
 fn backspace_on_keyboard_selected_environment_deletes_and_restores_its_subtree()
 -> Result<(), Box<dyn std::error::Error>> {
@@ -668,7 +649,6 @@ fn backspace_on_keyboard_selected_environment_deletes_and_restores_its_subtree()
     Ok(())
 }
 
-#[cfg_attr(miri, ignore = "Miri 不支持文档视图初始化调用的系统字体 FFI")]
 #[test]
 fn backspace_deletes_the_entire_paragraph_section_paragraph_selection()
 -> Result<(), Box<dyn std::error::Error>> {
@@ -718,7 +698,6 @@ fn backspace_deletes_the_entire_paragraph_section_paragraph_selection()
     Ok(())
 }
 
-#[cfg_attr(miri, ignore = "Miri 不支持文档视图初始化调用的系统字体 FFI")]
 #[test]
 fn backspace_deletes_multiple_selected_sections_and_intervening_paragraph()
 -> Result<(), Box<dyn std::error::Error>> {
@@ -776,7 +755,6 @@ fn backspace_deletes_multiple_selected_sections_and_intervening_paragraph()
     Ok(())
 }
 
-#[cfg_attr(miri, ignore = "Miri 不支持文档视图初始化调用的系统字体 FFI")]
 #[test]
 fn backspace_cleans_empty_inline_environment_before_deleting_text()
 -> Result<(), Box<dyn std::error::Error>> {

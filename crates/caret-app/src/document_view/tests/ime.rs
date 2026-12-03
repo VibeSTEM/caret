@@ -60,7 +60,6 @@ fn inline_math_text(runtime: &DocumentViewRuntime) -> Result<String, String> {
     Ok(text.runs.iter().map(|run| run.text.as_str()).collect())
 }
 
-#[cfg_attr(miri, ignore = "Miri 不支持文档视图初始化调用的系统字体 FFI")]
 #[test]
 fn clipped_math_text_line_keeps_publishable_caret_and_accepts_input() -> Result<(), String> {
     let mut document = Document::blank();
@@ -104,7 +103,6 @@ fn clipped_math_text_line_keeps_publishable_caret_and_accepts_input() -> Result<
     Ok(())
 }
 
-#[cfg_attr(miri, ignore = "Miri 不支持文档视图初始化调用的系统字体 FFI")]
 #[test]
 fn clipped_math_text_selection_collapses_by_unclipped_visual_line_order() -> Result<(), String> {
     let mut document = Document::blank();
@@ -160,7 +158,6 @@ fn section_with_body(title: &str, body: &str) -> (Block, NodeId) {
     )
 }
 
-#[cfg_attr(miri, ignore = "Miri 不支持文档视图初始化调用的系统字体 FFI")]
 #[test]
 fn inline_math_text_edit_reuses_unrelated_paragraph_layouts() -> Result<(), String> {
     let mut runtime = DocumentViewRuntime::new_blank().map_err(|error| error.to_string())?;
@@ -197,7 +194,6 @@ fn inline_math_text_edit_reuses_unrelated_paragraph_layouts() -> Result<(), Stri
     Ok(())
 }
 
-#[cfg_attr(miri, ignore = "Miri 不支持文档视图初始化调用的系统字体 FFI")]
 #[test]
 fn block_math_text_edit_reuses_all_paragraph_layouts() -> Result<(), String> {
     let paragraph_before = paragraph_with_text("before");
@@ -375,7 +371,6 @@ fn block_math_text_edit_reuses_all_paragraph_layouts() -> Result<(), String> {
     Ok(())
 }
 
-#[cfg_attr(miri, ignore = "Miri 不支持文档视图初始化调用的系统字体 FFI")]
 #[test]
 fn ime_preedit_is_transient_after_committing_its_utf16_replacement_range()
 -> Result<(), Box<dyn std::error::Error>> {
@@ -449,7 +444,6 @@ fn ime_preedit_is_transient_after_committing_its_utf16_replacement_range()
     Ok(())
 }
 
-#[cfg_attr(miri, ignore = "Miri 不支持文档视图初始化调用的系统字体 FFI")]
 #[test]
 fn math_source_disables_ime_and_rejects_late_input_atomically() -> Result<(), String> {
     let mut runtime = DocumentViewRuntime::new_blank()?;
@@ -524,7 +518,6 @@ fn math_source_disables_ime_and_rejects_late_input_atomically() -> Result<(), St
     Ok(())
 }
 
-#[cfg_attr(miri, ignore = "Miri 不支持文档视图初始化调用的系统字体 FFI")]
 #[test]
 fn math_text_command_line_disables_ime_and_restores_math_text_hint() -> Result<(), String> {
     let mut runtime = DocumentViewRuntime::new_blank()?;
@@ -569,7 +562,6 @@ fn math_text_command_line_disables_ime_and_restores_math_text_hint() -> Result<(
     Ok(())
 }
 
-#[cfg_attr(miri, ignore = "Miri 不支持文档视图初始化调用的系统字体 FFI")]
 #[test]
 fn math_textflow_ime_preedit_commit_and_cancel_use_tree_text_context() -> Result<(), String> {
     let source = r"\frac{1}{\text{A😀B}}";
@@ -688,7 +680,6 @@ fn math_textflow_ime_preedit_commit_and_cancel_use_tree_text_context() -> Result
     Ok(())
 }
 
-#[cfg_attr(miri, ignore = "Miri 不支持文档视图初始化调用的系统字体 FFI")]
 #[test]
 fn math_textflow_short_preedit_replacement_publishes_preview_caret_and_underline()
 -> Result<(), String> {
@@ -723,7 +714,6 @@ fn math_textflow_short_preedit_replacement_publishes_preview_caret_and_underline
     Ok(())
 }
 
-#[cfg_attr(miri, ignore = "Miri 不支持文档视图初始化调用的系统字体 FFI")]
 #[test]
 fn failed_math_text_preedit_publication_restores_the_previous_state() -> Result<(), String> {
     let mut runtime = DocumentViewRuntime::new_blank()?;
@@ -775,7 +765,6 @@ fn failed_math_text_preedit_publication_restores_the_previous_state() -> Result<
     Ok(())
 }
 
-#[cfg_attr(miri, ignore = "Miri 不支持文档视图初始化调用的系统字体 FFI")]
 #[test]
 fn failed_math_text_ime_full_layout_restores_tree_and_retries_as_one_undoable_edit()
 -> Result<(), Box<dyn std::error::Error>> {
@@ -873,7 +862,6 @@ fn failed_math_text_ime_full_layout_restores_tree_and_retries_as_one_undoable_ed
     Ok(())
 }
 
-#[cfg_attr(miri, ignore = "Miri 不支持文档视图初始化调用的系统字体 FFI")]
 #[test]
 fn math_textflow_ime_invalid_replacement_keeps_formula_and_focus() -> Result<(), String> {
     let source = r"\frac{1}{\text{abcd}}";
@@ -902,7 +890,6 @@ fn math_textflow_ime_invalid_replacement_keeps_formula_and_focus() -> Result<(),
     Ok(())
 }
 
-#[cfg_attr(miri, ignore = "Miri 不支持文档视图初始化调用的系统字体 FFI")]
 #[test]
 fn ime_commit_reuses_unchanged_paragraph_layouts() -> Result<(), Box<dyn std::error::Error>> {
     let mut runtime = DocumentViewRuntime::new_blank()?;
@@ -929,7 +916,6 @@ fn ime_commit_reuses_unchanged_paragraph_layouts() -> Result<(), Box<dyn std::er
     Ok(())
 }
 
-#[cfg_attr(miri, ignore = "Miri 不支持文档视图初始化调用的系统字体 FFI")]
 #[test]
 fn ime_preedit_updates_only_the_composition_paragraph() -> Result<(), Box<dyn std::error::Error>> {
     let mut runtime = DocumentViewRuntime::new_blank()?;
@@ -994,7 +980,6 @@ fn ime_preedit_updates_only_the_composition_paragraph() -> Result<(), Box<dyn st
     Ok(())
 }
 
-#[cfg_attr(miri, ignore = "Miri 不支持文档视图初始化调用的系统字体 FFI")]
 #[test]
 fn ime_preedit_inline_highlight_uses_the_preview_session_geometry()
 -> Result<(), Box<dyn std::error::Error>> {
@@ -1088,7 +1073,6 @@ fn ime_preedit_inline_highlight_uses_the_preview_session_geometry()
     Ok(())
 }
 
-#[cfg_attr(miri, ignore = "Miri 不支持文档视图初始化调用的系统字体 FFI")]
 #[test]
 fn ime_deltas_include_pages_changed_by_an_earlier_preview() -> Result<(), Box<dyn std::error::Error>>
 {
@@ -1290,7 +1274,6 @@ fn ime_deltas_include_pages_changed_by_an_earlier_preview() -> Result<(), Box<dy
     Ok(())
 }
 
-#[cfg_attr(miri, ignore = "Miri 不支持文档视图初始化调用的系统字体 FFI")]
 #[test]
 fn failed_ime_commit_keeps_its_composition_id_cancellable() -> Result<(), Box<dyn std::error::Error>>
 {
@@ -1318,7 +1301,6 @@ fn failed_ime_commit_keeps_its_composition_id_cancellable() -> Result<(), Box<dy
     Ok(())
 }
 
-#[cfg_attr(miri, ignore = "Miri 不支持文档视图初始化调用的系统字体 FFI")]
 #[test]
 fn escape_cancels_math_text_preedit_and_keeps_formula_focus()
 -> Result<(), Box<dyn std::error::Error>> {
@@ -1344,7 +1326,6 @@ fn escape_cancels_math_text_preedit_and_keeps_formula_focus()
     Ok(())
 }
 
-#[cfg_attr(miri, ignore = "Miri 不支持文档视图初始化调用的系统字体 FFI")]
 #[test]
 fn invalid_new_preedit_after_commit_publishes_committed_snapshot()
 -> Result<(), Box<dyn std::error::Error>> {
@@ -1363,7 +1344,6 @@ fn invalid_new_preedit_after_commit_publishes_committed_snapshot()
     Ok(())
 }
 
-#[cfg_attr(miri, ignore = "Miri 不支持文档视图初始化调用的系统字体 FFI")]
 #[test]
 fn ime_empty_commit_applies_replacement_as_a_deletion() -> Result<(), Box<dyn std::error::Error>> {
     let mut runtime = DocumentViewRuntime::new_blank()?;
@@ -1377,7 +1357,6 @@ fn ime_empty_commit_applies_replacement_as_a_deletion() -> Result<(), Box<dyn st
     Ok(())
 }
 
-#[cfg_attr(miri, ignore = "Miri 不支持文档视图初始化调用的系统字体 FFI")]
 #[test]
 fn ime_preedit_keeps_replacement_deletion_after_composition_cancel()
 -> Result<(), Box<dyn std::error::Error>> {
@@ -1398,7 +1377,6 @@ fn ime_preedit_keeps_replacement_deletion_after_composition_cancel()
     Ok(())
 }
 
-#[cfg_attr(miri, ignore = "Miri 不支持文档视图初始化调用的系统字体 FFI")]
 #[test]
 fn ime_active_composition_applies_commit_replacement_range()
 -> Result<(), Box<dyn std::error::Error>> {
@@ -1424,7 +1402,6 @@ fn ime_active_composition_applies_commit_replacement_range()
     Ok(())
 }
 
-#[cfg_attr(miri, ignore = "Miri 不支持文档视图初始化调用的系统字体 FFI")]
 #[test]
 fn ime_replacement_after_selected_preedit_uses_the_selection_start()
 -> Result<(), Box<dyn std::error::Error>> {
@@ -1465,7 +1442,6 @@ fn ime_replacement_after_selected_preedit_uses_the_selection_start()
     Ok(())
 }
 
-#[cfg_attr(miri, ignore = "Miri 不支持文档视图初始化调用的系统字体 FFI")]
 #[test]
 fn ime_reverse_cross_paragraph_selection_previews_from_the_retained_start()
 -> Result<(), Box<dyn std::error::Error>> {
@@ -1508,7 +1484,6 @@ fn ime_reverse_cross_paragraph_selection_previews_from_the_retained_start()
     Ok(())
 }
 
-#[cfg_attr(miri, ignore = "Miri 不支持文档视图初始化调用的系统字体 FFI")]
 #[test]
 fn failed_ime_preview_does_not_install_composition_state() -> Result<(), Box<dyn std::error::Error>>
 {
@@ -1540,7 +1515,6 @@ fn failed_ime_preview_does_not_install_composition_state() -> Result<(), Box<dyn
     Ok(())
 }
 
-#[cfg_attr(miri, ignore = "Miri 不支持文档视图初始化调用的系统字体 FFI")]
 #[test]
 fn failed_ime_commit_relayout_restores_session_and_published_composition_state()
 -> Result<(), Box<dyn std::error::Error>> {
@@ -1650,7 +1624,6 @@ fn failed_ime_commit_relayout_restores_session_and_published_composition_state()
     Ok(())
 }
 
-#[cfg_attr(miri, ignore = "Miri 不支持文档视图初始化调用的系统字体 FFI")]
 #[test]
 fn ime_preedit_is_laid_out_at_its_insertion_point_and_moves_the_suffix()
 -> Result<(), Box<dyn std::error::Error>> {
@@ -1677,7 +1650,6 @@ fn ime_preedit_is_laid_out_at_its_insertion_point_and_moves_the_suffix()
     Ok(())
 }
 
-#[cfg_attr(miri, ignore = "Miri 不支持文档视图初始化调用的系统字体 FFI")]
 #[test]
 fn ime_commit_at_environment_exit_inserts_after_the_environment()
 -> Result<(), Box<dyn std::error::Error>> {
@@ -1744,7 +1716,6 @@ fn ime_commit_at_environment_exit_inserts_after_the_environment()
     Ok(())
 }
 
-#[cfg_attr(miri, ignore = "Miri 不支持文档视图初始化调用的系统字体 FFI")]
 #[test]
 fn multiline_paste_at_environment_exit_inserts_sibling_paragraphs_as_one_edit()
 -> Result<(), Box<dyn std::error::Error>> {

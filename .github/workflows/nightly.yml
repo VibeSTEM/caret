@@ -248,9 +248,13 @@ jobs:
           retention-days: 30
 
   miri:
-    name: rust miri UB checks (ubuntu)
+    name: rust miri UB checks (${{ matrix.shard }}/12, ubuntu)
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12]
     runs-on: ubuntu-latest
-    timeout-minutes: 45
+    timeout-minutes: 90
     steps:
       - uses: actions/checkout@v7
 
@@ -258,7 +262,7 @@ jobs:
 
       - name: Run Miri on pure Rust crates
         shell: bash
-        run: cargo ub-check
+        run: cargo ub-check --shard ${{ matrix.shard }}/12
 
   sanitize:
     name: sanitizer matrix (${{ matrix.os }})

@@ -3,7 +3,6 @@
 use super::DocumentViewRuntime;
 use serde_json::Value;
 
-#[cfg_attr(miri, ignore = "Miri 不支持文档视图初始化调用的系统字体 FFI")]
 #[test]
 fn command_candidate_snapshot_includes_rust_owned_display_labels() -> Result<(), String> {
     let mut runtime = DocumentViewRuntime::new_blank()?;
@@ -22,7 +21,6 @@ fn command_candidate_snapshot_includes_rust_owned_display_labels() -> Result<(),
     Ok(())
 }
 
-#[cfg_attr(miri, ignore = "Miri 不支持文档视图初始化调用的系统字体 FFI")]
 #[test]
 fn cell_alignment_commands_relayout_the_caret_and_are_undoable()
 -> Result<(), Box<dyn std::error::Error>> {
@@ -94,7 +92,6 @@ fn cell_alignment_commands_relayout_the_caret_and_are_undoable()
     Ok(())
 }
 
-#[cfg_attr(miri, ignore = "Miri 不支持文档视图初始化调用的系统字体 FFI")]
 #[test]
 fn display_math_command_palette_excludes_adjustable_alignment()
 -> Result<(), Box<dyn std::error::Error>> {
@@ -118,7 +115,6 @@ fn display_math_command_palette_excludes_adjustable_alignment()
     Ok(())
 }
 
-#[cfg_attr(miri, ignore = "Miri 不支持文档视图初始化调用的系统字体 FFI")]
 #[test]
 fn centered_command_in_section_moves_title_and_body_without_typing()
 -> Result<(), Box<dyn std::error::Error>> {
@@ -184,7 +180,6 @@ fn centered_command_in_section_moves_title_and_body_without_typing()
     Ok(())
 }
 
-#[cfg_attr(miri, ignore = "Miri 不支持文档视图初始化调用的系统字体 FFI")]
 #[test]
 fn structure_snapshot_keeps_parent_highlight_after_virtual_inner_exit() -> Result<(), String> {
     use caret_doc::{Block, BlockEnvironment, BlockEnvironmentKind, Document, NodeId, Paragraph};
@@ -331,7 +326,6 @@ fn structure_snapshot_keeps_parent_highlight_after_virtual_inner_exit() -> Resul
     Ok(())
 }
 
-#[cfg_attr(miri, ignore = "Miri 不支持文档视图初始化调用的系统字体 FFI")]
 #[test]
 fn math_command_snapshot_enables_supported_inline_math_and_publishes_focus() -> Result<(), String> {
     let mut runtime = DocumentViewRuntime::new_blank()?;
@@ -353,7 +347,6 @@ fn math_command_snapshot_enables_supported_inline_math_and_publishes_focus() -> 
     Ok(())
 }
 
-#[cfg_attr(miri, ignore = "Miri 不支持文档视图初始化调用的系统字体 FFI")]
 #[test]
 fn tree_math_visual_movement_keeps_subsequent_text_inside_the_formula() -> Result<(), String> {
     let mut runtime = DocumentViewRuntime::new_blank()?;
@@ -386,7 +379,6 @@ fn tree_math_visual_movement_keeps_subsequent_text_inside_the_formula() -> Resul
     Ok(())
 }
 
-#[cfg_attr(miri, ignore = "Miri 不支持文档视图初始化调用的系统字体 FFI")]
 #[test]
 fn tree_math_shift_movement_extends_the_formula_selection_without_leaving_the_host()
 -> Result<(), String> {
@@ -506,7 +498,6 @@ fn tree_math_shift_movement_extends_the_formula_selection_without_leaving_the_ho
     Ok(())
 }
 
-#[cfg_attr(miri, ignore = "Miri 不支持文档视图初始化调用的系统字体 FFI")]
 #[test]
 fn equation_tree_shift_selection_publishes_page_selection_rects() -> Result<(), String> {
     let mut document = caret_doc::Document::blank();
@@ -593,7 +584,6 @@ fn equation_tree_shift_selection_publishes_page_selection_rects() -> Result<(), 
     Ok(())
 }
 
-#[cfg_attr(miri, ignore = "Miri 不支持文档视图初始化调用的系统字体 FFI")]
 #[test]
 fn align_tree_shift_selection_publishes_page_selection_rects() -> Result<(), String> {
     let mut document = caret_doc::Document::blank();
@@ -784,7 +774,6 @@ fn math_tree_text(tree: &caret_doc::MathTree) -> String {
     flow_text(&tree.root)
 }
 
-#[cfg_attr(miri, ignore = "Miri 不支持文档视图初始化调用的系统字体 FFI")]
 #[test]
 fn math_source_command_line_snapshot_keeps_its_mode_and_cursor() -> Result<(), String> {
     let mut runtime = DocumentViewRuntime::new_blank()?;
@@ -811,7 +800,6 @@ fn math_source_command_line_snapshot_keeps_its_mode_and_cursor() -> Result<(), S
     Ok(())
 }
 
-#[cfg_attr(miri, ignore = "Miri 不支持文档视图初始化调用的系统字体 FFI")]
 #[test]
 fn command_line_snapshot_projects_the_document_code_font() -> Result<(), String> {
     let mut document = caret_doc::Document::blank();
@@ -836,7 +824,6 @@ fn command_line_snapshot_projects_the_document_code_font() -> Result<(), String>
     Ok(())
 }
 
-#[cfg_attr(miri, ignore = "Miri 不支持文档视图初始化调用的系统字体 FFI")]
 #[test]
 fn font_command_snapshot_exposes_unicode_picker_mode_and_utf16_cursor() -> Result<(), String> {
     let mut runtime = DocumentViewRuntime::new_blank()?;
@@ -854,7 +841,6 @@ fn font_command_snapshot_exposes_unicode_picker_mode_and_utf16_cursor() -> Resul
     Ok(())
 }
 
-#[cfg_attr(miri, ignore = "Miri 不支持文档视图初始化调用的系统字体 FFI")]
 #[test]
 fn font_picker_ime_updates_query_without_modifying_document() -> Result<(), String> {
     let mut runtime = DocumentViewRuntime::new_blank().map_err(|error| error.to_string())?;
@@ -888,7 +874,6 @@ fn font_picker_ime_updates_query_without_modifying_document() -> Result<(), Stri
     Ok(())
 }
 
-#[cfg_attr(miri, ignore = "Miri 不支持文档视图初始化调用的系统字体 FFI")]
 #[test]
 fn command_line_ime_never_commits_non_ascii_text_into_the_document() -> Result<(), String> {
     let mut runtime = DocumentViewRuntime::new_blank().map_err(|error| error.to_string())?;
@@ -902,7 +887,6 @@ fn command_line_ime_never_commits_non_ascii_text_into_the_document() -> Result<(
     Ok(())
 }
 
-#[cfg_attr(miri, ignore = "Miri 不支持文档视图初始化调用的系统字体 FFI")]
 #[test]
 fn require_current_snapshot_rejects_stale_document_or_font_generations() -> Result<(), String> {
     let mut runtime = DocumentViewRuntime::new_blank()?;
@@ -934,7 +918,6 @@ fn require_current_snapshot_rejects_stale_document_or_font_generations() -> Resu
     Ok(())
 }
 
-#[cfg_attr(miri, ignore = "Miri 不支持文档视图初始化调用的系统字体 FFI")]
 #[test]
 fn stale_composition_snapshot_cannot_be_published_after_the_document_changes() -> Result<(), String>
 {
@@ -1043,7 +1026,6 @@ fn clear_cached_math_fragments(runtime: &mut DocumentViewRuntime) -> Result<(), 
     Ok(())
 }
 
-#[cfg_attr(miri, ignore = "Miri 不支持文档视图初始化调用的系统字体 FFI")]
 #[test]
 fn selection_projection_without_text_bounds_is_rejected_for_structural_ranges() -> Result<(), String>
 {
@@ -1073,7 +1055,6 @@ fn selection_projection_without_text_bounds_is_rejected_for_structural_ranges() 
     Ok(())
 }
 
-#[cfg_attr(miri, ignore = "Miri 不支持文档视图初始化调用的系统字体 FFI")]
 #[test]
 fn missing_selected_math_geometry_is_rejected_instead_of_cleared() -> Result<(), String> {
     let math_id = caret_doc::NodeId::generate();
@@ -1126,7 +1107,6 @@ fn missing_selected_math_geometry_is_rejected_instead_of_cleared() -> Result<(),
     Ok(())
 }
 
-#[cfg_attr(miri, ignore = "Miri 不支持文档视图初始化调用的系统字体 FFI")]
 #[test]
 fn missing_active_math_highlight_geometry_is_rejected() -> Result<(), String> {
     let math_id = caret_doc::NodeId::generate();
@@ -1403,7 +1383,6 @@ fn inline_math_object_span(
     Ok((left.x_pt, right.x_pt))
 }
 
-#[cfg_attr(miri, ignore = "Miri 不支持文档视图初始化调用的系统字体 FFI")]
 #[test]
 fn inline_math_shift_boundary_caret_stays_on_the_object_outside_edge() -> Result<(), String> {
     // 覆盖用户报告的“公式位于段落末尾”以及前后有文本、位于段首/段尾的场景。
@@ -1444,7 +1423,6 @@ fn inline_math_shift_boundary_caret_stays_on_the_object_outside_edge() -> Result
     Ok(())
 }
 
-#[cfg_attr(miri, ignore = "Miri 不支持文档视图初始化调用的系统字体 FFI")]
 #[test]
 fn inline_math_shift_boundary_conversion_matches_the_non_shift_exit_side() -> Result<(), String> {
     for backward in [false, true] {
@@ -1500,7 +1478,6 @@ fn inline_math_shift_boundary_conversion_matches_the_non_shift_exit_side() -> Re
     Ok(())
 }
 
-#[cfg_attr(miri, ignore = "Miri 不支持文档视图初始化调用的系统字体 FFI")]
 #[test]
 fn inline_math_shift_right_after_conversion_continues_plain_text_extension() -> Result<(), String> {
     let (mut runtime, paragraph_id, _math_id) = runtime_with_inline_math("ab", &["x", "y"], "cd")?;
@@ -1582,7 +1559,6 @@ fn inline_math_shift_right_after_conversion_continues_plain_text_extension() -> 
     Ok(())
 }
 
-#[cfg_attr(miri, ignore = "Miri 不支持文档视图初始化调用的系统字体 FFI")]
 #[test]
 fn inline_math_object_selection_with_surrounding_text_has_no_overlap_or_inflation()
 -> Result<(), String> {

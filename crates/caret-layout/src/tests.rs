@@ -64,6 +64,24 @@ fn font_catalog_includes_the_embedded_math_font() {
     }));
 }
 
+#[cfg(miri)]
+#[test]
+fn miri_font_catalog_contains_only_the_embedded_families() {
+    let catalog = font_catalog();
+    let families = catalog
+        .families()
+        .iter()
+        .map(|family| family.name.as_str())
+        .collect::<Vec<_>>();
+    assert_eq!(
+        families,
+        [
+            caret_font_roles::DEFAULT_CODE_FONT_FAMILY,
+            caret_font_roles::DEFAULT_MATH_FONT_FAMILY,
+        ]
+    );
+}
+
 #[test]
 fn inline_object_uses_parley_advance_and_expands_the_shared_line_box() {
     let mut catalog = font_catalog();
