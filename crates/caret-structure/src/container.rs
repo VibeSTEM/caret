@@ -5,6 +5,7 @@
 
 use caret_doc::{Block, NodeId};
 use std::mem::size_of;
+use std::sync::Arc;
 
 /// 表格单元格块流的稳定身份；行列下标只用于同一快照内的顺序定位。
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -153,9 +154,9 @@ impl BlockContainerPath {
 
 /// 按容器路径取得块序列；空路径返回根块序列。
 pub fn block_list_by_container<'a>(
-    blocks: &'a [Block],
+    blocks: &'a [Arc<Block>],
     container: &BlockContainerPath,
-) -> Option<&'a [Block]> {
+) -> Option<&'a [Arc<Block>]> {
     let mut current = blocks;
     for step in &container.steps {
         match step {
@@ -170,15 +171,15 @@ pub fn block_list_by_container<'a>(
 
 /// 按容器路径可变取得块序列，不修改路径上的文档内容。
 pub fn block_list_by_container_mut<'a>(
-    blocks: &'a mut Vec<Block>,
+    blocks: &'a mut Vec<Arc<Block>>,
     container: &BlockContainerPath,
-) -> Option<&'a mut Vec<Block>> {
+) -> Option<&'a mut Vec<Arc<Block>>> {
     let mut current = blocks;
     for (index, step) in container.steps.iter().enumerate() {
         let next = match step {
             ContainerStep::Environment(environment_id) => {
                 let slot = unique_environment_slot(current, environment_id)?;
-                match current.get_mut(slot)? {
+                match Arc::make_mut(current.get_mut(slot)?) {
                     Block::Environment(environment) => &mut environment.children,
                     _ => return None,
                 }
@@ -197,8 +198,11 @@ pub fn block_list_by_container_mut<'a>(
     Some(current)
 }
 
-fn environment_children<'a>(blocks: &'a [Block], environment_id: &NodeId) -> Option<&'a [Block]> {
-    let mut matches = blocks.iter().filter_map(|block| match block {
+fn environment_children<'a>(
+    blocks: &'a [Arc<Block>],
+    environment_id: &NodeId,
+) -> Option<&'a [Arc<Block>]> {
+    let mut matches = blocks.iter().filter_map(|block| match block.as_ref() {
         Block::Environment(environment) if &environment.id == environment_id => {
             Some(environment.children.as_slice())
         }
@@ -208,10 +212,10 @@ fn environment_children<'a>(blocks: &'a [Block], environment_id: &NodeId) -> Opt
     matches.next().is_none().then_some(children)
 }
 
-fn unique_environment_slot(blocks: &[Block], environment_id: &NodeId) -> Option<usize> {
+fn unique_environment_slot(blocks: &[Arc<Block>], environment_id: &NodeId) -> Option<usize> {
     let mut slot = None;
     for (index, block) in blocks.iter().enumerate() {
-        if matches!(block, Block::Environment(environment) if &environment.id == environment_id)
+        if matches!(block.as_ref(), Block::Environment(environment) if &environment.id == environment_id)
             && slot.replace(index).is_some()
         {
             return None;
@@ -220,8 +224,11 @@ fn unique_environment_slot(blocks: &[Block], environment_id: &NodeId) -> Option<
     slot
 }
 
-fn table_cell_blocks<'a>(blocks: &'a [Block], cell: &TableCellPath) -> Option<&'a [Block]> {
-    let table = blocks.iter().find_map(|block| match block {
+fn table_cell_blocks<'a>(
+    blocks: &'a [Arc<Block>],
+    cell: &TableCellPath,
+) -> Option<&'a [Arc<Block>]> {
+    let table = blocks.iter().find_map(|block| match block.as_ref() {
         Block::Table(table) if table.id == cell.table_id => Some(table),
         _ => None,
     })?;
@@ -234,13 +241,15 @@ fn table_cell_blocks<'a>(blocks: &'a [Block], cell: &TableCellPath) -> Option<&'
 }
 
 fn table_cell_blocks_mut<'a>(
-    blocks: &'a mut [Block],
+    blocks: &'a mut [Arc<Block>],
     cell: &TableCellPath,
-) -> Option<&'a mut Vec<Block>> {
-    let table = blocks.iter_mut().find_map(|block| match block {
-        Block::Table(table) if table.id == cell.table_id => Some(table),
-        _ => None,
-    })?;
+) -> Option<&'a mut Vec<Arc<Block>>> {
+    let block = blocks
+        .iter_mut()
+        .find(|block| matches!(block.as_ref(), Block::Table(table) if table.id == cell.table_id))?;
+    let Block::Table(table) = Arc::make_mut(block) else {
+        return None;
+    };
     let row = table.rows.get_mut(cell.row_index)?;
     if row.id != cell.row_id {
         return None;

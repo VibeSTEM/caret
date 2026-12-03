@@ -14,6 +14,10 @@ fn paragraph() -> Paragraph {
     Paragraph::empty(NodeId::generate())
 }
 
+fn block_refs(blocks: &[std::sync::Arc<Block>]) -> Vec<&Block> {
+    blocks.iter().map(std::sync::Arc::as_ref).collect()
+}
+
 fn palette_set(session: &mut Session, alias: &str, id: &str) -> Effect {
     session
         .run(Command::BeginCommandLine)
@@ -40,7 +44,7 @@ fn alignment_palette_creates_single_line_block_and_undo_redo_preserves_focus() {
     let paragraph = paragraph();
     let paragraph_id = paragraph.id.clone();
     let mut session = Session::new(Document {
-        body: vec![Block::Paragraph(paragraph)],
+        body: vec![Block::Paragraph(paragraph).into()],
         ..Document::blank()
     })
     .unwrap_or_else(|error| panic!("alignment test command or setup failed: {error}"));
@@ -51,13 +55,14 @@ fn alignment_palette_creates_single_line_block_and_undo_redo_preserves_focus() {
     );
     assert!(change_effect.document_changed);
     let aligned = session.document().body.clone();
-    let [Block::Environment(environment)] = aligned.as_slice() else {
+    let aligned_refs = block_refs(&aligned);
+    let [Block::Environment(environment)] = aligned_refs.as_slice() else {
         panic!("expected alignment block")
     };
     assert_eq!(environment.kind, BlockEnvironmentKind::Alignment);
     assert_eq!(environment.alignment, Some(BlockAlignment::Center));
     assert!(
-        matches!(environment.children.as_slice(), [Block::Paragraph(paragraph)] if paragraph.id == paragraph_id)
+        matches!(block_refs(&environment.children).as_slice(), [Block::Paragraph(paragraph)] if paragraph.id == paragraph_id)
     );
     let focus = session.selection().focus.clone();
     let generation = session.document_generation();
@@ -68,7 +73,7 @@ fn alignment_palette_creates_single_line_block_and_undo_redo_preserves_focus() {
     session
         .run(Command::Undo)
         .unwrap_or_else(|error| panic!("alignment test command or setup failed: {error}"));
-    let Block::Paragraph(paragraph) = &session.document().body[0] else {
+    let Block::Paragraph(paragraph) = &*session.document().body[0] else {
         panic!("expected paragraph")
     };
     assert_eq!(
@@ -97,17 +102,22 @@ fn alignment_block_enter_exits_and_mod_backspace_preserves_text()
     session.run(Command::TextInput("second line".into()))?;
     let original = session.document().body.clone();
     let focus = session.selection().focus.clone();
-    let [Block::Environment(environment)] = original.as_slice() else {
+    let original_refs = block_refs(&original);
+    let [Block::Environment(environment)] = original_refs.as_slice() else {
         panic!("soft break stays in the alignment block");
     };
     assert_eq!(environment.alignment, Some(BlockAlignment::Right));
     assert_eq!(environment.children.len(), 1);
     session.run(Command::InsertParagraphBreak)?;
     let continued = session.document().body.clone();
-    let [first, Block::Paragraph(second)] = continued.as_slice() else {
+    let continued_refs = block_refs(&continued);
+    let [first, second_block] = continued_refs.as_slice() else {
         panic!("Enter must create a sibling paragraph");
     };
-    assert_eq!(first, &original[0]);
+    assert_eq!(first, &block_refs(&original)[0]);
+    let Block::Paragraph(second) = second_block else {
+        panic!("Enter must create a sibling paragraph");
+    };
     assert_eq!(second.id, session.selection().focus.paragraph_id);
     assert!(second.layout.is_none());
     session.document().validate()?;
@@ -144,8 +154,10 @@ fn inserting_multiline_content_keeps_the_alignment_block_single_paragraph()
         let original = session.document().body.clone();
         assert!(session.run(command)?.document_changed);
         let changed = session.document().body.clone();
-        assert!(matches!(&changed[0], Block::Environment(environment)
-            if matches!(environment.children.as_slice(), [Block::Paragraph(_)])));
+        assert!(
+            matches!(changed[0].as_ref(), Block::Environment(environment)
+            if matches!(block_refs(&environment.children).as_slice(), [Block::Paragraph(_)]))
+        );
         assert!(changed.len() > 1);
         session.document().validate()?;
         session.run(Command::Undo)?;
@@ -159,7 +171,7 @@ fn inserting_multiline_content_keeps_the_alignment_block_single_paragraph()
     session.run(Command::TextInput("label".into()))?;
     palette_set(&mut session, "\\equation", "insert.equation");
     assert!(matches!(
-        session.document().body.as_slice(),
+        block_refs(&session.document().body).as_slice(),
         [
             Block::Environment(_),
             Block::Equation(_),
@@ -195,9 +207,7 @@ fn clipped_paste_keeps_aligned_suffix_identity_at_the_start_of_a_block()
             text: "prefix".into(),
             language: None,
             props: Default::default(),
-            extra: Default::default(),
         }],
-        extra: Default::default(),
     })];
     let fragment = ClipboardFragment {
         shape: ClipboardFragmentShape::Blocks,
@@ -207,11 +217,13 @@ fn clipped_paste_keeps_aligned_suffix_identity_at_the_start_of_a_block()
     };
     session.run(Command::PasteClipboardFragment(Box::new(fragment)))?;
     let after = session.document().body.clone();
-    let [Block::Paragraph(_), Block::Environment(aligned)] = after.as_slice() else {
+    let after_refs = block_refs(&after);
+    let [Block::Paragraph(_), Block::Environment(aligned)] = after_refs.as_slice() else {
         panic!("only the joined suffix belongs to the alignment block");
     };
     assert_eq!(aligned.alignment, Some(BlockAlignment::Right));
-    let [Block::Paragraph(joined)] = aligned.children.as_slice() else {
+    let aligned_children = block_refs(&aligned.children);
+    let [Block::Paragraph(joined)] = aligned_children.as_slice() else {
         panic!("expected one aligned paragraph");
     };
     assert_eq!(joined.id, target.paragraph_id);
@@ -234,8 +246,7 @@ fn section_inserted_from_an_alignment_block_stays_in_its_table_cell()
         props: Default::default(),
         alignment: Some(BlockAlignment::Right),
         title: None,
-        children: vec![Block::Paragraph(paragraph())],
-        extra: Default::default(),
+        children: vec![Block::Paragraph(paragraph()).into()],
     });
     let table = Table {
         id: NodeId::generate(),
@@ -245,22 +256,23 @@ fn section_inserted_from_an_alignment_block_stays_in_its_table_cell()
             cells: vec![TableCell {
                 id: NodeId::generate(),
                 alignment: None,
-                blocks: vec![environment],
+                blocks: vec![environment.into()],
             }],
         }],
     };
     let mut session = Session::new(Document {
-        body: vec![Block::Table(table)],
+        body: vec![Block::Table(table).into()],
         ..Document::blank()
     })?;
     let original = session.document().body.clone();
     palette_set(&mut session, "\\section", "struct.section.create");
     let changed = session.document().body.clone();
-    let [Block::Table(table)] = changed.as_slice() else {
+    let changed_refs = block_refs(&changed);
+    let [Block::Table(table)] = changed_refs.as_slice() else {
         panic!("Section creation must stay inside the table");
     };
     let [Block::Environment(_), Block::Environment(section)] =
-        table.rows[0].cells[0].blocks.as_slice()
+        block_refs(&table.rows[0].cells[0].blocks).as_slice()
     else {
         panic!("expected sibling Section inside the cell");
     };
@@ -309,8 +321,7 @@ fn alignment_targets_innermost_custom_environment() {
         props: Default::default(),
         alignment: None,
         title: None,
-        children: vec![Block::Paragraph(paragraph)],
-        extra: Default::default(),
+        children: vec![Block::Paragraph(paragraph).into()],
     });
     let outer = Block::Environment(BlockEnvironment {
         id: outer_id,
@@ -319,11 +330,10 @@ fn alignment_targets_innermost_custom_environment() {
         props: Default::default(),
         alignment: None,
         title: None,
-        children: vec![inner],
-        extra: Default::default(),
+        children: vec![inner.into()],
     });
     let mut session = Session::new(Document {
-        body: vec![outer],
+        body: vec![outer.into()],
         ..Document::blank()
     })
     .unwrap_or_else(|error| panic!("alignment test command or setup failed: {error}"));
@@ -333,10 +343,10 @@ fn alignment_targets_innermost_custom_environment() {
         "\\right",
         crate::editing::command::command_ids::BLOCK_ALIGNMENT_RIGHT,
     );
-    let Block::Environment(outer) = &session.document().body[0] else {
+    let Block::Environment(outer) = &*session.document().body[0] else {
         panic!("expected section")
     };
-    let Block::Environment(inner) = &outer.children[0] else {
+    let Block::Environment(inner) = &*outer.children[0] else {
         panic!("expected custom environment")
     };
     assert_eq!(outer.alignment, None);
@@ -361,11 +371,10 @@ fn enter_drops_only_explicit_paragraph_alignment_inside_aligned_section()
         props: Default::default(),
         alignment: Some(BlockAlignment::Left),
         title: None,
-        children: vec![Block::Paragraph(paragraph)],
-        extra: Default::default(),
+        children: vec![Block::Paragraph(paragraph).into()],
     });
     let mut session = Session::new(Document {
-        body: vec![section],
+        body: vec![section.into()],
         ..Document::blank()
     })?;
     session.run(Command::TextInput("first paragraph".into()))?;
@@ -373,10 +382,12 @@ fn enter_drops_only_explicit_paragraph_alignment_inside_aligned_section()
     let before_split = session.document().body.clone();
     session.run(Command::InsertParagraphBreak)?;
     let split = session.document().body.clone();
-    let [Block::Environment(section)] = split.as_slice() else {
+    let split_refs = block_refs(&split);
+    let [Block::Environment(section)] = split_refs.as_slice() else {
         panic!("expected section");
     };
-    let [Block::Paragraph(first), Block::Paragraph(second)] = section.children.as_slice() else {
+    let section_children = block_refs(&section.children);
+    let [Block::Paragraph(first), Block::Paragraph(second)] = section_children.as_slice() else {
         panic!("expected two paragraphs");
     };
     assert_eq!(section.alignment, Some(BlockAlignment::Left));
@@ -409,11 +420,10 @@ fn section_block_edge_targets_section_environment() {
         props: Default::default(),
         alignment: None,
         title: None,
-        children: vec![Block::Paragraph(paragraph())],
-        extra: Default::default(),
+        children: vec![Block::Paragraph(paragraph()).into()],
     });
     let mut session = Session::new(Document {
-        body: vec![section],
+        body: vec![section.into()],
         ..Document::blank()
     })
     .unwrap_or_else(|error| panic!("alignment test command or setup failed: {error}"));
@@ -426,7 +436,7 @@ fn section_block_edge_targets_section_environment() {
         "\\left",
         crate::editing::command::command_ids::BLOCK_ALIGNMENT_LEFT,
     );
-    let Block::Environment(section) = &session.document().body[0] else {
+    let Block::Environment(section) = &*session.document().body[0] else {
         panic!("expected section")
     };
     assert_eq!(section.id, section_id);
@@ -442,7 +452,7 @@ fn creating_section_moves_alignment_to_the_section_and_preserves_undo()
         ..Default::default()
     });
     let mut session = Session::new(Document {
-        body: vec![Block::Paragraph(paragraph)],
+        body: vec![Block::Paragraph(paragraph).into()],
         ..Document::blank()
     })?;
     let original = session.document().body.clone();
@@ -450,7 +460,8 @@ fn creating_section_moves_alignment_to_the_section_and_preserves_undo()
         BlockEnvironmentKind::Section,
     ))?;
     let created = session.document().body.clone();
-    let [Block::Environment(section)] = created.as_slice() else {
+    let created_refs = block_refs(&created);
+    let [Block::Environment(section)] = created_refs.as_slice() else {
         panic!("expected section");
     };
     assert_eq!(section.alignment, Some(BlockAlignment::Right));
@@ -481,8 +492,7 @@ fn section_title_targets_its_innermost_section_and_undo_restores_it() {
         props: Default::default(),
         alignment: None,
         title: Some(title),
-        children: vec![Block::Paragraph(paragraph())],
-        extra: Default::default(),
+        children: vec![Block::Paragraph(paragraph()).into()],
     });
     let outer = Block::Environment(BlockEnvironment {
         id: outer_id,
@@ -491,11 +501,10 @@ fn section_title_targets_its_innermost_section_and_undo_restores_it() {
         props: Default::default(),
         alignment: None,
         title: None,
-        children: vec![inner],
-        extra: Default::default(),
+        children: vec![inner.into()],
     });
     let mut session = Session::new(Document {
-        body: vec![outer],
+        body: vec![outer.into()],
         ..Document::blank()
     })
     .unwrap_or_else(|error| panic!("alignment test command or setup failed: {error}"));
@@ -505,10 +514,10 @@ fn section_title_targets_its_innermost_section_and_undo_restores_it() {
         "\\left",
         crate::editing::command::command_ids::BLOCK_ALIGNMENT_LEFT,
     );
-    let Block::Environment(outer) = &session.document().body[0] else {
+    let Block::Environment(outer) = &*session.document().body[0] else {
         panic!("expected custom environment")
     };
-    let Block::Environment(inner) = &outer.children[0] else {
+    let Block::Environment(inner) = &*outer.children[0] else {
         panic!("expected section")
     };
     assert_eq!(outer.alignment, None);
@@ -518,10 +527,10 @@ fn section_title_targets_its_innermost_section_and_undo_restores_it() {
     session
         .run(Command::Undo)
         .unwrap_or_else(|error| panic!("alignment test command or setup failed: {error}"));
-    let Block::Environment(outer) = &session.document().body[0] else {
+    let Block::Environment(outer) = &*session.document().body[0] else {
         panic!("expected custom environment")
     };
-    let Block::Environment(inner) = &outer.children[0] else {
+    let Block::Environment(inner) = &*outer.children[0] else {
         panic!("expected section")
     };
     assert_eq!(inner.alignment, None);
@@ -533,7 +542,7 @@ fn cell_alignment_targets_the_cell_and_points_are_rejected() {
     let cell = TableCell {
         id: cell_id.clone(),
         alignment: None,
-        blocks: vec![Block::Paragraph(paragraph())],
+        blocks: vec![Block::Paragraph(paragraph()).into()],
     };
     let table = Table {
         id: NodeId::generate(),
@@ -544,7 +553,7 @@ fn cell_alignment_targets_the_cell_and_points_are_rejected() {
         }],
     };
     let mut session = Session::new(Document {
-        body: vec![Block::Table(table)],
+        body: vec![Block::Table(table).into()],
         ..Document::blank()
     })
     .unwrap_or_else(|error| panic!("alignment test command or setup failed: {error}"));
@@ -553,7 +562,7 @@ fn cell_alignment_targets_the_cell_and_points_are_rejected() {
         "\\left",
         crate::editing::command::command_ids::BLOCK_ALIGNMENT_LEFT,
     );
-    let Block::Table(table) = &session.document().body[0] else {
+    let Block::Table(table) = &*session.document().body[0] else {
         panic!("expected table")
     };
     assert_eq!(table.rows[0].cells[0].id, cell_id);
@@ -575,18 +584,16 @@ fn parked_equation_edge_disables_alignment_without_falling_back_to_paragraph() {
         root: MathFlow {
             id: NodeId::generate(),
             content: Vec::new(),
-            extra: Default::default(),
         },
-        extra: Default::default(),
     };
     let mut session = Session::new(Document {
         body: vec![
-            Block::Paragraph(paragraph()),
+            Block::Paragraph(paragraph()).into(),
             Block::Equation(Equation {
                 id: equation_id.clone(),
                 math_tree,
-                extra: Default::default(),
-            }),
+            })
+            .into(),
         ],
         ..Document::blank()
     })
@@ -644,7 +651,7 @@ fn same_byte_with_different_affinities_chooses_the_collapsed_alignment_target()
         crate::editing::command::command_ids::BLOCK_ALIGNMENT_CENTER,
     );
     assert!(
-        matches!(blank.document().body.as_slice(), [Block::Environment(environment)]
+        matches!(block_refs(&blank.document().body).as_slice(), [Block::Environment(environment)]
         if environment.kind == BlockEnvironmentKind::Alignment)
     );
 
@@ -660,7 +667,7 @@ fn same_byte_with_different_affinities_chooses_the_collapsed_alignment_target()
         .document()
         .body
         .iter()
-        .find_map(|block| match block {
+        .find_map(|block| match &**block {
             Block::Table(table) => Some(table),
             _ => None,
         })
@@ -677,7 +684,7 @@ fn undo_restores_original_paragraph_layout_and_rejects_unrelated_mutations() {
     let mut empty_layout_paragraph = paragraph();
     empty_layout_paragraph.layout = Some(Default::default());
     let mut session = Session::new(Document {
-        body: vec![Block::Paragraph(empty_layout_paragraph)],
+        body: vec![Block::Paragraph(empty_layout_paragraph).into()],
         ..Document::blank()
     })
     .unwrap_or_else(|error| panic!("alignment test command or setup failed: {error}"));
@@ -689,13 +696,13 @@ fn undo_restores_original_paragraph_layout_and_rejects_unrelated_mutations() {
     session
         .run(Command::Undo)
         .unwrap_or_else(|error| panic!("alignment test command or setup failed: {error}"));
-    let Block::Paragraph(styled_paragraph) = &session.document().body[0] else {
+    let Block::Paragraph(styled_paragraph) = &*session.document().body[0] else {
         panic!("expected paragraph")
     };
     assert_eq!(styled_paragraph.layout, Some(Default::default()));
 
     let mut session = Session::new(Document {
-        body: vec![Block::Paragraph(paragraph())],
+        body: vec![Block::Paragraph(paragraph()).into()],
         ..Document::blank()
     })
     .unwrap_or_else(|error| panic!("alignment test command or setup failed: {error}"));
@@ -704,9 +711,8 @@ fn undo_restores_original_paragraph_layout_and_rejects_unrelated_mutations() {
         "\\centered",
         crate::editing::command::command_ids::BLOCK_ALIGNMENT_CENTER,
     );
-    let Block::Environment(environment) =
-        &mut std::sync::Arc::make_mut(&mut session.document).body[0]
-    else {
+    let document = std::sync::Arc::make_mut(&mut session.document);
+    let Block::Environment(environment) = std::sync::Arc::make_mut(&mut document.body[0]) else {
         panic!("expected alignment block")
     };
     environment

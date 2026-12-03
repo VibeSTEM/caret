@@ -6,6 +6,7 @@
 use crate::{BlockContainerPath, ContainerStep, TableCellPath};
 use caret_doc::{Block, Document, FlowContent, NodeId, ParagraphContent};
 use std::cmp::Ordering;
+use std::sync::Arc;
 
 /// 文档物理树中可由稳定 ID 定位的节点种类。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -80,7 +81,7 @@ pub fn find_document_node(document: &Document, id: &NodeId) -> Option<DocumentNo
 }
 
 /// 在块序列中查找节点；ExplicitBreak 与 Opaque 保留真实 slot，但不产生身份。
-pub fn find_block_node(blocks: &[Block], id: &NodeId) -> Option<DocumentNodeLocation> {
+pub fn find_block_node(blocks: &[Arc<Block>], id: &NodeId) -> Option<DocumentNodeLocation> {
     find_in_blocks(
         blocks,
         id,
@@ -96,13 +97,13 @@ pub fn find_block_node(blocks: &[Block], id: &NodeId) -> Option<DocumentNodeLoca
 ///
 /// 每一级父 ID 必须在当前块序列的直接 BlockEnvironment 子项中唯一匹配。调用者仍须校验目标节点、slot 与文档代际。
 pub fn block_list_by_environment_ids<'a>(
-    blocks: &'a [Block],
+    blocks: &'a [Arc<Block>],
     environment_ids: &[NodeId],
-) -> Option<&'a [Block]> {
+) -> Option<&'a [Arc<Block>]> {
     let Some((environment_id, rest)) = environment_ids.split_first() else {
         return Some(blocks);
     };
-    let mut matches = blocks.iter().filter_map(|block| match block {
+    let mut matches = blocks.iter().filter_map(|block| match block.as_ref() {
         Block::Environment(environment) if &environment.id == environment_id => Some(environment),
         _ => None,
     });
@@ -115,22 +116,22 @@ pub fn block_list_by_environment_ids<'a>(
 ///
 /// 每一级父 ID 必须在当前块序列的直接 BlockEnvironment 子项中唯一匹配。调用者仍须校验目标节点、slot 与文档代际。
 pub fn block_list_by_environment_ids_mut<'a>(
-    blocks: &'a mut Vec<Block>,
+    blocks: &'a mut Vec<Arc<Block>>,
     environment_ids: &[NodeId],
-) -> Option<&'a mut Vec<Block>> {
+) -> Option<&'a mut Vec<Arc<Block>>> {
     let Some((environment_id, rest)) = environment_ids.split_first() else {
         return Some(blocks);
     };
     let mut matching_index = None;
     for (index, block) in blocks.iter().enumerate() {
-        if matches!(block, Block::Environment(environment) if &environment.id == environment_id)
+        if matches!(block.as_ref(), Block::Environment(environment) if &environment.id == environment_id)
             && matching_index.replace(index).is_some()
         {
             return None;
         }
     }
     let index = matching_index?;
-    let Block::Environment(environment) = blocks.get_mut(index)? else {
+    let Block::Environment(environment) = Arc::make_mut(blocks.get_mut(index)?) else {
         return None;
     };
     block_list_by_environment_ids_mut(&mut environment.children, rest)
@@ -140,12 +141,12 @@ pub fn block_list_by_environment_ids_mut<'a>(
 ///
 /// 空环境路径表示从根块序列查找。调用者仍须校验目标节点、slot 与文档代际。
 pub fn block_list_by_table_cell<'a>(
-    blocks: &'a [Block],
+    blocks: &'a [Arc<Block>],
     environment_ids: &[NodeId],
     table_id: &NodeId,
     row_id: &NodeId,
     cell_id: &NodeId,
-) -> Option<&'a [Block]> {
+) -> Option<&'a [Arc<Block>]> {
     let container = block_list_by_environment_ids(blocks, environment_ids)?;
     let table = find_table_in_blocks(container, table_id)?;
     let row = table.rows.iter().find(|row| &row.id == row_id)?;
@@ -155,12 +156,12 @@ pub fn block_list_by_table_cell<'a>(
 
 /// 可变取得表格单元格内的块序列；不修改路径上的文档内容。
 pub fn block_list_by_table_cell_mut<'a>(
-    blocks: &'a mut Vec<Block>,
+    blocks: &'a mut Vec<Arc<Block>>,
     environment_ids: &[NodeId],
     table_id: &NodeId,
     row_id: &NodeId,
     cell_id: &NodeId,
-) -> Option<&'a mut Vec<Block>> {
+) -> Option<&'a mut Vec<Arc<Block>>> {
     let container = block_list_by_environment_ids_mut(blocks, environment_ids)?;
     let table = find_table_in_blocks_mut(container, table_id)?;
     let row = table.rows.iter_mut().find(|row| &row.id == row_id)?;
@@ -169,10 +170,10 @@ pub fn block_list_by_table_cell_mut<'a>(
 }
 
 fn find_table_in_blocks<'a>(
-    blocks: &'a [Block],
+    blocks: &'a [Arc<Block>],
     table_id: &NodeId,
 ) -> Option<&'a caret_doc::Table> {
-    let mut matches = blocks.iter().filter_map(|block| match block {
+    let mut matches = blocks.iter().filter_map(|block| match block.as_ref() {
         Block::Table(table) if &table.id == table_id => Some(table),
         _ => None,
     });
@@ -181,18 +182,18 @@ fn find_table_in_blocks<'a>(
 }
 
 fn find_table_in_blocks_mut<'a>(
-    blocks: &'a mut [Block],
+    blocks: &'a mut [Arc<Block>],
     table_id: &NodeId,
 ) -> Option<&'a mut caret_doc::Table> {
     let mut matching_index = None;
     for (index, block) in blocks.iter().enumerate() {
-        if matches!(block, Block::Table(table) if &table.id == table_id)
+        if matches!(block.as_ref(), Block::Table(table) if &table.id == table_id)
             && matching_index.replace(index).is_some()
         {
             return None;
         }
     }
-    match blocks.get_mut(matching_index?)? {
+    match Arc::make_mut(blocks.get_mut(matching_index?)?) {
         Block::Table(table) => Some(table),
         _ => None,
     }
@@ -244,13 +245,13 @@ struct TraversalState<'a> {
 }
 
 fn find_in_blocks(
-    blocks: &[Block],
+    blocks: &[Arc<Block>],
     id: &NodeId,
     state: &mut TraversalState<'_>,
 ) -> Option<DocumentNodeLocation> {
     for (slot, block) in blocks.iter().enumerate() {
         state.prefix.push(slot * 2 + 1);
-        match block {
+        match block.as_ref() {
             Block::Table(table) => {
                 if &table.id == id {
                     let location = location(
@@ -523,7 +524,7 @@ mod tests {
                 cells: vec![TableCell {
                     id: NodeId::generate(),
                     alignment: None,
-                    blocks: vec![Block::Paragraph(paragraph)],
+                    blocks: vec![Arc::new(Block::Paragraph(paragraph))],
                 }],
             }],
         };
@@ -536,13 +537,12 @@ mod tests {
             definition_id: None,
             props: Default::default(),
             title: None,
-            children: vec![Block::Table(table)],
+            children: vec![Block::Table(table).into()],
             alignment: None,
-            extra: Default::default(),
         };
         let environment_id = environment.id.clone();
         let mut document = Document::blank();
-        document.body = vec![Block::Environment(environment)];
+        document.body = vec![Block::Environment(environment).into()];
 
         let location = find_document_node(&document, &paragraph_id)
             .unwrap_or_else(|| panic!("cell paragraph must be locatable"));

@@ -27,7 +27,7 @@ L4 会话
 └── caret-engine: {caret-doc; caret-layout; caret-structure; caret-math; caret-foundation; caret-font-roles}
 
 L5 应用
-└── caret-app: {caret-engine; caret-doc; caret-dsl-core; caret-foundation; caret-font-roles}
+└── caret-app: {caret-engine; caret-doc; caret-dsl-core (仅构建与测试); caret-foundation; caret-font-roles}
 
 L6 边界
 └── caret-ffi: {caret-app; caret-foundation; caret-build (仅 build script)}

@@ -9,19 +9,13 @@ use std::collections::BTreeMap;
 
 /// 一个连续文本 Run；`props` 保存 Run 局部直接格式属性。
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct Run {
     pub text: String,
     #[serde(default)]
     pub language: Option<String>,
     #[serde(default, deserialize_with = "deserialize_props")]
     pub props: BTreeMap<String, Value>,
-    #[serde(
-        flatten,
-        deserialize_with = "super::deserialize_empty_extra",
-        serialize_with = "super::serialize_empty_extra"
-    )]
-    pub extra: BTreeMap<String, Value>,
 }
 
 impl Run {

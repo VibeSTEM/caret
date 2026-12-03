@@ -1,23 +1,26 @@
 //! FFI 版本、主题、布局与栅格返回契约的行为测试。
 
 use crate::document::{
-    RECOVERY_TEST_CONFIGURATION, auto_save_deadline_fired, auto_save_deadline_json,
-    auto_save_write_finished, cancel_prepared_document, clear_selection_json, clipboard_copy_json,
-    clipboard_paste_json, configure_document_recovery, current_caret_json, delete_backward_json,
-    document_hit_test_json, document_save_snapshot, document_session_generation,
-    document_status_json, drag_hit_map_json, input_method_event_json, insert_soft_break_json,
-    insert_text_json, install_prepared_document, interaction_state_json, layout_snapshot_json,
+    RECOVERY_TEST_CONFIGURATION, auto_save_can_flush, auto_save_deadline_fired,
+    auto_save_deadline_json, auto_save_preference, auto_save_write_finished, begin_auto_save_path,
+    cancel_prepared_document, clear_selection_json, clipboard_copy_json, clipboard_paste_json,
+    configure_document_recovery, current_caret_json, delete_backward_json, document_hit_test_json,
+    document_save_snapshot, document_session_generation, document_status_json, drag_hit_map_json,
+    finish_auto_save_path, input_method_event_json, insert_soft_break_json, insert_text_json,
+    install_prepared_document, interaction_state_json, layout_snapshot_json,
     mark_document_saved_json, move_to_visual_line_edge_json, move_vertical_caret_json,
     move_visual_caret_json, new_blank_document_runtime, new_document_write_batch, paste_text_json,
-    place_caret_at_page_json, prepare_document_file, prepare_recovery_document,
-    rasterize_page_glyphs, selected_text_json, set_document_auto_save_enabled, set_selection_json,
-    split_paragraph_json, write_document_file_in_batch,
+    place_caret_at_page_json, poll_document_layout_frames, prepare_document_file,
+    prepare_document_file_frames, prepare_recovery_document, rasterize_page_glyphs,
+    selected_text_json, set_document_auto_save_enabled, set_selection_json, split_paragraph_json,
+    write_document_file_in_batch,
 };
 
-use crate::generated::bridge::GlyphRasterRequest;
+use crate::generated::bridge::{AutoSavePreferenceIntent, GlyphRasterRequest};
 use crate::settings::{
-    builtin_theme_catalog, new_settings_runtime, set_caret_blink_enabled, settings_constraints,
-    settings_load_warning, settings_snapshot, settings_theme_catalog,
+    builtin_theme_catalog, new_settings_runtime, set_auto_save_enabled, set_caret_blink_enabled,
+    set_ui_selection, settings_constraints, settings_language_catalog, settings_load_warning,
+    settings_snapshot, settings_theme_catalog,
 };
 use crate::version;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
@@ -70,10 +73,11 @@ fn ffi_crash_handler_reports_an_unusable_log_directory() -> std::io::Result<()> 
 #[test]
 fn ffi_theme_catalog_contains_the_builtin_theme_snapshots() {
     let catalog = builtin_theme_catalog();
-    assert!(!catalog.starts_with("error:"));
-    assert!(catalog.contains("\"light\""));
-    assert!(catalog.contains("\"dark\""));
-    assert!(catalog.contains("\"colorPanel\""));
+    assert!(catalog.error_code.is_empty());
+    assert!(catalog.error_message.is_empty());
+    assert!(catalog.json.contains("\"light\""));
+    assert!(catalog.json.contains("\"dark\""));
+    assert!(catalog.json.contains("\"colorPanel\""));
 }
 
 #[test]
@@ -93,8 +97,9 @@ fn ffi_settings_runtime_round_trips_preferences_and_reports_constraints() -> std
     assert!(defaults.window_height >= constraints.minimum_window_height);
 
     let themes = settings_theme_catalog(&mut runtime);
-    assert!(!themes.starts_with("error:"));
-    assert!(themes.contains("\"light\""));
+    assert!(themes.error_code.is_empty());
+    assert!(themes.error_message.is_empty());
+    assert!(themes.json.contains("\"light\""));
 
     let updated = set_caret_blink_enabled(&mut runtime, false);
     assert!(updated.error.is_empty());
@@ -126,8 +131,91 @@ fn ffi_settings_runtime_surfaces_unreadable_configuration_and_rejected_write() -
     let rejected = set_caret_blink_enabled(&mut runtime, false);
     assert!(!rejected.error.is_empty());
     assert!(rejected.caret_blink_enabled);
+    let rejected_auto_save = set_auto_save_enabled(&mut runtime, true);
+    assert!(rejected_auto_save.error.starts_with("settings.read_only"));
+    assert!(!rejected_auto_save.auto_save_enabled);
     assert!(root.is_dir());
     let _ = std::fs::remove_dir_all(root);
+    Ok(())
+}
+
+#[test]
+fn ffi_settings_selection_commits_a_supported_locale_and_rejects_an_unknown_theme_atomically()
+-> Result<(), Box<dyn std::error::Error>> {
+    let directory =
+        std::env::temp_dir().join(format!("caret-ffi-ui-selection-{}", std::process::id()));
+    std::fs::create_dir_all(&directory)?;
+    let _cleanup = std::mem::DropGuard::new(&directory, |path| {
+        let _ = std::fs::remove_dir_all(path);
+    });
+    let path = directory
+        .join("settings.json")
+        .to_string_lossy()
+        .into_owned();
+    let mut settings = new_settings_runtime(path.clone());
+    let languages: Vec<serde_json::Value> =
+        serde_json::from_str(&settings_language_catalog(&mut settings))?;
+    assert!(languages.iter().any(|language| language["locale"] == "ja"));
+
+    let applied = set_ui_selection(&mut settings, "dark".into(), "ja".into(), false, false);
+    assert!(applied.error.is_empty());
+    assert_eq!(applied.theme_id, "dark");
+    assert_eq!(applied.language, "ja");
+
+    let rejected = set_ui_selection(&mut settings, "unsupported".into(), "en".into(), true, true);
+    assert!(!rejected.error.is_empty());
+    assert_eq!(rejected.theme_id, "dark");
+    assert_eq!(rejected.language, "ja");
+    assert!(!rejected.caret_blink_enabled);
+    assert!(!rejected.command_suggestions_enabled);
+    let stored = settings_snapshot(&mut new_settings_runtime(path));
+    assert_eq!(stored.theme_id, "dark");
+    assert_eq!(stored.language, "ja");
+    Ok(())
+}
+
+#[test]
+fn ffi_autosave_path_cancel_preserves_the_selection_until_the_current_attempt_completes()
+-> std::io::Result<()> {
+    let directory =
+        std::env::temp_dir().join(format!("caret-ffi-autosave-path-{}", std::process::id()));
+    std::fs::create_dir_all(&directory)?;
+    let _cleanup = std::mem::DropGuard::new(&directory, |path| {
+        let _ = std::fs::remove_dir_all(path);
+    });
+    let path = directory
+        .join("settings.json")
+        .to_string_lossy()
+        .into_owned();
+    let mut settings = new_settings_runtime(path.clone());
+    let enabled = set_auto_save_enabled(&mut settings, true);
+    assert!(enabled.error.is_empty());
+    assert!(enabled.auto_save_enabled);
+
+    let mut document = new_blank_document_runtime();
+    let startup = auto_save_preference(
+        &mut document,
+        &mut settings,
+        AutoSavePreferenceIntent::Startup,
+    );
+    assert!(startup.error.is_empty());
+    assert!(startup.needs_path);
+    assert!(!startup.changed);
+    assert!(!auto_save_can_flush(&document));
+
+    let attempt = begin_auto_save_path(&mut document);
+    assert_ne!(attempt, 0);
+    assert_eq!(begin_auto_save_path(&mut document), 0);
+    let stale = finish_auto_save_path(&mut document, &mut settings, 0, "");
+    assert!(stale.error.is_empty());
+    assert!(!stale.changed);
+    assert!(settings_snapshot(&mut settings).auto_save_enabled);
+
+    let cancelled = finish_auto_save_path(&mut document, &mut settings, attempt, "");
+    assert!(cancelled.error.is_empty());
+    assert!(cancelled.changed);
+    assert!(!cancelled.needs_path);
+    assert!(!settings_snapshot(&mut new_settings_runtime(path)).auto_save_enabled);
     Ok(())
 }
 
@@ -638,6 +726,82 @@ fn ffi_document_file_round_trip_preserves_edits_and_only_marks_written_revisions
     assert_eq!(exhausted.ticket, 0);
 
     let _ = std::fs::remove_dir_all(root);
+    Ok(())
+}
+
+#[test]
+fn ffi_binary_open_preserves_the_ticket_and_publishes_ordered_pages()
+-> Result<(), Box<dyn std::error::Error>> {
+    let directory = std::env::temp_dir().join(format!(
+        "caret-ffi-binary-open-{}-{}",
+        std::process::id(),
+        SystemTime::now().duration_since(UNIX_EPOCH)?.as_nanos()
+    ));
+    std::fs::create_dir(&directory)?;
+    let _cleanup = core::mem::DropGuard::new(directory.clone(), |path| {
+        let _ = std::fs::remove_dir_all(path);
+    });
+    let path = directory.join("multipage.cdoc");
+    let mut file: serde_json::Value = serde_json::from_slice(include_bytes!(
+        "../../../tests/fixtures/document/v1-minimal.cdoc"
+    ))?;
+    let template = file["document"]["body"][0].clone();
+    const PARAGRAPH_COUNT: usize = 160;
+    file["document"]["body"] = serde_json::Value::Array(
+        (0..PARAGRAPH_COUNT)
+            .map(|index| {
+                let mut paragraph = template.clone();
+                paragraph["id"] = format!("paragraph-{index}").into();
+                paragraph
+            })
+            .collect(),
+    );
+    std::fs::write(&path, serde_json::to_vec(&file)?)?;
+    let path = path.to_string_lossy().into_owned();
+
+    let missing = prepare_document_file_frames(format!("{path}.missing"), 1, 0);
+    assert!(!missing.error.is_empty());
+    assert_eq!(missing.ticket, 0);
+    assert!(missing.pages.is_empty());
+    let exhausted = prepare_document_file_frames(path.clone(), u64::MAX, 0);
+    assert_eq!(exhausted.error, "document.session_generation_exhausted");
+
+    let mut runtime = new_blank_document_runtime();
+    let first = prepare_document_file_frames(path, 1, 0);
+    assert!(first.error.is_empty(), "{}", first.error);
+    assert!(first.layout_pending);
+    assert!(!first.metadata.is_empty());
+    assert!(!first.pages.is_empty() && !first.paragraphs.is_empty());
+    assert_eq!(document_session_generation(&runtime), 1);
+    assert!(install_prepared_document(&mut runtime, first.ticket).is_empty());
+    assert_eq!(document_session_generation(&runtime), 2);
+
+    let deadline = Instant::now() + Duration::from_secs(20);
+    let complete = loop {
+        let frames = poll_document_layout_frames(&mut runtime);
+        assert!(frames.error.is_empty(), "{}", frames.error);
+        if !frames.metadata.is_empty() {
+            break frames;
+        }
+        assert!(frames.layout_pending && Instant::now() < deadline);
+        std::thread::sleep(Duration::from_millis(5));
+    };
+    assert_eq!(complete.ticket, 0);
+    assert!(!complete.layout_pending);
+    assert!(complete.pages.len() > first.pages.len());
+    for (prefix, page) in first.pages.iter().zip(&complete.pages) {
+        assert_eq!(prefix.data, page.data);
+    }
+    let full: serde_json::Value = serde_json::from_str(&layout_snapshot_json(&mut runtime))?;
+    assert_eq!(
+        full["paragraphs"].as_array().map(Vec::len),
+        Some(PARAGRAPH_COUNT)
+    );
+
+    let idle = poll_document_layout_frames(&mut runtime);
+    assert!(idle.error.is_empty());
+    assert!(!idle.layout_pending);
+    assert!(idle.metadata.is_empty());
     Ok(())
 }
 

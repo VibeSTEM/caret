@@ -150,7 +150,6 @@ impl Session {
                     ParagraphContent::Math(InlineMath {
                         id: NodeId::generate(),
                         math_tree: tree,
-                        extra: Default::default(),
                     }),
                 ]))
             }
@@ -184,9 +183,7 @@ impl Session {
                                         text,
                                         language: None,
                                         props: Default::default(),
-                                        extra: Default::default(),
                                     }],
-                                    extra: Default::default(),
                                 }));
                             }
                         }
@@ -197,7 +194,6 @@ impl Session {
                             nodes.push(ParagraphContent::Math(InlineMath {
                                 id: NodeId::generate(),
                                 math_tree: tree,
-                                extra: Default::default(),
                             }));
                         }
                     }
@@ -381,7 +377,7 @@ impl Session {
             before: vec![before_paragraph_state],
             after: vec![after],
             merge_group: None,
-            merge_epoch: self.history_merge_epoch,
+            merge_epoch: self.history.merge_epoch(),
         };
         self.commit_document_edit(patch, before_state, DocumentEditSnapshot::Body);
         Ok(Effect {
@@ -405,7 +401,7 @@ impl Session {
             self.selection.clone(),
             self.selection_visual_affinity,
             self.pending_inline_style.clone(),
-            self.history_state_id,
+            self.history.state_id(),
         )
         .with_anchor_visual_affinity(self.selection_anchor_visual_affinity)
         .with_math_edit(None)
@@ -423,9 +419,6 @@ impl Session {
             .cloned()
             .ok_or(EditError::InvalidPosition)?;
         let paragraph = self.paragraph_for(&focus)?.clone();
-        if !paragraph.extra.is_empty() {
-            return Err(EditError::UnsupportedOpaqueContent);
-        }
         let map = TextMap::new(&paragraph)?;
         map.validate_pos(&focus)?;
         let (parent_environment_ids, sibling_index) =
@@ -435,7 +428,6 @@ impl Session {
             ParsedMath::Tree(tree) => Block::Equation(Equation {
                 id: NodeId::generate(),
                 math_tree: tree,
-                extra: Default::default(),
             }),
             ParsedMath::Align(align) => Block::Align(align),
         };
@@ -453,7 +445,6 @@ impl Session {
             let mut right = paragraph;
             right.id = NodeId::generate();
             right.inlines = right_inlines;
-            right.extra.clear();
             let position = Pos {
                 story: StoryId::Body,
                 paragraph_id: right.id.clone(),
@@ -475,7 +466,8 @@ impl Session {
         if sibling_index >= blocks.len() {
             return Err(EditError::InvalidPosition);
         }
-        blocks.splice(sibling_index..=sibling_index, after.clone());
+        let after: Vec<_> = after.into_iter().map(std::sync::Arc::new).collect();
+        blocks.splice(sibling_index..=sibling_index, after.iter().cloned());
         candidate_document
             .validate()
             .map_err(|error| EditError::InvalidDocument(error.to_string()))?;
@@ -483,7 +475,7 @@ impl Session {
         let before_selection = self.selection.clone();
         let before_anchor_visual_affinity = self.selection_anchor_visual_affinity;
         let before_visual_affinity = self.selection_visual_affinity;
-        let before_state_id = self.history_state_id;
+        let before_state_id = self.history.state_id();
         self.document = candidate_document.into();
         self.selection = Selection {
             anchor: next_position.clone(),
@@ -501,7 +493,7 @@ impl Session {
             DocumentPatch::BlockRange {
                 container: BlockContainerPath::from_environment_ids(&parent_environment_ids),
                 sibling_index,
-                before: vec![before_block],
+                before: vec![before_block.into()],
                 after,
             },
             before_selection,
@@ -548,8 +540,8 @@ fn merge_text_flows(inlines: &mut Vec<ParagraphContent>) {
     }
 }
 
-fn body_has_paragraph(blocks: &[Block]) -> bool {
-    blocks.iter().any(|block| match block {
+fn body_has_paragraph(blocks: &[std::sync::Arc<Block>]) -> bool {
+    blocks.iter().any(|block| match block.as_ref() {
         Block::Paragraph(_) => true,
         Block::Environment(environment) => {
             body_has_paragraph(&environment.children)

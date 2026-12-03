@@ -36,7 +36,7 @@ fn inline_math_text(runtime: &DocumentViewRuntime) -> Result<String, String> {
         .document()
         .body
         .iter()
-        .filter_map(|block| match block {
+        .filter_map(|block| match &**block {
             Block::Paragraph(paragraph) => Some(&paragraph.inlines),
             _ => None,
         })
@@ -60,15 +60,11 @@ fn inline_math_text(runtime: &DocumentViewRuntime) -> Result<String, String> {
     Ok(text.runs.iter().map(|run| run.text.as_str()).collect())
 }
 
-#[cfg_attr(miri, ignore = "Miri 不支持文档视图初始化调用的系统字体 FFI")]
 #[test]
 fn clipped_math_text_line_keeps_publishable_caret_and_accepts_input() -> Result<(), String> {
     let mut document = Document::blank();
     document.global_settings.paragraph_layout.line_spacing =
-        caret_doc::ParagraphLineSpacing::Exactly {
-            centipoints: 600,
-            extra: Default::default(),
-        };
+        caret_doc::ParagraphLineSpacing::Exactly { centipoints: 600 };
     let mut runtime = DocumentViewRuntime::new(document).map_err(|error| error.to_string())?;
     enter_math_text(&mut runtime, r"\frac{}{\text{first}}")?;
 
@@ -107,15 +103,11 @@ fn clipped_math_text_line_keeps_publishable_caret_and_accepts_input() -> Result<
     Ok(())
 }
 
-#[cfg_attr(miri, ignore = "Miri 不支持文档视图初始化调用的系统字体 FFI")]
 #[test]
 fn clipped_math_text_selection_collapses_by_unclipped_visual_line_order() -> Result<(), String> {
     let mut document = Document::blank();
     document.global_settings.paragraph_layout.line_spacing =
-        caret_doc::ParagraphLineSpacing::Exactly {
-            centipoints: 600,
-            extra: Default::default(),
-        };
+        caret_doc::ParagraphLineSpacing::Exactly { centipoints: 600 };
     let mut runtime = DocumentViewRuntime::new(document).map_err(|error| error.to_string())?;
     enter_math_text(&mut runtime, r"\sqrt{\text{first}}")?;
     runtime.insert_text_json("\nsecond".to_owned())?;
@@ -159,22 +151,26 @@ fn section_with_body(title: &str, body: &str) -> (Block, NodeId) {
             definition_id: None,
             props: BTreeMap::new(),
             title: Some(paragraph_with_text(title)),
-            children: vec![Block::Paragraph(paragraph)],
+            children: vec![Block::Paragraph(paragraph).into()],
             alignment: None,
-            extra: BTreeMap::new(),
         }),
         id,
     )
 }
 
-#[cfg_attr(miri, ignore = "Miri 不支持文档视图初始化调用的系统字体 FFI")]
 #[test]
 fn inline_math_text_edit_reuses_unrelated_paragraph_layouts() -> Result<(), String> {
     let mut runtime = DocumentViewRuntime::new_blank().map_err(|error| error.to_string())?;
     runtime.insert_text_json("unchanged".to_owned())?;
     runtime.split_paragraph_json()?;
     runtime.insert_text_json("host".to_owned())?;
-    let unchanged_id = match runtime.session.document().body.first() {
+    let unchanged_id = match runtime
+        .session
+        .document()
+        .body
+        .first()
+        .map(std::sync::Arc::as_ref)
+    {
         Some(Block::Paragraph(paragraph)) => paragraph.id.clone(),
         _ => return Err("expected first paragraph".to_owned()),
     };
@@ -204,7 +200,6 @@ fn inline_math_text_edit_reuses_unrelated_paragraph_layouts() -> Result<(), Stri
     Ok(())
 }
 
-#[cfg_attr(miri, ignore = "Miri 不支持文档视图初始化调用的系统字体 FFI")]
 #[test]
 fn block_math_text_edit_reuses_all_paragraph_layouts() -> Result<(), String> {
     let paragraph_before = paragraph_with_text("before");
@@ -220,24 +215,20 @@ fn block_math_text_edit_reuses_all_paragraph_layouts() -> Result<(), String> {
                     text: "ab".to_owned(),
                     language: None,
                     props: BTreeMap::new(),
-                    extra: BTreeMap::new(),
                 }],
-                extra: BTreeMap::new(),
             })],
-            extra: BTreeMap::new(),
         },
-        extra: BTreeMap::new(),
     };
     let equation_id = NodeId::generate();
     let mut document = Document::blank();
     document.body = vec![
-        Block::Paragraph(paragraph_before),
+        Block::Paragraph(paragraph_before).into(),
         Block::Equation(caret_doc::Equation {
             id: equation_id.clone(),
             math_tree,
-            extra: BTreeMap::new(),
-        }),
-        Block::Paragraph(paragraph_after),
+        })
+        .into(),
+        Block::Paragraph(paragraph_after).into(),
     ];
     let mut runtime = DocumentViewRuntime::new(document).map_err(|error| error.to_string())?;
     runtime.layout_snapshot_json()?;
@@ -387,7 +378,6 @@ fn block_math_text_edit_reuses_all_paragraph_layouts() -> Result<(), String> {
     Ok(())
 }
 
-#[cfg_attr(miri, ignore = "Miri 不支持文档视图初始化调用的系统字体 FFI")]
 #[test]
 fn ime_preedit_is_transient_after_committing_its_utf16_replacement_range()
 -> Result<(), Box<dyn std::error::Error>> {
@@ -461,7 +451,6 @@ fn ime_preedit_is_transient_after_committing_its_utf16_replacement_range()
     Ok(())
 }
 
-#[cfg_attr(miri, ignore = "Miri 不支持文档视图初始化调用的系统字体 FFI")]
 #[test]
 fn math_source_disables_ime_and_rejects_late_input_atomically() -> Result<(), String> {
     let mut runtime = DocumentViewRuntime::new_blank()?;
@@ -536,7 +525,6 @@ fn math_source_disables_ime_and_rejects_late_input_atomically() -> Result<(), St
     Ok(())
 }
 
-#[cfg_attr(miri, ignore = "Miri 不支持文档视图初始化调用的系统字体 FFI")]
 #[test]
 fn math_text_command_line_disables_ime_and_restores_math_text_hint() -> Result<(), String> {
     let mut runtime = DocumentViewRuntime::new_blank()?;
@@ -581,7 +569,6 @@ fn math_text_command_line_disables_ime_and_restores_math_text_hint() -> Result<(
     Ok(())
 }
 
-#[cfg_attr(miri, ignore = "Miri 不支持文档视图初始化调用的系统字体 FFI")]
 #[test]
 fn math_textflow_ime_preedit_commit_and_cancel_use_tree_text_context() -> Result<(), String> {
     let source = r"\frac{1}{\text{A😀B}}";
@@ -590,7 +577,13 @@ fn math_textflow_ime_preedit_commit_and_cancel_use_tree_text_context() -> Result
     runtime.split_paragraph_json()?;
     enter_math_text(&mut runtime, source)?;
     runtime.layout_snapshot_json()?;
-    let unchanged_id = match runtime.session.document().body.first() {
+    let unchanged_id = match runtime
+        .session
+        .document()
+        .body
+        .first()
+        .map(std::sync::Arc::as_ref)
+    {
         Some(Block::Paragraph(paragraph)) => paragraph.id.clone(),
         _ => return Err("expected unchanged paragraph".to_owned()),
     };
@@ -700,7 +693,6 @@ fn math_textflow_ime_preedit_commit_and_cancel_use_tree_text_context() -> Result
     Ok(())
 }
 
-#[cfg_attr(miri, ignore = "Miri 不支持文档视图初始化调用的系统字体 FFI")]
 #[test]
 fn math_textflow_short_preedit_replacement_publishes_preview_caret_and_underline()
 -> Result<(), String> {
@@ -735,7 +727,6 @@ fn math_textflow_short_preedit_replacement_publishes_preview_caret_and_underline
     Ok(())
 }
 
-#[cfg_attr(miri, ignore = "Miri 不支持文档视图初始化调用的系统字体 FFI")]
 #[test]
 fn failed_math_text_preedit_publication_restores_the_previous_state() -> Result<(), String> {
     let mut runtime = DocumentViewRuntime::new_blank()?;
@@ -787,7 +778,6 @@ fn failed_math_text_preedit_publication_restores_the_previous_state() -> Result<
     Ok(())
 }
 
-#[cfg_attr(miri, ignore = "Miri 不支持文档视图初始化调用的系统字体 FFI")]
 #[test]
 fn failed_math_text_ime_full_layout_restores_tree_and_retries_as_one_undoable_edit()
 -> Result<(), Box<dyn std::error::Error>> {
@@ -885,7 +875,6 @@ fn failed_math_text_ime_full_layout_restores_tree_and_retries_as_one_undoable_ed
     Ok(())
 }
 
-#[cfg_attr(miri, ignore = "Miri 不支持文档视图初始化调用的系统字体 FFI")]
 #[test]
 fn math_textflow_ime_invalid_replacement_keeps_formula_and_focus() -> Result<(), String> {
     let source = r"\frac{1}{\text{abcd}}";
@@ -914,7 +903,6 @@ fn math_textflow_ime_invalid_replacement_keeps_formula_and_focus() -> Result<(),
     Ok(())
 }
 
-#[cfg_attr(miri, ignore = "Miri 不支持文档视图初始化调用的系统字体 FFI")]
 #[test]
 fn ime_commit_reuses_unchanged_paragraph_layouts() -> Result<(), Box<dyn std::error::Error>> {
     let mut runtime = DocumentViewRuntime::new_blank()?;
@@ -941,7 +929,6 @@ fn ime_commit_reuses_unchanged_paragraph_layouts() -> Result<(), Box<dyn std::er
     Ok(())
 }
 
-#[cfg_attr(miri, ignore = "Miri 不支持文档视图初始化调用的系统字体 FFI")]
 #[test]
 fn ime_preedit_updates_only_the_composition_paragraph() -> Result<(), Box<dyn std::error::Error>> {
     let mut runtime = DocumentViewRuntime::new_blank()?;
@@ -1006,12 +993,11 @@ fn ime_preedit_updates_only_the_composition_paragraph() -> Result<(), Box<dyn st
     Ok(())
 }
 
-#[cfg_attr(miri, ignore = "Miri 不支持文档视图初始化调用的系统字体 FFI")]
 #[test]
 fn ime_preedit_inline_highlight_uses_the_preview_session_geometry()
 -> Result<(), Box<dyn std::error::Error>> {
     let mut document = Document::blank();
-    let Block::Paragraph(paragraph) = &mut document.body[0] else {
+    let Block::Paragraph(paragraph) = std::sync::Arc::make_mut(&mut document.body[0]) else {
         return Err("blank document should start with a paragraph".into());
     };
     let paragraph_id = paragraph.id.clone();
@@ -1024,9 +1010,7 @@ fn ime_preedit_inline_highlight_uses_the_preview_session_geometry()
             text: "abcdef".to_owned(),
             language: None,
             props: BTreeMap::new(),
-            extra: BTreeMap::new(),
         })],
-        extra: BTreeMap::new(),
     })];
     let mut runtime = DocumentViewRuntime::new(document)?;
     let position = caret_engine::Pos {
@@ -1102,7 +1086,6 @@ fn ime_preedit_inline_highlight_uses_the_preview_session_geometry()
     Ok(())
 }
 
-#[cfg_attr(miri, ignore = "Miri 不支持文档视图初始化调用的系统字体 FFI")]
 #[test]
 fn ime_deltas_include_pages_changed_by_an_earlier_preview() -> Result<(), Box<dyn std::error::Error>>
 {
@@ -1111,10 +1094,7 @@ fn ime_deltas_include_pages_changed_by_an_earlier_preview() -> Result<(), Box<dy
     let make_paragraph = |text: &str| {
         let mut paragraph = caret_doc::Paragraph::empty(caret_doc::NodeId::generate());
         paragraph.layout = Some(caret_doc::ParagraphLayoutOverrides {
-            line_spacing: Some(caret_doc::ParagraphLineSpacing::Exactly {
-                centipoints: 2000,
-                extra: Default::default(),
-            }),
+            line_spacing: Some(caret_doc::ParagraphLineSpacing::Exactly { centipoints: 2000 }),
             space_before_centipoints: Some(0),
             space_after_centipoints: Some(0),
             widow_orphan_control: Some(false),
@@ -1125,7 +1105,6 @@ fn ime_deltas_include_pages_changed_by_an_earlier_preview() -> Result<(), Box<dy
             text: text.to_owned(),
             language: None,
             props: Default::default(),
-            extra: Default::default(),
         }));
         paragraph
     };
@@ -1133,7 +1112,10 @@ fn ime_deltas_include_pages_changed_by_an_earlier_preview() -> Result<(), Box<dy
     let target = make_paragraph(&text);
     let prefix_id = prefix.id.clone();
     let target_id = target.id.clone();
-    document.body = vec![Block::Paragraph(prefix), Block::Paragraph(target)];
+    document.body = vec![
+        Block::Paragraph(prefix).into(),
+        Block::Paragraph(target).into(),
+    ];
 
     // 根据当前平台的实际换行确定页面高度，让短预编辑能回到前页，完整段落不能。
     let mut probe = DocumentViewRuntime::new(document.clone())?;
@@ -1308,7 +1290,6 @@ fn ime_deltas_include_pages_changed_by_an_earlier_preview() -> Result<(), Box<dy
     Ok(())
 }
 
-#[cfg_attr(miri, ignore = "Miri 不支持文档视图初始化调用的系统字体 FFI")]
 #[test]
 fn failed_ime_commit_keeps_its_composition_id_cancellable() -> Result<(), Box<dyn std::error::Error>>
 {
@@ -1336,7 +1317,6 @@ fn failed_ime_commit_keeps_its_composition_id_cancellable() -> Result<(), Box<dy
     Ok(())
 }
 
-#[cfg_attr(miri, ignore = "Miri 不支持文档视图初始化调用的系统字体 FFI")]
 #[test]
 fn escape_cancels_math_text_preedit_and_keeps_formula_focus()
 -> Result<(), Box<dyn std::error::Error>> {
@@ -1362,7 +1342,6 @@ fn escape_cancels_math_text_preedit_and_keeps_formula_focus()
     Ok(())
 }
 
-#[cfg_attr(miri, ignore = "Miri 不支持文档视图初始化调用的系统字体 FFI")]
 #[test]
 fn invalid_new_preedit_after_commit_publishes_committed_snapshot()
 -> Result<(), Box<dyn std::error::Error>> {
@@ -1381,7 +1360,6 @@ fn invalid_new_preedit_after_commit_publishes_committed_snapshot()
     Ok(())
 }
 
-#[cfg_attr(miri, ignore = "Miri 不支持文档视图初始化调用的系统字体 FFI")]
 #[test]
 fn ime_empty_commit_applies_replacement_as_a_deletion() -> Result<(), Box<dyn std::error::Error>> {
     let mut runtime = DocumentViewRuntime::new_blank()?;
@@ -1395,7 +1373,6 @@ fn ime_empty_commit_applies_replacement_as_a_deletion() -> Result<(), Box<dyn st
     Ok(())
 }
 
-#[cfg_attr(miri, ignore = "Miri 不支持文档视图初始化调用的系统字体 FFI")]
 #[test]
 fn ime_preedit_keeps_replacement_deletion_after_composition_cancel()
 -> Result<(), Box<dyn std::error::Error>> {
@@ -1416,7 +1393,6 @@ fn ime_preedit_keeps_replacement_deletion_after_composition_cancel()
     Ok(())
 }
 
-#[cfg_attr(miri, ignore = "Miri 不支持文档视图初始化调用的系统字体 FFI")]
 #[test]
 fn ime_active_composition_applies_commit_replacement_range()
 -> Result<(), Box<dyn std::error::Error>> {
@@ -1442,13 +1418,12 @@ fn ime_active_composition_applies_commit_replacement_range()
     Ok(())
 }
 
-#[cfg_attr(miri, ignore = "Miri 不支持文档视图初始化调用的系统字体 FFI")]
 #[test]
 fn ime_replacement_after_selected_preedit_uses_the_selection_start()
 -> Result<(), Box<dyn std::error::Error>> {
     let mut runtime = DocumentViewRuntime::new_blank()?;
     runtime.insert_text_json("ABCD".to_owned())?;
-    let paragraph_id = match &runtime.session.document().body[0] {
+    let paragraph_id = match &*runtime.session.document().body[0] {
         Block::Paragraph(paragraph) => paragraph.id.to_string(),
         _ => return Err(std::io::Error::other("body block is not a paragraph").into()),
     };
@@ -1483,17 +1458,16 @@ fn ime_replacement_after_selected_preedit_uses_the_selection_start()
     Ok(())
 }
 
-#[cfg_attr(miri, ignore = "Miri 不支持文档视图初始化调用的系统字体 FFI")]
 #[test]
 fn ime_reverse_cross_paragraph_selection_previews_from_the_retained_start()
 -> Result<(), Box<dyn std::error::Error>> {
     let mut runtime = DocumentViewRuntime::new_blank()?;
     runtime.paste_text_json("first\nsecond".to_owned())?;
-    let first_id = match &runtime.session.document().body[0] {
+    let first_id = match &*runtime.session.document().body[0] {
         Block::Paragraph(paragraph) => paragraph.id.to_string(),
         _ => return Err(std::io::Error::other("first body block is not a paragraph").into()),
     };
-    let second_id = match &runtime.session.document().body[1] {
+    let second_id = match &*runtime.session.document().body[1] {
         Block::Paragraph(paragraph) => paragraph.id.to_string(),
         _ => return Err(std::io::Error::other("second body block is not a paragraph").into()),
     };
@@ -1526,7 +1500,6 @@ fn ime_reverse_cross_paragraph_selection_previews_from_the_retained_start()
     Ok(())
 }
 
-#[cfg_attr(miri, ignore = "Miri 不支持文档视图初始化调用的系统字体 FFI")]
 #[test]
 fn failed_ime_preview_does_not_install_composition_state() -> Result<(), Box<dyn std::error::Error>>
 {
@@ -1558,7 +1531,6 @@ fn failed_ime_preview_does_not_install_composition_state() -> Result<(), Box<dyn
     Ok(())
 }
 
-#[cfg_attr(miri, ignore = "Miri 不支持文档视图初始化调用的系统字体 FFI")]
 #[test]
 fn failed_ime_commit_relayout_restores_session_and_published_composition_state()
 -> Result<(), Box<dyn std::error::Error>> {
@@ -1668,7 +1640,6 @@ fn failed_ime_commit_relayout_restores_session_and_published_composition_state()
     Ok(())
 }
 
-#[cfg_attr(miri, ignore = "Miri 不支持文档视图初始化调用的系统字体 FFI")]
 #[test]
 fn ime_preedit_is_laid_out_at_its_insertion_point_and_moves_the_suffix()
 -> Result<(), Box<dyn std::error::Error>> {
@@ -1695,16 +1666,15 @@ fn ime_preedit_is_laid_out_at_its_insertion_point_and_moves_the_suffix()
     Ok(())
 }
 
-#[cfg_attr(miri, ignore = "Miri 不支持文档视图初始化调用的系统字体 FFI")]
 #[test]
 fn ime_commit_at_environment_exit_inserts_after_the_environment()
 -> Result<(), Box<dyn std::error::Error>> {
     let (section, body_id) = section_with_body("Heading", "inside");
     let mut document = Document::blank();
     document.body = vec![
-        Block::Paragraph(paragraph_with_text("before")),
-        section,
-        Block::Paragraph(paragraph_with_text("after")),
+        Block::Paragraph(paragraph_with_text("before")).into(),
+        section.into(),
+        Block::Paragraph(paragraph_with_text("after")).into(),
     ];
     let mut runtime = DocumentViewRuntime::new(document)?;
     let end = serde_json::json!({
@@ -1733,8 +1703,8 @@ fn ime_commit_at_environment_exit_inserts_after_the_environment()
     let committed = runtime.input_method_event_json(String::new(), "你好".to_owned(), -1, 1, 0)?;
     let committed: Value = serde_json::from_str(&committed)?;
     assert_eq!(runtime.document().body.len(), 4);
-    assert!(matches!(runtime.document().body[1], Block::Environment(_)));
-    let Block::Paragraph(inserted) = &runtime.document().body[2] else {
+    assert!(matches!(*runtime.document().body[1], Block::Environment(_)));
+    let Block::Paragraph(inserted) = &*runtime.document().body[2] else {
         return Err("IME input after Section should be in a sibling paragraph".into());
     };
     let inserted_text = inserted
@@ -1762,16 +1732,15 @@ fn ime_commit_at_environment_exit_inserts_after_the_environment()
     Ok(())
 }
 
-#[cfg_attr(miri, ignore = "Miri 不支持文档视图初始化调用的系统字体 FFI")]
 #[test]
 fn multiline_paste_at_environment_exit_inserts_sibling_paragraphs_as_one_edit()
 -> Result<(), Box<dyn std::error::Error>> {
     let (section, body_id) = section_with_body("Heading", "inside");
     let mut document = Document::blank();
     document.body = vec![
-        Block::Paragraph(paragraph_with_text("before")),
-        section,
-        Block::Paragraph(paragraph_with_text("after")),
+        Block::Paragraph(paragraph_with_text("before")).into(),
+        section.into(),
+        Block::Paragraph(paragraph_with_text("after")).into(),
     ];
     let mut runtime = DocumentViewRuntime::new(document)?;
     let end = serde_json::json!({
@@ -1788,9 +1757,9 @@ fn multiline_paste_at_environment_exit_inserts_sibling_paragraphs_as_one_edit()
     runtime.paste_text_json("first\nsecond".to_owned())?;
 
     assert_eq!(runtime.document().body.len(), 5);
-    assert!(matches!(runtime.document().body[1], Block::Environment(_)));
+    assert!(matches!(*runtime.document().body[1], Block::Environment(_)));
     for (index, expected) in [(2, "first"), (3, "second")] {
-        let Block::Paragraph(paragraph) = &runtime.document().body[index] else {
+        let Block::Paragraph(paragraph) = &*runtime.document().body[index] else {
             return Err("multiline paste should create sibling paragraphs".into());
         };
         let text = paragraph
@@ -1805,6 +1774,6 @@ fn multiline_paste_at_environment_exit_inserts_sibling_paragraphs_as_one_edit()
     }
     runtime.undo_json()?;
     assert_eq!(runtime.document().body.len(), 3);
-    assert!(matches!(runtime.document().body[1], Block::Environment(_)));
+    assert!(matches!(*runtime.document().body[1], Block::Environment(_)));
     Ok(())
 }

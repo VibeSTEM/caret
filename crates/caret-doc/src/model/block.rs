@@ -7,6 +7,7 @@ use super::{Align, Equation, NodeId, OpaqueNode, Paragraph, Table};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::collections::BTreeMap;
+use std::sync::Arc;
 
 /// 文档或块环境正文中的块级节点。
 #[derive(Debug, Clone, PartialEq)]
@@ -49,22 +50,15 @@ pub struct BlockEnvironment {
     pub props: BTreeMap<String, Value>,
     pub alignment: Option<BlockAlignment>,
     pub title: Option<Paragraph>,
-    pub children: Vec<Block>,
-    pub extra: BTreeMap<String, Value>,
+    pub children: Vec<Arc<Block>>,
 }
 
 /// 段落流中的显式分页节点。
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
-#[serde(rename_all = "camelCase")]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct ExplicitBreak {
     #[serde(default)]
     pub kind: String,
-    #[serde(
-        flatten,
-        deserialize_with = "super::deserialize_empty_extra",
-        serialize_with = "super::serialize_empty_extra"
-    )]
-    pub extra: BTreeMap<String, Value>,
 }
 
 impl ExplicitBreak {

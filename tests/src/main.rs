@@ -45,7 +45,7 @@ fn main() -> ExitCode {
         },
         Some("sanitize") => sanitize::sanitize(arguments.collect()),
         // 对外叫 ub-check：别名 `miri` 会遮蔽 cargo-miri 外部子命令。
-        Some("ub-check") => miri::miri(),
+        Some("ub-check") => miri::miri(arguments.collect()),
         Some("toolchain") => toolchain::run(arguments.collect()),
         Some("lint") => {
             let mut rest: Vec<String> = arguments.collect();

@@ -57,10 +57,7 @@ impl Drop for BenchmarkDocument {
 }
 
 fn text_flow(run: Run) -> ParagraphContent {
-    ParagraphContent::Text(TextFlow {
-        runs: vec![run],
-        extra: BTreeMap::new(),
-    })
+    ParagraphContent::Text(TextFlow { runs: vec![run] })
 }
 
 fn novel_document() -> Document {
@@ -80,12 +77,11 @@ fn novel_document() -> Document {
                     text: text.to_owned(),
                     language: None,
                     props: BTreeMap::new(),
-                    extra: BTreeMap::new(),
                 })],
                 mark_style: BTreeMap::new(),
                 props: BTreeMap::new(),
-                extra: BTreeMap::new(),
             })
+            .into()
         })
         .collect();
     document
@@ -110,7 +106,10 @@ fn place_caret_after_first_grapheme(
         .body
         .get(target_paragraph_index)
     {
-        Some(Block::Paragraph(paragraph)) => paragraph,
+        Some(block) => match block.as_ref() {
+            Block::Paragraph(paragraph) => paragraph,
+            _ => panic!("性能文档目标必须是段落"),
+        },
         _ => panic!("性能文档目标必须是段落"),
     };
     let text = paragraph
@@ -141,10 +140,10 @@ fn place_caret_after_first_grapheme(
     grapheme
 }
 
-fn document_character_count(blocks: &[Block]) -> usize {
+fn document_character_count(blocks: &[std::sync::Arc<Block>]) -> usize {
     blocks
         .iter()
-        .map(|block| match block {
+        .map(|block| match block.as_ref() {
             Block::Paragraph(paragraph) => {
                 paragraph.inlines.iter().map(inline_character_count).sum()
             }
@@ -195,7 +194,7 @@ fn benchmark_open_and_delete(criterion: &mut Criterion) {
         .body
         .iter()
         .enumerate()
-        .filter_map(|(index, block)| matches!(block, Block::Paragraph(_)).then_some(index))
+        .filter_map(|(index, block)| matches!(block.as_ref(), Block::Paragraph(_)).then_some(index))
         .collect();
     let target_paragraph_index = *paragraph_indices
         .get(paragraph_indices.len() / 2)
@@ -227,6 +226,47 @@ fn benchmark_open_and_delete(criterion: &mut Criterion) {
             elapsed
         });
     });
+    group.bench_function(
+        "open_read_validate_first_pages_and_binary_frame",
+        |bencher| {
+            bencher.iter_custom(|iterations| {
+                let mut elapsed = Duration::ZERO;
+                for _ in 0..iterations {
+                    let start = Instant::now();
+                    let bytes = DocumentStorage
+                        .read_file_bytes(&document.path)
+                        .unwrap_or_else(|error| panic!("无法读取性能文档：{error}"));
+                    let (mut session, first) =
+                        DocumentSessionService::prepare_open_frames(&bytes, &document.path, 1)
+                            .unwrap_or_else(|error| panic!("无法准备首屏：{error}"));
+                    elapsed += start.elapsed();
+                    black_box((
+                        first.metadata.len(),
+                        first.pages.len(),
+                        first.paragraph_batches.len(),
+                    ));
+                    let mut pending = first.has_more_pages;
+                    while pending {
+                        match session
+                            .view_mut()
+                            .poll_open_layout()
+                            .unwrap_or_else(|error| panic!("后台补页失败：{error}"))
+                        {
+                            caret_app::document_session::OpenLayoutPoll::Complete(frames) => {
+                                black_box(frames.pages.len());
+                                pending = false;
+                            }
+                            caret_app::document_session::OpenLayoutPoll::Pending => {
+                                std::thread::sleep(Duration::from_millis(2));
+                            }
+                            caret_app::document_session::OpenLayoutPoll::Idle => pending = false,
+                        }
+                    }
+                }
+                elapsed
+            });
+        },
+    );
     group.finish();
 
     let mut group = criterion.benchmark_group("rust/cdoc_edit");

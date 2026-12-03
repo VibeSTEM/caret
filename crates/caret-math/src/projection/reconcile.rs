@@ -133,7 +133,6 @@ fn empty_target_matches_parsed_placeholder(target: &[MathContent], parsed: &[Mat
                     && node.text.is_none()
                     && node.attributes.is_empty()
                     && node.children.is_empty()
-                    && node.extra.is_empty()
         )
     };
     target.is_empty() && is_placeholder(parsed)
@@ -280,12 +279,7 @@ fn reconcile_transparent_row(
 )> {
     use super::source_map::{MathFlowSourceMap, MathRangeSourceMap};
 
-    if !row.extra.is_empty()
-        || !row.attributes.is_empty()
-        || row.text.is_some()
-        || row.children.iter().any(|flow| !flow.extra.is_empty())
-        || parsed.len() != maps.len()
-    {
+    if !row.attributes.is_empty() || row.text.is_some() || parsed.len() != maps.len() {
         return None;
     }
 
@@ -386,9 +380,7 @@ fn serialize_sequence<'a>(contents: impl Iterator<Item = &'a MathContent>) -> St
         root: MathFlow {
             id: NodeId::generate(),
             content: contents.cloned().collect(),
-            extra: BTreeMap::new(),
         },
-        extra: BTreeMap::new(),
     };
     crate::serialize_tree(&tree)
 }

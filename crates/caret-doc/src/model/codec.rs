@@ -261,10 +261,7 @@ fn parse_text_flow(value: Value) -> Result<TextFlow, ModelError> {
             .map_err(|error| ModelError::InvalidDocument(error.to_string()))
     })?;
     reject_unknown_fields(&object, "text flow")?;
-    Ok(TextFlow {
-        runs,
-        extra: BTreeMap::new(),
-    })
+    Ok(TextFlow { runs })
 }
 
 /// 数学载体解码结果。
@@ -769,7 +766,10 @@ fn parse_table_cell(value: Value) -> Result<TableCell, ModelError> {
         .map(serde_json::from_value)
         .transpose()
         .map_err(|error| ModelError::InvalidDocument(error.to_string()))?;
-    let blocks = take_nodes(&mut object, "blocks", block_from_value)?;
+    let blocks = take_nodes(&mut object, "blocks", block_from_value)?
+        .into_iter()
+        .map(std::sync::Arc::new)
+        .collect();
     reject_unknown_table_fields(&object, "table cell")?;
     Ok(TableCell {
         id,
@@ -797,10 +797,10 @@ fn table_to_value(table: &Table) -> Result<Value, ModelError> {
             let blocks = cell
                 .blocks
                 .iter()
-                .map(block_to_value)
+                .map(|block| block_to_value(block.as_ref()))
                 .collect::<Result<Vec<_>, _>>()?;
             let mut cell_object = Map::new();
-            cell_object.insert("id".to_owned(), Value::String(cell.id.0.clone()));
+            cell_object.insert("id".to_owned(), Value::String(cell.id.to_string()));
             if let Some(alignment) = cell.alignment {
                 cell_object.insert(
                     "alignment".to_owned(),
@@ -812,13 +812,13 @@ fn table_to_value(table: &Table) -> Result<Value, ModelError> {
             cells.push(Value::Object(cell_object));
         }
         let mut row_object = Map::new();
-        row_object.insert("id".to_owned(), Value::String(row.id.0.clone()));
+        row_object.insert("id".to_owned(), Value::String(row.id.to_string()));
         row_object.insert("cells".to_owned(), Value::Array(cells));
         rows.push(Value::Object(row_object));
     }
     let mut object = Map::new();
     object.insert("type".to_owned(), Value::String("table".to_owned()));
-    object.insert("id".to_owned(), Value::String(table.id.0.clone()));
+    object.insert("id".to_owned(), Value::String(table.id.to_string()));
     object.insert("rows".to_owned(), Value::Array(rows));
     if !table.alignment_ranges.is_empty() {
         object.insert(
@@ -846,7 +846,10 @@ fn parse_block_environment(value: Value) -> Result<Block, ModelError> {
             ));
         }
     };
-    let children = take_nodes(&mut object, "children", block_from_value)?;
+    let children = take_nodes(&mut object, "children", block_from_value)?
+        .into_iter()
+        .map(std::sync::Arc::new)
+        .collect();
     let title = object
         .remove("title")
         .filter(|value| !value.is_null())
@@ -870,7 +873,6 @@ fn parse_block_environment(value: Value) -> Result<Block, ModelError> {
         alignment,
         title,
         children,
-        extra: BTreeMap::new(),
     };
     Ok(Block::Environment(node))
 }
@@ -901,7 +903,6 @@ fn parse_inline_environment<T>(
         definition_id,
         props,
         children,
-        extra: BTreeMap::new(),
     };
     Ok(node)
 }
@@ -1015,9 +1016,8 @@ pub(crate) fn block_to_value(block: &Block) -> Result<Value, ModelError> {
                 alignment: value.alignment,
                 title: value.title.as_ref(),
                 children: &value.children,
-                extra: &value.extra,
             },
-            block_to_value,
+            |child| block_to_value(child.as_ref()),
         ),
         Block::Table(value) => table_to_value(value),
         Block::ExplicitBreak(value) => with_type("explicitBreak", value),
@@ -1027,7 +1027,7 @@ pub(crate) fn block_to_value(block: &Block) -> Result<Value, ModelError> {
 
 pub(crate) fn paragraph_content_to_value(content: &ParagraphContent) -> Result<Value, ModelError> {
     match content {
-        ParagraphContent::Text(value) => text_flow_to_value(value),
+        ParagraphContent::Text(value) => with_type("text", value),
         ParagraphContent::Math(value) => with_type("inlineMath", value),
         ParagraphContent::Environment(value) => environment_to_value(
             EnvironmentValue {
@@ -1039,7 +1039,6 @@ pub(crate) fn paragraph_content_to_value(content: &ParagraphContent) -> Result<V
                 alignment: None,
                 title: None,
                 children: &value.children,
-                extra: &value.extra,
             },
             paragraph_content_to_value,
         ),
@@ -1050,7 +1049,7 @@ pub(crate) fn paragraph_content_to_value(content: &ParagraphContent) -> Result<V
 
 pub(crate) fn math_content_to_value(content: &MathContent) -> Result<Value, ModelError> {
     match content {
-        MathContent::Text(value) => text_flow_to_value(value),
+        MathContent::Text(value) => with_type("text", value),
         MathContent::Math(value) => with_type("math", value),
         MathContent::Environment(value) => environment_to_value(
             EnvironmentValue {
@@ -1062,22 +1061,12 @@ pub(crate) fn math_content_to_value(content: &MathContent) -> Result<Value, Mode
                 alignment: None,
                 title: None,
                 children: &value.children,
-                extra: &value.extra,
             },
             math_content_to_value,
         ),
         MathContent::SoftBreak(value) => with_type("softBreak", value),
         MathContent::Opaque(value) => Ok(value.raw.clone()),
     }
-}
-
-fn text_flow_to_value(value: &TextFlow) -> Result<Value, ModelError> {
-    if !value.extra.is_empty() {
-        return Err(ModelError::InvalidDocument(
-            "text flow has unknown fields".to_owned(),
-        ));
-    }
-    with_type("text", value)
 }
 
 fn with_type<T: Serialize>(node_type: &str, value: &T) -> Result<Value, ModelError> {
@@ -1121,25 +1110,19 @@ struct EnvironmentValue<'a, K, T> {
     alignment: Option<super::BlockAlignment>,
     title: Option<&'a Paragraph>,
     children: &'a [T],
-    extra: &'a BTreeMap<String, Value>,
 }
 
 fn environment_to_value<K: EnvironmentKindName, T>(
     environment: EnvironmentValue<'_, K, T>,
     mut serialize_child: impl FnMut(&T) -> Result<Value, ModelError>,
 ) -> Result<Value, ModelError> {
-    if !environment.extra.is_empty() {
-        return Err(ModelError::InvalidDocument(
-            "environment has unknown fields".to_owned(),
-        ));
-    }
     let mut object = Map::new();
     object.insert("type".to_owned(), Value::String("environment".to_owned()));
     object.insert(
         "scope".to_owned(),
         Value::String(environment.scope.to_owned()),
     );
-    object.insert("id".to_owned(), Value::String(environment.id.0.clone()));
+    object.insert("id".to_owned(), Value::String(environment.id.to_string()));
     object.insert(
         "kind".to_owned(),
         Value::String(environment.kind.name().to_owned()),

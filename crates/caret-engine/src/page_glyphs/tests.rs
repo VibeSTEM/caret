@@ -6,6 +6,7 @@ use caret_doc::{
     Run, Table, TableCell, TableRow, TextFlow,
 };
 use caret_layout::{FontCatalog, PositionedGlyphLayoutItem, ShapingStyle};
+use std::sync::Arc;
 
 use crate::{DocumentLayoutService, DocumentLayoutSnapshot};
 
@@ -16,13 +17,12 @@ fn text_run(text: &str, language: Option<&str>) -> ParagraphContent {
         text: text.to_owned(),
         language: language.map(str::to_owned),
         props: Default::default(),
-        extra: Default::default(),
     })
 }
 
 fn document_with_text(text: &str) -> Document {
     let mut document = Document::blank();
-    let Block::Paragraph(paragraph) = &mut document.body[0] else {
+    let Block::Paragraph(paragraph) = Arc::make_mut(&mut document.body[0]) else {
         panic!("blank document should contain a paragraph");
     };
     paragraph.inlines = vec![text_run(text, Some("en"))];
@@ -31,13 +31,16 @@ fn document_with_text(text: &str) -> Document {
 
 fn document_with_multilingual_paragraphs() -> Document {
     let mut document = Document::blank();
-    let Block::Paragraph(english) = document.body.remove(0) else {
+    let Block::Paragraph(english) = Arc::unwrap_or_clone(document.body.remove(0)) else {
         panic!("blank document should contain a paragraph");
     };
     let mut arabic = Paragraph::empty(NodeId::generate());
     arabic.language = Some("ar".to_owned());
     arabic.inlines = vec![text_run("العربية", None)];
-    document.body = vec![Block::Paragraph(english), Block::Paragraph(arabic)];
+    document.body = vec![
+        Block::Paragraph(english).into(),
+        Block::Paragraph(arabic).into(),
+    ];
     document
 }
 
@@ -50,10 +53,7 @@ fn layout(document: &Document) -> DocumentLayoutSnapshot {
 }
 
 fn text_flow(run: Run) -> ParagraphContent {
-    ParagraphContent::Text(TextFlow {
-        runs: vec![run],
-        extra: Default::default(),
-    })
+    ParagraphContent::Text(TextFlow { runs: vec![run] })
 }
 
 #[test]
@@ -93,7 +93,7 @@ fn paragraph_glyphs_keep_one_anchor_across_mixed_scripts() {
 fn inline_alignment_preserves_glyphs_in_both_regions_and_the_rest_of_the_page() {
     for alignment in ["center", "right"] {
         let mut document = document_with_text("A");
-        let Block::Paragraph(paragraph) = &mut document.body[0] else {
+        let Block::Paragraph(paragraph) = Arc::make_mut(&mut document.body[0]) else {
             panic!("blank document should contain a paragraph");
         };
         let aligned_id = paragraph.id.clone();
@@ -105,12 +105,11 @@ fn inline_alignment_preserves_glyphs_in_both_regions_and_the_rest_of_the_page() 
                 definition_id: None,
                 props: [("alignment".to_owned(), alignment.into())].into(),
                 children: vec![text_run("B", Some("en"))],
-                extra: Default::default(),
             }));
         let other_id = NodeId::generate();
         let mut other = Paragraph::empty(other_id.clone());
         other.inlines.push(text_run("C", Some("en")));
-        document.body.push(Block::Paragraph(other));
+        document.body.push(Block::Paragraph(other).into());
 
         let snapshot = layout(&document);
         let page = snapshot
@@ -174,14 +173,13 @@ fn inline_math_uses_math_metrics_and_the_shared_page_glyph_path() {
         panic!("inline formula should produce a MathTree");
     };
     let mut document = document_with_text("a");
-    let Block::Paragraph(paragraph) = &mut document.body[0] else {
+    let Block::Paragraph(paragraph) = Arc::make_mut(&mut document.body[0]) else {
         panic!("blank document should contain a paragraph");
     };
     let paragraph_id = paragraph.id.clone();
     paragraph.inlines.push(ParagraphContent::Math(InlineMath {
         id: NodeId::generate(),
         math_tree,
-        extra: Default::default(),
     }));
     paragraph.inlines.push(text_run("b", Some("en")));
 
@@ -220,11 +218,13 @@ fn display_math_text_uses_body_parley_fonts_and_keeps_the_sidecar_in_the_page_sn
     };
     let mut document = document_with_text("");
     let equation_id = NodeId::generate();
-    document.body.push(Block::Equation(Equation {
-        id: equation_id.clone(),
-        math_tree,
-        extra: Default::default(),
-    }));
+    document.body.push(
+        Block::Equation(Equation {
+            id: equation_id.clone(),
+            math_tree,
+        })
+        .into(),
+    );
 
     let snapshot = layout(&document);
     let page = snapshot
@@ -276,20 +276,18 @@ fn mandatory_breaks_in_math_textflow_keep_multiline_metrics_and_page_glyphs() {
                         text: text.to_owned(),
                         language: None,
                         props: Default::default(),
-                        extra: Default::default(),
                     })
                     .collect(),
-                extra: Default::default(),
             })],
-            extra: Default::default(),
         },
-        extra: Default::default(),
     };
-    document.body.push(Block::Equation(Equation {
-        id: equation_id.clone(),
-        math_tree,
-        extra: Default::default(),
-    }));
+    document.body.push(
+        Block::Equation(Equation {
+            id: equation_id.clone(),
+            math_tree,
+        })
+        .into(),
+    );
 
     let snapshot = layout(&document);
     let text_layout = snapshot
@@ -355,37 +353,34 @@ fn multiline_math_text_environment_box_only_covers_its_line() {
                 text: value.to_owned(),
                 language: None,
                 props: Default::default(),
-                extra: Default::default(),
             }],
-            extra: Default::default(),
         })
     };
     let environment_id = NodeId::generate();
     let equation_id = NodeId::generate();
     let mut document = document_with_text("");
-    document.body.push(Block::Equation(Equation {
-        id: equation_id.clone(),
-        math_tree: caret_doc::MathTree {
-            schema_version: caret_doc::MATH_TREE_SCHEMA_VERSION,
-            root: caret_doc::MathFlow {
-                id: NodeId::generate(),
-                content: vec![
-                    text("first\n"),
-                    caret_doc::MathContent::Environment(caret_doc::InlineEnvironment {
-                        id: environment_id.clone(),
-                        kind: caret_doc::InlineEnvironmentKind::Bold,
-                        definition_id: None,
-                        props: Default::default(),
-                        children: vec![text("second")],
-                        extra: Default::default(),
-                    }),
-                ],
-                extra: Default::default(),
+    document.body.push(
+        Block::Equation(Equation {
+            id: equation_id.clone(),
+            math_tree: caret_doc::MathTree {
+                schema_version: caret_doc::MATH_TREE_SCHEMA_VERSION,
+                root: caret_doc::MathFlow {
+                    id: NodeId::generate(),
+                    content: vec![
+                        text("first\n"),
+                        caret_doc::MathContent::Environment(caret_doc::InlineEnvironment {
+                            id: environment_id.clone(),
+                            kind: caret_doc::InlineEnvironmentKind::Bold,
+                            definition_id: None,
+                            props: Default::default(),
+                            children: vec![text("second")],
+                        }),
+                    ],
+                },
             },
-            extra: Default::default(),
-        },
-        extra: Default::default(),
-    }));
+        })
+        .into(),
+    );
     let snapshot = layout(&document);
     let nodes = &snapshot.math_blocks[&equation_id].nodes;
     let first = nodes
@@ -420,36 +415,33 @@ fn math_text_run_and_environment_cover_the_trailing_empty_line_caret() {
         let environment_id = NodeId::generate();
         let equation_id = NodeId::generate();
         let mut document = document_with_text("");
-        document.body.push(Block::Equation(Equation {
-            id: equation_id.clone(),
-            math_tree: caret_doc::MathTree {
-                schema_version: caret_doc::MATH_TREE_SCHEMA_VERSION,
-                root: caret_doc::MathFlow {
-                    id: NodeId::generate(),
-                    content: vec![caret_doc::MathContent::Environment(
-                        caret_doc::InlineEnvironment {
-                            id: environment_id.clone(),
-                            kind: caret_doc::InlineEnvironmentKind::Bold,
-                            definition_id: None,
-                            props: Default::default(),
-                            children: vec![caret_doc::MathContent::Text(TextFlow {
-                                runs: vec![Run {
-                                    text: text.to_owned(),
-                                    language: None,
-                                    props: Default::default(),
-                                    extra: Default::default(),
-                                }],
-                                extra: Default::default(),
-                            })],
-                            extra: Default::default(),
-                        },
-                    )],
-                    extra: Default::default(),
+        document.body.push(
+            Block::Equation(Equation {
+                id: equation_id.clone(),
+                math_tree: caret_doc::MathTree {
+                    schema_version: caret_doc::MATH_TREE_SCHEMA_VERSION,
+                    root: caret_doc::MathFlow {
+                        id: NodeId::generate(),
+                        content: vec![caret_doc::MathContent::Environment(
+                            caret_doc::InlineEnvironment {
+                                id: environment_id.clone(),
+                                kind: caret_doc::InlineEnvironmentKind::Bold,
+                                definition_id: None,
+                                props: Default::default(),
+                                children: vec![caret_doc::MathContent::Text(TextFlow {
+                                    runs: vec![Run {
+                                        text: text.to_owned(),
+                                        language: None,
+                                        props: Default::default(),
+                                    }],
+                                })],
+                            },
+                        )],
+                    },
                 },
-                extra: Default::default(),
-            },
-            extra: Default::default(),
-        }));
+            })
+            .into(),
+        );
         let snapshot = layout(&document);
         let math = &snapshot.math_blocks[&equation_id];
         let (token, baseline) = math
@@ -514,11 +506,13 @@ fn zero_advance_underlined_math_text_does_not_fail_page_glyph_extraction() {
     run.props
         .insert("underline".to_owned(), serde_json::Value::Bool(true));
     let mut document = document_with_text("");
-    document.body.push(Block::Equation(Equation {
-        id: NodeId::generate(),
-        math_tree,
-        extra: Default::default(),
-    }));
+    document.body.push(
+        Block::Equation(Equation {
+            id: NodeId::generate(),
+            math_tree,
+        })
+        .into(),
+    );
 
     let snapshot = layout(&document);
     let page = snapshot
@@ -542,13 +536,12 @@ fn inline_math_operand_text_uses_body_parley_shaping() {
         panic!("mixed inline formula should produce a MathTree");
     };
     let mut document = document_with_text("");
-    let Block::Paragraph(paragraph) = &mut document.body[0] else {
+    let Block::Paragraph(paragraph) = Arc::make_mut(&mut document.body[0]) else {
         panic!("blank document should contain a paragraph");
     };
     paragraph.inlines = vec![ParagraphContent::Math(InlineMath {
         id: NodeId::generate(),
         math_tree,
-        extra: Default::default(),
     })];
 
     let snapshot = layout(&document);
@@ -579,11 +572,13 @@ fn math_text_font_and_reset_commands_reach_parley_and_page_glyphs() {
     };
     let equation_id = NodeId::generate();
     let mut document = Document::blank();
-    document.body = vec![Block::Equation(Equation {
-        id: equation_id.clone(),
-        math_tree,
-        extra: Default::default(),
-    })];
+    document.body = vec![
+        Block::Equation(Equation {
+            id: equation_id.clone(),
+            math_tree,
+        })
+        .into(),
+    ];
 
     let snapshot = layout(&document);
     let page = snapshot
@@ -661,11 +656,13 @@ fn math_font_requests_report_fallback_and_keep_stix_glyphs() {
         let equation_id = NodeId::generate();
         let mut document = Document::blank();
         document.global_settings.default_math_font_family = requested.map(str::to_owned);
-        document.body = vec![Block::Equation(Equation {
-            id: equation_id.clone(),
-            math_tree,
-            extra: Default::default(),
-        })];
+        document.body = vec![
+            Block::Equation(Equation {
+                id: equation_id.clone(),
+                math_tree,
+            })
+            .into(),
+        ];
 
         let snapshot = layout(&document);
         let diagnostic = snapshot
@@ -709,11 +706,13 @@ fn math_font_requests_report_fallback_and_keep_stix_glyphs() {
         };
         let mut document = Document::blank();
         document.global_settings.default_math_font_family = requested.map(str::to_owned);
-        document.body = vec![Block::Equation(Equation {
-            id: NodeId::generate(),
-            math_tree,
-            extra: Default::default(),
-        })];
+        document.body = vec![
+            Block::Equation(Equation {
+                id: NodeId::generate(),
+                math_tree,
+            })
+            .into(),
+        ];
         assert!(layout(&document).math_font_diagnostic.is_none());
     }
 }
@@ -737,11 +736,13 @@ fn missing_formula_text_font_family_is_reported_after_body_fallback() {
     );
     let mut document = document_with_text("");
     let equation_id = NodeId::generate();
-    document.body.push(Block::Equation(Equation {
-        id: equation_id.clone(),
-        math_tree,
-        extra: Default::default(),
-    }));
+    document.body.push(
+        Block::Equation(Equation {
+            id: equation_id.clone(),
+            math_tree,
+        })
+        .into(),
+    );
 
     let snapshot = layout(&document);
     let math_layout = &snapshot.math_blocks[&equation_id];
@@ -776,9 +777,8 @@ fn inline_math_placeholder_does_not_report_missing_body_font() {
     paragraph.inlines = vec![ParagraphContent::Math(InlineMath {
         id: NodeId::generate(),
         math_tree,
-        extra: Default::default(),
     })];
-    document.body.push(Block::Paragraph(paragraph));
+    document.body.push(Block::Paragraph(paragraph).into());
 
     let snapshot = layout(&document);
     assert!(!snapshot.text_diagnostics.iter().any(|diagnostic| {
@@ -810,7 +810,6 @@ fn inline_math_and_literal_object_character_keep_body_font_diagnostics() {
         ParagraphContent::Math(InlineMath {
             id: NodeId::generate(),
             math_tree,
-            extra: Default::default(),
         }),
     ];
     let mut after_formula = Paragraph::empty(after_formula_id.clone());
@@ -818,16 +817,15 @@ fn inline_math_and_literal_object_character_keep_body_font_diagnostics() {
         ParagraphContent::Math(InlineMath {
             id: NodeId::generate(),
             math_tree: after_math_tree,
-            extra: Default::default(),
         }),
         text_run("after", Some("en")),
     ];
     let mut literal_paragraph = Paragraph::empty(literal_paragraph_id.clone());
     literal_paragraph.inlines = vec![text_run("\u{fffc}", Some("en"))];
     document.body.extend([
-        Block::Paragraph(before_formula),
-        Block::Paragraph(after_formula),
-        Block::Paragraph(literal_paragraph),
+        Block::Paragraph(before_formula).into(),
+        Block::Paragraph(after_formula).into(),
+        Block::Paragraph(literal_paragraph).into(),
     ]);
 
     let snapshot = layout(&document);
@@ -856,9 +854,8 @@ fn formula_text_without_a_supported_glyph_reports_missing_glyph() {
     paragraph.inlines = vec![ParagraphContent::Math(InlineMath {
         id: math_id.clone(),
         math_tree,
-        extra: Default::default(),
     })];
-    document.body.push(Block::Paragraph(paragraph));
+    document.body.push(Block::Paragraph(paragraph).into());
 
     let snapshot = layout(&document);
     assert!(snapshot.paragraphs.iter().any(|paragraph| {
@@ -886,11 +883,9 @@ fn paragraph_text_diagnostics_use_the_shared_shaping_results() {
             text: "body \u{10ffff} text".to_owned(),
             language: Some("en".to_owned()),
             props: Default::default(),
-            extra: Default::default(),
         }],
-        extra: Default::default(),
     })];
-    document.body.push(Block::Paragraph(paragraph));
+    document.body.push(Block::Paragraph(paragraph).into());
 
     let snapshot = layout(&document);
     assert!(snapshot.text_diagnostics.iter().any(|diagnostic| {
@@ -909,11 +904,13 @@ fn empty_formula_text_environment_keeps_its_source_container_kind() {
     };
     let mut document = document_with_text("");
     let equation_id = NodeId::generate();
-    document.body.push(Block::Equation(Equation {
-        id: equation_id.clone(),
-        math_tree,
-        extra: Default::default(),
-    }));
+    document.body.push(
+        Block::Equation(Equation {
+            id: equation_id.clone(),
+            math_tree,
+        })
+        .into(),
+    );
 
     let snapshot = layout(&document);
     assert!(snapshot.math_blocks.contains_key(&equation_id));
@@ -927,13 +924,12 @@ fn unsupported_math_shapes_do_not_invalidate_the_page_snapshot() {
         panic!("inline formula should produce a MathTree");
     };
     let mut document = document_with_text("");
-    let Block::Paragraph(paragraph) = &mut document.body[0] else {
+    let Block::Paragraph(paragraph) = Arc::make_mut(&mut document.body[0]) else {
         panic!("blank document should contain a paragraph");
     };
     paragraph.inlines = vec![ParagraphContent::Math(InlineMath {
         id: NodeId::generate(),
         math_tree,
-        extra: Default::default(),
     })];
     let snapshot = layout(&document);
     let page = snapshot
@@ -950,13 +946,12 @@ fn inline_math_lines_and_rectangles_are_extracted_with_page_coordinates_and_styl
         panic!("inline formula should produce a MathTree");
     };
     let mut document = document_with_text("");
-    let Block::Paragraph(paragraph) = &mut document.body[0] else {
+    let Block::Paragraph(paragraph) = Arc::make_mut(&mut document.body[0]) else {
         panic!("blank document should contain a paragraph");
     };
     paragraph.inlines = vec![ParagraphContent::Math(InlineMath {
         id: NodeId::generate(),
         math_tree,
-        extra: Default::default(),
     })];
     let snapshot = layout(&document);
     let page = snapshot
@@ -1002,12 +997,11 @@ fn display_math_lines_and_rectangles_are_extracted() {
             Ok(caret_math::ParsedMath::Tree(math_tree)) => Equation {
                 id: NodeId::generate(),
                 math_tree,
-                extra: Default::default(),
             },
             other => panic!("valid equation should parse to a tree: {other:?}"),
         };
     let document = Document {
-        body: vec![Block::Equation(equation)],
+        body: vec![Block::Equation(equation).into()],
         ..Document::blank()
     };
     let snapshot = layout(&document);
@@ -1032,12 +1026,11 @@ fn empty_fraction_shapes_do_not_invalidate_the_display_page_snapshot() {
         Ok(caret_math::ParsedMath::Tree(math_tree)) => Equation {
             id: NodeId::generate(),
             math_tree,
-            extra: Default::default(),
         },
         other => panic!("valid equation should parse to a tree: {other:?}"),
     };
     let document = Document {
-        body: vec![Block::Equation(equation)],
+        body: vec![Block::Equation(equation).into()],
         ..Document::blank()
     };
     let snapshot = layout(&document);
@@ -1050,22 +1043,23 @@ fn environment_range_includes_its_display_math_child() {
         Ok(caret_math::ParsedMath::Tree(math_tree)) => Equation {
             id: NodeId::generate(),
             math_tree,
-            extra: Default::default(),
         },
         other => panic!("valid equation should parse to a tree: {other:?}"),
     };
     let environment_id = NodeId::generate();
     let mut document = Document::blank();
-    document.body = vec![Block::Environment(BlockEnvironment {
-        id: environment_id.clone(),
-        kind: BlockEnvironmentKind::Custom,
-        definition_id: None,
-        props: Default::default(),
-        title: None,
-        children: vec![Block::Equation(equation)],
-        alignment: None,
-        extra: Default::default(),
-    })];
+    document.body = vec![
+        Block::Environment(BlockEnvironment {
+            id: environment_id.clone(),
+            kind: BlockEnvironmentKind::Custom,
+            definition_id: None,
+            props: Default::default(),
+            title: None,
+            children: vec![Block::Equation(equation).into()],
+            alignment: None,
+        })
+        .into(),
+    ];
     let snapshot = layout(&document);
     let range = snapshot
         .environment_ranges
@@ -1081,7 +1075,6 @@ fn equation_and_align_blocks_paginate_and_use_the_shared_page_glyph_path() {
         Ok(caret_math::ParsedMath::Tree(math_tree)) => Equation {
             id: NodeId::generate(),
             math_tree,
-            extra: Default::default(),
         },
         other => panic!("valid equation should parse to a tree: {other:?}"),
     };
@@ -1095,13 +1088,10 @@ fn equation_and_align_blocks_paginate_and_use_the_shared_page_glyph_path() {
     let align_id = align.id.clone();
     let mut document = Document::blank();
     document.global_settings.paragraph_layout.line_spacing =
-        caret_doc::ParagraphLineSpacing::Exactly {
-            centipoints: 1200,
-            extra: Default::default(),
-        };
+        caret_doc::ParagraphLineSpacing::Exactly { centipoints: 1200 };
     document.body.clear();
-    document.body.push(Block::Equation(equation));
-    document.body.push(Block::Align(align));
+    document.body.push(Block::Equation(equation).into());
+    document.body.push(Block::Align(align).into());
 
     let snapshot = layout(&document);
     assert_eq!(snapshot.pages[0].layout.math_fragments.len(), 2);
@@ -1253,10 +1243,8 @@ fn page_deduplication_survives_global_raster_cache_eviction() {
 #[test]
 fn paged_glyphs_reset_baselines_and_visit_only_fragment_lines() {
     let mut document = document_with_text(&"A\n".repeat(150));
-    document.global_settings.paragraph_layout.line_spacing = ParagraphLineSpacing::Exactly {
-        centipoints: 1000,
-        extra: Default::default(),
-    };
+    document.global_settings.paragraph_layout.line_spacing =
+        ParagraphLineSpacing::Exactly { centipoints: 1000 };
     let snapshot = layout(&document);
     assert!(snapshot.pages.len() >= 3);
     let paragraph = &snapshot.paragraphs[0];
@@ -1304,7 +1292,7 @@ fn paged_glyphs_reset_baselines_and_visit_only_fragment_lines() {
 #[test]
 fn unicode_visual_runs_keep_exact_font_instances_and_glyph_order() {
     let mut document = Document::blank();
-    let Block::Paragraph(paragraph) = &mut document.body[0] else {
+    let Block::Paragraph(paragraph) = Arc::make_mut(&mut document.body[0]) else {
         panic!("blank document should contain a paragraph");
     };
     paragraph.inlines = vec![
@@ -1315,7 +1303,6 @@ fn unicode_visual_runs_keep_exact_font_instances_and_glyph_order() {
             definition_id: None,
             props: Default::default(),
             children: vec![text_run("אבג 中文 😀", Some("he"))],
-            extra: Default::default(),
         }),
     ];
     let snapshot = layout(&document);
@@ -1431,14 +1418,14 @@ fn long_paragraph_keeps_local_combining_glyph_offsets() {
 fn invalid_fragment_or_glyph_source_rejects_the_page_atomically() {
     let mut snapshot = layout(&document_with_text("A valid source"));
     let original = snapshot.clone();
-    snapshot.pages[0].layout.fragments[0].line_range = 0..usize::MAX;
+    Arc::make_mut(&mut snapshot.pages)[0].layout.fragments[0].line_range = 0..usize::MAX;
     assert_eq!(
         snapshot.page_glyphs(0),
         Err(PageGlyphError::InvalidLineRange)
     );
 
     snapshot = original.clone();
-    snapshot.pages[0].layout.fragments[0].paragraph_id = NodeId::generate();
+    Arc::make_mut(&mut snapshot.pages)[0].layout.fragments[0].paragraph_id = NodeId::generate();
     assert_eq!(
         snapshot.page_glyphs(0),
         Err(PageGlyphError::MissingParagraph)
@@ -1465,19 +1452,22 @@ fn table_cell_glyphs_and_borders_use_cell_geometry() {
     let make_cell = |text: &str| TableCell {
         id: NodeId::generate(),
         alignment: None,
-        blocks: vec![Block::Paragraph({
-            let mut paragraph = Paragraph::empty(NodeId::generate());
-            paragraph.inlines = vec![text_run(text, Some("en"))];
-            paragraph
-        })],
+        blocks: vec![
+            Block::Paragraph({
+                let mut paragraph = Paragraph::empty(NodeId::generate());
+                paragraph.inlines = vec![text_run(text, Some("en"))];
+                paragraph
+            })
+            .into(),
+        ],
     };
     let left = make_cell("left");
     let right = make_cell("right");
-    let left_id = match &left.blocks[0] {
+    let left_id = match &*left.blocks[0] {
         Block::Paragraph(paragraph) => paragraph.id.clone(),
         _ => panic!("cell must hold a paragraph"),
     };
-    let right_id = match &right.blocks[0] {
+    let right_id = match &*right.blocks[0] {
         Block::Paragraph(paragraph) => paragraph.id.clone(),
         _ => panic!("cell must hold a paragraph"),
     };
@@ -1490,7 +1480,7 @@ fn table_cell_glyphs_and_borders_use_cell_geometry() {
         }],
     };
     let mut document = Document::blank();
-    document.body = vec![Block::Table(table)];
+    document.body = vec![Block::Table(table).into()];
     let snapshot = layout(&document);
     let glyphs = snapshot
         .page_glyphs(0)
@@ -1565,46 +1555,47 @@ fn overflowing_cell_formula_uses_the_same_clip_for_ink_and_pointer_hits() {
                 paragraph.inlines.push(ParagraphContent::Math(InlineMath {
                     id: math_id.clone(),
                     math_tree: tree,
-                    extra: Default::default(),
                 }));
                 Block::Paragraph(paragraph)
             }
             Host::Equation => Block::Equation(Equation {
                 id: math_id.clone(),
                 math_tree: tree,
-                extra: Default::default(),
             }),
             Host::Align => Block::Align(caret_doc::Align {
                 id: math_id.clone(),
                 rows: vec![caret_doc::MathAlignRow {
                     id: NodeId::generate(),
                     cells: vec![tree],
-                    extra: Default::default(),
                 }],
-                extra: Default::default(),
             }),
         };
         let neighbor_id = NodeId::generate();
         let mut document = Document::blank();
-        document.body = vec![Block::Table(Table {
-            id: NodeId::generate(),
-            alignment_ranges: Vec::new(),
-            rows: vec![TableRow {
+        document.body = vec![
+            Block::Table(Table {
                 id: NodeId::generate(),
-                cells: vec![
-                    TableCell {
-                        id: NodeId::generate(),
-                        alignment: None,
-                        blocks: vec![formula],
-                    },
-                    TableCell {
-                        id: NodeId::generate(),
-                        alignment: None,
-                        blocks: vec![Block::Paragraph(Paragraph::empty(neighbor_id.clone()))],
-                    },
-                ],
-            }],
-        })];
+                alignment_ranges: Vec::new(),
+                rows: vec![TableRow {
+                    id: NodeId::generate(),
+                    cells: vec![
+                        TableCell {
+                            id: NodeId::generate(),
+                            alignment: None,
+                            blocks: vec![formula.into()],
+                        },
+                        TableCell {
+                            id: NodeId::generate(),
+                            alignment: None,
+                            blocks: vec![
+                                Block::Paragraph(Paragraph::empty(neighbor_id.clone())).into(),
+                            ],
+                        },
+                    ],
+                }],
+            })
+            .into(),
+        ];
         let snapshot = layout(&document);
         let projection = snapshot
             .math_projection(0, &math_id)

@@ -12,13 +12,19 @@
 #include "layout_view_model_support.hpp"
 #endif
 
+#include <QCborError>
+#include <QCborParserError>
+#include <QCborValue>
 #include <QDebug>
 #include <QFutureWatcher>
+#include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QJsonParseError>
+#include <QJsonValue>
 #include <QObject>
 #include <QString>
+#include <QTimer>
 #include <QtConcurrent/qtconcurrentrun.h>
 #include <cstddef>
 #include <cstdint>
@@ -29,6 +35,58 @@
 #include <utility>
 
 namespace caret {
+
+#ifdef CARET_ENABLE_APP
+namespace {
+
+/// 单个帧必须恰好包含一个 CBOR 项；仍由既有布局验证器检查结构和代际。
+std::optional<QJsonValue> decodeLayoutFrame(const rust::Vec<std::uint8_t>& frame) {
+    const auto size = static_cast<qsizetype>(frame.size());
+    const QByteArray bytes =
+        QByteArray::fromRawData(reinterpret_cast<const char*>(frame.data()), size);
+    QCborParserError parse_error;
+    const auto value = QCborValue::fromCbor(bytes, &parse_error);
+    if (parse_error.error != QCborError::NoError || parse_error.offset != size) {
+        return std::nullopt;
+    }
+    return value.toJsonValue();
+}
+
+bool parsePreparedFrames(const ffi::PreparedDocumentFrames& frames,
+                         layout_snapshot::ParsedLayoutSnapshot& snapshot, QString& error) {
+    const auto metadata = decodeLayoutFrame(frames.metadata);
+    if (!metadata.has_value() || !metadata->isObject()) {
+        error = QStringLiteral("layout.invalid_snapshot");
+        return false;
+    }
+    QJsonArray pages;
+    for (const auto& frame : frames.pages) {
+        const auto page = decodeLayoutFrame(frame.data);
+        if (!page.has_value() || !page->isObject()) {
+            error = QStringLiteral("layout.invalid_snapshot");
+            return false;
+        }
+        pages.append(*page);
+    }
+    QJsonArray paragraphs;
+    for (const auto& frame : frames.paragraphs) {
+        const auto batch = decodeLayoutFrame(frame.data);
+        if (!batch.has_value() || !batch->isArray()) {
+            error = QStringLiteral("layout.invalid_snapshot");
+            return false;
+        }
+        for (const auto& paragraph : batch->toArray()) {
+            paragraphs.append(paragraph);
+        }
+    }
+    auto root = metadata->toObject();
+    root.insert(QStringLiteral("pages"), pages);
+    root.insert(QStringLiteral("paragraphs"), paragraphs);
+    return layout_snapshot::parse(QJsonDocument(root), snapshot, error);
+}
+
+} // namespace
+#endif
 
 // openDocument 与 restoreRecovery 共用的异步安装骨架：在 GUI 线程读取并校验
 // session/document 代际，在 IO 池准备候选文档，再回到 GUI 线程重新核对代际后安装。
@@ -150,29 +208,46 @@ QVariantMap LayoutViewModel::beginPreparedDocumentInstall(PreparedDocumentSource
             refreshDocumentFileStatus();
             runAutoSavePreference(ffi::AutoSavePreferenceIntent::Sync);
             reportFileOperation(operation, true, QString{});
+            if (result.layout_pending) {
+                const auto generation = ffi::document_session_generation(*active_runtime);
+                QTimer::singleShot(30, this, [this, generation] { pollOpenLayout(generation); });
+            }
         });
     watcher->setFuture(QtConcurrent::run(&m_document_io_pool, [source, source_id,
                                                                expected_session_generation,
                                                                expected_document_generation] {
-        const ffi::DocumentOpenResult prepared =
-            source == PreparedDocumentSource::RecoveryEntry
-                ? ffi::prepare_recovery_document(
-                      layout_view_model_support::to_rust_string(source_id),
-                      expected_session_generation, expected_document_generation)
-                : ffi::prepare_document_file(layout_view_model_support::to_rust_string(source_id),
-                                             expected_session_generation,
-                                             expected_document_generation);
         DocumentOpenTaskResult result;
-        if (!prepared.error.empty()) {
-            result.error = QString::fromUtf8(prepared.error.data(),
-                                             static_cast<qsizetype>(prepared.error.size()));
-            return result;
-        }
-        result.ticket = prepared.ticket;
         result.snapshot = std::make_shared<layout_snapshot::ParsedLayoutSnapshot>();
-        const QByteArray snapshot_json = QByteArray::fromRawData(
-            prepared.snapshot_json.data(), static_cast<qsizetype>(prepared.snapshot_json.size()));
-        if (!layout_snapshot::parse(snapshot_json, *result.snapshot, result.error)) {
+        bool valid_snapshot = false;
+        if (source == PreparedDocumentSource::RecoveryEntry) {
+            const auto prepared = ffi::prepare_recovery_document(
+                layout_view_model_support::to_rust_string(source_id), expected_session_generation,
+                expected_document_generation);
+            result.ticket = prepared.ticket;
+            if (prepared.error.empty()) {
+                const QByteArray snapshot_json =
+                    QByteArray::fromRawData(prepared.snapshot_json.data(),
+                                            static_cast<qsizetype>(prepared.snapshot_json.size()));
+                valid_snapshot =
+                    layout_snapshot::parse(snapshot_json, *result.snapshot, result.error);
+            } else {
+                result.error = QString::fromUtf8(prepared.error.data(),
+                                                 static_cast<qsizetype>(prepared.error.size()));
+            }
+        } else {
+            const auto prepared = ffi::prepare_document_file_frames(
+                layout_view_model_support::to_rust_string(source_id), expected_session_generation,
+                expected_document_generation);
+            result.ticket = prepared.ticket;
+            result.layout_pending = prepared.layout_pending;
+            if (prepared.error.empty()) {
+                valid_snapshot = parsePreparedFrames(prepared, *result.snapshot, result.error);
+            } else {
+                result.error = QString::fromUtf8(prepared.error.data(),
+                                                 static_cast<qsizetype>(prepared.error.size()));
+            }
+        }
+        if (!valid_snapshot) {
             ffi::cancel_prepared_document(result.ticket);
             result.ticket = 0;
             result.snapshot.reset();
@@ -188,6 +263,43 @@ QVariantMap LayoutViewModel::beginPreparedDocumentInstall(PreparedDocumentSource
     Q_UNUSED(source_id)
     return {{QStringLiteral("valid"), false},
             {QStringLiteral("error"), QStringLiteral("layout.runtime_unavailable")}};
+#endif
+}
+
+void LayoutViewModel::pollOpenLayout(qulonglong session_generation) {
+#ifdef CARET_ENABLE_APP
+    ffi::DocumentRuntime* runtime = document_runtime();
+    if (runtime == nullptr || ffi::document_session_generation(*runtime) != session_generation) {
+        return;
+    }
+    const auto frames = ffi::poll_document_layout_frames(*runtime);
+    if (!frames.error.empty()) {
+        reportFileOperation(
+            FileOpen, false,
+            QString::fromUtf8(frames.error.data(), static_cast<qsizetype>(frames.error.size())));
+        return;
+    }
+    if (frames.layout_pending) {
+        QTimer::singleShot(30, this,
+                           [this, session_generation] { pollOpenLayout(session_generation); });
+        return;
+    }
+    if (frames.metadata.empty()) {
+        return;
+    }
+    layout_snapshot::ParsedLayoutSnapshot snapshot;
+    QString error;
+    if (!parsePreparedFrames(frames, snapshot, error)) {
+        reportFileOperation(FileOpen, false, error);
+        return;
+    }
+    if (snapshot.session_id == m_session_id &&
+        snapshot.document_generation == m_document_generation &&
+        snapshot.font_generation >= m_font_generation) {
+        (void)installSnapshot(std::move(snapshot));
+    }
+#else
+    Q_UNUSED(session_generation)
 #endif
 }
 

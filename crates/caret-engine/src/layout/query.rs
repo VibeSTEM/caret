@@ -162,7 +162,7 @@ impl DocumentLayoutSnapshot {
                 continue;
             };
             let run = glyph_run.run();
-            let range = run.text_range();
+            let range = paragraph.layout.logical_range_for_shaping(run.text_range());
             let font_size = run.font_size();
             if range.start < position.offset && position.offset < range.end {
                 return font_size_centipoints(font_size);

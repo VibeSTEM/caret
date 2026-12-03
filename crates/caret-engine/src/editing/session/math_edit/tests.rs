@@ -36,7 +36,7 @@ fn first_align(session: &Session) -> Result<&Align, EditError> {
         .document()
         .body
         .iter()
-        .find_map(|block| match block {
+        .find_map(|block| match &**block {
             Block::Align(align) => Some(align),
             _ => None,
         })
@@ -218,7 +218,7 @@ fn enter_source_edit(session: &mut Session, direction: Direction) -> Result<(), 
             .document()
             .body
             .iter()
-            .find_map(|block| match block {
+            .find_map(|block| match &**block {
                 Block::Paragraph(paragraph) if &paragraph.id == paragraph_id => {
                     paragraph.inlines.iter().find_map(|inline| match inline {
                         ParagraphContent::Math(math) if &math.id == math_id => {
@@ -240,14 +240,14 @@ fn enter_source_edit(session: &mut Session, direction: Direction) -> Result<(), 
                 .document()
                 .body
                 .iter()
-                .find(|block| match block {
+                .find(|block| match &***block {
                     Block::Equation(value) => !align && &value.id == block_id,
                     Block::Align(value) => *align && &value.id == block_id,
                     _ => false,
                 })
                 .cloned()
                 .ok_or(EditError::InvalidPosition)?;
-            match block {
+            match block.as_ref() {
                 Block::Equation(equation) if !align => {
                     let (projection, _) =
                         crate::math_validation::project_tree_for_edit(&equation.math_tree, kind)
@@ -256,11 +256,11 @@ fn enter_source_edit(session: &mut Session, direction: Direction) -> Result<(), 
                 }
                 Block::Align(value) if *align => {
                     if let Ok((projection, _)) =
-                        crate::math_validation::project_align_for_edit(&value)
+                        crate::math_validation::project_align_for_edit(value)
                     {
                         projection
                     } else {
-                        let source = caret_math::serialize_align(&value);
+                        let source = caret_math::serialize_align(value);
                         let parsed =
                             caret_math::parse_projection(&source, caret_math::MathInputKind::Align)
                                 .map_err(|error| EditError::InvalidMath(error.to_string()))?;
@@ -270,12 +270,15 @@ fn enter_source_edit(session: &mut Session, direction: Direction) -> Result<(), 
                             return Err(EditError::InvalidPosition);
                         };
                         projected.id = value.id.clone();
-                        let Some(Block::Align(target)) = std::sync::Arc::make_mut(
-                            &mut session.document,
-                        )
-                        .body
-                        .iter_mut()
-                        .find(|block| matches!(block, Block::Align(align) if align.id == value.id)) else {
+                        let document = std::sync::Arc::make_mut(&mut session.document);
+                        let target_index = document
+                            .body
+                            .iter()
+                            .position(|block| matches!(block.as_ref(), Block::Align(align) if align.id == value.id))
+                            .ok_or(EditError::InvalidPosition)?;
+                        let Block::Align(target) =
+                            std::sync::Arc::make_mut(&mut document.body[target_index])
+                        else {
                             return Err(EditError::InvalidPosition);
                         };
                         *target = projected;
@@ -303,7 +306,8 @@ fn enter_source_edit(session: &mut Session, direction: Direction) -> Result<(), 
 }
 
 fn first_paragraph_text(session: &Session) -> String {
-    let Some(Block::Paragraph(paragraph)) = session.document().body.first() else {
+    let Some(Block::Paragraph(paragraph)) = session.document().body.first().map(AsRef::as_ref)
+    else {
         panic!("first block should be a paragraph");
     };
     TextMap::new(paragraph)
@@ -547,7 +551,7 @@ fn align_math_text_session_with_selection(
         visual_affinity: crate::VisualAffinity::Downstream,
     };
     let mut align_document = Document::blank();
-    align_document.body.push(Block::Align(align_block));
+    align_document.body.push(Block::Align(align_block).into());
     let mut session = Session::new(align_document)?;
     session.math_edit = Some(math_edit_for_test(
         MathEditTarget::Block {
@@ -576,14 +580,16 @@ fn append_test_literal_symbol(session: &mut Session, text: &str) -> Result<(), E
         (paragraph_id.clone(), math_id.clone())
     };
     let first_character = text.chars().next().ok_or(EditError::InvalidPosition)?;
-    let paragraph = std::sync::Arc::make_mut(&mut session.document)
+    let document = std::sync::Arc::make_mut(&mut session.document);
+    let paragraph_index = document
         .body
-        .iter_mut()
-        .find_map(|block| match block {
-            Block::Paragraph(paragraph) if paragraph.id == paragraph_id => Some(paragraph),
-            _ => None,
-        })
+        .iter()
+        .position(|block| matches!(block.as_ref(), Block::Paragraph(paragraph) if paragraph.id == paragraph_id))
         .ok_or(EditError::InvalidPosition)?;
+    let Block::Paragraph(paragraph) = std::sync::Arc::make_mut(&mut document.body[paragraph_index])
+    else {
+        return Err(EditError::InvalidPosition);
+    };
     let math =
         find_inline_math_mut(&mut paragraph.inlines, &math_id).ok_or(EditError::InvalidPosition)?;
     math.math_tree
@@ -600,31 +606,7 @@ fn append_test_literal_symbol(session: &mut Session, text: &str) -> Result<(), E
                     .to_owned(),
             )]),
             children: Vec::new(),
-            extra: BTreeMap::new(),
         }));
-    Ok(())
-}
-
-fn mutate_active_math_text_flow(
-    session: &mut Session,
-    mutate: impl FnOnce(&mut caret_doc::TextFlow) -> Result<(), EditError>,
-) -> Result<(), EditError> {
-    let Some(Block::Equation(equation)) = std::sync::Arc::make_mut(&mut session.document)
-        .body
-        .first_mut()
-    else {
-        panic!("test should use an equation block");
-    };
-    let Some(text) = equation
-        .math_tree
-        .root
-        .content
-        .iter_mut()
-        .find_map(first_math_content_text_mut)
-    else {
-        panic!("test formula should contain a TextFlow");
-    };
-    mutate(text)?;
     Ok(())
 }
 
@@ -647,7 +629,7 @@ fn math_tree_has_environment(document: &caret_doc::Document, kind: InlineEnviron
         }
     }
 
-    document.body.iter().any(|block| match block {
+    document.body.iter().any(|block| match &**block {
         Block::Equation(equation) => equation
             .math_tree
             .root
@@ -746,13 +728,11 @@ fn session_with_text(text: &str) -> Result<Session, Box<dyn std::error::Error>> 
                     text: text.to_owned(),
                     language: None,
                     props: BTreeMap::new(),
-                    extra: BTreeMap::new(),
                 }],
-                extra: BTreeMap::new(),
             }));
     }
     let mut document = Document::blank();
-    document.body = vec![Block::Paragraph(paragraph)];
+    document.body = vec![Block::Paragraph(paragraph).into()];
     let mut session = Session::new(document)?;
     if !text.is_empty() {
         for _ in 0..text.chars().count() {
@@ -835,7 +815,7 @@ fn inline_source(session: &Session) -> Option<String> {
 }
 
 fn committed_inline_source(session: &Session) -> Option<String> {
-    let Block::Paragraph(paragraph) = session.document().body.first()? else {
+    let Block::Paragraph(paragraph) = session.document().body.first().map(AsRef::as_ref)? else {
         return None;
     };
     let math = paragraph.inlines.iter().find_map(|content| match content {
@@ -857,9 +837,7 @@ fn paragraph_with_run_text(text: &str) -> Paragraph {
                 text: text.to_owned(),
                 language: None,
                 props: BTreeMap::new(),
-                extra: BTreeMap::new(),
             }],
-            extra: BTreeMap::new(),
         }));
     paragraph
 }
@@ -870,7 +848,6 @@ fn equation_with_inline_math_tree(source: &str) -> (Block, NodeId) {
         Block::Equation(Equation {
             id: id.clone(),
             math_tree: parsed_inline_tree(source),
-            extra: Default::default(),
         }),
         id,
     )
@@ -947,7 +924,7 @@ fn inline_math_paragraph(inlines: Vec<ParagraphContent>) -> (Document, NodeId) {
     paragraph.inlines = inlines;
     let paragraph_id = paragraph.id.clone();
     let mut document = Document::blank();
-    document.body = vec![Block::Paragraph(paragraph)];
+    document.body = vec![Block::Paragraph(paragraph).into()];
     (document, paragraph_id)
 }
 
@@ -955,7 +932,6 @@ fn inline_math_node(source: &str) -> ParagraphContent {
     ParagraphContent::Math(InlineMath {
         id: NodeId::generate(),
         math_tree: parsed_inline_tree(source),
-        extra: Default::default(),
     })
 }
 
@@ -965,9 +941,7 @@ fn text_content(text: &str) -> ParagraphContent {
             text: text.to_owned(),
             language: None,
             props: BTreeMap::new(),
-            extra: BTreeMap::new(),
         }],
-        extra: BTreeMap::new(),
     })
 }
 
@@ -1010,11 +984,8 @@ fn math_locators_resolve_blocks_and_inline_math_inside_table_cells() {
             root: caret_doc::MathFlow {
                 id: NodeId::generate(),
                 content: Vec::new(),
-                extra: Default::default(),
             },
-            extra: Default::default(),
         },
-        extra: Default::default(),
     };
     let inline_id = inline.id.clone();
     let mut paragraph = Paragraph::empty(NodeId::generate());
@@ -1028,13 +999,13 @@ fn math_locators_resolve_blocks_and_inline_math_inside_table_cells() {
             cells: vec![TableCell {
                 id: NodeId::generate(),
                 alignment: None,
-                blocks: vec![Block::Paragraph(paragraph)],
+                blocks: vec![Block::Paragraph(paragraph).into()],
             }],
         }],
     };
     let table_id = table.id.clone();
     let mut document = Document::blank();
-    document.body = vec![Block::Table(table)];
+    document.body = vec![Block::Table(table).into()];
 
     let (container, index) = find_block_container_path(&document.body, &para_id)
         .unwrap_or_else(|| panic!("cell paragraph must resolve"));

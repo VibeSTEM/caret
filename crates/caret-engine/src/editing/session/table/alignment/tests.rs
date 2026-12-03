@@ -9,14 +9,14 @@ use caret_doc::{Document, TableAlignmentRange};
 
 fn session_with_table(rows: usize, columns: usize) -> Session {
     Session::new(Document {
-        body: vec![Block::Table(empty_table(rows, columns))],
+        body: vec![Block::Table(empty_table(rows, columns)).into()],
         ..Document::blank()
     })
     .unwrap_or_else(|error| panic!("table alignment test failed: {:?}", error))
 }
 
 fn table_ranges(session: &Session) -> &[TableAlignmentRange] {
-    let Block::Table(table) = &session.document().body[0] else {
+    let Block::Table(table) = &*session.document().body[0] else {
         panic!("expected table")
     };
     &table.alignment_ranges
@@ -282,6 +282,6 @@ fn invalid_ranges_are_atomic_and_configured_range_prevents_empty_table_backspace
         .backspace_at_table_cell_start()
         .unwrap_or_else(|error| panic!("table alignment test failed: {:?}", error));
     assert!(effect.is_some());
-    assert!(matches!(session.document().body[0], Block::Table(_)));
+    assert!(matches!(*session.document().body[0], Block::Table(_)));
     assert_eq!(table_ranges(&session).len(), 1);
 }

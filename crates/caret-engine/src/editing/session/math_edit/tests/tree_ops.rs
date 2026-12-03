@@ -114,7 +114,8 @@ fn inline_math_root_split_preserves_an_empty_math_anchor_inside_text() -> Result
     let mut session = session_with_text("").map_err(test_error)?;
     session.run(Command::InsertInlineMath(r"\text{a$$b}".to_owned()))?;
 
-    let Some(Block::Paragraph(paragraph)) = session.document().body.first() else {
+    let Some(Block::Paragraph(paragraph)) = session.document().body.first().map(AsRef::as_ref)
+    else {
         return Err(EditError::InvalidPosition);
     };
     assert!(matches!(
@@ -136,7 +137,8 @@ fn inline_math_text_inside_fixed_operand_stays_in_math_tree() -> Result<(), Edit
     let mut session = session_with_text("").map_err(test_error)?;
     session.run(Command::InsertInlineMath(r"\frac{a}{\text{x}}".to_owned()))?;
 
-    let Some(Block::Paragraph(paragraph)) = session.document().body.first() else {
+    let Some(Block::Paragraph(paragraph)) = session.document().body.first().map(AsRef::as_ref)
+    else {
         return Err(EditError::InvalidPosition);
     };
     let [ParagraphContent::Math(math)] = paragraph.inlines.as_slice() else {
@@ -181,41 +183,6 @@ fn mod_backspace_does_not_touch_a_paragraph_adjacent_to_display_math() -> Result
 }
 
 #[test]
-fn mod_backspace_rejects_unpreservable_math_metadata_atomically() -> Result<(), EditError> {
-    let mut session = session_with_text("").map_err(test_error)?;
-    session.run(Command::InsertInlineMath("x^2".to_owned()))?;
-    session.run(Command::EnterMath(Direction::Backward))?;
-    let Some(MathEditTarget::Inline { math_id, .. }) = session.math_edit().map(|edit| &edit.target)
-    else {
-        return Err(EditError::InvalidPosition);
-    };
-    let math_id = math_id.clone();
-    let Some(Block::Paragraph(paragraph)) = std::sync::Arc::make_mut(&mut session.document)
-        .body
-        .first_mut()
-    else {
-        return Err(EditError::InvalidPosition);
-    };
-    let math =
-        find_inline_math_mut(&mut paragraph.inlines, &math_id).ok_or(EditError::InvalidPosition)?;
-    math.math_tree
-        .extra
-        .insert("vendorField".to_owned(), serde_json::Value::Bool(true));
-
-    let before_document = session.document().clone();
-    let before_edit = session.math_edit().cloned();
-    let before_generation = session.document_generation();
-    assert_eq!(
-        session.run(Command::EditorKey(EditorKey::ModBackspace)),
-        Err(EditError::UnsupportedOpaqueContent)
-    );
-    assert_eq!(session.document(), &before_document);
-    assert_eq!(session.math_edit(), before_edit.as_ref());
-    assert_eq!(session.document_generation(), before_generation);
-    Ok(())
-}
-
-#[test]
 fn align_candidate_is_disabled_when_insertion_would_exceed_document_depth() -> Result<(), EditError>
 {
     let paragraph = Paragraph::empty(NodeId::generate());
@@ -228,13 +195,12 @@ fn align_candidate_is_disabled_when_insertion_would_exceed_document_depth() -> R
             definition_id: None,
             props: Default::default(),
             title: None,
-            children: vec![block],
+            children: vec![block.into()],
             alignment: None,
-            extra: Default::default(),
         });
     }
     let mut document = caret_doc::Document::blank();
-    document.body = vec![block];
+    document.body = vec![block.into()];
     assert!(document.validate().is_ok());
 
     let mut session = Session::new(document)?;
@@ -295,9 +261,12 @@ fn align_candidate_is_disabled_when_insertion_would_exceed_document_depth() -> R
 fn math_insert_and_split_candidates_are_disabled_for_non_writable_documents()
 -> Result<(), EditError> {
     let mut document = caret_doc::Document::blank();
-    document.body.push(Block::Opaque(caret_doc::OpaqueNode {
-        raw: serde_json::json!({"type": "future"}),
-    }));
+    document.body.push(
+        Block::Opaque(caret_doc::OpaqueNode {
+            raw: serde_json::json!({"type": "future"}),
+        })
+        .into(),
+    );
     assert!(document.validate().is_ok());
     assert!(caret_doc::CdocFile::new(document.clone()).is_err());
 
@@ -335,9 +304,12 @@ fn math_insert_and_split_candidates_are_disabled_for_non_writable_documents()
     split_session.run(Command::EnterMath(Direction::Backward))?;
     std::sync::Arc::make_mut(&mut split_session.document)
         .body
-        .push(Block::Opaque(caret_doc::OpaqueNode {
-            raw: serde_json::json!({"type": "future"}),
-        }));
+        .push(
+            Block::Opaque(caret_doc::OpaqueNode {
+                raw: serde_json::json!({"type": "future"}),
+            })
+            .into(),
+        );
     split_session.run(Command::BeginCommandLine)?;
     split_session.run(Command::TypeCommandLine("math".to_owned()))?;
     let candidate = split_session
@@ -385,6 +357,7 @@ fn mod_backspace_rejects_math_trees_whose_tex_projection_exceeds_the_source_budg
         let Some(Block::Paragraph(paragraph)) = std::sync::Arc::make_mut(&mut session.document)
             .body
             .first_mut()
+            .map(std::sync::Arc::make_mut)
         else {
             return Err(EditError::InvalidPosition);
         };
@@ -435,6 +408,7 @@ fn mod_backspace_rejects_text_and_environment_metadata_atomically() -> Result<()
         let Some(Block::Paragraph(paragraph)) = std::sync::Arc::make_mut(&mut session.document)
             .body
             .first_mut()
+            .map(std::sync::Arc::make_mut)
         else {
             return Err(EditError::InvalidPosition);
         };
@@ -448,15 +422,12 @@ fn mod_backspace_rejects_text_and_environment_metadata_atomically() -> Result<()
                     .props
                     .insert("underline".to_owned(), serde_json::Value::Bool(true));
             } else {
-                text.extra
-                    .insert("vendorField".to_owned(), serde_json::Value::Bool(true));
+                text.runs[0].language = Some("en".to_owned());
             }
         } else {
             let environment = first_math_environment_mut(&mut math.math_tree.root)
                 .ok_or(EditError::InvalidPosition)?;
-            environment
-                .extra
-                .insert("vendorField".to_owned(), serde_json::Value::Bool(true));
+            environment.definition_id = Some("template.font".to_owned());
         }
 
         let before_document = session.document().clone();
@@ -488,6 +459,7 @@ fn mod_backspace_rejects_tree_only_content_atomically() -> Result<(), EditError>
         let Some(Block::Paragraph(paragraph)) = std::sync::Arc::make_mut(&mut session.document)
             .body
             .first_mut()
+            .map(std::sync::Arc::make_mut)
         else {
             return Err(EditError::InvalidPosition);
         };
@@ -500,13 +472,9 @@ fn mod_backspace_rejects_tree_only_content_atomically() -> Result<(), EditError>
                     vec![MathContent::Environment(caret_doc::InlineEnvironment {
                         id: NodeId::generate(),
                         kind: caret_doc::InlineEnvironmentKind::Bold,
-                        definition_id: None,
+                        definition_id: Some("template.bold".to_owned()),
                         props: BTreeMap::new(),
                         children,
-                        extra: BTreeMap::from([(
-                            "unrepresentable".to_owned(),
-                            serde_json::json!(true),
-                        )]),
                     })];
             }
             1 => math
@@ -518,21 +486,15 @@ fn mod_backspace_rejects_tree_only_content_atomically() -> Result<(), EditError>
                         text: "secret".to_owned(),
                         language: Some("en".to_owned()),
                         props: BTreeMap::new(),
-                        extra: BTreeMap::new(),
                     }],
-                    extra: BTreeMap::new(),
                 })),
-            _ => {
-                let Some(MathContent::Math(mut node)) =
-                    math.math_tree.root.content.first().cloned()
-                else {
-                    return Err(EditError::InvalidPosition);
-                };
-                node.text = Some("y".to_owned());
-                node.extra
-                    .insert("unrepresentable".to_owned(), serde_json::json!(true));
-                math.math_tree.root.content.push(MathContent::Math(node));
-            }
+            _ => math
+                .math_tree
+                .root
+                .content
+                .push(MathContent::Opaque(caret_doc::OpaqueNode {
+                    raw: serde_json::json!({"type": "futureMath"}),
+                })),
         }
 
         let before_document = session.document().clone();
@@ -561,7 +523,7 @@ fn mod_backspace_materializes_empty_math_as_empty_text_and_is_undoable() -> Resu
     assert!(session.math_edit().is_none());
     assert_eq!(first_paragraph_text(&session), "");
     assert!(matches!(
-        session.document().body.first(),
+        session.document().body.first().map(AsRef::as_ref),
         Some(Block::Paragraph(Paragraph { inlines, .. }))
             if matches!(inlines.as_slice(), [ParagraphContent::Text(flow)] if flow.runs.len() == 1 && flow.runs[0].text.is_empty())
     ));
@@ -588,7 +550,8 @@ fn mod_backspace_accepts_font_properties_reconstructed_from_math_source() -> Res
         else {
             return Err(EditError::InvalidPosition);
         };
-        let Some(Block::Paragraph(paragraph)) = session.document().body.first() else {
+        let Some(Block::Paragraph(paragraph)) = session.document().body.first().map(AsRef::as_ref)
+        else {
             return Err(EditError::InvalidPosition);
         };
         let math =
@@ -610,7 +573,8 @@ fn mod_backspace_downgrades_multiline_math_to_canonical_single_line_text() -> Re
     enter_source_edit(&mut session, Direction::Backward)?;
 
     let canonical = {
-        let Some(Block::Paragraph(paragraph)) = session.document().body.first() else {
+        let Some(Block::Paragraph(paragraph)) = session.document().body.first().map(AsRef::as_ref)
+        else {
             return Err(EditError::InvalidPosition);
         };
         let [ParagraphContent::Math(math)] = paragraph.inlines.as_slice() else {
@@ -647,11 +611,15 @@ fn math_text_edge_insertion_does_not_inherit_from_the_opposite_run_side() -> Res
         let MathEditBranch::Text { path, .. } = &edit.branch else {
             return Err(EditError::InvalidPosition);
         };
-        let Block::Equation(equation) = std::sync::Arc::make_mut(&mut session.document)
+        let document = std::sync::Arc::make_mut(&mut session.document);
+        let block_index = document
             .body
-            .iter_mut()
-            .find(|block| matches!(block, Block::Equation(value) if &value.id == block_id))
-            .ok_or(EditError::InvalidPosition)?
+            .iter()
+            .position(
+                |block| matches!(block.as_ref(), Block::Equation(value) if &value.id == block_id),
+            )
+            .ok_or(EditError::InvalidPosition)?;
+        let Block::Equation(equation) = std::sync::Arc::make_mut(&mut document.body[block_index])
         else {
             return Err(EditError::InvalidPosition);
         };
@@ -805,6 +773,7 @@ fn math_text_run_property_preserves_language_and_undoes() -> Result<(), EditErro
     let Some(Block::Paragraph(paragraph)) = std::sync::Arc::make_mut(&mut session.document)
         .body
         .first_mut()
+        .map(std::sync::Arc::make_mut)
     else {
         return Err(EditError::InvalidPosition);
     };
@@ -1141,6 +1110,7 @@ fn starting_math_splits_known_run_properties_across_text_flows() -> Result<(), E
     let Some(Block::Equation(equation)) = std::sync::Arc::make_mut(&mut session.document)
         .body
         .first_mut()
+        .map(std::sync::Arc::make_mut)
     else {
         return Err(EditError::InvalidPosition);
     };
@@ -1154,7 +1124,7 @@ fn starting_math_splits_known_run_properties_across_text_flows() -> Result<(), E
 
     session.begin_inline_math()?;
     session.run(Command::InsertText("x".to_owned()))?;
-    let Some(Block::Equation(equation)) = session.document.body.first() else {
+    let Some(Block::Equation(equation)) = session.document.body.first().map(AsRef::as_ref) else {
         return Err(EditError::InvalidPosition);
     };
     let text_flows = equation
@@ -1196,7 +1166,7 @@ fn starting_math_inside_equation_text_flow_is_undoable() -> Result<(), Box<dyn s
     })?;
 
     session.run(Command::InsertInlineMath(r"\(y\)".to_owned()))?;
-    let Some(Block::Equation(equation)) = session.document().body.first() else {
+    let Some(Block::Equation(equation)) = session.document().body.first().map(AsRef::as_ref) else {
         return Err(EditError::InvalidPosition.into());
     };
     assert_eq!(
@@ -1215,7 +1185,7 @@ fn starting_math_inside_equation_text_flow_is_undoable() -> Result<(), Box<dyn s
         Some(MathEditBranch::Text { .. })
     ));
     session.run(Command::Redo)?;
-    let Some(Block::Equation(equation)) = session.document().body.first() else {
+    let Some(Block::Equation(equation)) = session.document().body.first().map(AsRef::as_ref) else {
         return Err(EditError::InvalidPosition.into());
     };
     assert_eq!(
@@ -1250,7 +1220,7 @@ fn empty_fixed_math_operand_backspace_exits_or_removes_structure() -> Result<(),
         };
         let id = equation.id.clone();
         let mut document = Document::blank();
-        document.body.push(Block::Equation(equation));
+        document.body.push(Block::Equation(equation).into());
         let mut session = Session::new(document)?;
         let position = MathTreePosition {
             host: MathPositionHost::Equation {
@@ -1310,7 +1280,7 @@ fn empty_math_operand_backspace_keeps_opaque_content_and_moves_focus() -> Result
             .push(opaque());
 
         let mut document = Document::blank();
-        document.body.push(Block::Equation(equation));
+        document.body.push(Block::Equation(equation).into());
         let mut session = Session::new(document)?;
         let position = MathTreePosition {
             host: MathPositionHost::Equation {
@@ -1371,7 +1341,7 @@ fn empty_align_cell_backspace_keeps_other_cells_and_moves_out() -> Result<(), Ed
     let first_cell_id = align.rows[0].cells[0].root.id.clone();
     let cell_id = align.rows[0].cells[1].root.id.clone();
     let mut document = Document::blank();
-    document.body.push(Block::Align(align));
+    document.body.push(Block::Align(align).into());
     let mut session = Session::new(document)?;
     let position = MathTreePosition {
         host: MathPositionHost::AlignCell {
@@ -1528,71 +1498,6 @@ fn tree_native_mod_backspace_materializes_empty_root_math() -> Result<(), EditEr
     );
     session.run(Command::Redo)?;
     assert!(session.math_edit().is_none());
-    Ok(())
-}
-
-#[test]
-fn tree_native_mod_backspace_rejects_opaque_placeholder_metadata_atomically()
--> Result<(), EditError> {
-    let mut session = session_with_text("").map_err(test_error)?;
-    session.begin_inline_math()?;
-    session.math_insert_template(r"\sqrt{}")?;
-    let Block::Paragraph(paragraph) = std::sync::Arc::make_mut(&mut session.document)
-        .body
-        .first_mut()
-        .ok_or(EditError::InvalidPosition)?
-    else {
-        return Err(EditError::InvalidPosition);
-    };
-    let math = paragraph
-        .inlines
-        .iter_mut()
-        .find_map(|content| match content {
-            ParagraphContent::Math(math) => Some(math),
-            _ => None,
-        })
-        .ok_or(EditError::InvalidPosition)?;
-    let MathContent::Math(radical) = math
-        .math_tree
-        .root
-        .content
-        .first_mut()
-        .ok_or(EditError::InvalidPosition)?
-    else {
-        return Err(EditError::InvalidPosition);
-    };
-    let placeholder_flow = radical
-        .children
-        .first_mut()
-        .ok_or(EditError::InvalidPosition)?;
-    let Some(MathContent::Math(placeholder)) = placeholder_flow.content.first_mut() else {
-        return Err(EditError::InvalidPosition);
-    };
-    placeholder.extra.insert(
-        "vendorPlaceholder".to_owned(),
-        serde_json::json!("preserve"),
-    );
-
-    let document_before = session.document().clone();
-    let selection_before = session.selection().clone();
-    let edit_before = session.math_edit().cloned();
-    let revision_before = session.current_math_edit_revision();
-    let generation_before = session.document_generation();
-    let history_before = session.history_state_id();
-    let undo_before = session.can_undo();
-    let redo_before = session.can_redo();
-    assert!(matches!(
-        session.run(Command::EditorKey(EditorKey::ModBackspace)),
-        Err(EditError::UnsupportedOpaqueContent)
-    ));
-    assert_eq!(session.document(), &document_before);
-    assert_eq!(session.selection(), &selection_before);
-    assert_eq!(session.math_edit(), edit_before.as_ref());
-    assert_eq!(session.current_math_edit_revision(), revision_before);
-    assert_eq!(session.document_generation(), generation_before);
-    assert_eq!(session.history_state_id(), history_before);
-    assert_eq!(session.can_undo(), undo_before);
-    assert_eq!(session.can_redo(), redo_before);
     Ok(())
 }
 
@@ -1909,7 +1814,7 @@ fn tree_native_scripts_and_groups_build_structure_during_typing() -> Result<(), 
             .document()
             .body
             .iter()
-            .find_map(|block| match block {
+            .find_map(|block| match &**block {
                 Block::Paragraph(paragraph) if &paragraph.id == paragraph_id => {
                     paragraph.inlines.iter().find_map(|content| match content {
                         ParagraphContent::Math(math) if &math.id == math_id => {
@@ -2034,68 +1939,6 @@ fn text_edit_preserves_nested_text_structure() -> Result<(), EditError> {
 }
 
 #[test]
-fn math_text_formatting_rejects_unsafe_model_metadata_splits_atomically() -> Result<(), EditError> {
-    for metadata_kind in ["flow", "run"] {
-        let mut session = session_with_text("").map_err(test_error)?;
-        insert_equation_text(&mut session, r"\text{abc}")?;
-        move_into_math_text(&mut session)?;
-        mutate_active_math_text_flow(&mut session, |text| {
-            match metadata_kind {
-                "flow" => {
-                    text.extra.insert(
-                        "futureFlowValue".to_owned(),
-                        serde_json::json!(metadata_kind),
-                    );
-                }
-                "run" => {
-                    text.runs[0].extra.insert(
-                        "futureRunValue".to_owned(),
-                        serde_json::json!(metadata_kind),
-                    );
-                }
-                _ => unreachable!(),
-            }
-            Ok(())
-        })?;
-        session.run(Command::SetMathTextSelection {
-            anchor: 1,
-            focus: 2,
-        })?;
-        session.run(Command::BeginCommandLine)?;
-        session.run(Command::TypeCommandLine("math".to_owned()))?;
-        let candidate = session
-            .command_line_candidates()
-            .into_iter()
-            .find(|candidate| candidate.alias == "\\math")
-            .ok_or(EditError::InvalidPosition)?;
-        assert!(!candidate.available);
-        let document_before = session.document().clone();
-        let edit_before = session.math_edit().cloned();
-        let generation_before = session.document_generation();
-        let selection_before = session.selection().clone();
-
-        session.run(Command::AcceptCommandLine)?;
-        assert!(session.command_line().is_some());
-        assert_eq!(session.document(), &document_before);
-        assert_eq!(session.math_edit(), edit_before.as_ref());
-        assert_eq!(session.document_generation(), generation_before);
-        assert_eq!(session.selection(), &selection_before);
-        session.run(Command::CancelCommandLine)?;
-
-        assert!(matches!(
-            session.run(Command::ToggleInlineFormat(InlineEnvironmentKind::Bold)),
-            Err(EditError::UnsupportedOpaqueContent)
-        ));
-        assert_eq!(session.document(), &document_before);
-        assert_eq!(session.math_edit(), edit_before.as_ref());
-        assert_eq!(session.document_generation(), generation_before);
-        assert_eq!(session.selection(), &selection_before);
-    }
-
-    Ok(())
-}
-
-#[test]
 fn inline_math_nested_text_split_preserves_inserted_node_ranges_and_history()
 -> Result<(), Box<dyn std::error::Error>> {
     let mut session = session_with_text("")?;
@@ -2127,7 +1970,8 @@ fn inline_math_nested_text_split_preserves_inserted_node_ranges_and_history()
         source.contains(r"\text{a}\frac{p}{q}\text{bc}"),
         "source: {source}"
     );
-    let Some(Block::Paragraph(paragraph)) = session.document().body.first() else {
+    let Some(Block::Paragraph(paragraph)) = session.document().body.first().map(AsRef::as_ref)
+    else {
         return Err(EditError::InvalidPosition.into());
     };
     let Some(ParagraphContent::Math(inline_math)) = paragraph
@@ -2187,7 +2031,7 @@ fn align_nonfirst_cell_math_text_split_keeps_cell_mapping_through_history()
         focus: 2,
     })?;
     session.run(Command::InsertInlineMath(r"\frac{p}{q}".to_owned()))?;
-    let Some(Block::Align(align)) = session.document().body.first() else {
+    let Some(Block::Align(align)) = session.document().body.first().map(AsRef::as_ref) else {
         return Err(EditError::InvalidPosition.into());
     };
     assert!(matches!(
@@ -2230,48 +2074,6 @@ fn align_nonfirst_cell_math_text_split_keeps_cell_mapping_through_history()
         inline_source(&session).as_deref(),
         Some(r"\begin{aligned}α & \text{ac}\end{aligned}")
     );
-    Ok(())
-}
-
-#[test]
-fn math_text_entry_rejects_opaque_split_metadata_atomically() -> Result<(), EditError> {
-    for metadata_kind in ["flow", "run"] {
-        let mut session = session_with_text("").map_err(test_error)?;
-        insert_equation_text(&mut session, r"\text{abc}")?;
-        move_into_math_text(&mut session)?;
-        mutate_active_math_text_flow(&mut session, |text| {
-            match metadata_kind {
-                "flow" => {
-                    text.extra
-                        .insert("futureFlowValue".to_owned(), serde_json::json!(1));
-                }
-                "run" => {
-                    text.runs[0]
-                        .extra
-                        .insert("futureRunValue".to_owned(), serde_json::json!(1));
-                }
-                _ => unreachable!(),
-            }
-            Ok(())
-        })?;
-        session.run(Command::SetMathTextSelection {
-            anchor: 1,
-            focus: 2,
-        })?;
-        let document_before = session.document().clone();
-        let edit_before = session.math_edit().cloned();
-        let generation_before = session.document_generation();
-        let selection_before = session.selection().clone();
-
-        assert!(matches!(
-            session.run(Command::InsertInlineMath("x".to_owned())),
-            Err(EditError::UnsupportedOpaqueContent)
-        ));
-        assert_eq!(session.document(), &document_before);
-        assert_eq!(session.math_edit(), edit_before.as_ref());
-        assert_eq!(session.document_generation(), generation_before);
-        assert_eq!(session.selection(), &selection_before);
-    }
     Ok(())
 }
 
@@ -2446,13 +2248,9 @@ fn theme_template_variant_controls_math_text_toggle_and_inserted_text()
                                     text: "abc".to_owned(),
                                     language: None,
                                     props: BTreeMap::new(),
-                                    extra: BTreeMap::new(),
                                 }],
-                                extra: BTreeMap::new(),
                             })],
-                            extra: BTreeMap::new(),
                         })],
-                        extra: BTreeMap::new(),
                     },
                     MathFlow {
                         id: NodeId::generate(),
@@ -2462,26 +2260,20 @@ fn theme_template_variant_controls_math_text_toggle_and_inserted_text()
                             text: Some("1".to_owned()),
                             attributes: BTreeMap::new(),
                             children: Vec::new(),
-                            extra: BTreeMap::new(),
                         })],
-                        extra: BTreeMap::new(),
                     },
                 ],
-                extra: BTreeMap::new(),
             })],
-            extra: BTreeMap::new(),
         },
-        extra: BTreeMap::new(),
     };
     let mut paragraph = Paragraph::empty(NodeId::generate());
     let paragraph_id = paragraph.id.clone();
     paragraph.inlines = vec![ParagraphContent::Math(InlineMath {
         id: NodeId::generate(),
         math_tree,
-        extra: BTreeMap::new(),
     })];
     let mut document = Document::blank();
-    document.body = vec![Block::Paragraph(paragraph)];
+    document.body = vec![Block::Paragraph(paragraph).into()];
     document.global_settings.theme = Some(caret_doc::ThemeSnapshot {
         format_version: 1,
         source_id: None,
@@ -2612,32 +2404,18 @@ fn tab_does_not_exit_math_edit_or_insert_spaces_in_the_host_paragraph() -> Resul
 
 #[test]
 fn preserving_math_metadata_keeps_tree_and_unchanged_node_identity() {
-    let mut previous = parsed_inline_tree("a+b");
-    previous
-        .extra
-        .insert("futureTreeValue".to_owned(), serde_json::json!(1));
+    let previous = parsed_inline_tree("a+b");
     let unchanged_id = math_node(&previous.root, 0).id.clone();
-    math_node_mut(&mut previous.root, 0)
-        .extra
-        .insert("futureNodeValue".to_owned(), serde_json::json!("kept"));
 
     let mut updated = parsed_inline_tree("a+bc");
     preserve_math_tree_metadata(&previous, &mut updated);
 
-    assert_eq!(updated.extra["futureTreeValue"], serde_json::json!(1));
     assert_eq!(math_node(&updated.root, 0).id, unchanged_id);
-    assert_eq!(
-        math_node(&updated.root, 0).extra["futureNodeValue"],
-        serde_json::json!("kept")
-    );
 }
 
 #[test]
 fn repeated_structure_insertions_keep_metadata_on_the_original_node() {
-    let mut previous = parsed_inline_tree("a+a");
-    math_node_mut(&mut previous.root, 0)
-        .extra
-        .insert("futureNodeValue".to_owned(), serde_json::json!("original"));
+    let previous = parsed_inline_tree("a+a");
     let original_id = math_node(&previous.root, 0).id.clone();
     let mut updated = parsed_inline_tree("a+a+a");
 
@@ -2647,73 +2425,17 @@ fn repeated_structure_insertions_keep_metadata_on_the_original_node() {
         &(0..0),
         &(0..2),
     ));
-    assert!(math_node(&updated.root, 0).extra.is_empty());
     assert_eq!(math_node(&updated.root, 2).id, original_id);
-    assert_eq!(
-        math_node(&updated.root, 2).extra["futureNodeValue"],
-        "original"
-    );
-}
-
-#[test]
-fn splitting_a_metadata_bearing_align_row_is_rejected() -> Result<(), EditError> {
-    let Block::Align(mut previous) = display_math_block(true, "a+b&b")? else {
-        panic!("expected Align block");
-    };
-    let old_row_id = previous.rows[0].id.clone();
-    previous.rows[0].extra.insert(
-        "futureRowValue".to_owned(),
-        serde_json::json!("preserve once"),
-    );
-    let first_cell_id = previous.rows[0].cells[0].root.id.clone();
-    let second_cell_id = previous.rows[0].cells[1].root.id.clone();
-    previous.rows[0].cells[0]
-        .extra
-        .insert("futureCellValue".to_owned(), serde_json::json!("left"));
-    previous.rows[0].cells[1]
-        .extra
-        .insert("futureCellValue".to_owned(), serde_json::json!("right"));
-
-    let Block::Align(mut updated) =
-        display_math_block_with_id(true, r"a+b \\ b", previous.id.clone())?
-    else {
-        panic!("expected parsed Align block");
-    };
-    let old_offset = aligned_body_offset(&previous);
-    let new_offset = aligned_body_offset(&updated);
-    let metadata_preserved = preserve_align_metadata_for_test(
-        &previous,
-        &mut updated,
-        &(old_offset + 3..old_offset + 4),
-        &(new_offset + 3..new_offset + 7),
-    );
-
-    assert!(!metadata_preserved);
-    assert_eq!(previous.rows[0].id, old_row_id);
-    assert_eq!(previous.rows[0].cells[0].root.id, first_cell_id);
-    assert_eq!(previous.rows[0].cells[1].root.id, second_cell_id);
-    Ok(())
 }
 
 #[test]
 fn editing_align_cell_preserves_tree_and_node_metadata() -> Result<(), EditError> {
-    let Block::Align(mut previous) = display_math_block(true, "a&b+c")? else {
+    let Block::Align(previous) = display_math_block(true, "a&b+c")? else {
         panic!("expected Align block");
     };
     let row_id = previous.rows[0].id.clone();
     let first_cell_id = previous.rows[0].cells[0].root.id.clone();
     let edited_cell_id = previous.rows[0].cells[1].root.id.clone();
-    previous.rows[0].cells[0]
-        .extra
-        .insert("futureTreeValue".to_owned(), serde_json::json!("unchanged"));
-    previous.rows[0].cells[0]
-        .root
-        .extra
-        .insert("futureNodeValue".to_owned(), serde_json::json!("unchanged"));
-    previous.rows[0].cells[1]
-        .root
-        .extra
-        .insert("editedCellNodeValue".to_owned(), serde_json::json!("kept"));
     let Block::Align(mut updated) = display_math_block_with_id(true, "a&b+x", previous.id.clone())?
     else {
         panic!("expected parsed Align block");
@@ -2728,20 +2450,8 @@ fn editing_align_cell_preserves_tree_and_node_metadata() -> Result<(), EditError
     );
 
     assert_eq!(updated.rows[0].id, row_id);
-    assert_eq!(
-        updated.rows[0].cells[0].extra["futureTreeValue"],
-        "unchanged"
-    );
     assert_eq!(updated.rows[0].cells[0].root.id, first_cell_id);
-    assert_eq!(
-        updated.rows[0].cells[0].root.extra["futureNodeValue"],
-        "unchanged"
-    );
     assert_eq!(updated.rows[0].cells[1].root.id, edited_cell_id);
-    assert_eq!(
-        updated.rows[0].cells[1].root.extra["editedCellNodeValue"],
-        "kept"
-    );
     Ok(())
 }
 
@@ -2794,20 +2504,14 @@ fn preserving_math_metadata_keeps_the_parent_of_an_edited_subtree() {
     };
     let changed_parent = &mut math_node_mut(&mut previous.root, 0).children[changed_index];
     let changed_parent_id = changed_parent.id.clone();
-    changed_parent
-        .extra
-        .insert("futureOperandValue".to_owned(), serde_json::json!(true));
 
     let mut updated = parsed_inline_tree(new_source);
     preserve_math_tree_metadata(&previous, &mut updated);
 
-    let preserved = math_node(&updated.root, 0)
-        .children
-        .iter()
-        .find(|flow| flow.extra.contains_key("futureOperandValue"));
-    assert!(preserved.is_some_and(|node| {
-        node.id == changed_parent_id && node.extra["futureOperandValue"] == true
-    }));
+    assert_eq!(
+        math_node(&updated.root, 0).children[changed_index].id,
+        changed_parent_id
+    );
 }
 
 #[test]
@@ -3065,7 +2769,7 @@ fn undo_rejects_a_stale_math_source_map_and_restores_the_history_transaction()
     let selection_before_failed_undo = session.selection.clone();
     let edit_before_failed_undo = session.math_edit().cloned();
     let generation_before_failed_undo = session.document_generation;
-    let history_state_before_failed_undo = session.history_state_id;
+    let history_state_before_failed_undo = session.history_state_id();
     assert!(session.can_undo());
 
     assert!(matches!(
@@ -3079,7 +2783,7 @@ fn undo_rejects_a_stale_math_source_map_and_restores_the_history_transaction()
     assert_eq!(session.selection, selection_before_failed_undo);
     assert_eq!(session.math_edit(), edit_before_failed_undo.as_ref());
     assert_eq!(session.document_generation, generation_before_failed_undo);
-    assert_eq!(session.history_state_id, history_state_before_failed_undo);
+    assert_eq!(session.history_state_id(), history_state_before_failed_undo);
     assert!(session.can_undo());
     assert!(!session.can_redo());
     Ok(())
@@ -3125,6 +2829,7 @@ fn redo_rejects_a_missing_math_edit_target_without_consuming_history()
     let Block::Paragraph(paragraph) = std::sync::Arc::make_mut(&mut session.document)
         .body
         .first_mut()
+        .map(std::sync::Arc::make_mut)
         .ok_or(EditError::InvalidPosition)?
     else {
         return Err(EditError::InvalidPosition.into());
@@ -3141,7 +2846,7 @@ fn redo_rejects_a_missing_math_edit_target_without_consuming_history()
         .as_ref()
         .map(|edit| edit.revision.clone());
     let generation_before_failed_redo = session.document_generation;
-    let history_state_before_failed_redo = session.history_state_id;
+    let history_state_before_failed_redo = session.history_state_id();
 
     assert!(matches!(
         session.run(Command::Redo),
@@ -3158,7 +2863,7 @@ fn redo_rejects_a_missing_math_edit_target_without_consuming_history()
         revision_before_failed_redo
     );
     assert_eq!(session.document_generation, generation_before_failed_redo);
-    assert_eq!(session.history_state_id, history_state_before_failed_redo);
+    assert_eq!(session.history_state_id(), history_state_before_failed_redo);
     assert!(session.can_undo());
     assert!(session.can_redo());
     Ok(())
@@ -3176,11 +2881,11 @@ fn reopening_a_canonical_projection_does_not_break_formula_creation_undo()
     session.run(Command::Undo)?;
     assert!(session.math_edit().is_none());
     assert!(session.document().body.iter().all(|block| {
-        !matches!(block, Block::Paragraph(paragraph) if paragraph.inlines.iter().any(|node| matches!(node, ParagraphContent::Math(_))))
+        !matches!(&**block, Block::Paragraph(paragraph) if paragraph.inlines.iter().any(|node| matches!(node, ParagraphContent::Math(_))))
     }));
     session.run(Command::Redo)?;
     assert!(session.document().body.iter().any(|block| {
-        matches!(block, Block::Paragraph(paragraph) if paragraph.inlines.iter().any(|node| matches!(node, ParagraphContent::Math(_))))
+        matches!(&**block, Block::Paragraph(paragraph) if paragraph.inlines.iter().any(|node| matches!(node, ParagraphContent::Math(_))))
     }));
     Ok(())
 }
@@ -3230,12 +2935,12 @@ fn tree_native_text_edit_keeps_empty_textflow_without_source_anchors() -> Result
 
         let mut document = Document::blank();
         document.body = vec![
-            Block::Paragraph(Paragraph::empty(NodeId::generate())),
+            Block::Paragraph(Paragraph::empty(NodeId::generate())).into(),
             Block::Equation(Equation {
                 id: NodeId::generate(),
                 math_tree: refreshed_tree,
-                extra: BTreeMap::new(),
-            }),
+            })
+            .into(),
         ];
         let mut session = Session::new(document)?;
         session.run(Command::EnterMath(Direction::Forward))?;
@@ -3528,7 +3233,7 @@ fn backspace_removes_empty_construct_in_align_cell_and_history_restores_it()
     let cursor = source_base + r"\sqrt{".len();
 
     let mut document = Document::blank();
-    document.body.push(Block::Align(align));
+    document.body.push(Block::Align(align).into());
     let mut session = Session::new(document)?;
     assert_eq!(
         first_align(&session)?.rows[0].cells[0].root.id,
@@ -3612,7 +3317,8 @@ fn backspace_in_empty_fraction_argument_keeps_nonempty_sibling_recoverable()
         return Err("inline source should produce a MathTree".into());
     };
     let mut document = Document::blank();
-    let Some(Block::Paragraph(paragraph)) = document.body.first_mut() else {
+    let Some(Block::Paragraph(paragraph)) = document.body.first_mut().map(std::sync::Arc::make_mut)
+    else {
         return Err("blank document should contain a paragraph".into());
     };
     let paragraph_id = paragraph.id.clone();
@@ -3620,7 +3326,6 @@ fn backspace_in_empty_fraction_argument_keeps_nonempty_sibling_recoverable()
     paragraph.inlines = vec![ParagraphContent::Math(InlineMath {
         id: math_id.clone(),
         math_tree: tree,
-        extra: Default::default(),
     })];
     let mut session = Session::new(document)?;
     session.math_edit = Some(math_edit_for_test(
@@ -3688,7 +3393,7 @@ fn align_enter_inserts_row_break() -> Result<(), Box<dyn std::error::Error>> {
     session.run(Command::InsertText("a&=b".to_owned()))?;
     session.run(Command::EditorKey(EditorKey::Enter))?;
     session.run(Command::InsertText("c&=d".to_owned()))?;
-    let Some(Block::Align(value)) = session.document().body.first() else {
+    let Some(Block::Align(value)) = session.document().body.first().map(AsRef::as_ref) else {
         panic!("expected align block");
     };
     assert_eq!(value.rows.len(), 2);
@@ -3958,8 +3663,8 @@ fn align_backspace_at_nonempty_row_start_is_a_complete_no_op()
     let selection_before = session.selection().clone();
     let visual_affinity_before = session.selection_visual_affinity;
     let generation_before = session.document_generation();
-    let history_state_before = session.history_state_id;
-    let merge_epoch_before = session.history_merge_epoch;
+    let history_state_before = session.history_state_id();
+    let merge_epoch_before = session.history_merge_epoch();
     let can_redo_before = session.can_redo();
 
     let effect = session.run(Command::EditorKey(EditorKey::Backspace))?;
@@ -3971,8 +3676,8 @@ fn align_backspace_at_nonempty_row_start_is_a_complete_no_op()
     assert_eq!(session.selection(), &selection_before);
     assert_eq!(session.selection_visual_affinity, visual_affinity_before);
     assert_eq!(session.document_generation(), generation_before);
-    assert_eq!(session.history_state_id, history_state_before);
-    assert_eq!(session.history_merge_epoch, merge_epoch_before);
+    assert_eq!(session.history_state_id(), history_state_before);
+    assert_eq!(session.history_merge_epoch(), merge_epoch_before);
     assert_eq!(session.can_redo(), can_redo_before);
     session.run(Command::Redo)?;
     assert_eq!(
@@ -3983,7 +3688,7 @@ fn align_backspace_at_nonempty_row_start_is_a_complete_no_op()
 }
 
 #[test]
-fn align_backspace_checks_every_cell_and_refuses_to_drop_row_metadata()
+fn align_backspace_checks_every_cell_and_keeps_opaque_content()
 -> Result<(), Box<dyn std::error::Error>> {
     let mut occupied_row = session_with_text("")?;
     accept(&mut occupied_row, "align")?;
@@ -4028,60 +3733,63 @@ fn align_backspace_checks_every_cell_and_refuses_to_drop_row_metadata()
         "c"
     );
 
-    let mut metadata_row = session_with_text("")?;
-    accept(&mut metadata_row, "align")?;
-    metadata_row.run(Command::InsertText("a".to_owned()))?;
-    metadata_row.run(Command::EditorKey(EditorKey::Enter))?;
-    let Block::Align(align) = std::sync::Arc::make_mut(&mut metadata_row.document)
+    let mut opaque_row = session_with_text("")?;
+    accept(&mut opaque_row, "align")?;
+    opaque_row.run(Command::InsertText("a".to_owned()))?;
+    opaque_row.run(Command::EditorKey(EditorKey::Enter))?;
+    let Block::Align(align) = std::sync::Arc::make_mut(&mut opaque_row.document)
         .body
         .first_mut()
+        .map(std::sync::Arc::make_mut)
         .ok_or(EditError::InvalidPosition)?
     else {
         return Err(EditError::InvalidPosition.into());
     };
-    align.rows[1]
-        .extra
-        .insert("vendorRow".to_owned(), serde_json::Value::Bool(true));
-    let document_before = metadata_row.document().clone();
-    let edit_before = metadata_row.math_edit().cloned();
-    let generation_before = metadata_row.document_generation();
+    align.rows[1].cells[0]
+        .root
+        .content
+        .push(MathContent::Opaque(caret_doc::OpaqueNode {
+            raw: serde_json::json!({"type": "futureMath"}),
+        }));
+    let document_before = opaque_row.document().clone();
+    let edit_before = opaque_row.math_edit().cloned();
+    let generation_before = opaque_row.document_generation();
 
-    assert_eq!(
-        metadata_row.run(Command::EditorKey(EditorKey::Backspace)),
-        Err(EditError::UnsupportedOpaqueContent)
-    );
-    assert_eq!(metadata_row.document(), &document_before);
-    assert_eq!(metadata_row.math_edit(), edit_before.as_ref());
-    assert_eq!(metadata_row.document_generation(), generation_before);
+    let effect = opaque_row.run(Command::EditorKey(EditorKey::Backspace))?;
+    assert!(!effect.document_changed);
+    assert_eq!(opaque_row.document(), &document_before);
+    assert_eq!(opaque_row.math_edit(), edit_before.as_ref());
+    assert_eq!(opaque_row.document_generation(), generation_before);
     Ok(())
 }
 
 #[test]
-fn align_source_row_backspace_preserves_or_atomically_rejects_neighbor_metadata()
+fn align_source_row_backspace_preserves_or_atomically_rejects_neighbor_identity()
 -> Result<(), Box<dyn std::error::Error>> {
     let mut session = session_with_text("")?;
     accept(&mut session, "align")?;
     enter_source_edit(&mut session, Direction::Forward)?;
     session.run(Command::InsertText("a".to_owned()))?;
     session.run(Command::EditorKey(EditorKey::Enter))?;
-    let Block::Align(align) = std::sync::Arc::make_mut(&mut session.document)
+    let Block::Align(align) = session
+        .document()
         .body
-        .first_mut()
+        .first()
+        .map(AsRef::as_ref)
         .ok_or(EditError::InvalidPosition)?
     else {
         return Err(EditError::InvalidPosition.into());
     };
-    let Some(MathContent::Math(node)) = align.rows[0].cells[0].root.content.first_mut() else {
+    let Some(MathContent::Math(node)) = align.rows[0].cells[0].root.content.first() else {
         return Err(EditError::InvalidPosition.into());
     };
-    node.extra
-        .insert("vendorNode".to_owned(), serde_json::Value::Bool(true));
+    let node_id = node.id.clone();
     let document_before = session.document().clone();
     let edit_before = session.math_edit().cloned();
     let selection_before = session.selection().clone();
     let generation_before = session.document_generation();
-    let history_state_before = session.history_state_id;
-    let merge_epoch_before = session.history_merge_epoch;
+    let history_state_before = session.history_state_id();
+    let merge_epoch_before = session.history_merge_epoch();
     let can_redo_before = session.can_redo();
 
     match session.run(Command::EditorKey(EditorKey::Backspace)) {
@@ -4093,10 +3801,7 @@ fn align_source_row_backspace_preserves_or_atomically_rejects_neighbor_metadata(
             else {
                 return Err(EditError::InvalidPosition.into());
             };
-            assert_eq!(
-                node.extra.get("vendorNode"),
-                Some(&serde_json::Value::Bool(true))
-            );
+            assert_eq!(node.id, node_id);
             assert!(
                 !session
                     .math_edit()
@@ -4108,8 +3813,8 @@ fn align_source_row_backspace_preserves_or_atomically_rejects_neighbor_metadata(
             assert_eq!(session.math_edit(), edit_before.as_ref());
             assert_eq!(session.selection(), &selection_before);
             assert_eq!(session.document_generation(), generation_before);
-            assert_eq!(session.history_state_id, history_state_before);
-            assert_eq!(session.history_merge_epoch, merge_epoch_before);
+            assert_eq!(session.history_state_id(), history_state_before);
+            assert_eq!(session.history_merge_epoch(), merge_epoch_before);
             assert_eq!(session.can_redo(), can_redo_before);
         }
         Err(error) => return Err(error.into()),
@@ -4159,9 +3864,9 @@ fn deleting_empty_align_after_a_formula_chain_is_undoable() -> Result<(), Box<dy
 {
     let mut document = caret_doc::Document::blank();
     document.body = vec![
-        Block::Paragraph(caret_doc::Paragraph::empty(NodeId::generate())),
-        display_math_block(false, "a")?,
-        display_math_block(true, "b")?,
+        Block::Paragraph(caret_doc::Paragraph::empty(NodeId::generate())).into(),
+        display_math_block(false, "a")?.into(),
+        display_math_block(true, "b")?.into(),
     ];
     let mut session = Session::new(document)?;
     session.run(Command::EnterMath(Direction::Forward))?;

@@ -1922,8 +1922,10 @@ void ShellDocumentInteractionTest::tableThemeTokensRenderAcrossZoomAndWindowFocu
 }
 
 void ShellDocumentInteractionTest::tablePaintUsesBuiltinThemeColors() {
-    const rust::String catalog = caret::ffi::builtin_theme_catalog();
-    const QByteArray catalog_bytes(catalog.data(), static_cast<qsizetype>(catalog.size()));
+    const caret::ffi::ThemeCatalogResult catalog = caret::ffi::builtin_theme_catalog();
+    QVERIFY(catalog.error_code.empty());
+    const QByteArray catalog_bytes(catalog.json.data(),
+                                   static_cast<qsizetype>(catalog.json.size()));
     const QJsonDocument builtin_catalog = QJsonDocument::fromJson(catalog_bytes);
     QVERIFY(builtin_catalog.isObject());
     const QScopeGuard restore_theme(

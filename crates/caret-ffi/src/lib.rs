@@ -48,7 +48,8 @@ mod generated {
         install_prepared_document, interaction_state_json, layout_snapshot_json,
         mark_document_saved_json, move_structure_json, move_to_visual_line_edge_json,
         move_vertical_caret_json, move_visual_caret_json, new_blank_document_runtime,
-        new_document_write_batch, paste_text_json, place_caret_at_page_json, prepare_document_file,
+        new_document_write_batch, paste_text_json, place_caret_at_page_json,
+        poll_document_layout_frames, prepare_document_file, prepare_document_file_frames,
         prepare_recovery_document, rasterize_page_glyphs, recovery_entries_json,
         recovery_update_deadline_fired, recovery_update_write_finished_with_binding, redo_json,
         selected_text_json, set_document_auto_save_enabled, set_document_recovery_id,
@@ -169,6 +170,25 @@ mod generated {
             error: String,
         }
 
+        struct LayoutSnapshotFrame {
+            data: Vec<u8>,
+        }
+
+        struct PreparedDocumentFrames {
+            ticket: u64,
+            layout_pending: bool,
+            metadata: Vec<u8>,
+            pages: Vec<LayoutSnapshotFrame>,
+            paragraphs: Vec<LayoutSnapshotFrame>,
+            error: String,
+        }
+
+        struct ThemeCatalogResult {
+            json: String,
+            error_code: String,
+            error_message: String,
+        }
+
         struct DocumentSaveRecoveryBinding {
             id: String,
             original_path: String,
@@ -251,12 +271,19 @@ mod generated {
             fn command_line_wire_valid(mode: &str, prefix: &str) -> bool;
             /// 安装进程级崩溃处理器；空目录使用系统临时目录。
             fn install_crash_handler(log_dir: &str) -> Result<String>;
-            fn builtin_theme_catalog() -> String;
+            fn builtin_theme_catalog() -> ThemeCatalogResult;
             /// Rust 分配运行时；C++ 通过 rust::Box 持有并负责析构，句柄有效期随 Box。
             fn new_blank_document_runtime() -> Box<DocumentRuntime>;
             /// 创建由保存 worker 共享持有的 Rust 保存批次。
             fn new_document_write_batch() -> Box<DocumentWriteBatch>;
             /// 后台解析文档、构建 Session 并完成首次布局；返回临时 ticket。
+            fn poll_document_layout_frames(runtime: &mut DocumentRuntime)
+            -> PreparedDocumentFrames;
+            fn prepare_document_file_frames(
+                path: String,
+                expected_session_generation: u64,
+                expected_document_generation: u64,
+            ) -> PreparedDocumentFrames;
             fn prepare_document_file(
                 path: String,
                 expected_session_generation: u64,
@@ -398,7 +425,7 @@ mod generated {
             /// 获取 Rust SettingsService 派生的界面快照。
             fn settings_snapshot(runtime: &mut SettingsRuntime) -> SettingsSnapshot;
             /// 获取当前 SettingsService 中活动主题对应的完整主题目录。
-            fn settings_theme_catalog(runtime: &mut SettingsRuntime) -> String;
+            fn settings_theme_catalog(runtime: &mut SettingsRuntime) -> ThemeCatalogResult;
             /// 返回由 Rust LanguageService 提供的语言标识与原生显示名称。
             fn settings_language_catalog(runtime: &mut SettingsRuntime) -> String;
             /// 返回由 Rust Preferences 校验的窗口尺寸约束。

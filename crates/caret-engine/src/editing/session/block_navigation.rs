@@ -15,6 +15,7 @@ use caret_structure::{
     BlockContainerPath, ContainerStep, DocumentNodeKind, TableCellPath, block_list_by_container,
     find_block_node,
 };
+use std::sync::Arc;
 
 enum BlockVerticalStep {
     Enter,
@@ -45,7 +46,7 @@ impl Session {
             return (location.kind == DocumentNodeKind::Table).then_some(BlockVerticalStep::Enter);
         }
         if let Some(block) = self.block_beside_block(&block_id, direction).ok()? {
-            let entry = self.block_sequence_entry(std::slice::from_ref(block), direction)?;
+            let entry = self.block_entry(block, direction)?;
             return matches!(entry, DocumentRangeEndpoint::BlockEdge { .. })
                 .then_some(BlockVerticalStep::AdjacentBoundary(entry));
         }
@@ -362,7 +363,7 @@ impl Session {
     /// 普通方向移动忽略没有可进入内容的块环境；其他块由结构身份保证可停靠。
     pub(super) fn find_caret_sibling<'a>(
         &self,
-        siblings: &'a [Block],
+        siblings: &'a [Arc<Block>],
         start: usize,
         direction: Direction,
     ) -> Option<(usize, &'a Block)> {
@@ -405,24 +406,30 @@ impl Session {
 
     pub(super) fn block_sequence_entry(
         &self,
-        blocks: &[Block],
+        blocks: &[Arc<Block>],
         direction: Direction,
     ) -> Option<DocumentRangeEndpoint> {
-        let entry = |block: &Block| {
-            if let Block::Environment(environment) = block {
-                return self.environment_entry(environment, direction);
-            }
-            let (_, start, end) = self.block_range_unit(block)?;
-            Some(if direction == Direction::Forward {
-                start
-            } else {
-                end
-            })
-        };
         match direction {
-            Direction::Forward => blocks.iter().find_map(entry),
-            Direction::Backward => blocks.iter().rev().find_map(entry),
+            Direction::Forward => blocks
+                .iter()
+                .find_map(|block| self.block_entry(block, direction)),
+            Direction::Backward => blocks
+                .iter()
+                .rev()
+                .find_map(|block| self.block_entry(block, direction)),
         }
+    }
+
+    fn block_entry(&self, block: &Block, direction: Direction) -> Option<DocumentRangeEndpoint> {
+        if let Block::Environment(environment) = block {
+            return self.environment_entry(environment, direction);
+        }
+        let (_, start, end) = self.block_range_unit(block)?;
+        Some(if direction == Direction::Forward {
+            start
+        } else {
+            end
+        })
     }
 
     fn block_beside_block(
@@ -470,7 +477,7 @@ impl Session {
 
 /// 查找同级序列中最近的可导航块；显式分页与未知块不产生键盘停靠点。
 pub(super) fn find_navigable_sibling(
-    siblings: &[Block],
+    siblings: &[Arc<Block>],
     start: usize,
     direction: Direction,
     mut has_entry: impl FnMut(&Block) -> bool,
@@ -498,7 +505,7 @@ fn opposite(direction: Direction) -> Direction {
 
 /// 在块树中查找块 ID，返回真实容器路径与同级下标；环境与表格单元格统一寻址。
 pub(super) fn find_block_container_path(
-    blocks: &[Block],
+    blocks: &[Arc<Block>],
     id: &NodeId,
 ) -> Option<(BlockContainerPath, usize)> {
     let location = caret_structure::find_block_node(blocks, id)?;
@@ -510,9 +517,11 @@ pub(super) fn find_block_container_path(
     Some((location.container, location.sibling_index?))
 }
 
-pub(super) fn find_block_by_id<'a>(blocks: &'a [Block], id: &NodeId) -> Option<&'a Block> {
+pub(super) fn find_block_by_id<'a>(blocks: &'a [Arc<Block>], id: &NodeId) -> Option<&'a Block> {
     let (container, index) = find_block_container_path(blocks, id)?;
-    caret_structure::block_list_by_container(blocks, &container)?.get(index)
+    caret_structure::block_list_by_container(blocks, &container)?
+        .get(index)
+        .map(Arc::as_ref)
 }
 
 pub(super) fn block_identity(block: &Block) -> Option<(&NodeId, DocumentNodeKind)> {

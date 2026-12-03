@@ -20,9 +20,7 @@ fn paragraph_with_text(text: &str) -> Paragraph {
             text: text.to_owned(),
             language: None,
             props: BTreeMap::new(),
-            extra: BTreeMap::new(),
         }],
-        extra: Default::default(),
     }));
     paragraph
 }
@@ -38,11 +36,8 @@ fn math_tree(text: &str) -> MathTree {
                 text: Some(text.to_owned()),
                 attributes: BTreeMap::new(),
                 children: Vec::new(),
-                extra: BTreeMap::new(),
             })],
-            extra: BTreeMap::new(),
         },
-        extra: BTreeMap::new(),
     }
 }
 
@@ -50,7 +45,6 @@ fn equation(text: &str) -> Block {
     Block::Equation(Equation {
         id: NodeId::generate(),
         math_tree: math_tree(text),
-        extra: BTreeMap::new(),
     })
 }
 
@@ -64,22 +58,23 @@ fn align_with_cells(texts: &[&str]) -> Block {
         rows: vec![MathAlignRow {
             id: NodeId::generate(),
             cells: texts.iter().map(|text| math_tree(text)).collect(),
-            extra: BTreeMap::new(),
         }],
-        extra: BTreeMap::new(),
     })
 }
 
-fn section(title: &str, children: Vec<Block>) -> Block {
+fn section<I, B>(title: &str, children: I) -> Block
+where
+    I: IntoIterator<Item = B>,
+    B: Into<std::sync::Arc<Block>>,
+{
     Block::Environment(BlockEnvironment {
         id: NodeId::generate(),
         kind: BlockEnvironmentKind::Section,
         definition_id: None,
         props: BTreeMap::new(),
         title: Some(paragraph_with_text(title)),
-        children,
+        children: children.into_iter().map(Into::into).collect(),
         alignment: None,
-        extra: BTreeMap::new(),
     })
 }
 
@@ -196,9 +191,13 @@ fn paragraph_end(paragraph: &Paragraph) -> Pos {
     }
 }
 
-fn session_with_body(body: Vec<Block>, caret: Pos) -> Session {
+fn session_with_body<I, B>(body: I, caret: Pos) -> Session
+where
+    I: IntoIterator<Item = B>,
+    B: Into<std::sync::Arc<Block>>,
+{
     let mut session = Session::new(Document {
-        body,
+        body: body.into_iter().map(Into::into).collect(),
         ..Document::blank()
     })
     .unwrap_or_else(|error| panic!("session creation failed: {error}"));
@@ -923,14 +922,13 @@ fn object_only_structure_range_keeps_ordered_text_bounds() -> Result<(), Box<dyn
         title: None,
         children: Vec::new(),
         alignment: None,
-        extra: BTreeMap::new(),
     });
     let custom_id = environment_id(&custom);
     let mut document = Document::blank();
     document.body = vec![
-        Block::Paragraph(before.clone()),
-        custom,
-        Block::Paragraph(after.clone()),
+        Block::Paragraph(before.clone()).into(),
+        custom.into(),
+        Block::Paragraph(after.clone()).into(),
     ];
     let mut session = Session::new(document)?;
     session.select_block_environment(custom_id.clone())?;
@@ -1032,7 +1030,7 @@ fn paragraph_text_of(session: &Session, paragraph_id: &NodeId) -> Option<String>
         .document()
         .body
         .iter()
-        .find_map(|block| match block {
+        .find_map(|block| match &**block {
             Block::Paragraph(paragraph) if &paragraph.id == paragraph_id => {
                 let mut text = String::new();
                 for inline in &paragraph.inlines {
@@ -1075,7 +1073,7 @@ fn shift_right_from_selected_equation_clears_hidden_range_and_keeps_typing_live(
         .document()
         .body
         .iter()
-        .find_map(|block| match block {
+        .find_map(|block| match &**block {
             Block::Equation(equation) => Some(equation.id.clone()),
             _ => None,
         })
@@ -1107,11 +1105,9 @@ fn shift_right_from_selected_equation_clears_hidden_range_and_keeps_typing_live(
     assert!(session.structure_selection_range().is_none());
     assert_eq!(session.document().body.len(), 4);
     assert!(
-        session
-            .document()
-            .body
-            .iter()
-            .any(|block| matches!(block, Block::Equation(equation) if equation.id == equation_id))
+        session.document().body.iter().any(
+            |block| matches!(&**block, Block::Equation(equation) if equation.id == equation_id)
+        )
     );
     assert_eq!(
         paragraph_text_of(&session, &session.selection().focus.paragraph_id).as_deref(),
@@ -1125,15 +1121,13 @@ fn shift_right_from_selected_equation_clears_hidden_range_and_keeps_typing_live(
     assert!(!session.has_structure_selection());
     assert!(session.structure_selection_range().is_none());
     assert!(!session.document().body.iter().any(|block| {
-        matches!(block, Block::Paragraph(paragraph)
+        matches!(&**block, Block::Paragraph(paragraph)
             if paragraph_text_of(&session, &paragraph.id).as_deref() == Some("X"))
     }));
     assert!(
-        session
-            .document()
-            .body
-            .iter()
-            .any(|block| matches!(block, Block::Equation(equation) if equation.id == equation_id))
+        session.document().body.iter().any(
+            |block| matches!(&**block, Block::Equation(equation) if equation.id == equation_id)
+        )
     );
 }
 
@@ -1169,7 +1163,7 @@ fn backspace_after_cleared_hidden_range_matches_plain_caret_rules() {
             .document()
             .body
             .iter()
-            .filter(|block| matches!(block, Block::Equation(_)))
+            .filter(|block| matches!(&***block, Block::Equation(_)))
             .count(),
         1
     );
@@ -1231,11 +1225,9 @@ fn ime_commit_replaces_selected_equation_as_one_transaction() {
     assert!(session.selected_atomic_blocks().is_empty());
     assert_eq!(session.document_generation(), generation_before + 1);
     assert!(
-        !session
-            .document()
-            .body
-            .iter()
-            .any(|block| matches!(block, Block::Equation(equation) if equation.id == equation_id))
+        !session.document().body.iter().any(
+            |block| matches!(&**block, Block::Equation(equation) if equation.id == equation_id)
+        )
     );
     assert!(session.can_undo());
 

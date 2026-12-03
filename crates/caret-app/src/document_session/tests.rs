@@ -36,7 +36,6 @@ fn document_session_can_be_moved_between_worker_and_gui_threads() {
     assert_send::<DocumentSessionService>();
 }
 
-#[cfg_attr(miri, ignore = "Miri 不支持文档视图初始化调用的系统字体 FFI")]
 #[test]
 fn failed_open_preserves_the_active_session_and_save_snapshot() -> Result<(), String> {
     let mut service = DocumentSessionService::new_blank()?;
@@ -66,7 +65,6 @@ fn failed_open_preserves_the_active_session_and_save_snapshot() -> Result<(), St
     Ok(())
 }
 
-#[cfg_attr(miri, ignore = "Miri 不支持文档视图初始化调用的系统字体 FFI")]
 #[test]
 fn rejected_snapshot_does_not_split_the_next_typing_undo_group() -> Result<(), String> {
     let mut service = DocumentSessionService::new_blank()?;
@@ -87,7 +85,7 @@ fn rejected_snapshot_does_not_split_the_next_typing_undo_group() -> Result<(), S
         document
             .body
             .iter()
-            .find_map(|block| match block {
+            .find_map(|block| match &**block {
                 Block::Paragraph(paragraph) => Some(
                     paragraph
                         .inlines
@@ -126,7 +124,6 @@ fn rejected_snapshot_does_not_split_the_next_typing_undo_group() -> Result<(), S
     Ok(())
 }
 
-#[cfg_attr(miri, ignore = "Miri 不支持文档视图初始化调用的系统字体 FFI")]
 #[test]
 fn unsupported_required_feature_cannot_replace_the_current_session() -> Result<(), String> {
     let mut service = DocumentSessionService::new_blank()?;
@@ -148,7 +145,6 @@ fn unsupported_required_feature_cannot_replace_the_current_session() -> Result<(
     Ok(())
 }
 
-#[cfg_attr(miri, ignore = "Miri 不支持文档视图初始化调用的系统字体 FFI")]
 #[test]
 fn math_carriers_open_save_and_reopen_through_document_session_and_disk() -> Result<(), String> {
     let mut service = DocumentSessionService::new_blank()?;
@@ -283,7 +279,6 @@ fn math_carriers_open_save_and_reopen_through_document_session_and_disk() -> Res
     Ok(())
 }
 
-#[cfg_attr(miri, ignore = "Miri 不支持文档视图初始化调用的系统字体 FFI")]
 #[test]
 fn failed_math_edit_save_preserves_file_session_and_retries_cleanly() -> Result<(), String> {
     let mut service = DocumentSessionService::new_blank()?;
@@ -369,7 +364,6 @@ fn failed_math_edit_save_preserves_file_session_and_retries_cleanly() -> Result<
     Ok(())
 }
 
-#[cfg_attr(miri, ignore = "Miri 不支持文档视图初始化调用的系统字体 FFI")]
 #[test]
 fn prepared_open_rejects_a_document_edited_while_it_was_loading() -> Result<(), String> {
     let mut service = DocumentSessionService::new_blank()?;
@@ -403,7 +397,6 @@ fn prepared_open_rejects_a_document_edited_while_it_was_loading() -> Result<(), 
     Ok(())
 }
 
-#[cfg_attr(miri, ignore = "Miri 不支持文档视图初始化调用的系统字体 FFI")]
 #[test]
 fn late_save_completion_cannot_move_the_saved_revision_backwards() -> Result<(), String> {
     let mut service = DocumentSessionService::new_blank()?;
@@ -438,7 +431,6 @@ fn late_save_completion_cannot_move_the_saved_revision_backwards() -> Result<(),
     Ok(())
 }
 
-#[cfg_attr(miri, ignore = "Miri 不支持文档视图初始化调用的系统字体 FFI")]
 #[test]
 fn revision_epoch_resets_saved_generation_and_accepts_zero_revision_save() -> Result<(), String> {
     let mut service = DocumentSessionService::new_blank()?;
@@ -486,7 +478,6 @@ fn revision_epoch_resets_saved_generation_and_accepts_zero_revision_save() -> Re
     Ok(())
 }
 
-#[cfg_attr(miri, ignore = "Miri 不支持文档视图初始化调用的系统字体 FFI")]
 #[test]
 fn exhausted_session_epoch_still_resets_saved_generation_baseline() -> Result<(), String> {
     let mut service = DocumentSessionService::new_blank()?;
@@ -508,7 +499,6 @@ fn exhausted_session_epoch_still_resets_saved_generation_baseline() -> Result<()
     Ok(())
 }
 
-#[cfg_attr(miri, ignore = "Miri 不支持文档视图初始化调用的系统字体 FFI")]
 #[test]
 fn save_completion_from_a_future_revision_epoch_is_rejected() -> Result<(), String> {
     let mut service = DocumentSessionService::new_blank()?;
@@ -526,7 +516,6 @@ fn save_completion_from_a_future_revision_epoch_is_rejected() -> Result<(), Stri
     Ok(())
 }
 
-#[cfg_attr(miri, ignore = "Miri 不支持文档视图初始化调用的系统字体 FFI")]
 #[test]
 fn save_completion_only_marks_the_captured_revision_saved() -> Result<(), String> {
     let mut service = DocumentSessionService::new_blank()?;
@@ -553,7 +542,6 @@ fn save_completion_only_marks_the_captured_revision_saved() -> Result<(), String
     Ok(())
 }
 
-#[cfg_attr(miri, ignore = "Miri 不支持文档视图初始化调用的系统字体 FFI")]
 #[test]
 fn undo_to_saved_history_state_restores_saved_status_and_redo_marks_edited() -> Result<(), String> {
     let mut service = DocumentSessionService::new_blank()?;
@@ -588,7 +576,6 @@ fn undo_to_saved_history_state_restores_saved_status_and_redo_marks_edited() -> 
     Ok(())
 }
 
-#[cfg_attr(miri, ignore = "Miri 不支持文档视图初始化调用的系统字体 FFI")]
 #[test]
 fn pending_formatting_does_not_mark_saved_document_dirty() -> Result<(), String> {
     let mut service = DocumentSessionService::new_blank()?;
@@ -623,7 +610,6 @@ fn pending_formatting_does_not_mark_saved_document_dirty() -> Result<(), String>
     Ok(())
 }
 
-#[cfg_attr(miri, ignore = "Miri 不支持文档视图初始化调用的系统字体 FFI")]
 #[test]
 fn tree_native_math_text_is_dirty_without_a_source_draft() -> Result<(), String> {
     let mut service = DocumentSessionService::new_blank()?;
@@ -654,7 +640,6 @@ fn tree_native_math_text_is_dirty_without_a_source_draft() -> Result<(), String>
     Ok(())
 }
 
-#[cfg_attr(miri, ignore = "Miri 不支持文档视图初始化调用的系统字体 FFI")]
 #[test]
 fn prepared_open_replaces_tree_native_math_edit_without_a_source_draft() -> Result<(), String> {
     let mut service = DocumentSessionService::new_blank()?;
@@ -679,7 +664,6 @@ fn prepared_open_replaces_tree_native_math_edit_without_a_source_draft() -> Resu
     Ok(())
 }
 
-#[cfg_attr(miri, ignore = "Miri 不支持文档视图初始化调用的系统字体 FFI")]
 #[test]
 fn delayed_save_completion_from_replaced_session_is_ignored() -> Result<(), String> {
     let mut service = DocumentSessionService::new_blank()?;
@@ -702,7 +686,6 @@ fn delayed_save_completion_from_replaced_session_is_ignored() -> Result<(), Stri
     Ok(())
 }
 
-#[cfg_attr(miri, ignore = "Miri 不支持文档视图初始化调用的系统字体 FFI")]
 #[test]
 fn unknown_envelope_fields_do_not_replace_the_edited_session() -> Result<(), String> {
     let mut service = DocumentSessionService::new_blank()?;
@@ -724,7 +707,6 @@ fn unknown_envelope_fields_do_not_replace_the_edited_session() -> Result<(), Str
     Ok(())
 }
 
-#[cfg_attr(miri, ignore = "Miri 不支持文档视图初始化调用的系统字体 FFI")]
 #[test]
 fn edit_save_reopen_preserves_style_maps_named_styles_and_media() -> Result<(), String> {
     let file = CdocFile::new(caret_doc::Document::blank()).map_err(|error| error.to_string())?;
@@ -785,7 +767,6 @@ fn edit_save_reopen_preserves_style_maps_named_styles_and_media() -> Result<(), 
     Ok(())
 }
 
-#[cfg_attr(miri, ignore = "Miri 不支持文档视图初始化调用的系统字体 FFI")]
 #[test]
 fn recovery_session_stays_dirty_and_retains_its_original_recovery_binding() -> Result<(), String> {
     let file = CdocFile::new(caret_doc::Document::blank()).map_err(|error| error.to_string())?;
@@ -823,5 +804,42 @@ fn recovery_session_stays_dirty_and_retains_its_original_recovery_binding() -> R
         Some("baseline")
     );
     assert!(service.is_dirty());
+    Ok(())
+}
+
+// 独立 CBOR 解码器在 aarch64 使用 Miri 不支持的半精度内联汇编。
+#[cfg(not(miri))]
+#[test]
+fn binary_open_frames_round_trip_the_complete_layout_in_document_order()
+-> Result<(), Box<dyn std::error::Error>> {
+    let mut document = caret_doc::Document::blank();
+    for _ in 0..140 {
+        document.body.push(
+            caret_doc::Block::Paragraph(caret_doc::Paragraph::empty(caret_doc::NodeId::generate()))
+                .into(),
+        );
+    }
+    let mut view = crate::document_view::DocumentViewRuntime::from_document(document)?;
+    let expected = view.layout_snapshot_value(None)?;
+    let frames = super::PreparedLayoutFrames::from_layout(expected.clone())?;
+    let mut metadata: serde_json::Value = ciborium::de::from_reader(frames.metadata.as_slice())?;
+    assert!(metadata.get("pages").is_none());
+    assert!(metadata.get("paragraphs").is_none());
+    assert!(frames.pages.len() > 1);
+    assert_eq!(frames.paragraph_batches.len(), 2);
+
+    let pages = frames
+        .pages
+        .iter()
+        .map(|frame| ciborium::de::from_reader(frame.as_slice()))
+        .collect::<Result<Vec<serde_json::Value>, _>>()?;
+    let mut paragraphs = Vec::new();
+    for frame in &frames.paragraph_batches {
+        let batch: Vec<serde_json::Value> = ciborium::de::from_reader(frame.as_slice())?;
+        paragraphs.extend(batch);
+    }
+    metadata["pages"] = serde_json::Value::Array(pages);
+    metadata["paragraphs"] = serde_json::Value::Array(paragraphs);
+    assert_eq!(metadata, expected);
     Ok(())
 }

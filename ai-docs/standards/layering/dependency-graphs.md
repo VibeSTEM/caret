@@ -44,7 +44,7 @@ flowchart TB
   ffi --> app
   ffi --> foundation
   app --> engine
-  app --> dslcore
+  app -. "build/dev" .-> dslcore
   app --> fontroles
   app --> doc
   app --> foundation

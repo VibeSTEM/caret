@@ -63,8 +63,7 @@ fn math_fragment_projection_keeps_content_origin_and_serializes_page_margins()
     let session = Session::new(Document::blank())?;
     let mut runtime = DocumentLayoutRuntime::new_system()?;
     let mut snapshot = runtime.layout_session(&session)?;
-    let page = snapshot
-        .pages
+    let page = std::sync::Arc::make_mut(&mut snapshot.pages)
         .first_mut()
         .ok_or("layout should have a page")?;
     page.margin_left_pt = 47.0;

@@ -27,7 +27,7 @@ Caret 是轻量的所见即所得结构化编辑器，用 Rust 实现领域规�
 - [read-fonts / skrifa](https://github.com/googlefonts/fontations)（MIT / Apache-2.0）：OpenType MATH 表与字形度量读取。
 - [Parley / Fontique](https://github.com/linebender/parley)（Apache-2.0 / MIT）：段落塑形、换行与系统字体发现。
 - [HarfRust](https://github.com/harfbuzz/harfrust)（MIT）：Parley 使用的 OpenType 塑形引擎。
-- [swash](https://github.com/dfrg/swash)（Apache-2.0 / MIT）：字形轮廓与栅格化。
+- [Zeno](https://github.com/dfrg/zeno) 与 [Glifo / Vello CPU](https://github.com/linebender/vello)（Apache-2.0 / MIT）负责轮廓、彩色与位图字形栅格化。
 - [ICU4X](https://github.com/unicode-org/icu4x)（Unicode-3.0）：`icu_segmenter`、`icu_properties`，用于断行与 Unicode 属性。
 - [unicode-segmentation](https://github.com/unicode-rs/unicode-segmentation)（MIT / Apache-2.0）：字素簇边界。
 - [undo](https://github.com/evenorog/undo)（MIT / Apache-2.0）：撤销/重做历史。
@@ -36,4 +36,4 @@ Caret 是轻量的所见即所得结构化编辑器，用 Rust 实现领域规�
 - [cxx](https://github.com/dtolnay/cxx)（MIT / Apache-2.0）：Rust 与 C++ 之间的安全绑定。
 - [serde](https://github.com/serde-rs/serde) / [serde_json](https://github.com/serde-rs/json)（MIT / Apache-2.0）：`.cdoc` 与数据交换的序列化。
 - [pest](https://github.com/pest-parser/pest)（MIT / Apache-2.0）与 [quick-xml](https://github.com/tafia/quick-xml)（MIT）：主题 DSL 与 XML 解析。
-- [sha2](https://github.com/RustCrypto/hashes)、[base64](https://github.com/marshallpierce/rust-base64)、[fs4](https://github.com/al8n/fs4)（MIT / Apache-2.0）：内容哈希、媒体编码与文件锁。
+- [sha2](https://github.com/RustCrypto/hashes) 与 [base64](https://github.com/marshallpierce/rust-base64)（MIT / Apache-2.0）：内容哈希与媒体编码。

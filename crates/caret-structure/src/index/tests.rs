@@ -19,7 +19,6 @@ fn paragraph(text: &str, level: Option<u64>) -> Paragraph {
         text: text.to_owned(),
         language: None,
         props: BTreeMap::new(),
-        extra: BTreeMap::new(),
     }));
     if let Some(level) = level {
         paragraph
@@ -37,11 +36,8 @@ fn empty_inline_math(id: NodeId) -> ParagraphContent {
             root: MathFlow {
                 id: NodeId::generate(),
                 content: Vec::new(),
-                extra: BTreeMap::new(),
             },
-            extra: BTreeMap::new(),
         },
-        extra: BTreeMap::new(),
     })
 }
 
@@ -52,25 +48,29 @@ fn nested_environment_stack_is_stable_id_ordered() {
     let custom_id = NodeId::generate();
     let text = paragraph("inside", None);
     let text_id = text.id.clone();
-    document.body = vec![Block::Environment(BlockEnvironment {
-        id: section_id.clone(),
-        kind: BlockEnvironmentKind::Section,
-        definition_id: None,
-        props: BTreeMap::new(),
-        title: None,
-        children: vec![Block::Environment(BlockEnvironment {
-            id: custom_id.clone(),
-            kind: BlockEnvironmentKind::Custom,
+    document.body = vec![
+        Block::Environment(BlockEnvironment {
+            id: section_id.clone(),
+            kind: BlockEnvironmentKind::Section,
             definition_id: None,
             props: BTreeMap::new(),
             title: None,
-            children: vec![Block::Paragraph(text)],
+            children: vec![
+                Block::Environment(BlockEnvironment {
+                    id: custom_id.clone(),
+                    kind: BlockEnvironmentKind::Custom,
+                    definition_id: None,
+                    props: BTreeMap::new(),
+                    title: None,
+                    children: vec![Block::Paragraph(text).into()],
+                    alignment: None,
+                })
+                .into(),
+            ],
             alignment: None,
-            extra: BTreeMap::new(),
-        })],
-        alignment: None,
-        extra: BTreeMap::new(),
-    })];
+        })
+        .into(),
+    ];
 
     let index = StructureIndex::build(&document);
     let stack = index.at(&StructurePosition {
@@ -101,6 +101,7 @@ fn heading_scope_ends_before_next_same_or_higher_heading() {
     document.body = [first, child, body, second]
         .into_iter()
         .map(Block::Paragraph)
+        .map(std::sync::Arc::new)
         .collect();
 
     let index = StructureIndex::build(&document);
@@ -128,17 +129,17 @@ fn structure_stack_orders_heading_and_nested_environment_by_document_tree() {
     let child = paragraph("child", None);
     let child_id = child.id.clone();
     document.body = vec![
-        Block::Paragraph(heading),
+        Block::Paragraph(heading).into(),
         Block::Environment(BlockEnvironment {
             id: nested_id.clone(),
             kind: BlockEnvironmentKind::Custom,
             definition_id: None,
             props: BTreeMap::new(),
             title: None,
-            children: vec![Block::Paragraph(child)],
+            children: vec![Block::Paragraph(child).into()],
             alignment: None,
-            extra: BTreeMap::new(),
-        }),
+        })
+        .into(),
     ];
 
     let index = StructureIndex::build(&document);
@@ -159,16 +160,18 @@ fn environment_title_is_a_navigation_paragraph_owned_by_its_environment() {
     let environment_id = NodeId::generate();
     let title = paragraph("title", None);
     let title_id = title.id.clone();
-    document.body = vec![Block::Environment(BlockEnvironment {
-        id: environment_id.clone(),
-        kind: BlockEnvironmentKind::Section,
-        definition_id: None,
-        props: BTreeMap::new(),
-        title: Some(title),
-        children: vec![Block::Paragraph(paragraph("body", None))],
-        alignment: None,
-        extra: BTreeMap::new(),
-    })];
+    document.body = vec![
+        Block::Environment(BlockEnvironment {
+            id: environment_id.clone(),
+            kind: BlockEnvironmentKind::Section,
+            definition_id: None,
+            props: BTreeMap::new(),
+            title: Some(title),
+            children: vec![Block::Paragraph(paragraph("body", None)).into()],
+            alignment: None,
+        })
+        .into(),
+    ];
 
     let index = StructureIndex::build(&document);
     assert_eq!(index.title_environment_id(&title_id), Some(&environment_id));
@@ -201,10 +204,11 @@ fn physical_locations_keep_real_slots_and_order_titles_before_children() {
             props: BTreeMap::new(),
             title: Some(title),
             children: vec![
-                Block::ExplicitBreak(caret_doc::ExplicitBreak::default()),
+                Block::ExplicitBreak(caret_doc::ExplicitBreak::default()).into(),
                 Block::Opaque(caret_doc::OpaqueNode {
                     raw: serde_json::json!({"type": "future"}),
-                }),
+                })
+                .into(),
                 Block::Equation(caret_doc::Equation {
                     id: equation_id.clone(),
                     math_tree: caret_doc::MathTree {
@@ -212,18 +216,16 @@ fn physical_locations_keep_real_slots_and_order_titles_before_children() {
                         root: caret_doc::MathFlow {
                             id: NodeId::generate(),
                             content: Vec::new(),
-                            extra: BTreeMap::new(),
                         },
-                        extra: BTreeMap::new(),
                     },
-                    extra: BTreeMap::new(),
-                }),
-                Block::Paragraph(child),
+                })
+                .into(),
+                Block::Paragraph(child).into(),
             ],
             alignment: None,
-            extra: BTreeMap::new(),
-        }),
-        Block::Paragraph(after),
+        })
+        .into(),
+        Block::Paragraph(after).into(),
     ];
 
     let Some(title_location) = find_document_node(&document, &title_id) else {
@@ -299,13 +301,9 @@ fn physical_node_edges_order_nested_content_and_share_adjacent_gaps() {
                 root: MathFlow {
                     id: NodeId::generate(),
                     content: Vec::new(),
-                    extra: BTreeMap::new(),
                 },
-                extra: BTreeMap::new(),
             },
-            extra: BTreeMap::new(),
         })],
-        extra: BTreeMap::new(),
     })];
     let title_id = title.id.clone();
     let child = paragraph("child", None);
@@ -319,11 +317,11 @@ fn physical_node_edges_order_nested_content_and_share_adjacent_gaps() {
             definition_id: None,
             props: BTreeMap::new(),
             title: Some(title),
-            children: vec![Block::Paragraph(child)],
+            children: vec![Block::Paragraph(child).into()],
             alignment: None,
-            extra: BTreeMap::new(),
-        }),
-        Block::Paragraph(next),
+        })
+        .into(),
+        Block::Paragraph(next).into(),
     ];
 
     assert_eq!(
@@ -416,7 +414,7 @@ fn inline_node_edges_preserve_gaps_around_unidentified_content() {
         ..Paragraph::empty(NodeId::generate())
     };
     let document = Document {
-        body: vec![Block::Paragraph(paragraph)],
+        body: vec![Block::Paragraph(paragraph).into()],
         ..Document::blank()
     };
 
@@ -457,28 +455,30 @@ fn semantic_stack_can_be_resolved_from_a_block_without_paragraph_anchor() {
     let mut document = Document::blank();
     let section_id = NodeId::generate();
     let equation_id = NodeId::generate();
-    document.body = vec![Block::Environment(BlockEnvironment {
-        id: section_id.clone(),
-        kind: BlockEnvironmentKind::Section,
-        definition_id: None,
-        props: BTreeMap::new(),
-        title: None,
-        children: vec![Block::Equation(caret_doc::Equation {
-            id: equation_id.clone(),
-            math_tree: caret_doc::MathTree {
-                schema_version: caret_doc::MATH_TREE_SCHEMA_VERSION,
-                root: caret_doc::MathFlow {
-                    id: NodeId::generate(),
-                    content: Vec::new(),
-                    extra: BTreeMap::new(),
-                },
-                extra: BTreeMap::new(),
-            },
-            extra: BTreeMap::new(),
-        })],
-        alignment: None,
-        extra: BTreeMap::new(),
-    })];
+    document.body = vec![
+        Block::Environment(BlockEnvironment {
+            id: section_id.clone(),
+            kind: BlockEnvironmentKind::Section,
+            definition_id: None,
+            props: BTreeMap::new(),
+            title: None,
+            children: vec![
+                Block::Equation(caret_doc::Equation {
+                    id: equation_id.clone(),
+                    math_tree: caret_doc::MathTree {
+                        schema_version: caret_doc::MATH_TREE_SCHEMA_VERSION,
+                        root: caret_doc::MathFlow {
+                            id: NodeId::generate(),
+                            content: Vec::new(),
+                        },
+                    },
+                })
+                .into(),
+            ],
+            alignment: None,
+        })
+        .into(),
+    ];
 
     let index = StructureIndex::build(&document);
     let ids = index
@@ -508,20 +508,19 @@ fn inline_math_and_format_environments_share_the_paragraph_order() {
                     root: MathFlow {
                         id: NodeId::generate(),
                         content: Vec::new(),
-                        extra: BTreeMap::new(),
                     },
-                    extra: BTreeMap::new(),
                 },
-                extra: BTreeMap::new(),
             })],
-            extra: BTreeMap::new(),
         })],
         ..Paragraph::empty(paragraph_id.clone())
     };
     let after = paragraph("after", None);
     let after_id = after.id.clone();
     let document = Document {
-        body: vec![Block::Paragraph(inline_paragraph), Block::Paragraph(after)],
+        body: vec![
+            Block::Paragraph(inline_paragraph).into(),
+            Block::Paragraph(after).into(),
+        ],
         ..Document::blank()
     };
 
@@ -579,7 +578,7 @@ fn equation_and_align_blocks_are_indexed_without_navigation_stops() {
     let mut document = Document::blank();
     let before = paragraph("before", None);
     let after = paragraph("after", None);
-    let blocks: Vec<Block> = serde_json::from_value(serde_json::json!([
+    let blocks: Vec<std::sync::Arc<Block>> = serde_json::from_value(serde_json::json!([
         {"type": "equation", "id": "eq", "mathTree": {
             "schemaVersion": caret_doc::MATH_TREE_SCHEMA_VERSION,
             "root": {"id": "eq-root", "content": [
@@ -589,9 +588,9 @@ fn equation_and_align_blocks_are_indexed_without_navigation_stops() {
         {"type": "align", "id": "al", "rows": []}
     ]))
     .unwrap_or_else(|error| panic!("math blocks should decode: {error}"));
-    document.body = vec![Block::Paragraph(before.clone())];
+    document.body = vec![Block::Paragraph(before.clone()).into()];
     document.body.extend(blocks);
-    document.body.push(Block::Paragraph(after.clone()));
+    document.body.push(Block::Paragraph(after.clone()).into());
     document
         .validate()
         .unwrap_or_else(|error| panic!("fixture should satisfy document invariants: {error}"));
@@ -618,40 +617,47 @@ fn environment_parent_paths_share_read_and_write_block_list_resolution() {
     let outer_id = NodeId::generate();
     let inner_id = NodeId::generate();
     let paragraph_id = NodeId::generate();
-    let blocks = vec![Block::Environment(BlockEnvironment {
-        id: outer_id.clone(),
-        kind: BlockEnvironmentKind::Section,
-        definition_id: None,
-        props: BTreeMap::new(),
-        title: None,
-        children: vec![Block::Environment(BlockEnvironment {
-            id: inner_id.clone(),
+    let blocks = vec![
+        Block::Environment(BlockEnvironment {
+            id: outer_id.clone(),
             kind: BlockEnvironmentKind::Section,
             definition_id: None,
             props: BTreeMap::new(),
             title: None,
-            children: vec![Block::Paragraph(Paragraph::empty(paragraph_id.clone()))],
+            children: vec![
+                Block::Environment(BlockEnvironment {
+                    id: inner_id.clone(),
+                    kind: BlockEnvironmentKind::Section,
+                    definition_id: None,
+                    props: BTreeMap::new(),
+                    title: None,
+                    children: vec![Block::Paragraph(Paragraph::empty(paragraph_id.clone())).into()],
+                    alignment: None,
+                })
+                .into(),
+            ],
             alignment: None,
-            extra: BTreeMap::new(),
-        })],
-        alignment: None,
-        extra: BTreeMap::new(),
-    })];
+        })
+        .into(),
+    ];
     assert_eq!(
         block_list_by_environment_ids(&blocks, &[]),
         Some(blocks.as_slice())
     );
     let nested = block_list_by_environment_ids(&blocks, &[outer_id.clone(), inner_id.clone()])
         .unwrap_or_else(|| panic!("nested environment path should resolve"));
-    assert!(matches!(nested, [Block::Paragraph(paragraph)] if paragraph.id == paragraph_id));
+    assert!(
+        matches!(nested, [block] if matches!(block.as_ref(), Block::Paragraph(paragraph) if paragraph.id == paragraph_id))
+    );
 
     let mut edited = blocks.clone();
     let nested =
         block_list_by_environment_ids_mut(&mut edited, &[outer_id.clone(), inner_id.clone()])
             .unwrap_or_else(|| panic!("mutable nested environment path should resolve"));
-    nested.push(Block::Paragraph(Paragraph::empty(NodeId::generate())));
+    nested.push(Block::Paragraph(Paragraph::empty(NodeId::generate())).into());
     assert_eq!(
-        block_list_by_environment_ids(&edited, &[outer_id, inner_id]).map(<[Block]>::len),
+        block_list_by_environment_ids(&edited, &[outer_id, inner_id])
+            .map(<[std::sync::Arc<Block>]>::len),
         Some(2)
     );
     assert_eq!(blocks.len(), 1);
@@ -667,15 +673,14 @@ fn environment_parent_paths_reject_wrong_missing_and_ambiguous_ids() {
         title: None,
         children: Vec::new(),
         alignment: None,
-        extra: BTreeMap::new(),
     };
     let paragraph = Paragraph::empty(NodeId::generate());
     let wrong_kind_id = paragraph.id.clone();
     let environment_id = environment.id.clone();
     let missing_id = NodeId::generate();
     let blocks = vec![
-        Block::Environment(environment.clone()),
-        Block::Paragraph(paragraph),
+        Block::Environment(environment.clone()).into(),
+        Block::Paragraph(paragraph).into(),
     ];
     assert!(block_list_by_environment_ids(&blocks, &[wrong_kind_id]).is_none());
     assert!(block_list_by_environment_ids(&blocks, &[missing_id]).is_none());
@@ -685,8 +690,8 @@ fn environment_parent_paths_reject_wrong_missing_and_ambiguous_ids() {
     );
 
     let duplicate_blocks = vec![
-        Block::Environment(environment.clone()),
-        Block::Environment(environment),
+        Block::Environment(environment.clone()).into(),
+        Block::Environment(environment).into(),
     ];
     assert!(
         block_list_by_environment_ids(&duplicate_blocks, std::slice::from_ref(&environment_id))
@@ -701,28 +706,30 @@ fn environment_parent_paths_reject_wrong_missing_and_ambiguous_ids() {
 fn environment_parent_location_uses_physical_parent_path_and_real_slot() {
     let outer_id = NodeId::generate();
     let target_id = NodeId::generate();
-    let blocks = vec![Block::Environment(BlockEnvironment {
-        id: outer_id.clone(),
-        kind: BlockEnvironmentKind::Section,
-        definition_id: None,
-        props: BTreeMap::new(),
-        title: None,
-        children: vec![
-            Block::Paragraph(Paragraph::empty(NodeId::generate())),
-            Block::Environment(BlockEnvironment {
-                id: target_id.clone(),
-                kind: BlockEnvironmentKind::Section,
-                definition_id: None,
-                props: BTreeMap::new(),
-                title: None,
-                children: Vec::new(),
-                alignment: None,
-                extra: BTreeMap::new(),
-            }),
-        ],
-        alignment: None,
-        extra: BTreeMap::new(),
-    })];
+    let blocks = vec![
+        Block::Environment(BlockEnvironment {
+            id: outer_id.clone(),
+            kind: BlockEnvironmentKind::Section,
+            definition_id: None,
+            props: BTreeMap::new(),
+            title: None,
+            children: vec![
+                Block::Paragraph(Paragraph::empty(NodeId::generate())).into(),
+                Block::Environment(BlockEnvironment {
+                    id: target_id.clone(),
+                    kind: BlockEnvironmentKind::Section,
+                    definition_id: None,
+                    props: BTreeMap::new(),
+                    title: None,
+                    children: Vec::new(),
+                    alignment: None,
+                })
+                .into(),
+            ],
+            alignment: None,
+        })
+        .into(),
+    ];
     let location = find_block_node(&blocks, &target_id)
         .unwrap_or_else(|| panic!("target environment should be indexed"));
     assert_eq!(location.kind, DocumentNodeKind::Environment);
@@ -731,10 +738,7 @@ fn environment_parent_location_uses_physical_parent_path_and_real_slot() {
 }
 
 fn text_flow(run: Run) -> caret_doc::ParagraphContent {
-    caret_doc::ParagraphContent::Text(caret_doc::TextFlow {
-        runs: vec![run],
-        extra: Default::default(),
-    })
+    caret_doc::ParagraphContent::Text(caret_doc::TextFlow { runs: vec![run] })
 }
 
 fn table_block() -> (Block, NodeId, NodeId, NodeId, Vec<NodeId>) {
@@ -777,7 +781,10 @@ fn table_block() -> (Block, NodeId, NodeId, NodeId, Vec<NodeId>) {
 fn table_structure_and_cell_paragraphs_are_indexed_in_document_order() {
     let (table, table_id, row_id, cell_id, paragraphs) = table_block();
     let mut document = Document::blank();
-    document.body = vec![Block::Paragraph(paragraph("body", None)), table];
+    document.body = vec![
+        Block::Paragraph(paragraph("body", None)).into(),
+        std::sync::Arc::new(table),
+    ];
 
     let index = StructureIndex::build(&document);
     let entry = index

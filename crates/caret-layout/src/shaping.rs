@@ -254,9 +254,7 @@ mod tests {
                 text: text.to_owned(),
                 language: language.map(str::to_owned),
                 props: BTreeMap::new(),
-                extra: BTreeMap::new(),
             }],
-            extra: BTreeMap::new(),
         })
     }
 
@@ -277,7 +275,6 @@ mod tests {
                         raw: serde_json::json!({"type": "future_object", "text": "hidden"}),
                     }),
                 ],
-                extra: BTreeMap::new(),
             }),
         ];
 
@@ -301,7 +298,6 @@ mod tests {
                 definition_id: None,
                 props: BTreeMap::from([("enabled".to_owned(), serde_json::json!(false))]),
                 children: vec![run("local", Some("en-GB"))],
-                extra: BTreeMap::new(),
             }),
             run("restored", None),
         ];
@@ -367,11 +363,9 @@ mod tests {
                         definition_id: Some("body-font/serif".to_owned()),
                         props: BTreeMap::new(),
                         children: vec![run("variant", None)],
-                        extra: BTreeMap::new(),
                     }),
                     run("tail", None),
                 ],
-                extra: BTreeMap::new(),
             }),
             ParagraphContent::Environment(InlineEnvironment {
                 id: NodeId::generate(),
@@ -382,7 +376,6 @@ mod tests {
                     serde_json::json!("Instance Mono"),
                 )]),
                 children: vec![run("instance", None)],
-                extra: BTreeMap::new(),
             }),
         ];
 

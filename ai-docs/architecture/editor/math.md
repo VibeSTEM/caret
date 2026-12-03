@@ -29,7 +29,7 @@ MathTree 是 `.cdoc` 中数学内容的唯一权威。文档只保存结构、�
 段落中的公式是 `ParagraphContent::Math(InlineMath)`；显示公式 `Equation` 与 `Align` 是 Block 节点。持久化结构字段由[文档树与结构](document-model/document-structure.md)定义；共享 Block/Inline 交互由[块宿主交互](document-model/block-interaction.md)定义；数学载体候选与文本适配见[环境视图](document-model/environment-views.md)。
 
 ```text
-Document.body: Vec<Block>
+Document.body: Vec<Arc<Block>>
 ├── Paragraph
 │   └── inlines: Vec<ParagraphContent>
 │       ├── Text(TextFlow)

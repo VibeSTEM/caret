@@ -127,9 +127,6 @@ fn align_row_backspace(
         AlignRowTransaction::Source => source_row_removal(edit, align, row_index, only_row)?,
     };
     if only_row {
-        if !align.extra.is_empty() {
-            return Err(EditError::UnsupportedOpaqueContent);
-        }
         return session.delete_math_object().map(Some);
     }
     match transaction {
@@ -284,7 +281,7 @@ pub(super) fn commit_align_tree_edit(
     let slot = blocks
         .get_mut(sibling_index)
         .ok_or(EditError::InvalidPosition)?;
-    *slot = after.clone();
+    *slot = after.clone().into();
     if let Err(error) = session.document.validate() {
         session.document = document_before;
         return Err(EditError::InvalidDocument(error.to_string()));
@@ -300,8 +297,8 @@ pub(super) fn commit_align_tree_edit(
         DocumentPatch::BlockRange {
             container,
             sibling_index,
-            before: vec![before],
-            after: vec![after],
+            before: vec![Arc::new(before)],
+            after: vec![Arc::new(after)],
         },
         before_selection.clone(),
         before_selection,
@@ -327,11 +324,9 @@ fn align_row_content_is_empty(row: &MathAlignRow) -> bool {
 }
 
 fn align_row_removal_is_safe(row: &MathAlignRow) -> bool {
-    row.extra.is_empty()
-        && row
-            .cells
-            .iter()
-            .all(|cell| cell.extra.is_empty() && math_flow_removal_is_safe(&cell.root))
+    row.cells
+        .iter()
+        .all(|cell| math_flow_removal_is_safe(&cell.root))
 }
 
 fn math_flow_content_is_empty(flow: &MathFlow) -> bool {
@@ -351,27 +346,21 @@ fn math_content_is_empty(content: &MathContent) -> bool {
 }
 
 fn math_flow_removal_is_safe(flow: &MathFlow) -> bool {
-    flow.extra.is_empty() && flow.content.iter().all(math_content_removal_is_safe)
+    flow.content.iter().all(math_content_removal_is_safe)
 }
 
 fn math_content_removal_is_safe(content: &MathContent) -> bool {
     match content {
         MathContent::Math(node) => {
-            node.extra.is_empty()
-                && node.attributes.is_empty()
+            node.attributes.is_empty()
                 && node.kind == MathNodeKind::Placeholder
                 && node.text.is_none()
                 && node.children.is_empty()
         }
-        MathContent::Text(text) => {
-            text.extra.is_empty()
-                && text.runs.iter().all(|run| {
-                    run.text.is_empty()
-                        && run.language.is_none()
-                        && run.props.is_empty()
-                        && run.extra.is_empty()
-                })
-        }
+        MathContent::Text(text) => text
+            .runs
+            .iter()
+            .all(|run| run.text.is_empty() && run.language.is_none() && run.props.is_empty()),
         MathContent::Environment(_) | MathContent::SoftBreak(_) | MathContent::Opaque(_) => false,
     }
 }

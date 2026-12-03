@@ -119,9 +119,6 @@ impl Session {
         }
         let result_map = TextMap::new(&source)?;
         let result_boundaries = result_map.grapheme_boundaries;
-        if !source.extra.is_empty() {
-            return Err(EditError::UnsupportedOpaqueContent);
-        }
         let (left, right) = split_inline_nodes(std::mem::take(&mut source.inlines), split_offset)?;
         let mut left_paragraph = source.clone();
         left_paragraph.inlines = left;
@@ -129,7 +126,6 @@ impl Session {
         take_paragraph_alignment(&mut right_paragraph);
         right_paragraph.id = NodeId::generate();
         right_paragraph.inlines = right;
-        right_paragraph.extra.clear();
         let right_id = right_paragraph.id.clone();
         let source_id = anchor.paragraph_id.clone();
         let source_story = anchor.story.clone();

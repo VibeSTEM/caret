@@ -3,12 +3,11 @@
 // SPDX-License-Identifier: Apache-2.0
 // 署名：Yuki Lu
 
-use crate::model::{Block, Document, MathNodeKind, Media, ModelError, deserialize_empty_extra};
+use crate::model::{Block, Document, MathNodeKind, Media, ModelError};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 mod math_capabilities;
 use math_capabilities::{missing_math_capability, validate_raw_math_feature_declarations};
-use std::collections::BTreeMap;
 use std::fmt::{Display, Formatter};
 
 pub const CURRENT_FORMAT_VERSION: u32 = 1;
@@ -60,7 +59,7 @@ fn requires_explicit_feature_declaration(feature: &str) -> bool {
 
 /// 可供编辑并保存的当前 `.cdoc` 文档。
 #[derive(Debug, Clone, PartialEq, Deserialize)]
-#[serde(rename_all = "camelCase")]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct CdocFile {
     pub format: String,
     pub version: u32,
@@ -69,8 +68,6 @@ pub struct CdocFile {
     #[serde(default)]
     pub media: Vec<Media>,
     pub document: Document,
-    #[serde(flatten, deserialize_with = "deserialize_empty_extra")]
-    pub extra: BTreeMap<String, Value>,
 }
 
 /// `.cdoc` 容器信息。编辑会话可单独持有正文，在保存时借用其当前版本。
@@ -79,7 +76,6 @@ pub struct CdocFileMetadata {
     version: u32,
     required_features: Vec<String>,
     media: Vec<Media>,
-    extra: BTreeMap<String, Value>,
 }
 
 impl CdocFileMetadata {
@@ -92,7 +88,7 @@ impl CdocFileMetadata {
             media: &self.media,
             document,
         }
-        .encode(&self.extra)
+        .encode()
     }
 }
 
@@ -104,7 +100,6 @@ impl CdocFile {
             required_features: Vec::new(),
             media: Vec::new(),
             document,
-            extra: BTreeMap::new(),
         };
         file.refresh_required_features();
         file.validate()?;
@@ -131,7 +126,6 @@ impl CdocFile {
                 version: self.version,
                 required_features: self.required_features,
                 media: self.media,
-                extra: self.extra,
             },
             self.document,
         )
@@ -139,7 +133,7 @@ impl CdocFile {
 
     pub fn validate(&self) -> Result<(), DocumentError> {
         let raw = CdocFileRaw::from(self);
-        raw.validate_fields(&self.extra)?;
+        raw.validate_fields()?;
         let declared_features = self
             .required_features
             .iter()
@@ -155,7 +149,7 @@ impl CdocFile {
     }
 
     pub fn to_bytes(&self) -> Result<Vec<u8>, DocumentError> {
-        CdocFileRaw::from(self).encode(&self.extra)
+        CdocFileRaw::from(self).encode()
     }
 
     fn refresh_required_features(&mut self) {
@@ -184,12 +178,7 @@ struct CdocFileRaw<'a> {
 }
 
 impl CdocFileRaw<'_> {
-    fn validate_fields(&self, extra: &BTreeMap<String, Value>) -> Result<(), DocumentError> {
-        if let Some(field) = extra.keys().next() {
-            return Err(DocumentError::InvalidDocument(format!(
-                "unsupported field in current schema: {field}"
-            )));
-        }
+    fn validate_fields(&self) -> Result<(), DocumentError> {
         if self.format != "caret" {
             return Err(DocumentError::InvalidFormat(self.format.to_owned()));
         }
@@ -222,7 +211,7 @@ impl CdocFileRaw<'_> {
         Ok(())
     }
 
-    fn encode(self, extra: &BTreeMap<String, Value>) -> Result<Vec<u8>, DocumentError> {
+    fn encode(self) -> Result<Vec<u8>, DocumentError> {
         validate_feature_list(self.required_features)?;
         if self
             .required_features
@@ -236,7 +225,7 @@ impl CdocFileRaw<'_> {
             required_features: &required_features,
             ..self
         };
-        candidate.validate_fields(extra)?;
+        candidate.validate_fields()?;
         candidate.validate_supported()?;
         let bytes = serde_json::to_vec_pretty(&candidate)
             .map_err(|error| DocumentError::Serialization(error.to_string()))?;
@@ -883,11 +872,6 @@ fn validate_feature_list(features: &[String]) -> Result<(), DocumentError> {
 fn validate_media(media: &[Media]) -> Result<(), DocumentError> {
     let mut ids = std::collections::BTreeSet::new();
     for item in media {
-        if let Some(field) = item.extra.keys().next() {
-            return Err(DocumentError::InvalidDocument(format!(
-                "Media has unknown field: {field}"
-            )));
-        }
         if item.id.is_empty() || !ids.insert(&item.id) {
             return Err(DocumentError::InvalidMedia(format!(
                 "empty or duplicate media id {:?}",
@@ -923,8 +907,8 @@ fn validate_base64(data: &str) -> Result<(), DocumentError> {
     Ok(())
 }
 
-fn contains_opaque_block(blocks: &[Block]) -> bool {
-    blocks.iter().any(|block| match block {
+fn contains_opaque_block<B: std::borrow::Borrow<Block>>(blocks: &[B]) -> bool {
+    blocks.iter().any(|block| match block.borrow() {
         Block::Opaque(_) => true,
         Block::Paragraph(paragraph) => paragraph.inlines.iter().any(contains_opaque_inline),
         Block::Environment(environment) => {

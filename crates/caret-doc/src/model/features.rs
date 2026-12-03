@@ -37,7 +37,7 @@ impl Document {
         features.insert("caret.paragraph.content-flow.v1".to_owned());
         features.insert("caret.text.default-font-size".to_owned());
         if self.global_settings.default_language.is_some()
-            || self.body.iter().any(block_has_language)
+            || self.body.iter().any(|block| block_has_language(block))
         {
             features.insert("caret.text.language-tags".to_owned());
         }

@@ -611,11 +611,18 @@ void ShellDocumentCanvasTest::underlinedTextRendersTheRustFfiDecorationInTheQtCa
             }
             const qreal scale_x = static_cast<qreal>(frame.width()) / window.width();
             const qreal scale_y = static_cast<qreal>(frame.height()) / window.height();
-            const QPointF origin = canvas->documentToContent(0, QPointF(glyph_x, glyph_y));
-            const QRect region(qFloor(origin.x() * scale_x), qFloor(origin.y() * scale_y),
-                               qCeil(glyph_width * raster_scale * scale_x),
-                               qCeil(glyph_height * raster_scale * scale_y));
+            const QPointF origin = canvas->documentToContent(page_index, QPointF(glyph_x, glyph_y));
+            const QPointF end = canvas->documentToContent(
+                page_index, QPointF(glyph_x + glyph_width, glyph_y + glyph_height));
+            // 只在矩形内部选择像素，避开抗锯齿边缘和旁边的场景元素。
+            const int left = qCeil(origin.x() * scale_x);
+            const int top = qCeil(origin.y() * scale_y);
+            const QRect region(left, top, qFloor(end.x() * scale_x) - left,
+                               qFloor(end.y() * scale_y) - top);
             const QRect visible_region = region.intersected(frame.rect());
+            if (visible_region.isEmpty()) {
+                return false;
+            }
             const QImage pixels = frame.copy(visible_region).convertToFormat(QImage::Format_ARGB32);
             if (pixels.isNull()) {
                 return false;

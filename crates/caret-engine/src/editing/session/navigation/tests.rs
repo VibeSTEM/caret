@@ -8,6 +8,10 @@ use caret_doc::{
 };
 use std::collections::BTreeMap;
 
+fn block_refs(blocks: &[std::sync::Arc<Block>]) -> Vec<&Block> {
+    blocks.iter().map(std::sync::Arc::as_ref).collect()
+}
+
 #[test]
 fn editor_key_prioritizes_command_line_over_coexisting_math_edit() {
     let mut session = Session::new(Document::blank())
@@ -364,7 +368,7 @@ fn horizontal_navigation_enters_and_leaves_both_inline_environment_edges() {
 fn empty_inline_environment_has_one_editable_internal_caret_stop() {
     let mut document = Document::blank();
     let environment_id = NodeId::generate();
-    let Block::Paragraph(paragraph) = &mut document.body[0] else {
+    let Block::Paragraph(paragraph) = std::sync::Arc::make_mut(&mut document.body[0]) else {
         panic!("blank document should start with a paragraph");
     };
     paragraph.inlines = vec![ParagraphContent::Environment(InlineEnvironment {
@@ -377,11 +381,8 @@ fn empty_inline_environment_has_one_editable_internal_caret_stop() {
                 text: String::new(),
                 language: None,
                 props: BTreeMap::new(),
-                extra: BTreeMap::new(),
             }],
-            extra: BTreeMap::new(),
         })],
-        extra: BTreeMap::new(),
     })];
     let mut session = Session::new(document.clone())
         .unwrap_or_else(|error| panic!("empty environment session failed: {error}"));
@@ -533,7 +534,7 @@ fn empty_inline_environment_has_one_editable_internal_caret_stop() {
     let before_edge_position = session.selection().clone();
     let before_edge_host = session.host_caret_position.clone();
     let before_edge_history = session.history_state_id();
-    let before_edge_merge_epoch = session.history_merge_epoch;
+    let before_edge_merge_epoch = session.history_merge_epoch();
     let before_edge_effect = session
         .run(Command::MoveCaret(Direction::Backward))
         .unwrap_or_else(|error| {
@@ -543,7 +544,7 @@ fn empty_inline_environment_has_one_editable_internal_caret_stop() {
     assert_eq!(session.selection(), &before_edge_position);
     assert_eq!(session.host_caret_position, before_edge_host);
     assert_eq!(session.history_state_id(), before_edge_history);
-    assert_eq!(session.history_merge_epoch, before_edge_merge_epoch);
+    assert_eq!(session.history_merge_epoch(), before_edge_merge_epoch);
     session
         .run(Command::EditorKey(EditorKey::RightArrow {
             candidate: None,
@@ -569,7 +570,7 @@ fn empty_inline_environment_has_one_editable_internal_caret_stop() {
     let after_edge_position = session.selection().clone();
     let after_edge_host = session.host_caret_position.clone();
     let after_edge_history = session.history_state_id();
-    let after_edge_merge_epoch = session.history_merge_epoch;
+    let after_edge_merge_epoch = session.history_merge_epoch();
     let after_edge_effect = session
         .run(Command::MoveCaret(Direction::Forward))
         .unwrap_or_else(|error| {
@@ -579,7 +580,7 @@ fn empty_inline_environment_has_one_editable_internal_caret_stop() {
     assert_eq!(session.selection(), &after_edge_position);
     assert_eq!(session.host_caret_position, after_edge_host);
     assert_eq!(session.history_state_id(), after_edge_history);
-    assert_eq!(session.history_merge_epoch, after_edge_merge_epoch);
+    assert_eq!(session.history_merge_epoch(), after_edge_merge_epoch);
     session
         .run(Command::EditorKey(EditorKey::LeftArrow {
             candidate: None,
@@ -633,7 +634,7 @@ fn empty_inline_environment_has_one_editable_internal_caret_stop() {
 #[test]
 fn empty_inline_host_does_not_swallow_invalid_or_visual_only_candidates() {
     let mut document = Document::blank();
-    let Block::Paragraph(paragraph) = &mut document.body[0] else {
+    let Block::Paragraph(paragraph) = std::sync::Arc::make_mut(&mut document.body[0]) else {
         panic!("blank document should start with a paragraph");
     };
     paragraph.inlines = vec![ParagraphContent::Environment(InlineEnvironment {
@@ -646,11 +647,8 @@ fn empty_inline_host_does_not_swallow_invalid_or_visual_only_candidates() {
                 text: String::new(),
                 language: None,
                 props: BTreeMap::new(),
-                extra: BTreeMap::new(),
             }],
-            extra: BTreeMap::new(),
         })],
-        extra: BTreeMap::new(),
     })];
     let mut session = Session::new(document)
         .unwrap_or_else(|error| panic!("empty environment session failed: {error}"));
@@ -704,7 +702,7 @@ fn empty_inline_host_does_not_swallow_invalid_or_visual_only_candidates() {
 fn typing_at_empty_inline_environment_between_text_stays_inside_its_host() {
     let mut document = Document::blank();
     let environment_id = NodeId::generate();
-    let Block::Paragraph(paragraph) = &mut document.body[0] else {
+    let Block::Paragraph(paragraph) = std::sync::Arc::make_mut(&mut document.body[0]) else {
         panic!("blank document should start with a paragraph");
     };
     let run = |text: &str| {
@@ -713,9 +711,7 @@ fn typing_at_empty_inline_environment_between_text_stays_inside_its_host() {
                 text: text.to_owned(),
                 language: None,
                 props: BTreeMap::new(),
-                extra: BTreeMap::new(),
             }],
-            extra: BTreeMap::new(),
         })
     };
     paragraph.inlines = vec![
@@ -726,7 +722,6 @@ fn typing_at_empty_inline_environment_between_text_stays_inside_its_host() {
             definition_id: None,
             props: BTreeMap::from([("enabled".to_owned(), serde_json::Value::Bool(true))]),
             children: Vec::new(),
-            extra: BTreeMap::new(),
         }),
         run("b"),
     ];
@@ -789,7 +784,7 @@ fn typing_at_empty_inline_environment_between_text_stays_inside_its_host() {
         .run(Command::InsertText("x".to_owned()))
         .unwrap_or_else(|error| panic!("typing inside empty environment failed: {error}"));
 
-    let Block::Paragraph(paragraph) = &session.document().body[0] else {
+    let Block::Paragraph(paragraph) = &*session.document().body[0] else {
         panic!("document paragraph unexpectedly changed type");
     };
     let Some(ParagraphContent::Environment(environment)) = paragraph.inlines.get(1) else {
@@ -818,11 +813,10 @@ fn empty_sibling_inline_hosts_are_reached_from_both_directions() {
             definition_id: None,
             props: BTreeMap::from([("enabled".to_owned(), serde_json::Value::Bool(true))]),
             children: Vec::new(),
-            extra: BTreeMap::new(),
         })
     };
     let mut document = Document::blank();
-    let Block::Paragraph(paragraph) = &mut document.body[0] else {
+    let Block::Paragraph(paragraph) = std::sync::Arc::make_mut(&mut document.body[0]) else {
         panic!("blank document should start with a paragraph");
     };
     paragraph.inlines = vec![
@@ -850,7 +844,7 @@ fn empty_sibling_inline_hosts_are_reached_from_both_directions() {
         .unwrap_or_else(|error| panic!("typing into right sibling failed: {error}"));
 
     let mut document = Document::blank();
-    let Block::Paragraph(paragraph) = &mut document.body[0] else {
+    let Block::Paragraph(paragraph) = std::sync::Arc::make_mut(&mut document.body[0]) else {
         panic!("blank document should start with a paragraph");
     };
     paragraph.inlines = vec![
@@ -890,7 +884,7 @@ fn empty_sibling_inline_hosts_are_reached_from_both_directions() {
 fn empty_inline_host_identity_survives_three_sibling_navigation_and_history() {
     let host_ids = [NodeId::generate(), NodeId::generate(), NodeId::generate()];
     let mut document = Document::blank();
-    let Block::Paragraph(paragraph) = &mut document.body[0] else {
+    let Block::Paragraph(paragraph) = std::sync::Arc::make_mut(&mut document.body[0]) else {
         panic!("blank document should start with a paragraph");
     };
     paragraph.inlines = host_ids
@@ -915,7 +909,6 @@ fn empty_inline_host_identity_survives_three_sibling_navigation_and_history() {
                     )]),
                 },
                 children: Vec::new(),
-                extra: BTreeMap::new(),
             })
         })
         .collect();
@@ -1049,7 +1042,7 @@ fn empty_inline_host_identity_survives_three_sibling_navigation_and_history() {
 fn nonempty_inline_environment_projects_three_host_states() {
     let host_id = NodeId::generate();
     let mut document = Document::blank();
-    let Block::Paragraph(paragraph) = &mut document.body[0] else {
+    let Block::Paragraph(paragraph) = std::sync::Arc::make_mut(&mut document.body[0]) else {
         panic!("blank document should start with a paragraph");
     };
     paragraph.inlines = vec![ParagraphContent::Environment(InlineEnvironment {
@@ -1062,11 +1055,8 @@ fn nonempty_inline_environment_projects_three_host_states() {
                 text: "x".to_owned(),
                 language: None,
                 props: BTreeMap::new(),
-                extra: BTreeMap::new(),
             }],
-            extra: BTreeMap::new(),
         })],
-        extra: BTreeMap::new(),
     })];
     let paragraph_id = paragraph.id.clone();
     let mut session = Session::new(document)
@@ -1165,9 +1155,7 @@ fn paragraph_with_run_text(text: &str) -> caret_doc::Paragraph {
             text: text.to_owned(),
             language: None,
             props: BTreeMap::new(),
-            extra: BTreeMap::new(),
         }],
-        extra: BTreeMap::new(),
     }));
     paragraph
 }
@@ -1190,21 +1178,23 @@ fn down_from_nested_environment_edge_completes_environment_then_moves_same_table
                     TableCell {
                         id: NodeId::generate(),
                         alignment: None,
-                        blocks: vec![Block::Environment(BlockEnvironment {
-                            id: environment_id.clone(),
-                            kind: BlockEnvironmentKind::Custom,
-                            definition_id: None,
-                            props: BTreeMap::new(),
-                            title: None,
-                            children: vec![Block::Paragraph(nested)],
-                            alignment: None,
-                            extra: BTreeMap::new(),
-                        })],
+                        blocks: vec![
+                            Block::Environment(BlockEnvironment {
+                                id: environment_id.clone(),
+                                kind: BlockEnvironmentKind::Custom,
+                                definition_id: None,
+                                props: BTreeMap::new(),
+                                title: None,
+                                children: vec![Block::Paragraph(nested).into()],
+                                alignment: None,
+                            })
+                            .into(),
+                        ],
                     },
                     TableCell {
                         id: NodeId::generate(),
                         alignment: None,
-                        blocks: vec![Block::Paragraph(paragraph_with_run_text("other"))],
+                        blocks: vec![Block::Paragraph(paragraph_with_run_text("other")).into()],
                     },
                 ],
             },
@@ -1214,30 +1204,33 @@ fn down_from_nested_environment_edge_completes_environment_then_moves_same_table
                     TableCell {
                         id: NodeId::generate(),
                         alignment: None,
-                        blocks: vec![Block::Paragraph({
-                            let mut target = paragraph_with_run_text("target");
-                            target.id = target_id.clone();
-                            target
-                        })],
+                        blocks: vec![
+                            Block::Paragraph({
+                                let mut target = paragraph_with_run_text("target");
+                                target.id = target_id.clone();
+                                target
+                            })
+                            .into(),
+                        ],
                     },
                     TableCell {
                         id: NodeId::generate(),
                         alignment: None,
-                        blocks: vec![Block::Paragraph(paragraph_with_run_text("other row"))],
+                        blocks: vec![Block::Paragraph(paragraph_with_run_text("other row")).into()],
                     },
                 ],
             },
         ],
     };
     let mut document = Document::blank();
-    document.body = vec![Block::Table(table)];
+    document.body = vec![Block::Table(table).into()];
     let mut session = Session::new(document)
         .unwrap_or_else(|error| panic!("nested table session failed: {error}"));
     let nested_end = Pos {
         story: StoryId::TableCell {
             table_id: table_id.clone(),
             row_id: row_ids[0].clone(),
-            cell_id: match &session.document().body[0] {
+            cell_id: match &*session.document().body[0] {
                 Block::Table(table) => table.rows[0].cells[0].id.clone(),
                 _ => unreachable!(),
             },
@@ -1291,40 +1284,45 @@ fn down_with_real_layout_candidate_completes_nested_environment_before_crossing_
     let row_ids = [NodeId::generate(), NodeId::generate()];
     let cell_ids = [NodeId::generate(), NodeId::generate()];
     let document = Document {
-        body: vec![Block::Table(Table {
-            id: table_id.clone(),
-            alignment_ranges: Vec::new(),
-            rows: vec![
-                TableRow {
-                    id: row_ids[0].clone(),
-                    cells: vec![TableCell {
-                        id: cell_ids[0].clone(),
-                        alignment: None,
-                        blocks: vec![Block::Environment(BlockEnvironment {
-                            id: environment_id.clone(),
-                            kind: BlockEnvironmentKind::Section,
-                            definition_id: None,
-                            props: BTreeMap::new(),
-                            title: Some(title),
-                            children: vec![
-                                Block::Paragraph(nested_intro),
-                                Block::Paragraph(nested),
-                            ],
+        body: vec![
+            Block::Table(Table {
+                id: table_id.clone(),
+                alignment_ranges: Vec::new(),
+                rows: vec![
+                    TableRow {
+                        id: row_ids[0].clone(),
+                        cells: vec![TableCell {
+                            id: cell_ids[0].clone(),
                             alignment: None,
-                            extra: BTreeMap::new(),
-                        })],
-                    }],
-                },
-                TableRow {
-                    id: row_ids[1].clone(),
-                    cells: vec![TableCell {
-                        id: cell_ids[1].clone(),
-                        alignment: None,
-                        blocks: vec![Block::Paragraph(target)],
-                    }],
-                },
-            ],
-        })],
+                            blocks: vec![
+                                Block::Environment(BlockEnvironment {
+                                    id: environment_id.clone(),
+                                    kind: BlockEnvironmentKind::Section,
+                                    definition_id: None,
+                                    props: BTreeMap::new(),
+                                    title: Some(title),
+                                    children: vec![
+                                        Block::Paragraph(nested_intro).into(),
+                                        Block::Paragraph(nested).into(),
+                                    ],
+                                    alignment: None,
+                                })
+                                .into(),
+                            ],
+                        }],
+                    },
+                    TableRow {
+                        id: row_ids[1].clone(),
+                        cells: vec![TableCell {
+                            id: cell_ids[1].clone(),
+                            alignment: None,
+                            blocks: vec![Block::Paragraph(target).into()],
+                        }],
+                    },
+                ],
+            })
+            .into(),
+        ],
         ..Document::blank()
     };
     let mut session = Session::new(document)
@@ -1428,7 +1426,6 @@ fn inline_math_content(source: &str) -> ParagraphContent {
     ParagraphContent::Math(caret_doc::InlineMath {
         id: NodeId::generate(),
         math_tree,
-        extra: BTreeMap::new(),
     })
 }
 
@@ -1442,17 +1439,15 @@ fn session_with_inline_math_in_the_middle(source: &str) -> (Session, NodeId) {
             text: "cd".to_owned(),
             language: None,
             props: BTreeMap::new(),
-            extra: BTreeMap::new(),
         }],
-        extra: BTreeMap::new(),
     }));
     let middle_id = middle.id.clone();
     let below = paragraph_with_run_text("below");
     let mut document = Document::blank();
     document.body = vec![
-        Block::Paragraph(above),
-        Block::Paragraph(middle),
-        Block::Paragraph(below),
+        Block::Paragraph(above).into(),
+        Block::Paragraph(middle).into(),
+        Block::Paragraph(below).into(),
     ];
     let mut session = Session::new(document)
         .unwrap_or_else(|error| panic!("session initialization failed: {error}"));
@@ -1749,15 +1744,12 @@ fn navigation_math_block(align: bool) -> (Block, NodeId) {
             rows: vec![caret_doc::MathAlignRow {
                 id: NodeId::generate(),
                 cells: vec![math_tree],
-                extra: BTreeMap::new(),
             }],
-            extra: BTreeMap::new(),
         })
     } else {
         Block::Equation(caret_doc::Equation {
             id: id.clone(),
             math_tree,
-            extra: BTreeMap::new(),
         })
     };
     (block, id)
@@ -1794,10 +1786,10 @@ fn session_between_consecutive_math_blocks() -> (Session, Pos, Pos, NodeId, Node
     let (second, second_id) = navigation_math_block(true);
     let mut document = Document::blank();
     document.body = vec![
-        Block::Paragraph(before),
-        first,
-        second,
-        Block::Paragraph(after),
+        Block::Paragraph(before).into(),
+        first.into(),
+        second.into(),
+        Block::Paragraph(after).into(),
     ];
     let mut session = Session::new(document)
         .unwrap_or_else(|error| panic!("consecutive math session failed: {error}"));
@@ -1960,7 +1952,7 @@ fn shift_candidate_crossing_consecutive_math_blocks_extends_one_block_at_a_time(
             .document()
             .body
             .first()
-            .and_then(|block| match block {
+            .and_then(|block| match &**block {
                 Block::Paragraph(paragraph) => Some(paragraph),
                 _ => None,
             })
@@ -2025,7 +2017,6 @@ fn equation_block_for_unit_navigation() -> (Block, NodeId) {
         Block::Equation(caret_doc::Equation {
             id: id.clone(),
             math_tree,
-            extra: Default::default(),
         }),
         id,
     )
@@ -2044,9 +2035,8 @@ fn section_block_for_unit_navigation(title: &str, body: &str) -> (Block, NodeId,
             definition_id: None,
             props: std::collections::BTreeMap::new(),
             title: Some(title_paragraph),
-            children: vec![Block::Paragraph(body_paragraph)],
+            children: vec![Block::Paragraph(body_paragraph).into()],
             alignment: None,
-            extra: std::collections::BTreeMap::new(),
         }),
         id,
         title_id,
@@ -2067,7 +2057,6 @@ fn horizontal_navigation_skips_an_empty_block_environment() {
         title: None,
         children: Vec::new(),
         alignment: None,
-        extra: Default::default(),
     });
     let Block::Environment(environment) = &empty_environment else {
         unreachable!();
@@ -2075,9 +2064,9 @@ fn horizontal_navigation_skips_an_empty_block_environment() {
     let empty_id = environment.id.clone();
     let mut document = Document::blank();
     document.body = vec![
-        before.clone(),
-        empty_environment.clone(),
-        Block::Paragraph(after),
+        before.clone().into(),
+        empty_environment.clone().into(),
+        Block::Paragraph(after).into(),
     ];
     let mut session = Session::new(document)
         .unwrap_or_else(|error| panic!("empty block environment session failed: {error}"));
@@ -2097,9 +2086,9 @@ fn horizontal_navigation_skips_an_empty_block_environment() {
 
     let mut shift_session = Session::new(Document {
         body: vec![
-            before,
-            empty_environment,
-            Block::Paragraph(paragraph_with_run_text("b")),
+            before.into(),
+            empty_environment.into(),
+            Block::Paragraph(paragraph_with_run_text("b")).into(),
         ],
         ..Document::blank()
     })
@@ -2136,7 +2125,7 @@ fn table_arrow_skips_a_trailing_empty_environment_when_changing_cells() {
                     id: left_cell_id.clone(),
                     alignment: None,
                     blocks: vec![
-                        Block::Paragraph(left),
+                        Block::Paragraph(left).into(),
                         Block::Environment(BlockEnvironment {
                             id: NodeId::generate(),
                             kind: caret_doc::BlockEnvironmentKind::Custom,
@@ -2145,20 +2134,20 @@ fn table_arrow_skips_a_trailing_empty_environment_when_changing_cells() {
                             title: None,
                             children: Vec::new(),
                             alignment: None,
-                            extra: Default::default(),
-                        }),
+                        })
+                        .into(),
                     ],
                 },
                 caret_doc::TableCell {
                     id: right_cell_id,
                     alignment: None,
-                    blocks: vec![Block::Paragraph(right)],
+                    blocks: vec![Block::Paragraph(right).into()],
                 },
             ],
         }],
     };
     let mut session = Session::new(Document {
-        body: vec![Block::Table(table)],
+        body: vec![Block::Table(table).into()],
         ..Document::blank()
     })
     .unwrap_or_else(|error| panic!("table with empty environment failed: {error}"));
@@ -2226,10 +2215,10 @@ fn horizontal_candidate_stops_at_equation_before_entering_environment() {
         section_block_for_unit_navigation("s", "body");
     let mut document = Document::blank();
     document.body = vec![
-        Block::Paragraph(before),
-        equation,
-        environment,
-        Block::Paragraph(paragraph_with_run_text("q")),
+        Block::Paragraph(before).into(),
+        equation.into(),
+        environment.into(),
+        Block::Paragraph(paragraph_with_run_text("q")).into(),
     ];
     let mut session = Session::new(document).unwrap_or_else(|error| {
         panic!("session initialization failed: {error}");
@@ -2286,10 +2275,10 @@ fn shift_candidate_adds_equation_then_environment_one_unit_at_a_time() {
         section_block_for_unit_navigation("s", "body");
     let mut document = Document::blank();
     document.body = vec![
-        Block::Paragraph(before),
-        equation,
-        environment,
-        Block::Paragraph(paragraph_with_run_text("q")),
+        Block::Paragraph(before).into(),
+        equation.into(),
+        environment.into(),
+        Block::Paragraph(paragraph_with_run_text("q")).into(),
     ];
     let mut session = Session::new(document).unwrap_or_else(|error| {
         panic!("session initialization failed: {error}");
@@ -2359,10 +2348,10 @@ fn horizontal_candidate_from_environment_outer_stop_stops_at_adjacent_equation()
     let after_id = after.id.clone();
     let mut document = Document::blank();
     document.body = vec![
-        Block::Paragraph(before),
-        environment,
-        equation,
-        Block::Paragraph(after),
+        Block::Paragraph(before).into(),
+        environment.into(),
+        equation.into(),
+        Block::Paragraph(after).into(),
     ];
     let mut session = Session::new(document).unwrap_or_else(|error| {
         panic!("session initialization failed: {error}");
@@ -2438,10 +2427,10 @@ fn horizontal_candidate_backward_from_environment_outer_stop_stops_at_adjacent_e
     let after = paragraph_with_run_text("q");
     let mut document = Document::blank();
     document.body = vec![
-        Block::Paragraph(before),
-        equation,
-        environment,
-        Block::Paragraph(after),
+        Block::Paragraph(before).into(),
+        equation.into(),
+        environment.into(),
+        Block::Paragraph(after).into(),
     ];
     let mut session = Session::new(document).unwrap_or_else(|error| {
         panic!("session initialization failed: {error}");
@@ -2513,9 +2502,9 @@ fn ordinary_arrows_cross_explicit_breaks_around_an_environment() {
     let after_id = after.id.clone();
     let mut document = Document::blank();
     document.body = vec![
-        environment,
-        Block::ExplicitBreak(caret_doc::ExplicitBreak::default()),
-        Block::Paragraph(after),
+        environment.into(),
+        Block::ExplicitBreak(caret_doc::ExplicitBreak::default()).into(),
+        Block::Paragraph(after).into(),
     ];
     let mut session = Session::new(document)
         .unwrap_or_else(|error| panic!("session initialization failed: {error}"));
@@ -2550,9 +2539,9 @@ fn backward_candidate_from_body_enters_section_across_explicit_break() {
     let after_id = after.id.clone();
     let mut document = Document::blank();
     document.body = vec![
-        section,
-        Block::ExplicitBreak(caret_doc::ExplicitBreak::default()),
-        Block::Paragraph(after),
+        section.into(),
+        Block::ExplicitBreak(caret_doc::ExplicitBreak::default()).into(),
+        Block::Paragraph(after).into(),
     ];
     let mut session = Session::new(document)
         .unwrap_or_else(|error| panic!("session initialization failed: {error}"));
@@ -2599,9 +2588,9 @@ fn backward_arrow_enters_table_across_explicit_break_from_body() {
     let after_id = after.id.clone();
     let mut document = Document::blank();
     document.body = vec![
-        table,
-        Block::ExplicitBreak(caret_doc::ExplicitBreak::default()),
-        Block::Paragraph(after),
+        table.into(),
+        Block::ExplicitBreak(caret_doc::ExplicitBreak::default()).into(),
+        Block::Paragraph(after).into(),
     ];
     let mut session = Session::new(document)
         .unwrap_or_else(|error| panic!("session initialization failed: {error}"));
@@ -2662,10 +2651,11 @@ fn table_cell_arrows_ignore_leading_explicit_breaks_at_cell_boundaries() {
         1,
         Block::Opaque(caret_doc::OpaqueNode {
             raw: serde_json::json!({"type": "unsupported"}),
-        }),
+        })
+        .into(),
     );
     let mut document = Document::blank();
-    document.body = vec![Block::Table(horizontal_table.clone())];
+    document.body = vec![Block::Table(horizontal_table.clone()).into()];
     let mut horizontal = Session::new(document)
         .unwrap_or_else(|error| panic!("horizontal table session failed: {error}"));
     let id = |value| NodeId::parse(value).unwrap_or_else(|error| panic!("invalid id: {error}"));
@@ -2714,7 +2704,7 @@ fn table_cell_arrows_ignore_leading_explicit_breaks_at_cell_boundaries() {
     }))
     .unwrap_or_else(|error| panic!("vertical table fixture failed: {error}"));
     let mut document = Document::blank();
-    document.body = vec![vertical_table];
+    document.body = vec![vertical_table.into()];
     let mut vertical = Session::new(document)
         .unwrap_or_else(|error| panic!("vertical table session failed: {error}"));
     let bottom_start = Pos {
@@ -2753,11 +2743,11 @@ fn shift_candidate_backward_from_environment_extends_by_document_units() {
     let after_id = after.id.clone();
     let mut document = Document::blank();
     document.body = vec![
-        Block::Paragraph(before),
-        first,
-        equation,
-        second,
-        Block::Paragraph(after),
+        Block::Paragraph(before).into(),
+        first.into(),
+        equation.into(),
+        second.into(),
+        Block::Paragraph(after).into(),
     ];
     let mut session = Session::new(document).unwrap_or_else(|error| {
         panic!("session initialization failed: {error}");
@@ -2852,10 +2842,10 @@ fn horizontal_candidate_direction_mismatch_does_not_park_at_equation() {
     let after_id = after.id.clone();
     let mut document = Document::blank();
     document.body = vec![
-        Block::Paragraph(before),
-        environment,
-        equation,
-        Block::Paragraph(after),
+        Block::Paragraph(before).into(),
+        environment.into(),
+        equation.into(),
+        Block::Paragraph(after).into(),
     ];
     let mut session = Session::new(document).unwrap_or_else(|error| {
         panic!("session initialization failed: {error}");
@@ -2994,7 +2984,7 @@ fn shift_between_paragraph_and_inline_math_root_edits_only_the_selected_items()
             } else {
                 edit.run(Command::EditorKey(EditorKey::Delete))?;
             }
-            let Block::Paragraph(p) = &edit.document().body[0] else {
+            let Block::Paragraph(p) = &*edit.document().body[0] else {
                 return Err("expected paragraph".into());
             };
             let text = p
@@ -3157,7 +3147,7 @@ fn mixed_pointer_text_grapheme_preserves_nested_operands_and_history()
         .inlines
         .extend(paragraph_with_run_text("后").inlines);
     let mut document = Document::blank();
-    document.body = vec![Block::Paragraph(paragraph)];
+    document.body = vec![Block::Paragraph(paragraph).into()];
     let path = MathTextFlowPath::from_interaction_path(
         vec![Step::Content(2), Step::Operand(0), Step::Content(0)],
         None,
@@ -3206,7 +3196,7 @@ fn mixed_pointer_text_grapheme_preserves_nested_operands_and_history()
             } else {
                 Command::EditorKey(EditorKey::Delete)
             })?;
-            let Block::Paragraph(p) = &edit.document().body[0] else {
+            let Block::Paragraph(p) = &*edit.document().body[0] else {
                 return Err("expected paragraph".into());
             };
             let math = p
@@ -3318,7 +3308,7 @@ fn inline_math_text_copy_is_plain_across_text_and_tree_endpoints()
     let paragraph_id = paragraph.id.clone();
     paragraph.inlines.push(ParagraphContent::Math(formula));
     let mut document = Document::blank();
-    document.body = vec![Block::Paragraph(paragraph)];
+    document.body = vec![Block::Paragraph(paragraph).into()];
     let text_path = MathTextFlowPath::from_interaction_path(
         vec![Step::Content(0), Step::Operand(0), Step::Content(0)],
         None,
@@ -3409,7 +3399,7 @@ fn mixed_pointer_between_formulae_in_two_paragraphs_preserves_both_cuts()
         paragraph
             .inlines
             .extend(paragraph_with_run_text(after).inlines);
-        document.body.push(Block::Paragraph(paragraph));
+        document.body.push(Block::Paragraph(paragraph).into());
     }
     for (anchor, focus) in [
         (&endpoints[0], &endpoints[1]),
@@ -3430,7 +3420,8 @@ fn mixed_pointer_between_formulae_in_two_paragraphs_preserves_both_cuts()
             .ok_or("missing mixed selection")?;
         assert_eq!(session.selected_text()?, "+b甲\n乙c+");
         session.run(Command::InsertText("替".into()))?;
-        let [Block::Paragraph(remaining)] = session.document().body.as_slice() else {
+        let body_refs = block_refs(&session.document().body);
+        let [Block::Paragraph(remaining)] = body_refs.as_slice() else {
             return Err("paragraphs should merge".into());
         };
         // 跨宿主替换使用合并后的正文切口，保留左右两个公式及其未选中的内容。
@@ -3492,9 +3483,9 @@ fn extending_a_math_anchor_over_the_next_block_preserves_the_formula_suffix()
     let (equation, id) = equation_block_for_unit_navigation();
     let mut document = Document::blank();
     document.body = vec![
-        Block::Paragraph(paragraph),
-        equation,
-        Block::Paragraph(paragraph_with_run_text("末")),
+        Block::Paragraph(paragraph).into(),
+        equation.into(),
+        Block::Paragraph(paragraph_with_run_text("末")).into(),
     ];
     let mut session = Session::new(document.clone())?;
     session.set_pointer_inline_math_selection(
@@ -3550,15 +3541,13 @@ fn pointer_math_ranges_extend_in_gesture_direction_after_reverse_or_rtl_drag()
             text: "q".to_owned(),
             language: None,
             props: BTreeMap::new(),
-            extra: BTreeMap::new(),
         }],
-        extra: BTreeMap::new(),
     })];
     let paragraph_id = paragraph.id.clone();
     let math_id = math.id.clone();
     paragraph.inlines.push(ParagraphContent::Math(math));
     let mut doc = Document::blank();
-    doc.body = vec![Block::Paragraph(paragraph)];
+    doc.body = vec![Block::Paragraph(paragraph).into()];
     let text = |offset, direction, math_forward| DocumentRangeEndpoint::InlineMathText {
         paragraph_id: paragraph_id.clone(),
         math_id: math_id.clone(),
@@ -3735,7 +3724,7 @@ fn selected_math_symbols_and_text_keep_control_words_and_color_scope()
         let paragraph_id = paragraph.id.clone();
         paragraph.inlines.push(ParagraphContent::Math(math));
         let mut document = Document::blank();
-        document.body = vec![Block::Paragraph(paragraph)];
+        document.body = vec![Block::Paragraph(paragraph).into()];
         let tree = |offset| DocumentRangeEndpoint::InlineMathTree {
             paragraph_id: paragraph_id.clone(),
             position: MathTreePosition {

@@ -5,22 +5,13 @@
 
 use super::{InlineEnvironment, InlineMath, MathNode, OpaqueNode, Run};
 use serde::{Deserialize, Serialize};
-use serde_json::Value;
-use std::collections::BTreeMap;
 
 /// 同一文本流片段中的有序 Run；数学文本与正文文本使用同一载体。
 #[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct TextFlow {
     #[serde(default)]
     pub runs: Vec<Run>,
-    #[serde(
-        default,
-        flatten,
-        deserialize_with = "super::deserialize_empty_extra",
-        serialize_with = "super::serialize_empty_extra"
-    )]
-    pub extra: BTreeMap<String, Value>,
 }
 
 /// 正文与数学共用的强类型内容流节点。
@@ -41,12 +32,5 @@ pub type MathContent = FlowContent<MathNode>;
 
 /// 段落内显式换行；不同于新建 Paragraph 的 Enter 操作。
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
-#[serde(rename_all = "camelCase")]
-pub struct SoftBreak {
-    #[serde(
-        flatten,
-        deserialize_with = "super::deserialize_empty_extra",
-        serialize_with = "super::serialize_empty_extra"
-    )]
-    pub extra: BTreeMap<String, Value>,
-}
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct SoftBreak {}

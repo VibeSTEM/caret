@@ -142,7 +142,7 @@ impl Session {
             let Some(block) = siblings.get(index) else {
                 return Ok(None);
             };
-            match block {
+            match &**block {
                 Block::Paragraph(paragraph) => {
                     let offset = match direction {
                         Direction::Forward => 0,
@@ -462,7 +462,7 @@ impl Session {
         let before_selection = self.selection.clone();
         let before_anchor_visual_affinity = self.selection_anchor_visual_affinity;
         let before_visual_affinity = self.selection_visual_affinity;
-        let before_state_id = self.history_state_id;
+        let before_state_id = self.history.state_id();
         let blocks = paragraph_ops::block_list_in_container_mut(
             &mut std::sync::Arc::make_mut(&mut self.document).body,
             &plan.container,
@@ -545,15 +545,12 @@ impl Session {
                 rows: vec![MathAlignRow {
                     id: NodeId::generate(),
                     cells: vec![empty_math_tree()],
-                    extra: BTreeMap::new(),
                 }],
-                extra: BTreeMap::new(),
             })
         } else {
             Block::Equation(Equation {
                 id: block_id.clone(),
                 math_tree: empty_math_tree(),
-                extra: BTreeMap::new(),
             })
         };
         let (cursor, branch) = match &block {
@@ -587,11 +584,8 @@ impl Session {
             .and_then(|blocks| blocks.get(sibling_index))
             .ok_or(EditError::InvalidPosition)?;
         let (after, next_position) = if paragraph_empty {
-            (vec![block, current.clone()], focus.clone())
+            (vec![Arc::new(block), Arc::clone(current)], focus.clone())
         } else {
-            if !paragraph.extra.is_empty() {
-                return Err(EditError::UnsupportedOpaqueContent);
-            }
             let (left_inlines, right_inlines) =
                 split_inline_nodes(paragraph.inlines.clone(), focus.offset)?;
             let mut left = paragraph.clone();
@@ -599,7 +593,6 @@ impl Session {
             let mut next = paragraph;
             next.id = NodeId::generate();
             next.inlines = right_inlines;
-            next.extra.clear();
             let position = Pos {
                 story: focus.story.clone(),
                 paragraph_id: next.id.clone(),
@@ -608,15 +601,15 @@ impl Session {
             };
             (
                 vec![
-                    if let Block::Environment(environment) = current {
+                    Arc::new(if let Block::Environment(environment) = current.as_ref() {
                         let mut environment = environment.clone();
-                        environment.children[0] = Block::Paragraph(left);
+                        environment.children[0] = Block::Paragraph(left).into();
                         Block::Environment(environment)
                     } else {
                         Block::Paragraph(left)
-                    },
-                    block,
-                    Block::Paragraph(next),
+                    }),
+                    Arc::new(block),
+                    Arc::new(Block::Paragraph(next)),
                 ],
                 position,
             )
@@ -698,7 +691,7 @@ impl Session {
             caret_structure::block_list_by_container(&self.document.body, &current_container)
                 .ok_or(EditError::InvalidPosition)?;
         if !matches!(
-            blocks.get(math_index),
+            blocks.get(math_index).map(Arc::as_ref),
             Some(Block::Equation(_) | Block::Align(_))
         ) {
             return Ok(None);
@@ -778,12 +771,12 @@ impl Session {
         let blocks = caret_structure::block_list_by_container(&self.document.body, &container)
             .ok_or(EditError::InvalidPosition)?;
         if !matches!(
-            blocks.get(neighbour),
+            blocks.get(neighbour).map(Arc::as_ref),
             Some(Block::Equation(_) | Block::Align(_))
         ) {
             return Ok(false);
         }
-        let target_id = match blocks.get(neighbour) {
+        let target_id = match blocks.get(neighbour).map(Arc::as_ref) {
             Some(Block::Equation(equation)) => equation.id.clone(),
             Some(Block::Align(align)) => align.id.clone(),
             _ => unreachable!("the adjacent math block was checked above"),

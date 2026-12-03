@@ -41,144 +41,12 @@ impl DocumentViewRuntime {
         if self.session.command_line().is_some() {
             return dispatch_navigation_key(
                 self,
-                if forward {
-                    EditorKey::RightArrow {
-                        candidate: None,
-                        extend,
-                    }
-                } else {
-                    EditorKey::LeftArrow {
-                        candidate: None,
-                        extend,
-                    }
-                },
+                horizontal_arrow(forward, extend, None),
                 "navigation.command_line",
             );
         }
-        if extend
-            && let Some((
-                _,
-                DocumentRangeEndpoint::InlineMathText {
-                    paragraph_id,
-                    math_id,
-                    position,
-                    ..
-                },
-            )) = self.session.structure_selection_range()
-        {
-            let target = MathEditTarget::Inline {
-                paragraph_id: paragraph_id.clone(),
-                math_id: math_id.clone(),
-            };
-            let position = position.clone();
-            let visual_affinity = self.session.selection_visual_affinity();
-            let snapshot = self.current_snapshot()?;
-            if let Some((focus, visual_affinity)) =
-                snapshot.move_math_text_visual(&target, &position, visual_affinity, forward)
-            {
-                let generation = navigation_generation(self)?;
-                return dispatch_navigation_key(
-                    self,
-                    if forward {
-                        EditorKey::RightArrow {
-                            candidate: Some(NavigationCandidate::MathText {
-                                focus,
-                                visual_affinity,
-                                generation,
-                            }),
-                            extend: true,
-                        }
-                    } else {
-                        EditorKey::LeftArrow {
-                            candidate: Some(NavigationCandidate::MathText {
-                                focus,
-                                visual_affinity,
-                                generation,
-                            }),
-                            extend: true,
-                        }
-                    },
-                    "navigation.inline_math_range_text",
-                );
-            }
-            let edge_hit = snapshot.inline_math_visual_edge_body_hit(
-                &target,
-                &position,
-                visual_affinity,
-                forward,
-            );
-            let generation = navigation_generation(self)?;
-            return dispatch_navigation_key(
-                self,
-                if forward {
-                    EditorKey::RightArrow {
-                        candidate: Some(NavigationCandidate::InlineMathRangeEdge {
-                            body_focus: edge_hit.as_ref().map(|hit| hit.position.clone()),
-                            body_visual_affinity: edge_hit.as_ref().map(|hit| hit.visual_affinity),
-                            forward,
-                            generation,
-                        }),
-                        extend: true,
-                    }
-                } else {
-                    EditorKey::LeftArrow {
-                        candidate: Some(NavigationCandidate::InlineMathRangeEdge {
-                            body_focus: edge_hit.as_ref().map(|hit| hit.position.clone()),
-                            body_visual_affinity: edge_hit.as_ref().map(|hit| hit.visual_affinity),
-                            forward,
-                            generation,
-                        }),
-                        extend: true,
-                    }
-                },
-                "navigation.inline_math_range_text_edge",
-            );
-        }
-        if extend
-            && let Some((
-                _,
-                DocumentRangeEndpoint::InlineMathTree {
-                    paragraph_id,
-                    position,
-                    ..
-                },
-            )) = self.session.structure_selection_range()
-            && let caret_engine::MathPositionHost::InlineMath { owner_id: math_id } = &position.host
-        {
-            let target = MathEditTarget::Inline {
-                paragraph_id: paragraph_id.clone(),
-                math_id: math_id.clone(),
-            };
-            let position = position.clone();
-            let snapshot = self.current_snapshot()?;
-            let edge_hit =
-                snapshot.inline_math_tree_visual_edge_body_hit(&target, &position, forward);
-            let generation = navigation_generation(self)?;
-            return dispatch_navigation_key(
-                self,
-                if forward {
-                    EditorKey::RightArrow {
-                        candidate: Some(NavigationCandidate::InlineMathRangeEdge {
-                            body_focus: edge_hit.as_ref().map(|hit| hit.position.clone()),
-                            body_visual_affinity: edge_hit.as_ref().map(|hit| hit.visual_affinity),
-                            forward,
-                            generation,
-                        }),
-                        extend: true,
-                    }
-                } else {
-                    EditorKey::LeftArrow {
-                        candidate: Some(NavigationCandidate::InlineMathRangeEdge {
-                            body_focus: edge_hit.as_ref().map(|hit| hit.position.clone()),
-                            body_visual_affinity: edge_hit.as_ref().map(|hit| hit.visual_affinity),
-                            forward,
-                            generation,
-                        }),
-                        extend: true,
-                    }
-                },
-                "navigation.inline_math_range_tree_edge",
-            );
+        if extend && let Some(response) = move_inline_math_range_visual(self, forward)? {
+            return Ok(response);
         }
         if self.session.math_text_input_context().is_some() {
             return move_math_visual(self, forward, extend)
@@ -189,17 +57,7 @@ impl DocumentViewRuntime {
         if !extend && self.session.has_structure_selection() {
             return dispatch_navigation_key(
                 self,
-                if forward {
-                    EditorKey::RightArrow {
-                        candidate: None,
-                        extend: false,
-                    }
-                } else {
-                    EditorKey::LeftArrow {
-                        candidate: None,
-                        extend: false,
-                    }
-                },
+                horizontal_arrow(forward, false, None),
                 "navigation.structure_collapse",
             );
         }
@@ -305,17 +163,7 @@ impl DocumentViewRuntime {
         let Some((focus, visual_affinity, collapsed_selection)) = target else {
             return dispatch_navigation_key(
                 self,
-                if forward {
-                    EditorKey::RightArrow {
-                        candidate: None,
-                        extend,
-                    }
-                } else {
-                    EditorKey::LeftArrow {
-                        candidate: None,
-                        extend,
-                    }
-                },
+                horizontal_arrow(forward, extend, None),
                 "navigation.horizontal",
             );
         };
@@ -338,17 +186,11 @@ impl DocumentViewRuntime {
                     generation: generation.clone(),
                 });
                 session
-                    .run(Command::EditorKey(if forward {
-                        EditorKey::RightArrow {
-                            candidate,
-                            extend: extend_selection,
-                        }
-                    } else {
-                        EditorKey::LeftArrow {
-                            candidate,
-                            extend: extend_selection,
-                        }
-                    }))
+                    .run(Command::EditorKey(horizontal_arrow(
+                        forward,
+                        extend_selection,
+                        candidate,
+                    )))
                     .map_err(|error| format!("selection.set: {error}"))
             },
         )
@@ -733,6 +575,104 @@ impl DocumentViewRuntime {
             },
         )
     }
+}
+
+/// 构造包含可选布局候选的左键或右键意图。
+fn horizontal_arrow(
+    forward: bool,
+    extend: bool,
+    candidate: Option<NavigationCandidate>,
+) -> EditorKey {
+    if forward {
+        EditorKey::RightArrow { candidate, extend }
+    } else {
+        EditorKey::LeftArrow { candidate, extend }
+    }
+}
+
+/// 扩展跨宿主选区时，从当前行内公式端点计算同宿主候选或正文边缘。
+fn move_inline_math_range_visual(
+    runtime: &mut DocumentViewRuntime,
+    forward: bool,
+) -> Result<Option<String>, String> {
+    let Some((_, focus)) = runtime.session.structure_selection_range() else {
+        return Ok(None);
+    };
+    let (edge_hit, context) = match focus {
+        DocumentRangeEndpoint::InlineMathText {
+            paragraph_id,
+            math_id,
+            position,
+            ..
+        } => {
+            let target = MathEditTarget::Inline {
+                paragraph_id: paragraph_id.clone(),
+                math_id: math_id.clone(),
+            };
+            let position = position.clone();
+            let visual_affinity = runtime.session.selection_visual_affinity();
+            let snapshot = runtime.current_snapshot()?;
+            if let Some((focus, visual_affinity)) =
+                snapshot.move_math_text_visual(&target, &position, visual_affinity, forward)
+            {
+                let candidate = NavigationCandidate::MathText {
+                    focus,
+                    visual_affinity,
+                    generation: navigation_generation(runtime)?,
+                };
+                return dispatch_navigation_key(
+                    runtime,
+                    horizontal_arrow(forward, true, Some(candidate)),
+                    "navigation.inline_math_range_text",
+                )
+                .map(Some);
+            }
+            (
+                snapshot.inline_math_visual_edge_body_hit(
+                    &target,
+                    &position,
+                    visual_affinity,
+                    forward,
+                ),
+                "navigation.inline_math_range_text_edge",
+            )
+        }
+        DocumentRangeEndpoint::InlineMathTree {
+            paragraph_id,
+            position,
+            ..
+        } => {
+            let caret_engine::MathPositionHost::InlineMath { owner_id: math_id } = &position.host
+            else {
+                return Ok(None);
+            };
+            let target = MathEditTarget::Inline {
+                paragraph_id: paragraph_id.clone(),
+                math_id: math_id.clone(),
+            };
+            let position = position.clone();
+            (
+                runtime
+                    .current_snapshot()?
+                    .inline_math_tree_visual_edge_body_hit(&target, &position, forward),
+                "navigation.inline_math_range_tree_edge",
+            )
+        }
+        _ => return Ok(None),
+    };
+
+    let candidate = NavigationCandidate::InlineMathRangeEdge {
+        body_focus: edge_hit.as_ref().map(|hit| hit.position.clone()),
+        body_visual_affinity: edge_hit.as_ref().map(|hit| hit.visual_affinity),
+        forward,
+        generation: navigation_generation(runtime)?,
+    };
+    dispatch_navigation_key(
+        runtime,
+        horizontal_arrow(forward, true, Some(candidate)),
+        context,
+    )
+    .map(Some)
 }
 
 /// 将无布局候选或 UI 已计算的候选交给统一按键入口处理。

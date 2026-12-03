@@ -200,7 +200,7 @@ impl Session {
         let before_pending = self.pending_inline_style.clone();
         let before_selection = self.selection.clone();
         let before_affinity = self.selection_visual_affinity;
-        let state_id = self.history_state_id;
+        let state_id = self.history.state_id();
         let before_math = super::history_position(edit);
         self.pending_inline_style.set_font_family(family.to_owned());
         self.advance_history_merge_epoch();
@@ -239,7 +239,7 @@ impl Session {
         let before_pending = self.pending_inline_style.clone();
         let before_selection = self.selection.clone();
         let before_affinity = self.selection_visual_affinity;
-        let before_state_id = self.history_state_id;
+        let before_state_id = self.history.state_id();
         let before_math = super::history_position(edit);
         self.pending_inline_style.set(kind, enabled)?;
         self.advance_history_merge_epoch();

@@ -9,11 +9,9 @@
 
 use crate::{
     Align, Block, Document, InlineEnvironment, MathAlignRow, MathContent, MathFlow, MathTree,
-    ModelError, NodeId, Paragraph, ParagraphContent, ParagraphLineSpacing, TextFlow,
+    ModelError, NodeId, Paragraph, ParagraphContent,
 };
 use serde::{Deserialize, Serialize};
-use serde_json::Value;
-use std::collections::BTreeMap;
 
 /// 片段信封的格式标识。
 const CLIPBOARD_FRAGMENT_FORMAT: &str = "caret.fragment";
@@ -197,11 +195,11 @@ fn validate_clipboard_fragment(fragment: &ClipboardFragment) -> Result<(), Model
 /// 语言标签、环境属性和嵌套深度等约束全部执行。
 fn validate_blocks_as_document(blocks: &[Block]) -> Result<(), ModelError> {
     let mut document = Document::blank();
-    document.body = blocks.to_vec();
+    document.body = blocks.iter().cloned().map(std::sync::Arc::new).collect();
     document.validate_for_safe_preview()
 }
 
-/// 递归拒绝类型化模型无法完整表达的节点与字段。
+/// 剪贴板片段不能包含不透明节点。
 fn validate_known_blocks(blocks: &[Block]) -> Result<(), ModelError> {
     for block in blocks {
         validate_known_block(block)?;
@@ -212,81 +210,55 @@ fn validate_known_blocks(blocks: &[Block]) -> Result<(), ModelError> {
 fn validate_known_block(block: &Block) -> Result<(), ModelError> {
     match block {
         Block::Paragraph(paragraph) => validate_known_paragraph(paragraph),
-        Block::Equation(equation) => {
-            ensure_empty_extra("equation", &equation.extra)?;
-            validate_known_math_tree(&equation.math_tree)
-        }
+        Block::Equation(equation) => validate_known_math_tree(&equation.math_tree),
         Block::Align(align) => validate_known_align(align),
         Block::Environment(environment) => {
-            ensure_empty_extra("block environment", &environment.extra)?;
             if let Some(title) = &environment.title {
                 validate_known_paragraph(title)?;
             }
-            validate_known_blocks(&environment.children)
+            environment
+                .children
+                .iter()
+                .try_for_each(|child| validate_known_block(child))
         }
         Block::Table(table) => {
             for row in &table.rows {
                 for cell in &row.cells {
-                    validate_known_blocks(&cell.blocks)?;
+                    cell.blocks
+                        .iter()
+                        .try_for_each(|child| validate_known_block(child))?;
                 }
             }
             Ok(())
         }
-        Block::ExplicitBreak(explicit_break) => {
-            ensure_empty_extra("explicit break", &explicit_break.extra)
-        }
+        Block::ExplicitBreak(_) => Ok(()),
         Block::Opaque(_) => Err(unsupported_fragment_node("opaque block")),
     }
 }
 
 fn validate_known_paragraph(paragraph: &Paragraph) -> Result<(), ModelError> {
-    ensure_empty_extra("paragraph", &paragraph.extra)?;
-    if let Some(layout) = &paragraph.layout {
-        ensure_empty_extra("paragraph layout", &layout.extra)?;
-        if let Some(line_spacing) = &layout.line_spacing {
-            validate_known_line_spacing(line_spacing)?;
-        }
-    }
     for content in &paragraph.inlines {
         validate_known_paragraph_content(content)?;
     }
     Ok(())
 }
 
-fn validate_known_line_spacing(line_spacing: &ParagraphLineSpacing) -> Result<(), ModelError> {
-    let extra = match line_spacing {
-        ParagraphLineSpacing::Natural { extra }
-        | ParagraphLineSpacing::Multiple { extra, .. }
-        | ParagraphLineSpacing::AtLeast { extra, .. }
-        | ParagraphLineSpacing::Exactly { extra, .. } => extra,
-    };
-    ensure_empty_extra("paragraph line spacing", extra)
-}
-
 fn validate_known_paragraph_content(content: &ParagraphContent) -> Result<(), ModelError> {
     match content {
-        ParagraphContent::Text(text) => validate_known_text_flow(text),
-        ParagraphContent::Math(math) => {
-            ensure_empty_extra("inline math", &math.extra)?;
-            validate_known_math_tree(&math.math_tree)
-        }
+        ParagraphContent::Text(_) | ParagraphContent::SoftBreak(_) => Ok(()),
+        ParagraphContent::Math(math) => validate_known_math_tree(&math.math_tree),
         ParagraphContent::Environment(environment) => {
             validate_known_inline_environment(environment, validate_known_paragraph_content)
-        }
-        ParagraphContent::SoftBreak(soft_break) => {
-            ensure_empty_extra("soft break", &soft_break.extra)
         }
         ParagraphContent::Opaque(_) => Err(unsupported_fragment_node("opaque paragraph content")),
     }
 }
 
 fn validate_known_math_tree(tree: &MathTree) -> Result<(), ModelError> {
-    ensure_empty_extra("math tree", &tree.extra)?;
     validate_known_math_flow(&tree.root)
 }
 
 fn validate_known_math_flow(flow: &MathFlow) -> Result<(), ModelError> {
-    ensure_empty_extra("math flow", &flow.extra)?;
     for content in &flow.content {
         validate_known_math_content(content)?;
     }
@@ -296,25 +268,20 @@ fn validate_known_math_flow(flow: &MathFlow) -> Result<(), ModelError> {
 fn validate_known_math_content(content: &MathContent) -> Result<(), ModelError> {
     match content {
         MathContent::Math(node) => {
-            ensure_empty_extra("math node", &node.extra)?;
             for child in &node.children {
                 validate_known_math_flow(child)?;
             }
             Ok(())
         }
-        MathContent::Text(text) => validate_known_text_flow(text),
+        MathContent::Text(_) | MathContent::SoftBreak(_) => Ok(()),
         MathContent::Environment(environment) => {
             validate_known_inline_environment(environment, validate_known_math_content)
-        }
-        MathContent::SoftBreak(soft_break) => {
-            ensure_empty_extra("math soft break", &soft_break.extra)
         }
         MathContent::Opaque(_) => Err(unsupported_fragment_node("opaque math content")),
     }
 }
 
 fn validate_known_align(align: &Align) -> Result<(), ModelError> {
-    ensure_empty_extra("align", &align.extra)?;
     for row in &align.rows {
         validate_known_align_row(row)?;
     }
@@ -322,17 +289,8 @@ fn validate_known_align(align: &Align) -> Result<(), ModelError> {
 }
 
 fn validate_known_align_row(row: &MathAlignRow) -> Result<(), ModelError> {
-    ensure_empty_extra("align row", &row.extra)?;
     for cell in &row.cells {
         validate_known_math_tree(cell)?;
-    }
-    Ok(())
-}
-
-fn validate_known_text_flow(flow: &TextFlow) -> Result<(), ModelError> {
-    ensure_empty_extra("text flow", &flow.extra)?;
-    for run in &flow.runs {
-        ensure_empty_extra("run", &run.extra)?;
     }
     Ok(())
 }
@@ -341,21 +299,10 @@ fn validate_known_inline_environment<Child>(
     environment: &InlineEnvironment<Child>,
     mut validate_child: impl FnMut(&Child) -> Result<(), ModelError>,
 ) -> Result<(), ModelError> {
-    ensure_empty_extra("inline environment", &environment.extra)?;
     for child in &environment.children {
         validate_child(child)?;
     }
     Ok(())
-}
-
-fn ensure_empty_extra(node: &str, extra: &BTreeMap<String, Value>) -> Result<(), ModelError> {
-    if extra.is_empty() {
-        return Ok(());
-    }
-    let fields = extra.keys().cloned().collect::<Vec<_>>().join(", ");
-    Err(unsupported_fragment_node(format!(
-        "{node} has unknown fields: {fields}"
-    )))
 }
 
 fn regenerate_block_ids(block: &mut Block) {
@@ -380,7 +327,7 @@ fn regenerate_block_ids(block: &mut Block) {
                 regenerate_paragraph_ids(title);
             }
             for child in &mut environment.children {
-                regenerate_block_ids(child);
+                regenerate_block_ids(std::sync::Arc::make_mut(child));
             }
         }
         Block::Table(table) => {
@@ -390,7 +337,7 @@ fn regenerate_block_ids(block: &mut Block) {
                 for cell in &mut row.cells {
                     cell.id = NodeId::generate();
                     for child in &mut cell.blocks {
-                        regenerate_block_ids(child);
+                        regenerate_block_ids(std::sync::Arc::make_mut(child));
                     }
                 }
             }
@@ -550,6 +497,10 @@ fn math_content_contains_id(content: &MathContent, id: &NodeId) -> bool {
 
 #[cfg(test)]
 mod tests {
+    use crate::TextFlow;
+    use serde_json::Value;
+    use std::collections::BTreeMap;
+
     use super::*;
     use crate::{
         BlockEnvironment, BlockEnvironmentKind, Equation, InlineEnvironmentKind, InlineMath,
@@ -569,15 +520,11 @@ mod tests {
             text: text.to_owned(),
             language: None,
             props: BTreeMap::new(),
-            extra: BTreeMap::new(),
         }
     }
 
     fn text(runs: Vec<Run>) -> ParagraphContent {
-        ParagraphContent::Text(TextFlow {
-            runs,
-            extra: BTreeMap::new(),
-        })
+        ParagraphContent::Text(TextFlow { runs })
     }
 
     fn paragraph(identifier: &str, inlines: Vec<ParagraphContent>) -> Block {
@@ -597,11 +544,8 @@ mod tests {
                     text: Some("x".to_owned()),
                     attributes: BTreeMap::new(),
                     children: Vec::new(),
-                    extra: BTreeMap::new(),
                 })],
-                extra: BTreeMap::new(),
             },
-            extra: BTreeMap::new(),
         }
     }
 
@@ -609,7 +553,6 @@ mod tests {
         ParagraphContent::Math(InlineMath {
             id: id(&format!("{identifier}-inline")),
             math_tree: math_symbol_tree(identifier),
-            extra: BTreeMap::new(),
         })
     }
 
@@ -620,7 +563,6 @@ mod tests {
             definition_id: definition_id.map(str::to_owned),
             props: BTreeMap::new(),
             children: vec![text(vec![run("bold")])],
-            extra: BTreeMap::new(),
         })
     }
 
@@ -628,7 +570,6 @@ mod tests {
         Block::Equation(Equation {
             id: id(&format!("{identifier}-equation")),
             math_tree: math_symbol_tree(identifier),
-            extra: BTreeMap::new(),
         })
     }
 
@@ -638,9 +579,7 @@ mod tests {
             rows: vec![MathAlignRow {
                 id: id(&format!("{identifier}-align-row")),
                 cells: vec![math_symbol_tree(&format!("{identifier}-cell"))],
-                extra: BTreeMap::new(),
             }],
-            extra: BTreeMap::new(),
         })
     }
 
@@ -653,12 +592,14 @@ mod tests {
             definition_id: None,
             props: BTreeMap::new(),
             title: Some(title),
-            children: vec![paragraph(
-                &format!("{identifier}-child"),
-                vec![text(vec![run("inside")])],
-            )],
+            children: vec![
+                paragraph(
+                    &format!("{identifier}-child"),
+                    vec![text(vec![run("inside")])],
+                )
+                .into(),
+            ],
             alignment: None,
-            extra: BTreeMap::new(),
         })
     }
 
@@ -1143,16 +1084,6 @@ mod tests {
         };
         assert!(encode_clipboard_fragment_json(&opaque).is_err());
 
-        let mut extra = sample_blocks_fragment();
-        extra.blocks[0] = {
-            let mut paragraph = Paragraph::empty(id("extra-paragraph"));
-            paragraph
-                .extra
-                .insert("futureField".to_owned(), json!(true));
-            Block::Paragraph(paragraph)
-        };
-        assert!(encode_clipboard_fragment_json(&extra).is_err());
-
         let empty = ClipboardFragment {
             shape: ClipboardFragmentShape::Blocks,
             start_clipped: false,
@@ -1217,9 +1148,7 @@ mod tests {
             end_clipped: false,
             blocks: vec![paragraph(
                 "soft-break-paragraph",
-                vec![ParagraphContent::SoftBreak(SoftBreak {
-                    extra: BTreeMap::new(),
-                })],
+                vec![ParagraphContent::SoftBreak(SoftBreak {})],
             )],
         };
         let encoded = encode_clipboard_fragment_json(&fragment)?;
@@ -1283,11 +1212,9 @@ mod tests {
                     props: BTreeMap::new(),
                     alignment: Some(BlockAlignment::AlignmentPoints),
                     title: None,
-                    children: vec![paragraph(
-                        "alignment-block-text",
-                        vec![text(vec![run("label")])],
-                    )],
-                    extra: BTreeMap::new(),
+                    children: vec![
+                        paragraph("alignment-block-text", vec![text(vec![run("label")])]).into(),
+                    ],
                 }),
                 Block::Table(Table {
                     id: NodeId::generate(),
@@ -1302,20 +1229,22 @@ mod tests {
                         cells: vec![TableCell {
                             id: NodeId::generate(),
                             alignment: None,
-                            blocks: vec![paragraph(
-                                "alignment-fragment-cell",
-                                vec![ParagraphContent::Environment(InlineEnvironment {
-                                    id: NodeId::generate(),
-                                    kind: InlineEnvironmentKind::Alignment,
-                                    definition_id: None,
-                                    props: BTreeMap::from([(
-                                        "alignment".to_owned(),
-                                        Value::String("right".to_owned()),
-                                    )]),
-                                    children: vec![text(vec![run("suffix")])],
-                                    extra: BTreeMap::new(),
-                                })],
-                            )],
+                            blocks: vec![
+                                paragraph(
+                                    "alignment-fragment-cell",
+                                    vec![ParagraphContent::Environment(InlineEnvironment {
+                                        id: NodeId::generate(),
+                                        kind: InlineEnvironmentKind::Alignment,
+                                        definition_id: None,
+                                        props: BTreeMap::from([(
+                                            "alignment".to_owned(),
+                                            Value::String("right".to_owned()),
+                                        )]),
+                                        children: vec![text(vec![run("suffix")])],
+                                    })],
+                                )
+                                .into(),
+                            ],
                         }],
                     }],
                 }),

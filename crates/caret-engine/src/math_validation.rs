@@ -359,9 +359,9 @@ fn validate_document_math_sources(document: &Document) -> Result<(), String> {
         Ok(())
     }
 
-    fn validate_blocks(blocks: &[Block]) -> Result<(), String> {
+    fn validate_blocks(blocks: &[std::sync::Arc<Block>]) -> Result<(), String> {
         for block in blocks {
-            match block {
+            match block.as_ref() {
                 Block::Paragraph(paragraph) => validate_inlines(&paragraph.inlines)?,
                 Block::Equation(equation) => validate_tree(
                     &equation.math_tree,
@@ -481,7 +481,6 @@ pub(crate) fn empty_tree_flow_matches_parsed_placeholder(
                     && node.text.is_none()
                     && node.attributes.is_empty()
                     && node.children.is_empty()
-                    && node.extra.is_empty()
         )
     }
 

@@ -14,7 +14,8 @@ fn math_text_command_splits_inline_math_and_accepts_ime_input() -> Result<(), Ed
         .map_err(|error| panic!("accepting the \\text command failed: {error:?}"))?;
 
     assert!(session.math_edit().is_none());
-    let Some(Block::Paragraph(paragraph)) = session.document().body.first() else {
+    let Some(Block::Paragraph(paragraph)) = session.document().body.first().map(AsRef::as_ref)
+    else {
         return Err(EditError::InvalidPosition);
     };
     assert!(matches!(
@@ -40,7 +41,8 @@ fn math_text_command_splits_inline_math_and_accepts_ime_input() -> Result<(), Ed
         focus: end,
     })))?;
     let delete_effect = session.run(Command::Delete(Direction::Backward))?;
-    let Some(Block::Paragraph(paragraph)) = session.document().body.first() else {
+    let Some(Block::Paragraph(paragraph)) = session.document().body.first().map(AsRef::as_ref)
+    else {
         return Err(EditError::InvalidPosition);
     };
     assert!(matches!(
@@ -96,7 +98,8 @@ fn math_text_command_splits_inline_math_and_accepts_ime_input() -> Result<(), Ed
     assert_eq!(session.math_edit().map(|edit| edit.cursor), Some(1));
 
     session.run(Command::Undo)?;
-    let Some(Block::Paragraph(paragraph)) = session.document().body.first() else {
+    let Some(Block::Paragraph(paragraph)) = session.document().body.first().map(AsRef::as_ref)
+    else {
         return Err(EditError::InvalidPosition);
     };
     assert!(matches!(
@@ -459,13 +462,13 @@ fn stale_composition_candidate_cannot_restore_an_old_save_checkpoint()
     let mut session = session_with_text("ab")?;
     let (candidate, _, _) = session.composition_update_candidate(75, "X".to_owned(), None, 1)?;
     session.begin_save_checkpoint()?;
-    let checkpoint_epoch = session.history_merge_epoch;
+    let checkpoint_epoch = session.history_merge_epoch();
 
     assert!(matches!(
         session.install_composition_candidate(candidate),
         Err(EditError::InvalidPosition)
     ));
-    assert_eq!(session.history_merge_epoch, checkpoint_epoch);
+    assert_eq!(session.history_merge_epoch(), checkpoint_epoch);
     assert!(session.composition().is_none());
     Ok(())
 }

@@ -57,7 +57,7 @@ impl Session {
         let mut paragraph = self.paragraph_for(&position)?.clone();
         let math =
             find_inline_math(&paragraph.inlines, math_id).ok_or(EditError::InvalidPosition)?;
-        if !math.extra.is_empty() || !can_materialize_source_as_text(&math.math_tree) {
+        if !can_materialize_source_as_text(&math.math_tree) {
             return Err(EditError::UnsupportedOpaqueContent);
         }
         let source = caret_math::serialize_tree(&math.math_tree);
@@ -206,9 +206,7 @@ impl Session {
                 text: source.clone(),
                 language: None,
                 props: BTreeMap::new(),
-                extra: BTreeMap::new(),
             }],
-            extra: BTreeMap::new(),
         };
         if !replace_inline_math_with_text(&mut paragraph.inlines, math_id, replacement) {
             return Err(EditError::InvalidPosition);
@@ -280,7 +278,7 @@ impl Session {
                 before: before_states,
                 after: after_states,
                 merge_group: None,
-                merge_epoch: self.history_merge_epoch,
+                merge_epoch: self.history.merge_epoch(),
             },
             (before_selection.clone(), before_visual_affinity),
             (self.selection.clone(), self.selection_visual_affinity),
@@ -416,8 +414,7 @@ fn map_source_position(
 }
 
 fn trees_correspond_for_position_mapping(previous: &MathTree, projected: &MathTree) -> bool {
-    previous.extra == projected.extra
-        && flows_correspond_for_position_mapping(&previous.root, &projected.root)
+    flows_correspond_for_position_mapping(&previous.root, &projected.root)
 }
 
 fn tree_position_source_boundary(
@@ -528,14 +525,10 @@ fn tree_position_source_boundary(
 }
 
 fn flows_correspond_for_position_mapping(previous: &MathFlow, projected: &MathFlow) -> bool {
-    previous.extra == projected.extra
-        && (crate::math_validation::empty_tree_flow_matches_parsed_placeholder(
-            &previous.content,
-            &projected.content,
-        ) || content_sequences_correspond_for_position_mapping(
-            &previous.content,
-            &projected.content,
-        ))
+    crate::math_validation::empty_tree_flow_matches_parsed_placeholder(
+        &previous.content,
+        &projected.content,
+    ) || content_sequences_correspond_for_position_mapping(&previous.content, &projected.content)
 }
 
 fn content_sequences_correspond_for_position_mapping(
@@ -585,10 +578,8 @@ fn text_groups_correspond(previous: &[MathContent], projected: &[MathContent]) -
         return contents_correspond_for_position_mapping(&previous[0], &projected[0]);
     }
     normalized_text_group_runs(previous).is_some_and(|previous_runs| {
-        normalized_text_group_runs(projected).is_some_and(|projected_runs| {
-            previous_runs == projected_runs
-                && text_group_extra(previous) == text_group_extra(projected)
-        })
+        normalized_text_group_runs(projected)
+            .is_some_and(|projected_runs| previous_runs == projected_runs)
     })
 }
 
@@ -602,7 +593,6 @@ fn normalized_text_group_runs(contents: &[MathContent]) -> Option<Vec<Run>> {
             if let Some(previous) = runs.last_mut()
                 && previous.language == run.language
                 && previous.props == run.props
-                && previous.extra == run.extra
             {
                 previous.text.push_str(&run.text);
             } else {
@@ -611,20 +601,6 @@ fn normalized_text_group_runs(contents: &[MathContent]) -> Option<Vec<Run>> {
         }
     }
     Some(runs)
-}
-
-fn text_group_extra(contents: &[MathContent]) -> Option<&BTreeMap<String, serde_json::Value>> {
-    let mut extra = None;
-    for content in contents {
-        let MathContent::Text(flow) = content else {
-            return None;
-        };
-        if extra.is_some_and(|previous| previous != &flow.extra) {
-            return None;
-        }
-        extra = Some(&flow.extra);
-    }
-    extra
 }
 
 fn map_text_source_position(
@@ -831,13 +807,12 @@ fn contents_correspond_for_position_mapping(
 ) -> bool {
     match (previous, projected) {
         (MathContent::Text(previous), MathContent::Text(projected)) => {
-            previous.runs == projected.runs && previous.extra == projected.extra
+            previous.runs == projected.runs
         }
         (MathContent::Math(previous), MathContent::Math(projected)) => {
             previous.kind == projected.kind
                 && previous.text == projected.text
                 && previous.attributes == projected.attributes
-                && previous.extra == projected.extra
                 && previous.children.len() == projected.children.len()
                 && previous
                     .children
@@ -851,15 +826,12 @@ fn contents_correspond_for_position_mapping(
             previous.kind == projected.kind
                 && previous.definition_id == projected.definition_id
                 && previous.props == projected.props
-                && previous.extra == projected.extra
                 && content_sequences_correspond_for_position_mapping(
                     &previous.children,
                     &projected.children,
                 )
         }
-        (MathContent::SoftBreak(previous), MathContent::SoftBreak(projected)) => {
-            previous.extra == projected.extra
-        }
+        (MathContent::SoftBreak(_), MathContent::SoftBreak(_)) => true,
         (MathContent::Opaque(previous), MathContent::Opaque(projected)) => previous == projected,
         _ => false,
     }

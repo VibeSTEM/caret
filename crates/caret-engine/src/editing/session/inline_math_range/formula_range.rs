@@ -114,7 +114,6 @@ impl FormulaRange {
         let mut selected = MathFlow {
             id: tree.root.id.clone(),
             content: Vec::new(),
-            extra: Default::default(),
         };
         for piece in &self.pieces {
             match piece {
@@ -224,7 +223,6 @@ fn copy_math_items(root_id: &caret_doc::NodeId, items: &[MathContent], output: &
         let flow = MathFlow {
             id: root_id.clone(),
             content,
-            extra: Default::default(),
         };
         let source = caret_math::serialize_node(&flow);
         if source.is_empty() {

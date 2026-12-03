@@ -10,6 +10,8 @@ use caret_engine::{
 };
 use std::sync::Arc;
 
+mod open_layout;
+pub use open_layout::{OpenLayoutPoll, PreparedLayoutFrames};
 mod composition;
 mod editing;
 mod hit_test;
@@ -68,6 +70,7 @@ pub struct DocumentViewRuntime {
     layout: DocumentLayoutRuntime,
     glyph_rasterizer: PageGlyphRasterizer,
     last_snapshot: Option<Arc<DocumentLayoutSnapshot>>,
+    pending_open_layout: Option<open_layout::PendingOpenLayout>,
     preferred_visual_x_pt: Option<f32>,
     composition_id: Option<u64>,
     next_composition_id: u64,
@@ -94,6 +97,7 @@ impl DocumentViewRuntime {
             layout,
             glyph_rasterizer: PageGlyphRasterizer::default(),
             last_snapshot: None,
+            pending_open_layout: None,
             preferred_visual_x_pt: None,
             composition_id: None,
             next_composition_id: 1,

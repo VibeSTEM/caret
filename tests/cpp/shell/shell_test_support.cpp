@@ -102,11 +102,8 @@ bool AppFixture::initialize(const QString& recovery_root, QString* error, bool s
         *error = QStringLiteral("settings runtime install failed");
         return false;
     }
-    const rust::String theme_catalog =
-        caret::ffi::settings_theme_catalog(*caret::settings_runtime());
-    const QByteArray theme_bytes(theme_catalog.data(),
-                                 static_cast<qsizetype>(theme_catalog.size()));
-    if (!caret::install_theme_catalog(theme_bytes) ||
+    if (!caret::install_theme_catalog(
+            caret::ffi::settings_theme_catalog(*caret::settings_runtime())) ||
         !caret::install_application_translator(
             caret::prepare_application_translator(QStringLiteral("en")))) {
         *error = QStringLiteral("theme or translator setup failed");

@@ -22,23 +22,22 @@ fn document_with_paragraph_section_paragraph() -> (Document, String, String) {
     let after_id = after.id.to_string();
     let mut document = Document::blank();
     document.body = vec![
-        Block::Paragraph(before),
+        Block::Paragraph(before).into(),
         Block::Environment(caret_doc::BlockEnvironment {
             id: caret_doc::NodeId::generate(),
             kind: caret_doc::BlockEnvironmentKind::Section,
             definition_id: None,
             props: Default::default(),
             title: Some(title),
-            children: vec![Block::Paragraph(body)],
+            children: vec![Block::Paragraph(body).into()],
             alignment: None,
-            extra: Default::default(),
-        }),
-        Block::Paragraph(after),
+        })
+        .into(),
+        Block::Paragraph(after).into(),
     ];
     (document, body_id, after_id)
 }
 
-#[cfg_attr(miri, ignore = "Miri 不支持文档视图初始化调用的系统字体 FFI")]
 #[test]
 fn editor_enter_publishes_the_new_paragraph_layout() -> Result<(), Box<dyn std::error::Error>> {
     let mut runtime = DocumentViewRuntime::new_blank()?;
@@ -53,7 +52,6 @@ fn editor_enter_publishes_the_new_paragraph_layout() -> Result<(), Box<dyn std::
     Ok(())
 }
 
-#[cfg_attr(miri, ignore = "Miri 不支持文档视图初始化调用的系统字体 FFI")]
 #[test]
 fn editor_enter_accepts_command_candidate_and_publishes_its_document_change()
 -> Result<(), Box<dyn std::error::Error>> {
@@ -70,7 +68,6 @@ fn editor_enter_accepts_command_candidate_and_publishes_its_document_change()
     Ok(())
 }
 
-#[cfg_attr(miri, ignore = "Miri 不支持文档视图初始化调用的系统字体 FFI")]
 #[test]
 fn editor_escape_cancels_ime_preview_and_publishes_the_base_layout()
 -> Result<(), Box<dyn std::error::Error>> {
@@ -94,7 +91,6 @@ fn editor_escape_cancels_ime_preview_and_publishes_the_base_layout()
     Ok(())
 }
 
-#[cfg_attr(miri, ignore = "Miri 不支持文档视图初始化调用的系统字体 FFI")]
 #[test]
 fn editor_escape_cancels_command_line_ime_preedit_without_starting_document_composition()
 -> Result<(), Box<dyn std::error::Error>> {
@@ -122,7 +118,6 @@ fn editor_escape_cancels_command_line_ime_preedit_without_starting_document_comp
     Ok(())
 }
 
-#[cfg_attr(miri, ignore = "Miri 不支持文档视图初始化调用的系统字体 FFI")]
 #[test]
 fn command_line_cancel_api_publishes_ime_cancellation() -> Result<(), Box<dyn std::error::Error>> {
     let mut runtime = DocumentViewRuntime::new_blank()?;
@@ -138,7 +133,6 @@ fn command_line_cancel_api_publishes_ime_cancellation() -> Result<(), Box<dyn st
     Ok(())
 }
 
-#[cfg_attr(miri, ignore = "Miri 不支持文档视图初始化调用的系统字体 FFI")]
 #[test]
 fn invalid_empty_preedit_replacement_can_be_cancelled_and_recovered()
 -> Result<(), Box<dyn std::error::Error>> {
@@ -178,7 +172,6 @@ fn invalid_empty_preedit_replacement_can_be_cancelled_and_recovered()
     Ok(())
 }
 
-#[cfg_attr(miri, ignore = "Miri 不支持文档视图初始化调用的系统字体 FFI")]
 #[test]
 fn tab_with_empty_query_inserts_literal_slash_even_when_font_candidate_is_selected()
 -> Result<(), Box<dyn std::error::Error>> {
@@ -195,7 +188,12 @@ fn tab_with_empty_query_inserts_literal_slash_even_when_font_candidate_is_select
     runtime.command_line_command_json("tab", String::new())?;
 
     assert!(runtime.session.command_line().is_none());
-    let Some(caret_doc::Block::Paragraph(paragraph)) = runtime.session.document().body.first()
+    let Some(caret_doc::Block::Paragraph(paragraph)) = runtime
+        .session
+        .document()
+        .body
+        .first()
+        .map(std::sync::Arc::as_ref)
     else {
         return Err(std::io::Error::other("literal slash paragraph is missing").into());
     };
@@ -203,7 +201,6 @@ fn tab_with_empty_query_inserts_literal_slash_even_when_font_candidate_is_select
     Ok(())
 }
 
-#[cfg_attr(miri, ignore = "Miri 不支持文档视图初始化调用的系统字体 FFI")]
 #[test]
 fn font_command_uses_system_catalog_and_applies_the_selected_family_locally()
 -> Result<(), Box<dyn std::error::Error>> {
@@ -237,7 +234,12 @@ fn font_command_uses_system_catalog_and_applies_the_selected_family_locally()
     runtime.command_line_command_json("accept", String::new())?;
     runtime.insert_text_json("x".to_owned())?;
 
-    let Some(caret_doc::Block::Paragraph(paragraph)) = runtime.session.document().body.first()
+    let Some(caret_doc::Block::Paragraph(paragraph)) = runtime
+        .session
+        .document()
+        .body
+        .first()
+        .map(std::sync::Arc::as_ref)
     else {
         return Err(std::io::Error::other("font-styled paragraph is missing").into());
     };
@@ -250,7 +252,6 @@ fn font_command_uses_system_catalog_and_applies_the_selected_family_locally()
     Ok(())
 }
 
-#[cfg_attr(miri, ignore = "Miri 不支持文档视图初始化调用的系统字体 FFI")]
 #[test]
 fn pointer_selection_cancels_command_line_preedit_before_returning_to_document_input()
 -> Result<(), Box<dyn std::error::Error>> {
@@ -284,7 +285,6 @@ fn pointer_selection_cancels_command_line_preedit_before_returning_to_document_i
     Ok(())
 }
 
-#[cfg_attr(miri, ignore = "Miri 不支持文档视图初始化调用的系统字体 FFI")]
 #[test]
 fn accepting_font_candidate_during_preedit_keeps_the_ime_context_active()
 -> Result<(), Box<dyn std::error::Error>> {
@@ -309,7 +309,6 @@ fn accepting_font_candidate_during_preedit_keeps_the_ime_context_active()
     Ok(())
 }
 
-#[cfg_attr(miri, ignore = "Miri 不支持文档视图初始化调用的系统字体 FFI")]
 #[test]
 fn keyboard_text_insertion_updates_rust_document_and_caret_geometry()
 -> Result<(), Box<dyn std::error::Error>> {
@@ -329,7 +328,6 @@ fn keyboard_text_insertion_updates_rust_document_and_caret_geometry()
     Ok(())
 }
 
-#[cfg_attr(miri, ignore = "Miri 不支持文档视图初始化调用的系统字体 FFI")]
 #[test]
 fn interaction_positions_use_compact_utf16_checkpoints_for_unicode_text()
 -> Result<(), Box<dyn std::error::Error>> {
@@ -344,7 +342,6 @@ fn interaction_positions_use_compact_utf16_checkpoints_for_unicode_text()
     Ok(())
 }
 
-#[cfg_attr(miri, ignore = "Miri 不支持文档视图初始化调用的系统字体 FFI")]
 #[test]
 fn keyboard_commands_split_and_merge_paragraphs_and_delete_text()
 -> Result<(), Box<dyn std::error::Error>> {
@@ -379,7 +376,6 @@ fn keyboard_commands_split_and_merge_paragraphs_and_delete_text()
     Ok(())
 }
 
-#[cfg_attr(miri, ignore = "Miri 不支持文档视图初始化调用的系统字体 FFI")]
 #[test]
 fn single_paragraph_undo_and_redo_publish_incremental_layout_deltas()
 -> Result<(), Box<dyn std::error::Error>> {
@@ -401,7 +397,6 @@ fn single_paragraph_undo_and_redo_publish_incremental_layout_deltas()
     Ok(())
 }
 
-#[cfg_attr(miri, ignore = "Miri 不支持文档视图初始化调用的系统字体 FFI")]
 #[test]
 fn deleting_within_a_paragraph_reuses_layout_and_returns_a_delta()
 -> Result<(), Box<dyn std::error::Error>> {
@@ -409,7 +404,7 @@ fn deleting_within_a_paragraph_reuses_layout_and_returns_a_delta()
     runtime.insert_text_json("first".to_owned())?;
     runtime.split_paragraph_json()?;
     runtime.insert_text_json("second".to_owned())?;
-    let paragraph_id = match &runtime.document().body[0] {
+    let paragraph_id = match &*runtime.document().body[0] {
         caret_doc::Block::Paragraph(paragraph) => paragraph.id.to_string(),
         _ => return Err("预期第一项是段落".into()),
     };
@@ -433,7 +428,6 @@ fn deleting_within_a_paragraph_reuses_layout_and_returns_a_delta()
     Ok(())
 }
 
-#[cfg_attr(miri, ignore = "Miri 不支持文档视图初始化调用的系统字体 FFI")]
 #[test]
 fn arrow_leaves_section_before_entering_following_paragraph()
 -> Result<(), Box<dyn std::error::Error>> {
@@ -480,11 +474,10 @@ fn arrow_leaves_section_before_entering_following_paragraph()
     assert_eq!(deleted["paragraphs"][0]["text"], "afer");
     assert_eq!(deleted["partial"], true);
     assert_eq!(runtime.document().body.len(), 3);
-    assert!(matches!(runtime.document().body[1], Block::Environment(_)));
+    assert!(matches!(*runtime.document().body[1], Block::Environment(_)));
     Ok(())
 }
 
-#[cfg_attr(miri, ignore = "Miri 不支持文档视图初始化调用的系统字体 FFI")]
 #[test]
 fn backspace_at_start_after_nonempty_section_does_not_delete_section_or_paragraph()
 -> Result<(), Box<dyn std::error::Error>> {
@@ -511,7 +504,6 @@ fn backspace_at_start_after_nonempty_section_does_not_delete_section_or_paragrap
     Ok(())
 }
 
-#[cfg_attr(miri, ignore = "Miri 不支持文档视图初始化调用的系统字体 FFI")]
 #[test]
 fn backspace_after_empty_section_merges_into_the_section_title()
 -> Result<(), Box<dyn std::error::Error>> {
@@ -530,9 +522,9 @@ fn backspace_after_empty_section_merges_into_the_section_title()
             title: Some(title),
             children: Vec::new(),
             alignment: None,
-            extra: Default::default(),
-        }),
-        Block::Paragraph(following),
+        })
+        .into(),
+        Block::Paragraph(following).into(),
     ];
     let mut runtime = DocumentViewRuntime::new(document)?;
     let start = serde_json::json!({
@@ -548,7 +540,7 @@ fn backspace_after_empty_section_merges_into_the_section_title()
     runtime.delete_backward_json()?;
 
     assert_eq!(runtime.document().body.len(), 1);
-    let Block::Environment(section) = &runtime.document().body[0] else {
+    let Block::Environment(section) = &*runtime.document().body[0] else {
         return Err("Section should remain after merging its following paragraph".into());
     };
     let title = section
@@ -567,7 +559,7 @@ fn backspace_after_empty_section_merges_into_the_section_title()
 
     runtime.undo_json()?;
     assert_eq!(runtime.document().body.len(), 2);
-    let Block::Environment(restored_section) = &runtime.document().body[0] else {
+    let Block::Environment(restored_section) = &*runtime.document().body[0] else {
         return Err("Undo should restore the Section".into());
     };
     assert_eq!(
@@ -575,7 +567,7 @@ fn backspace_after_empty_section_merges_into_the_section_title()
         Some("Heading".to_owned())
     );
     assert_eq!(
-        paragraph_text(match &runtime.document().body[1] {
+        paragraph_text(match &*runtime.document().body[1] {
             Block::Paragraph(paragraph) => paragraph,
             _ => return Err("Undo should restore the following paragraph".into()),
         }),
@@ -584,7 +576,7 @@ fn backspace_after_empty_section_merges_into_the_section_title()
 
     runtime.redo_json()?;
     assert_eq!(runtime.document().body.len(), 1);
-    let Block::Environment(redone_section) = &runtime.document().body[0] else {
+    let Block::Environment(redone_section) = &*runtime.document().body[0] else {
         return Err("Redo should keep the Section".into());
     };
     assert_eq!(
@@ -594,28 +586,27 @@ fn backspace_after_empty_section_merges_into_the_section_title()
     Ok(())
 }
 
-#[cfg_attr(miri, ignore = "Miri 不支持文档视图初始化调用的系统字体 FFI")]
 #[test]
 fn backspace_on_keyboard_selected_environment_deletes_and_restores_its_subtree()
 -> Result<(), Box<dyn std::error::Error>> {
     let (mut document, body_id, _) = document_with_paragraph_section_paragraph();
-    let Block::Environment(section) = &mut document.body[1] else {
+    let Block::Environment(section) = std::sync::Arc::make_mut(&mut document.body[1]) else {
         return Err("预期第二个块为 Section".into());
     };
-    section
-        .children
-        .push(Block::Environment(caret_doc::BlockEnvironment {
+    section.children.push(
+        Block::Environment(caret_doc::BlockEnvironment {
             id: caret_doc::NodeId::generate(),
             kind: caret_doc::BlockEnvironmentKind::Custom,
             definition_id: None,
             props: Default::default(),
             title: None,
-            children: vec![Block::Paragraph(paragraph_with_text("nested"))],
+            children: vec![Block::Paragraph(paragraph_with_text("nested")).into()],
             alignment: None,
-            extra: Default::default(),
-        }));
+        })
+        .into(),
+    );
     let section_id = section.id.clone();
-    let nested_id = match &section.children[1] {
+    let nested_id = match &*section.children[1] {
         Block::Environment(environment) => environment.id.clone(),
         _ => return Err("预期 Section 中包含嵌套环境".into()),
     };
@@ -639,8 +630,8 @@ fn backspace_on_keyboard_selected_environment_deletes_and_restores_its_subtree()
     let focus_before_delete = runtime.session.selection().clone();
     let deleted: Value = serde_json::from_str(&runtime.handle_editor_key_json("backspace")?)?;
     assert_eq!(runtime.document().body.len(), 2);
-    assert!(matches!(runtime.document().body[0], Block::Paragraph(_)));
-    assert!(matches!(runtime.document().body[1], Block::Paragraph(_)));
+    assert!(matches!(*runtime.document().body[0], Block::Paragraph(_)));
+    assert!(matches!(*runtime.document().body[1], Block::Paragraph(_)));
     assert_eq!(deleted["documentGeneration"], "1");
     let deleted_interaction: Value = serde_json::from_str(&runtime.interaction_state_json()?)?;
     assert!(deleted_interaction["caretGeometry"].is_object());
@@ -652,11 +643,11 @@ fn backspace_on_keyboard_selected_environment_deletes_and_restores_its_subtree()
     assert_eq!(runtime.session.selection(), &focus_before_delete);
     assert!(undone["selectionRects"].is_array());
     assert!(undone["caretGeometry"].is_object());
-    let Block::Environment(restored) = &runtime.document().body[1] else {
+    let Block::Environment(restored) = &*runtime.document().body[1] else {
         return Err("撤销后应恢复 Section".into());
     };
     assert_eq!(restored.id, section_id);
-    let Block::Environment(restored_nested) = &restored.children[1] else {
+    let Block::Environment(restored_nested) = &*restored.children[1] else {
         return Err("撤销后应恢复嵌套环境".into());
     };
     assert_eq!(restored_nested.id, nested_id);
@@ -667,16 +658,15 @@ fn backspace_on_keyboard_selected_environment_deletes_and_restores_its_subtree()
     assert_eq!(runtime.session.selection(), &focus_after_delete);
     assert!(redone["selectionRects"].is_array());
     assert!(redone["caretGeometry"].is_object());
-    assert!(matches!(runtime.document().body[1], Block::Paragraph(_)));
+    assert!(matches!(*runtime.document().body[1], Block::Paragraph(_)));
     Ok(())
 }
 
-#[cfg_attr(miri, ignore = "Miri 不支持文档视图初始化调用的系统字体 FFI")]
 #[test]
 fn backspace_deletes_the_entire_paragraph_section_paragraph_selection()
 -> Result<(), Box<dyn std::error::Error>> {
     let (document, _, after_id) = document_with_paragraph_section_paragraph();
-    let before_id = match &document.body[0] {
+    let before_id = match &*document.body[0] {
         Block::Paragraph(paragraph) => paragraph.id.to_string(),
         _ => return Err("预期第一个块为段落".into()),
     };
@@ -701,27 +691,29 @@ fn backspace_deletes_the_entire_paragraph_section_paragraph_selection()
     // 两端文本端点按纯文本跨段删除语义合并：Section 与终点段落移除，只剩合并段落。
     assert_eq!(runtime.document().body.len(), 1);
     assert!(
-        matches!(&runtime.document().body[0], Block::Paragraph(paragraph) if paragraph_text(paragraph).is_empty())
+        matches!(&*runtime.document().body[0], Block::Paragraph(paragraph) if paragraph_text(paragraph).is_empty())
     );
     runtime.undo_json()?;
     assert_eq!(runtime.document().body.len(), 3);
     assert!(
-        matches!(&runtime.document().body[0], Block::Paragraph(paragraph) if paragraph_text(paragraph) == "before")
+        matches!(&*runtime.document().body[0], Block::Paragraph(paragraph) if paragraph_text(paragraph) == "before")
     );
-    assert!(matches!(&runtime.document().body[1], Block::Environment(_)));
+    assert!(matches!(
+        &*runtime.document().body[1],
+        Block::Environment(_)
+    ));
     assert!(
-        matches!(&runtime.document().body[2], Block::Paragraph(paragraph) if paragraph_text(paragraph) == "after")
+        matches!(&*runtime.document().body[2], Block::Paragraph(paragraph) if paragraph_text(paragraph) == "after")
     );
 
     runtime.redo_json()?;
     assert_eq!(runtime.document().body.len(), 1);
     assert!(
-        matches!(&runtime.document().body[0], Block::Paragraph(paragraph) if paragraph_text(paragraph).is_empty())
+        matches!(&*runtime.document().body[0], Block::Paragraph(paragraph) if paragraph_text(paragraph).is_empty())
     );
     Ok(())
 }
 
-#[cfg_attr(miri, ignore = "Miri 不支持文档视图初始化调用的系统字体 FFI")]
 #[test]
 fn backspace_deletes_multiple_selected_sections_and_intervening_paragraph()
 -> Result<(), Box<dyn std::error::Error>> {
@@ -736,16 +728,15 @@ fn backspace_deletes_multiple_selected_sections_and_intervening_paragraph()
             definition_id: None,
             props: Default::default(),
             title: Some(title),
-            children: vec![Block::Paragraph(paragraph_with_text("body"))],
+            children: vec![Block::Paragraph(paragraph_with_text("body")).into()],
             alignment: None,
-            extra: Default::default(),
         })
     };
     let mut document = Document::blank();
     document.body = vec![
-        make_section(first_title),
-        Block::Paragraph(paragraph_with_text("middle")),
-        make_section(second_title),
+        make_section(first_title).into(),
+        Block::Paragraph(paragraph_with_text("middle")).into(),
+        make_section(second_title).into(),
     ];
     let mut runtime = DocumentViewRuntime::new(document)?;
     let anchor = serde_json::json!({
@@ -768,19 +759,24 @@ fn backspace_deletes_multiple_selected_sections_and_intervening_paragraph()
 
     assert_eq!(runtime.document().body.len(), 1);
     assert!(
-        matches!(&runtime.document().body[0], Block::Paragraph(paragraph) if paragraph_text(paragraph).is_empty())
+        matches!(&*runtime.document().body[0], Block::Paragraph(paragraph) if paragraph_text(paragraph).is_empty())
     );
     runtime.undo_json()?;
     assert_eq!(runtime.document().body.len(), 3);
-    assert!(matches!(&runtime.document().body[0], Block::Environment(_)));
+    assert!(matches!(
+        &*runtime.document().body[0],
+        Block::Environment(_)
+    ));
     assert!(
-        matches!(&runtime.document().body[1], Block::Paragraph(paragraph) if paragraph_text(paragraph) == "middle")
+        matches!(&*runtime.document().body[1], Block::Paragraph(paragraph) if paragraph_text(paragraph) == "middle")
     );
-    assert!(matches!(&runtime.document().body[2], Block::Environment(_)));
+    assert!(matches!(
+        &*runtime.document().body[2],
+        Block::Environment(_)
+    ));
     Ok(())
 }
 
-#[cfg_attr(miri, ignore = "Miri 不支持文档视图初始化调用的系统字体 FFI")]
 #[test]
 fn backspace_cleans_empty_inline_environment_before_deleting_text()
 -> Result<(), Box<dyn std::error::Error>> {
@@ -790,7 +786,6 @@ fn backspace_cleans_empty_inline_environment_before_deleting_text()
                 text: "ab".to_owned(),
                 language: None,
                 props: Default::default(),
-                extra: Default::default(),
             }),
             ParagraphContent::Environment(caret_doc::InlineEnvironment {
                 id: caret_doc::NodeId::generate(),
@@ -801,14 +796,13 @@ fn backspace_cleans_empty_inline_environment_before_deleting_text()
                     serde_json::Value::Bool(true),
                 )]),
                 children: Vec::new(),
-                extra: Default::default(),
             }),
         ],
         ..caret_doc::Paragraph::empty(caret_doc::NodeId::generate())
     };
     let paragraph_id = paragraph.id.clone();
     let mut document = Document::blank();
-    document.body = vec![Block::Paragraph(paragraph)];
+    document.body = vec![Block::Paragraph(paragraph).into()];
     let mut runtime = DocumentViewRuntime::new(document)?;
     let endpoint = serde_json::json!({
         "paragraphId": paragraph_id.to_string(),
@@ -823,7 +817,7 @@ fn backspace_cleans_empty_inline_environment_before_deleting_text()
     let cleaned: Value = serde_json::from_str(&runtime.handle_editor_key_json("backspace")?)?;
 
     assert_eq!(cleaned["paragraphs"][0]["text"], "ab");
-    let Block::Paragraph(paragraph) = &runtime.document().body[0] else {
+    let Block::Paragraph(paragraph) = &*runtime.document().body[0] else {
         return Err("Backspace 后首块应为段落".into());
     };
     assert!(

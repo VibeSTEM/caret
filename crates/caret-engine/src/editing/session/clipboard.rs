@@ -60,9 +60,6 @@ impl Session {
         }
 
         let original = self.paragraph_for(&anchor)?.clone();
-        if !original.extra.is_empty() {
-            return Err(EditError::UnsupportedOpaqueContent);
-        }
         let mut current = original;
         let original_map = TextMap::new(&current)?;
         if cut.is_none() {
@@ -90,9 +87,6 @@ impl Session {
         let mut paragraphs = Vec::new();
         let mut current_offset = start + first_line.len();
         for line in normalized.split('\n').skip(1) {
-            if !current.extra.is_empty() {
-                return Err(EditError::UnsupportedOpaqueContent);
-            }
             let (left, right) =
                 split_inline_nodes(std::mem::take(&mut current.inlines), current_offset)?;
             current.inlines = left;
@@ -106,7 +100,6 @@ impl Session {
             take_paragraph_alignment(&mut next);
             next.id = right_id.clone();
             next.inlines = right;
-            next.extra.clear();
             let source_id = paragraphs
                 .last()
                 .ok_or(EditError::InvalidPosition)?

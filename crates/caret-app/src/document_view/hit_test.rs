@@ -211,12 +211,11 @@ mod tests {
             .collect()
     }
 
-    #[cfg_attr(miri, ignore = "Miri 不支持文档视图初始化调用的系统字体 FFI")]
     #[test]
     fn body_hit_keeps_following_text_after_atomic_inline_math_and_combining_mark()
     -> Result<(), String> {
         let mut document = caret_doc::Document::blank();
-        let paragraph_id = match &mut document.body[0] {
+        let paragraph_id = match std::sync::Arc::make_mut(&mut document.body[0]) {
             caret_doc::Block::Paragraph(paragraph) => {
                 let paragraph_id = paragraph.id.clone();
                 paragraph.inlines = vec![
@@ -225,9 +224,7 @@ mod tests {
                             text: "a".to_owned(),
                             language: None,
                             props: BTreeMap::new(),
-                            extra: BTreeMap::new(),
                         }],
-                        extra: BTreeMap::new(),
                     }),
                     caret_doc::ParagraphContent::Math(caret_doc::InlineMath {
                         id: caret_doc::NodeId::generate(),
@@ -245,36 +242,26 @@ mod tests {
                                         content: vec![
                                             caret_doc::MathContent::Text(TextFlow {
                                                 runs: Vec::new(),
-                                                extra: BTreeMap::new(),
                                             }),
                                             caret_doc::MathContent::Text(TextFlow {
                                                 runs: vec![Run {
                                                     text: "\u{200b}".to_owned(),
                                                     language: None,
                                                     props: BTreeMap::new(),
-                                                    extra: BTreeMap::new(),
                                                 }],
-                                                extra: BTreeMap::new(),
                                             }),
                                         ],
-                                        extra: BTreeMap::new(),
                                     }],
-                                    extra: BTreeMap::new(),
                                 })],
-                                extra: BTreeMap::new(),
                             },
-                            extra: BTreeMap::new(),
                         },
-                        extra: BTreeMap::new(),
                     }),
                     caret_doc::ParagraphContent::Text(TextFlow {
                         runs: vec![Run {
                             text: "\u{0301}a".to_owned(),
                             language: None,
                             props: BTreeMap::new(),
-                            extra: BTreeMap::new(),
                         }],
-                        extra: BTreeMap::new(),
                     }),
                 ];
                 paragraph_id

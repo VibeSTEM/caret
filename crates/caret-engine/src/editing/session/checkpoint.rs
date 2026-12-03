@@ -92,7 +92,7 @@ mod tests {
             .run(Command::Undo)
             .unwrap_or_else(|error| panic!("undo after checkpoint restore failed: {error}"));
         assert!(matches!(
-            session.document().body.first(),
+            session.document().body.first().map(std::sync::Arc::as_ref),
             Some(Block::Paragraph(paragraph)) if paragraph.inlines.is_empty()
         ));
     }

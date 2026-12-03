@@ -11,6 +11,7 @@ use caret_doc::{
     ParagraphContent,
 };
 use std::collections::HashMap;
+use std::sync::Arc;
 
 pub(super) use caret_structure::{BlockContainerPath, ContainerStep, TableCellPath};
 
@@ -36,10 +37,14 @@ pub(super) fn environment_from_paragraph(
             let alignment = take_paragraph_alignment(&mut paragraph);
             (Some(paragraph), Vec::new(), alignment)
         }
-        BlockEnvironmentKind::Custom => (None, vec![Block::Paragraph(paragraph)], None),
+        BlockEnvironmentKind::Custom => (None, vec![Arc::new(Block::Paragraph(paragraph))], None),
         BlockEnvironmentKind::Alignment => {
             take_paragraph_alignment(&mut paragraph);
-            (None, vec![Block::Paragraph(paragraph)], initial_alignment)
+            (
+                None,
+                vec![Arc::new(Block::Paragraph(paragraph))],
+                initial_alignment,
+            )
         }
     };
     BlockEnvironment {
@@ -50,13 +55,12 @@ pub(super) fn environment_from_paragraph(
         title,
         children,
         alignment,
-        extra: Default::default(),
     }
 }
 
 /// 定位只收纳当前段落的对齐块及其在外层流中的 slot。
 pub(super) fn alignment_block_slot(
-    blocks: &[Block],
+    blocks: &[Arc<Block>],
     location: &ParagraphLocation,
 ) -> Option<(BlockContainerPath, usize)> {
     let ContainerStep::Environment(id) = location.container.last_step()? else {
@@ -66,10 +70,11 @@ pub(super) fn alignment_block_slot(
     let index = block_list_in_container(blocks, &parent)?
         .iter()
         .position(|block| {
-            matches!(block, Block::Environment(environment)
+            matches!(block.as_ref(), Block::Environment(environment)
                 if environment.id == *id
                     && environment.kind == BlockEnvironmentKind::Alignment
-                    && matches!(environment.children.as_slice(), [Block::Paragraph(paragraph)]
+                    && environment.children.len() == 1
+                    && matches!(environment.children[0].as_ref(), Block::Paragraph(paragraph)
                         if paragraph.id == location.paragraph_id))
         })?;
     Some((parent, index))
@@ -167,7 +172,7 @@ pub(super) struct SectionTitleMergeResult {
     pub(super) environment_id: NodeId,
 }
 
-pub(super) fn build_paragraph_index(blocks: &[Block]) -> ParagraphIndex {
+pub(super) fn build_paragraph_index(blocks: &[Arc<Block>]) -> ParagraphIndex {
     let mut index = ParagraphIndex::new();
     collect_locations(
         blocks,
@@ -180,7 +185,7 @@ pub(super) fn build_paragraph_index(blocks: &[Block]) -> ParagraphIndex {
 }
 
 fn collect_locations(
-    blocks: &[Block],
+    blocks: &[Arc<Block>],
     block_path: &mut Vec<usize>,
     document_path: &mut Vec<usize>,
     container: &mut BlockContainerPath,
@@ -189,7 +194,7 @@ fn collect_locations(
     for (block_index, block) in blocks.iter().enumerate() {
         block_path.push(block_index);
         document_path.push(block_index);
-        match block {
+        match block.as_ref() {
             Block::Paragraph(paragraph) => {
                 index.insert(
                     paragraph.id.clone(),
@@ -267,7 +272,7 @@ fn container_document_prefix(location: &ParagraphLocation) -> Vec<usize> {
 }
 
 pub(super) fn update_index_after_split(
-    blocks: &[Block],
+    blocks: &[Arc<Block>],
     index: &mut ParagraphIndex,
     right_id: &NodeId,
     location: &ParagraphLocation,
@@ -319,7 +324,7 @@ pub(super) fn update_index_after_split(
 }
 
 pub(super) fn update_index_after_merge(
-    blocks: &[Block],
+    blocks: &[Arc<Block>],
     index: &mut ParagraphIndex,
     left_id: &NodeId,
     right_id: &NodeId,
@@ -364,7 +369,7 @@ pub(super) fn update_index_after_merge(
 }
 
 fn collect_locations_from(
-    blocks: &[Block],
+    blocks: &[Arc<Block>],
     parent_path: &[usize],
     document_prefix: &[usize],
     container: &BlockContainerPath,
@@ -453,21 +458,18 @@ fn collect_block_locations(
 
 /// 标题所属环境的可变引用：标题容器路径的最后一步是该环境。
 fn title_environment_mut<'a>(
-    blocks: &'a mut Vec<Block>,
+    blocks: &'a mut Vec<Arc<Block>>,
     location: &ParagraphLocation,
 ) -> Option<&'a mut caret_doc::BlockEnvironment> {
     let environment_id = location.container.title_environment_id()?.clone();
     let parent = location.container.without_last()?;
     let parent_blocks = container_blocks_mut(blocks, &parent)?;
-    parent_blocks.iter_mut().find_map(|block| match block {
-        Block::Environment(environment) if environment.id == environment_id => Some(environment),
-        _ => None,
-    })
+    environment_by_id_mut(parent_blocks, &environment_id)
 }
 
 /// 普通段落的直接环境容器（块环境子项）；根容器或单元格直接子项返回 `None`。
 fn paragraph_environment_mut<'a>(
-    blocks: &'a mut Vec<Block>,
+    blocks: &'a mut Vec<Arc<Block>>,
     location: &ParagraphLocation,
 ) -> Option<&'a mut caret_doc::BlockEnvironment> {
     let environment_id = location.container.last_step().and_then(|step| match step {
@@ -476,15 +478,25 @@ fn paragraph_environment_mut<'a>(
     })?;
     let parent = location.container.without_last()?;
     let parent_blocks = container_blocks_mut(blocks, &parent)?;
-    parent_blocks.iter_mut().find_map(|block| match block {
-        Block::Environment(environment) if environment.id == environment_id => Some(environment),
+    environment_by_id_mut(parent_blocks, &environment_id)
+}
+
+fn environment_by_id_mut<'a>(
+    blocks: &'a mut [Arc<Block>],
+    id: &NodeId,
+) -> Option<&'a mut BlockEnvironment> {
+    let block = blocks.iter_mut().find(
+        |block| matches!(block.as_ref(), Block::Environment(environment) if &environment.id == id),
+    )?;
+    match Arc::make_mut(block) {
+        Block::Environment(environment) => Some(environment),
         _ => None,
-    })
+    }
 }
 
 /// 用替换块覆盖位置所指的块；单元格与环境标题都按容器路径解析。
 pub(super) fn replace_block_at_location(
-    blocks: &mut Vec<Block>,
+    blocks: &mut Vec<Arc<Block>>,
     location: &ParagraphLocation,
     replacement: Block,
 ) -> bool {
@@ -497,36 +509,36 @@ pub(super) fn replace_block_at_location(
 
 /// 位置所在容器内的块序列（相对路径的父级）。
 pub(super) fn block_list_for_location<'a>(
-    blocks: &'a [Block],
+    blocks: &'a [Arc<Block>],
     location: &ParagraphLocation,
     parent_path: &[usize],
-) -> Option<&'a [Block]> {
+) -> Option<&'a [Arc<Block>]> {
     block_list_at_location(blocks, location, parent_path)
 }
 
 pub(super) fn block_list_in_container<'a>(
-    blocks: &'a [Block],
+    blocks: &'a [Arc<Block>],
     container: &BlockContainerPath,
-) -> Option<&'a [Block]> {
+) -> Option<&'a [Arc<Block>]> {
     container_blocks(blocks, container)
 }
 
 pub(super) fn block_list_in_container_mut<'a>(
-    blocks: &'a mut Vec<Block>,
+    blocks: &'a mut Vec<Arc<Block>>,
     container: &BlockContainerPath,
-) -> Option<&'a mut Vec<Block>> {
+) -> Option<&'a mut Vec<Arc<Block>>> {
     container_blocks_mut(blocks, container)
 }
 
 /// 标题所属环境的只读引用（按容器路径）。
 pub(super) fn title_environment_in_container<'a>(
-    blocks: &'a [Block],
+    blocks: &'a [Arc<Block>],
     container: &BlockContainerPath,
 ) -> Option<&'a caret_doc::BlockEnvironment> {
     let environment_id = container.title_environment_id()?;
     let parent = container.without_last()?;
     let parent_blocks = container_blocks(blocks, &parent)?;
-    parent_blocks.iter().find_map(|block| match block {
+    parent_blocks.iter().find_map(|block| match block.as_ref() {
         Block::Environment(environment) if &environment.id == environment_id => Some(environment),
         _ => None,
     })
@@ -534,36 +546,36 @@ pub(super) fn title_environment_in_container<'a>(
 
 /// 标题所属环境的可变引用（按容器路径）；仅供历史补丁恢复标题槽。
 pub(super) fn title_environment_in_container_mut<'a>(
-    blocks: &'a mut Vec<Block>,
+    blocks: &'a mut Vec<Arc<Block>>,
     container: &BlockContainerPath,
 ) -> Option<&'a mut caret_doc::BlockEnvironment> {
     let environment_id = container.title_environment_id()?.clone();
     let parent = container.without_last()?;
     let parent_blocks = container_blocks_mut(blocks, &parent)?;
-    parent_blocks.iter_mut().find_map(|block| match block {
-        Block::Environment(environment) if environment.id == environment_id => Some(environment),
-        _ => None,
-    })
+    environment_by_id_mut(parent_blocks, &environment_id)
 }
 
 fn container_blocks<'a>(
-    blocks: &'a [Block],
+    blocks: &'a [Arc<Block>],
     container: &BlockContainerPath,
-) -> Option<&'a [Block]> {
+) -> Option<&'a [Arc<Block>]> {
     caret_structure::block_list_by_container(blocks, container)
 }
 
 fn container_blocks_mut<'a>(
-    blocks: &'a mut Vec<Block>,
+    blocks: &'a mut Vec<Arc<Block>>,
     container: &BlockContainerPath,
-) -> Option<&'a mut Vec<Block>> {
+) -> Option<&'a mut Vec<Arc<Block>>> {
     caret_structure::block_list_by_container_mut(blocks, container)
 }
 
-fn block_list_at_path<'a>(blocks: &'a [Block], parent_path: &[usize]) -> Option<&'a [Block]> {
+fn block_list_at_path<'a>(
+    blocks: &'a [Arc<Block>],
+    parent_path: &[usize],
+) -> Option<&'a [Arc<Block>]> {
     let mut current = blocks;
     for block_index in parent_path {
-        let Block::Environment(environment) = current.get(*block_index)? else {
+        let Block::Environment(environment) = current.get(*block_index)?.as_ref() else {
             return None;
         };
         current = &environment.children;
@@ -572,22 +584,22 @@ fn block_list_at_path<'a>(blocks: &'a [Block], parent_path: &[usize]) -> Option<
 }
 
 fn block_list_at_location<'a>(
-    blocks: &'a [Block],
+    blocks: &'a [Arc<Block>],
     location: &ParagraphLocation,
     parent_path: &[usize],
-) -> Option<&'a [Block]> {
+) -> Option<&'a [Arc<Block>]> {
     let container = container_blocks(blocks, &location.container)?;
     block_list_at_path(container, parent_path)
 }
 
 fn block_list_at_location_mut<'a>(
-    blocks: &'a mut Vec<Block>,
+    blocks: &'a mut Vec<Arc<Block>>,
     location: &ParagraphLocation,
     parent_path: &[usize],
-) -> Option<&'a mut Vec<Block>> {
+) -> Option<&'a mut Vec<Arc<Block>>> {
     let mut current = container_blocks_mut(blocks, &location.container)?;
     for block_index in parent_path {
-        let Block::Environment(environment) = current.get_mut(*block_index)? else {
+        let Block::Environment(environment) = Arc::make_mut(current.get_mut(*block_index)?) else {
             return None;
         };
         current = &mut environment.children;
@@ -596,16 +608,18 @@ fn block_list_at_location_mut<'a>(
 }
 
 fn block_at_location_mut<'a>(
-    blocks: &'a mut Vec<Block>,
+    blocks: &'a mut Vec<Arc<Block>>,
     location: &ParagraphLocation,
     path: &[usize],
 ) -> Option<&'a mut Block> {
     let (block_index, parent_path) = path.split_last()?;
-    block_list_at_location_mut(blocks, location, parent_path)?.get_mut(*block_index)
+    block_list_at_location_mut(blocks, location, parent_path)?
+        .get_mut(*block_index)
+        .map(Arc::make_mut)
 }
 
 pub(super) fn paragraph_at_location<'a>(
-    blocks: &'a [Block],
+    blocks: &'a [Arc<Block>],
     location: &ParagraphLocation,
 ) -> Option<&'a Paragraph> {
     paragraph_at_location_any(blocks, location)
@@ -614,7 +628,7 @@ pub(super) fn paragraph_at_location<'a>(
 
 /// 校验缓存段落位置并返回段落、真实父链和同级位置；标题父链包含所属环境，标题槽返回 `0`。
 pub(super) fn validated_paragraph_location<'a>(
-    blocks: &'a [Block],
+    blocks: &'a [Arc<Block>],
     location: &ParagraphLocation,
 ) -> Option<(&'a Paragraph, Vec<NodeId>, usize)> {
     let paragraph = paragraph_at_location(blocks, location)?;
@@ -647,7 +661,7 @@ pub(super) fn validated_paragraph_location<'a>(
 
 /// 返回已校验段落的父链与定位 slot；标题的 `0` 表示标题槽，不是正文 children 下标。
 pub(super) fn paragraph_parent_path(
-    blocks: &[Block],
+    blocks: &[Arc<Block>],
     location: &ParagraphLocation,
 ) -> Option<(Vec<NodeId>, usize)> {
     validated_paragraph_location(blocks, location)
@@ -667,7 +681,7 @@ pub(super) fn story_for_container(container: &BlockContainerPath) -> StoryId {
 
 /// 段落所在块序列的容器路径与同级下标；标题返回其环境父容器的标题槽。
 pub(super) fn paragraph_parent_container_path(
-    blocks: &[Block],
+    blocks: &[Arc<Block>],
     location: &ParagraphLocation,
 ) -> Option<(BlockContainerPath, usize)> {
     validated_paragraph_location(blocks, location)?;
@@ -678,73 +692,70 @@ pub(super) fn paragraph_parent_container_path(
 }
 
 pub(super) fn paragraph_at_location_any<'a>(
-    blocks: &'a [Block],
+    blocks: &'a [Arc<Block>],
     location: &ParagraphLocation,
 ) -> Option<&'a Paragraph> {
     if location.is_title {
         let environment_id = location.container.title_environment_id()?;
         let parent = location.container.without_last()?;
         let parent_blocks = container_blocks(blocks, &parent)?;
-        let environment = parent_blocks.iter().find_map(|block| match block {
-            Block::Environment(environment) if &environment.id == environment_id => {
-                Some(environment)
-            }
-            _ => None,
-        })?;
+        let environment = parent_blocks
+            .iter()
+            .find_map(|block| match block.as_ref() {
+                Block::Environment(environment) if &environment.id == environment_id => {
+                    Some(environment)
+                }
+                _ => None,
+            })?;
         return environment.title.as_ref();
     }
     let container = container_blocks(blocks, &location.container)?;
     let (block_index, parent_path) = location.block_path.split_last()?;
     let siblings = block_list_at_path(container, parent_path)?;
-    match siblings.get(*block_index) {
+    match siblings.get(*block_index).map(Arc::as_ref) {
         Some(Block::Paragraph(paragraph)) => Some(paragraph),
         _ => None,
     }
 }
 
 pub(super) fn paragraph_at_location_mut<'a>(
-    blocks: &'a mut Vec<Block>,
+    blocks: &'a mut Vec<Arc<Block>>,
     location: &ParagraphLocation,
 ) -> Option<&'a mut Paragraph> {
     if location.is_title {
         let environment_id = location.container.title_environment_id()?.clone();
         let parent = location.container.without_last()?;
         let parent_blocks = container_blocks_mut(blocks, &parent)?;
-        let environment = parent_blocks.iter_mut().find_map(|block| match block {
-            Block::Environment(environment) if environment.id == environment_id => {
-                Some(environment)
-            }
-            _ => None,
-        })?;
+        let environment = environment_by_id_mut(parent_blocks, &environment_id)?;
         return environment.title.as_mut();
     }
     let container = container_blocks_mut(blocks, &location.container)?;
     let (block_index, parent_path) = location.block_path.split_last()?;
-    let mut siblings: &mut Vec<Block> = container;
+    let mut siblings: &mut Vec<Arc<Block>> = container;
     for path_index in parent_path {
-        let Block::Environment(environment) = siblings.get_mut(*path_index)? else {
+        let Block::Environment(environment) = Arc::make_mut(siblings.get_mut(*path_index)?) else {
             return None;
         };
         siblings = &mut environment.children;
     }
-    let paragraph = siblings.get_mut(*block_index)?;
+    let paragraph = Arc::make_mut(siblings.get_mut(*block_index)?);
     match paragraph {
         Block::Paragraph(paragraph) => Some(paragraph),
         _ => None,
     }
 }
 
-pub(super) fn first_paragraph(blocks: &[Block]) -> Option<(&Paragraph, StoryId)> {
+pub(super) fn first_paragraph(blocks: &[Arc<Block>]) -> Option<(&Paragraph, StoryId)> {
     first_paragraph_with_cell(blocks, None)
 }
 
 /// 在块序列中找首个可编辑段落；单元格内段落使用 TableCell Story。
 fn first_paragraph_with_cell<'a>(
-    blocks: &'a [Block],
+    blocks: &'a [Arc<Block>],
     cell_story: Option<&StoryId>,
 ) -> Option<(&'a Paragraph, StoryId)> {
     for block in blocks {
-        match block {
+        match block.as_ref() {
             Block::Paragraph(paragraph) => {
                 return Some((paragraph, cell_story.cloned().unwrap_or(StoryId::Body)));
             }
@@ -782,7 +793,7 @@ fn first_paragraph_with_cell<'a>(
 
 /// 校验段落身份、Story、物理路径和 TextMap 边界，再按文档顺序比较位置。
 pub(super) fn compare_positions(
-    blocks: &[Block],
+    blocks: &[Arc<Block>],
     index: &ParagraphIndex,
     left: &Pos,
     right: &Pos,
@@ -798,7 +809,7 @@ pub(super) fn compare_positions(
 
 /// 比较已校验的文档位置，包含不同单元格及正文之间的物理顺序。
 pub(super) fn compare_document_positions(
-    blocks: &[Block],
+    blocks: &[Arc<Block>],
     index: &ParagraphIndex,
     left: &Pos,
     right: &Pos,
@@ -837,7 +848,7 @@ pub(super) fn compare_document_positions(
 }
 
 pub(super) fn insert_paragraph_after(
-    blocks: &mut Vec<Block>,
+    blocks: &mut Vec<Arc<Block>>,
     location: &ParagraphLocation,
     left: &mut Option<Paragraph>,
     right: &mut Option<Paragraph>,
@@ -851,19 +862,22 @@ pub(super) fn insert_paragraph_after(
     let Some(parent) = block_list_at_location_mut(blocks, location, parent_path) else {
         return false;
     };
-    if !matches!(parent.get(target_index), Some(Block::Paragraph(_))) {
+    if !matches!(
+        parent.get(target_index).map(Arc::as_ref),
+        Some(Block::Paragraph(_))
+    ) {
         return false;
     }
     let (Some(left), Some(right)) = (left.take(), right.take()) else {
         return false;
     };
-    parent[target_index] = Block::Paragraph(left);
-    parent.insert(target_index + 1, Block::Paragraph(right));
+    parent[target_index] = Arc::new(Block::Paragraph(left));
+    parent.insert(target_index + 1, Arc::new(Block::Paragraph(right)));
     true
 }
 
 pub(super) fn replace_paragraph_with_many(
-    blocks: &mut Vec<Block>,
+    blocks: &mut Vec<Arc<Block>>,
     location: &ParagraphLocation,
     paragraphs: &mut Vec<Paragraph>,
 ) -> bool {
@@ -879,12 +893,16 @@ pub(super) fn replace_paragraph_with_many(
     let Some(parent) = block_list_at_location_mut(blocks, location, parent_path) else {
         return false;
     };
-    if !matches!(parent.get(target_index), Some(Block::Paragraph(_))) {
+    if !matches!(
+        parent.get(target_index).map(Arc::as_ref),
+        Some(Block::Paragraph(_))
+    ) {
         return false;
     }
     let replacements = std::mem::take(paragraphs)
         .into_iter()
         .map(Block::Paragraph)
+        .map(Arc::new)
         .collect::<Vec<_>>();
     parent.splice(target_index..=target_index, replacements);
     true
@@ -892,7 +910,7 @@ pub(super) fn replace_paragraph_with_many(
 
 /// 对齐块保留第一段，其余段落进入同级正文流。
 pub(super) fn replace_alignment_block_paragraph(
-    blocks: &mut Vec<Block>,
+    blocks: &mut Vec<Arc<Block>>,
     container: &BlockContainerPath,
     index: usize,
     paragraphs: &mut Vec<Paragraph>,
@@ -900,20 +918,23 @@ pub(super) fn replace_alignment_block_paragraph(
     let Some(siblings) = block_list_in_container_mut(blocks, container) else {
         return false;
     };
-    let Some(Block::Environment(environment)) = siblings.get_mut(index) else {
+    let Some(Block::Environment(environment)) = siblings.get_mut(index).map(Arc::make_mut) else {
         return false;
     };
     let mut replacements = std::mem::take(paragraphs).into_iter();
     let Some(first) = replacements.next() else {
         return false;
     };
-    environment.children[0] = Block::Paragraph(first);
-    siblings.splice(index + 1..index + 1, replacements.map(Block::Paragraph));
+    environment.children[0] = Arc::new(Block::Paragraph(first));
+    siblings.splice(
+        index + 1..index + 1,
+        replacements.map(Block::Paragraph).map(Arc::new),
+    );
     true
 }
 
 pub(super) fn split_environment_title(
-    blocks: &mut Vec<Block>,
+    blocks: &mut Vec<Arc<Block>>,
     location: &ParagraphLocation,
     left: &mut Option<Paragraph>,
     right: &mut Option<Paragraph>,
@@ -937,12 +958,14 @@ pub(super) fn split_environment_title(
         return false;
     };
     environment.title = Some(left);
-    environment.children.insert(0, Block::Paragraph(right));
+    environment
+        .children
+        .insert(0, Arc::new(Block::Paragraph(right)));
     true
 }
 
 pub(super) fn merge_adjacent_paragraph(
-    blocks: &mut Vec<Block>,
+    blocks: &mut Vec<Arc<Block>>,
     location: &ParagraphLocation,
     direction: Direction,
 ) -> Result<Option<ParagraphMergeResult>, EditError> {
@@ -961,7 +984,7 @@ pub(super) fn merge_adjacent_paragraph(
         _ => return Ok(None),
     };
     let (Block::Paragraph(left), Block::Paragraph(right)) =
-        (&blocks[left_index], &blocks[right_index])
+        (blocks[left_index].as_ref(), blocks[right_index].as_ref())
     else {
         return Ok(None);
     };
@@ -969,8 +992,6 @@ pub(super) fn merge_adjacent_paragraph(
         || left.layout != right.layout
         || left.mark_style != right.mark_style
         || left.props != right.props
-        || !left.extra.is_empty()
-        || !right.extra.is_empty()
     {
         return Err(EditError::IncompatibleParagraphMerge);
     }
@@ -985,7 +1006,7 @@ pub(super) fn merge_adjacent_paragraph(
     let merged_id = merged.id.clone();
     let removed_id = right.id.clone();
     let boundaries = TextMap::new(&merged)?.grapheme_boundaries;
-    blocks[left_index] = Block::Paragraph(merged);
+    blocks[left_index] = Arc::new(Block::Paragraph(merged));
     blocks.remove(right_index);
     Ok(Some(ParagraphMergeResult {
         left_id: merged_id,
@@ -997,7 +1018,7 @@ pub(super) fn merge_adjacent_paragraph(
 
 /// 将 Section 首个正文段落合并回独立标题，供段首退格删除标题边界。
 pub(super) fn merge_section_body_into_title(
-    blocks: &mut Vec<Block>,
+    blocks: &mut Vec<Arc<Block>>,
     location: &ParagraphLocation,
 ) -> Result<Option<SectionTitleMergeResult>, EditError> {
     if location.is_title || !matches!(location.story, StoryId::Body | StoryId::TableCell { .. }) {
@@ -1018,15 +1039,13 @@ pub(super) fn merge_section_body_into_title(
     let Some(title) = environment.title.as_mut() else {
         return Ok(None);
     };
-    let Some(Block::Paragraph(body)) = environment.children.first() else {
+    let Some(Block::Paragraph(body)) = environment.children.first().map(Arc::as_ref) else {
         return Ok(None);
     };
     if title.language != body.language
         || title.layout != body.layout
         || title.mark_style != body.mark_style
         || title.props != body.props
-        || !title.extra.is_empty()
-        || !body.extra.is_empty()
     {
         return Err(EditError::IncompatibleParagraphMerge);
     }
@@ -1036,7 +1055,7 @@ pub(super) fn merge_section_body_into_title(
             .checked_add(inline_length(node)?)
             .ok_or(EditError::InvalidPosition)
     })?;
-    let body = match environment.children.remove(0) {
+    let body = match Arc::unwrap_or_clone(environment.children.remove(0)) {
         Block::Paragraph(body) => body,
         _ => return Err(EditError::InvalidPosition),
     };
@@ -1057,7 +1076,7 @@ pub(super) fn merge_section_body_into_title(
 
 /// 将空 Section 后紧邻段落并入标题，供该段段首退格回到节标题末尾。
 pub(super) fn merge_paragraph_after_empty_section_into_title(
-    blocks: &mut Vec<Block>,
+    blocks: &mut Vec<Arc<Block>>,
     location: &ParagraphLocation,
 ) -> Result<Option<SectionTitleMergeResult>, EditError> {
     if location.is_title || !matches!(location.story, StoryId::Body | StoryId::TableCell { .. }) {
@@ -1072,11 +1091,12 @@ pub(super) fn merge_paragraph_after_empty_section_into_title(
     let Some(siblings) = block_list_at_location_mut(blocks, location, parent_path) else {
         return Ok(None);
     };
-    let Some(Block::Paragraph(paragraph)) = siblings.get(paragraph_index) else {
+    let Some(Block::Paragraph(paragraph)) = siblings.get(paragraph_index).map(Arc::as_ref) else {
         return Ok(None);
     };
     let paragraph = paragraph.clone();
-    let Some(Block::Environment(environment)) = siblings.get_mut(section_index) else {
+    let Some(Block::Environment(environment)) = siblings.get_mut(section_index).map(Arc::make_mut)
+    else {
         return Ok(None);
     };
     if environment.kind != caret_doc::BlockEnvironmentKind::Section
@@ -1091,8 +1111,6 @@ pub(super) fn merge_paragraph_after_empty_section_into_title(
         || title.layout != paragraph.layout
         || title.mark_style != paragraph.mark_style
         || title.props != paragraph.props
-        || !title.extra.is_empty()
-        || !paragraph.extra.is_empty()
     {
         return Err(EditError::IncompatibleParagraphMerge);
     }
@@ -1120,7 +1138,7 @@ pub(super) fn merge_paragraph_after_empty_section_into_title(
 
 /// 在同一直接块容器内原子合并一个段落范围，并删除两端指定的文字。
 pub(super) fn merge_paragraph_range(
-    blocks: &mut Vec<Block>,
+    blocks: &mut Vec<Arc<Block>>,
     start: &ParagraphLocation,
     start_offset: usize,
     end: &ParagraphLocation,
@@ -1145,7 +1163,7 @@ pub(super) fn merge_paragraph_range(
         .ok_or(EditError::CrossParagraphSelection)?;
     let paragraphs = selected
         .iter()
-        .map(|block| match block {
+        .map(|block| match block.as_ref() {
             Block::Paragraph(paragraph) => Ok(paragraph),
             _ => Err(EditError::CrossParagraphSelection),
         })
@@ -1164,9 +1182,10 @@ pub(super) fn merge_paragraph_range(
     }) {
         return Err(EditError::IncompatibleParagraphMerge);
     }
-    if paragraphs.iter().any(|paragraph| {
-        !paragraph.extra.is_empty() || inline_tree_has_unknown_fields(&paragraph.inlines)
-    }) {
+    if paragraphs
+        .iter()
+        .any(|paragraph| inline_tree_has_opaque_content(&paragraph.inlines))
+    {
         return Err(EditError::UnsupportedOpaqueContent);
     }
 
@@ -1197,7 +1216,10 @@ pub(super) fn merge_paragraph_range(
 
     let siblings = block_list_at_location_mut(blocks, start, start_parent)
         .ok_or(EditError::CrossParagraphSelection)?;
-    siblings.splice(start_index..=end_index, [Block::Paragraph(merged)]);
+    siblings.splice(
+        start_index..=end_index,
+        [Arc::new(Block::Paragraph(merged))],
+    );
     Ok(ParagraphRangeMergeResult {
         paragraph_id,
         removed_ids,
@@ -1207,16 +1229,12 @@ pub(super) fn merge_paragraph_range(
     })
 }
 
-fn inline_tree_has_unknown_fields(nodes: &[ParagraphContent]) -> bool {
+fn inline_tree_has_opaque_content(nodes: &[ParagraphContent]) -> bool {
     nodes.iter().any(|node| match node {
-        FlowContent::Text(text) => {
-            !text.extra.is_empty() || text.runs.iter().any(|run| !run.extra.is_empty())
-        }
         FlowContent::Environment(environment) => {
-            !environment.extra.is_empty() || inline_tree_has_unknown_fields(&environment.children)
+            inline_tree_has_opaque_content(&environment.children)
         }
-        FlowContent::SoftBreak(value) => !value.extra.is_empty(),
-        FlowContent::Math(value) => !value.extra.is_empty(),
+        FlowContent::Text(_) | FlowContent::SoftBreak(_) | FlowContent::Math(_) => false,
         FlowContent::Opaque(_) => true,
     })
 }

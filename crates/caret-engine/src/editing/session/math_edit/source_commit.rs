@@ -106,7 +106,7 @@ impl Session {
                 before: before_states,
                 after: after_states,
                 merge_group: None,
-                merge_epoch: self.history_merge_epoch,
+                merge_epoch: self.history.merge_epoch(),
             },
             (before_selection, before_visual_affinity),
             (self.selection.clone(), after_visual_affinity),
@@ -151,7 +151,7 @@ impl Session {
                 offset: 0,
                 affinity: Affinity::Upstream,
             };
-            (position, vec![Block::Paragraph(paragraph)])
+            (position, vec![Arc::new(Block::Paragraph(paragraph))])
         } else {
             let target = match self.paragraph_beside_math_chain(&block_id, Direction::Backward)? {
                 Some(position) => position,
@@ -164,7 +164,7 @@ impl Session {
         let before_selection = self.selection.clone();
         let before_visual_affinity = self.selection_visual_affinity;
         let before_anchor_visual_affinity = self.selection_anchor_visual_affinity;
-        let before_state_id = self.history_state_id;
+        let before_state_id = self.history.state_id();
         let blocks = caret_structure::block_list_by_container_mut(
             &mut std::sync::Arc::make_mut(&mut self.document).body,
             &container,
@@ -494,7 +494,7 @@ impl Session {
             before: before_states,
             after: after_states,
             merge_group,
-            merge_epoch: self.history_merge_epoch,
+            merge_epoch: self.history.merge_epoch(),
         };
         self.record_math_history(
             patch,
@@ -574,7 +574,7 @@ impl Session {
             before: before_states,
             after: after_states,
             merge_group: None,
-            merge_epoch: self.history_merge_epoch,
+            merge_epoch: self.history.merge_epoch(),
         };
         self.record_math_history_with_pending_style(
             patch,
@@ -614,7 +614,6 @@ impl Session {
             (false, caret_math::ProjectedMath::Tree(math_tree)) => Block::Equation(Equation {
                 id: block_id.clone(),
                 math_tree,
-                extra: Default::default(),
             }),
             (true, caret_math::ProjectedMath::Align(parsed)) => Block::Align(Align {
                 id: block_id.clone(),
@@ -657,7 +656,8 @@ impl Session {
         )
         .ok_or(EditError::InvalidPosition)?;
         let slot = blocks.get_mut(index).ok_or(EditError::InvalidPosition)?;
-        let before = std::mem::replace(slot, block.clone());
+        let block = Arc::new(block);
+        let before = std::mem::replace(slot, Arc::clone(&block));
         self.text_map_cache.clear();
         self.advance_history_merge_epoch();
         self.record_math_history(
@@ -798,7 +798,7 @@ impl Session {
                     },
                 )?;
                 if *align {
-                    let Block::Align(align) = block else {
+                    let Block::Align(align) = &**block else {
                         return None;
                     };
                     let (row, cell, _) = edit.align_cell_at_cursor()?;
@@ -806,7 +806,7 @@ impl Session {
                     let source_map = projection.align()?.cell_tree(row, cell)?;
                     (tree, source_map)
                 } else {
-                    let Block::Equation(equation) = block else {
+                    let Block::Equation(equation) = &**block else {
                         return None;
                     };
                     (&equation.math_tree, projection.tree()?)
@@ -853,14 +853,14 @@ impl Session {
             before_selection.0,
             before_selection.1,
             before_pending_style,
-            self.history_state_id,
+            self.history.state_id(),
         )
         .with_math_edit(before_math_edit);
         let after_state = SessionHistoryState::new(
             after_selection.0,
             after_selection.1,
             self.pending_inline_style.clone(),
-            self.history_state_id,
+            self.history.state_id(),
         )
         .with_math_edit(after_math_edit);
         self.commit_document_edit(

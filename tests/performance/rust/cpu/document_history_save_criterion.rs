@@ -41,12 +41,11 @@ impl Fixture {
                         text: text.to_owned(),
                         language: None,
                         props: BTreeMap::new(),
-                        extra: BTreeMap::new(),
                     })],
                     mark_style: BTreeMap::new(),
                     props: BTreeMap::new(),
-                    extra: BTreeMap::new(),
                 })
+                .into()
             })
             .collect();
         let bytes = CdocFile::new(document)
@@ -73,15 +72,15 @@ impl Drop for Fixture {
 }
 
 fn text_flow(run: Run) -> ParagraphContent {
-    ParagraphContent::Text(TextFlow {
-        runs: vec![run],
-        extra: BTreeMap::new(),
-    })
+    ParagraphContent::Text(TextFlow { runs: vec![run] })
 }
 
 fn place_caret_in_middle(session: &mut DocumentSessionService, paragraph_index: usize) {
     let paragraph = match session.view_mut().document().body.get(paragraph_index) {
-        Some(Block::Paragraph(paragraph)) => paragraph,
+        Some(block) => match block.as_ref() {
+            Block::Paragraph(paragraph) => paragraph,
+            _ => panic!("基准目标必须是段落"),
+        },
         _ => panic!("基准目标必须是段落"),
     };
     let (paragraph_id, offset) = paragraph
@@ -173,6 +172,29 @@ fn benchmark_size(criterion: &mut Criterion, paragraph_count: usize, size_label:
             elapsed
         });
     });
+    if size_label == "1m_chars" {
+        group.bench_function("ime_preedit_update_and_ui_delta", |bencher| {
+            let mut session = fixture.open();
+            place_caret_in_middle(&mut session, target_paragraph);
+            let view = session.view_mut();
+            view.input_method_event_json("ni".to_owned(), String::new(), 0, 0, 2)
+                .unwrap_or_else(|error| panic!("无法准备长文档输入法预编辑：{error}"));
+            bencher.iter_custom(|iterations| {
+                let mut elapsed = Duration::ZERO;
+                for _ in 0..iterations {
+                    let start = Instant::now();
+                    let response = view
+                        .input_method_event_json("ni hao".to_owned(), String::new(), 0, 0, 5)
+                        .unwrap_or_else(|error| panic!("长文档预编辑更新失败：{error}"));
+                    elapsed += start.elapsed();
+                    black_box(response.len());
+                    view.input_method_event_json("ni".to_owned(), String::new(), 0, 0, 2)
+                        .unwrap_or_else(|error| panic!("无法恢复预编辑基准状态：{error}"));
+                }
+                elapsed
+            });
+        });
+    }
     group.bench_function("serialize_save_snapshot", |bencher| {
         let mut session = fixture.open();
         bencher.iter(|| {

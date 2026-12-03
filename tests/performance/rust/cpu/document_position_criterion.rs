@@ -22,31 +22,39 @@ struct PositionFixture {
 fn position_fixture() -> PositionFixture {
     let nested_paragraph = Paragraph::empty(NodeId::generate());
     let nested_paragraph_id = nested_paragraph.id.clone();
-    let mut children = vec![Block::Paragraph(nested_paragraph)];
+    let mut children = vec![Block::Paragraph(nested_paragraph).into()];
     let mut environment_path = Vec::with_capacity(NESTED_DEPTH);
 
     for _ in 0..NESTED_DEPTH {
         let environment_id = NodeId::generate();
         environment_path.push(environment_id.clone());
-        children = vec![Block::Environment(BlockEnvironment {
-            id: environment_id,
-            kind: BlockEnvironmentKind::Section,
-            definition_id: None,
-            props: BTreeMap::new(),
-            title: None,
-            children,
-            alignment: None,
-            extra: BTreeMap::new(),
-        })];
+        children = vec![
+            Block::Environment(BlockEnvironment {
+                id: environment_id,
+                kind: BlockEnvironmentKind::Section,
+                definition_id: None,
+                props: BTreeMap::new(),
+                title: None,
+                children,
+                alignment: None,
+            })
+            .into(),
+        ];
     }
     environment_path.reverse();
 
     let mut document = Document::blank();
     document.body.extend(
-        (0..ROOT_PARAGRAPH_COUNT).map(|_| Block::Paragraph(Paragraph::empty(NodeId::generate()))),
+        (0..ROOT_PARAGRAPH_COUNT)
+            .map(|_| Block::Paragraph(Paragraph::empty(NodeId::generate())).into()),
     );
     let root_tail_paragraph_id = match document.body.last() {
-        Some(Block::Paragraph(paragraph)) => paragraph.id.clone(),
+        Some(block) if matches!(block.as_ref(), Block::Paragraph(_)) => {
+            let Block::Paragraph(paragraph) = block.as_ref() else {
+                unreachable!()
+            };
+            paragraph.id.clone()
+        }
         _ => unreachable!("基准前缀以段落结尾"),
     };
     document.body.extend(children);

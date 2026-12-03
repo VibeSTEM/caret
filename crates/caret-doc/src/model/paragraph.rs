@@ -10,7 +10,7 @@ use std::collections::BTreeMap;
 
 /// 段落文本及其 Run/行内环境序列。
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct Paragraph {
     pub id: NodeId,
     #[serde(default)]
@@ -23,12 +23,6 @@ pub struct Paragraph {
     pub mark_style: BTreeMap<String, Value>,
     #[serde(default)]
     pub props: BTreeMap<String, Value>,
-    #[serde(
-        flatten,
-        deserialize_with = "super::deserialize_empty_extra",
-        serialize_with = "super::serialize_empty_extra"
-    )]
-    pub extra: BTreeMap<String, Value>,
 }
 
 impl Paragraph {
@@ -48,14 +42,13 @@ impl Paragraph {
             inlines: Vec::new(),
             mark_style: BTreeMap::new(),
             props: BTreeMap::new(),
-            extra: BTreeMap::new(),
         }
     }
 }
 
 /// 段落级可选直接格式覆盖；未设置的属性继承文档全局段落样式。
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
-#[serde(default, rename_all = "camelCase")]
+#[serde(default, rename_all = "camelCase", deny_unknown_fields)]
 pub struct ParagraphLayoutOverrides {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub alignment: Option<BlockAlignment>,
@@ -67,11 +60,4 @@ pub struct ParagraphLayoutOverrides {
     pub keep_with_next: Option<bool>,
     pub keep_lines_together: Option<bool>,
     pub page_break_before: Option<bool>,
-    #[serde(
-        default,
-        flatten,
-        deserialize_with = "super::deserialize_empty_extra",
-        serialize_with = "super::serialize_empty_extra"
-    )]
-    pub extra: BTreeMap<String, Value>,
 }

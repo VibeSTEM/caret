@@ -222,12 +222,17 @@ impl StructureIndex {
         }
     }
 
-    fn collect_blocks(&mut self, blocks: &[Block], parent_indices: &mut Vec<usize>) {
+    fn collect_blocks(
+        &mut self,
+        blocks: &[std::sync::Arc<Block>],
+        parent_indices: &mut Vec<usize>,
+    ) {
         let parent_depth = parent_indices.len();
         let mut active_headings: Vec<(u8, usize, usize)> = Vec::new();
         let mut local_headings: Vec<(usize, u8, usize)> = Vec::new();
 
-        for block in blocks {
+        for shared_block in blocks {
+            let block = shared_block.as_ref();
             if let Block::Paragraph(paragraph) = block
                 && let Some(level) = ParagraphAtom::new(paragraph).outline_level()
             {

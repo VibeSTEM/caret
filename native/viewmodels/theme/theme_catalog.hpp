@@ -13,4 +13,13 @@ namespace caret {
 /// 失败时向 stderr 写诊断并返回 false。不在这里保存第二份默认值。
 bool install_theme_catalog(const QByteArray& payload);
 
+#ifdef CARET_ENABLE_APP
+namespace ffi {
+struct ThemeCatalogResult;
+}
+
+/// 先检查 FFI 错误，再读取成功返回的主题目录。
+bool install_theme_catalog(const ffi::ThemeCatalogResult& result);
+#endif
+
 } // namespace caret

@@ -15,13 +15,12 @@ fn run(text: &str) -> ParagraphContent {
         text: text.to_owned(),
         language: None,
         props: Default::default(),
-        extra: Default::default(),
     })
 }
 
 fn session_with(inlines: Vec<ParagraphContent>) -> Session {
     let mut document = Document::blank();
-    let Block::Paragraph(paragraph) = &mut document.body[0] else {
+    let Block::Paragraph(paragraph) = std::sync::Arc::make_mut(&mut document.body[0]) else {
         unreachable!();
     };
     paragraph.inlines = inlines;
@@ -39,10 +38,7 @@ fn paragraph_text(paragraph: &Paragraph) -> String {
 }
 
 fn text_flow(run: Run) -> ParagraphContent {
-    ParagraphContent::Text(TextFlow {
-        runs: vec![run],
-        extra: Default::default(),
-    })
+    ParagraphContent::Text(TextFlow { runs: vec![run] })
 }
 
 #[test]
@@ -55,7 +51,6 @@ fn grapheme_delete_crosses_run_and_environment_boundaries() {
             definition_id: None,
             props: Default::default(),
             children: vec![run("\u{301}")],
-            extra: Default::default(),
         }),
     ]);
     let paragraph_id = session.selection.focus.paragraph_id.clone();
@@ -74,7 +69,7 @@ fn grapheme_delete_crosses_run_and_environment_boundaries() {
             .is_ok()
     );
     assert!(session.run(Command::Delete(Direction::Backward)).is_ok());
-    let Block::Paragraph(paragraph) = &session.document.body[0] else {
+    let Block::Paragraph(paragraph) = &*session.document.body[0] else {
         unreachable!();
     };
     let map = match TextMap::new(paragraph) {
@@ -83,42 +78,6 @@ fn grapheme_delete_crosses_run_and_environment_boundaries() {
     };
     assert_eq!(map.text, "");
     assert_eq!(paragraph.inlines.len(), 2);
-}
-
-#[test]
-fn session_rejects_unknown_fields_on_editable_dtos() {
-    let extra = BTreeMap::from([("future".to_owned(), serde_json::json!(true))]);
-    let with_unknown_run = text_flow(Run {
-        text: "abc".to_owned(),
-        language: None,
-        props: Default::default(),
-        extra: extra.clone(),
-    });
-    let with_unknown_flow = ParagraphContent::Text(TextFlow {
-        runs: vec![],
-        extra: extra.clone(),
-    });
-    let with_unknown_break = ParagraphContent::SoftBreak(caret_doc::SoftBreak {
-        extra: extra.clone(),
-    });
-
-    for (inlines, paragraph_extra, node) in [
-        (vec![with_unknown_run], BTreeMap::new(), "Run"),
-        (vec![with_unknown_flow], BTreeMap::new(), "TextFlow"),
-        (vec![with_unknown_break], BTreeMap::new(), "SoftBreak"),
-        (vec![run("abc")], extra, "Paragraph"),
-    ] {
-        let mut document = Document::blank();
-        let Block::Paragraph(paragraph) = &mut document.body[0] else {
-            unreachable!();
-        };
-        paragraph.inlines = inlines;
-        paragraph.extra = paragraph_extra;
-        assert!(matches!(
-            Session::new(document),
-            Err(EditError::InvalidDocument(reason)) if reason.contains(node)
-        ));
-    }
 }
 
 #[test]
@@ -239,7 +198,7 @@ fn multiline_paste_replaces_selection_and_splits_paragraphs_atomically() {
         .document()
         .body
         .iter()
-        .filter_map(|block| match block {
+        .filter_map(|block| match &**block {
             Block::Paragraph(paragraph) => Some(paragraph_text(paragraph)),
             _ => None,
         })
@@ -263,7 +222,10 @@ fn multiline_paste_replaces_a_reversed_cross_paragraph_selection() -> Result<(),
         .collect::<Vec<_>>();
     let first_id = paragraphs[0].id.clone();
     let last_id = paragraphs[2].id.clone();
-    document.body = paragraphs.into_iter().map(Block::Paragraph).collect();
+    document.body = paragraphs
+        .into_iter()
+        .map(|paragraph| Block::Paragraph(paragraph).into())
+        .collect();
     let mut session = Session::new(document)?;
     session.run(Command::SetSelection(Some(Selection {
         anchor: Pos {
@@ -288,7 +250,7 @@ fn multiline_paste_replaces_a_reversed_cross_paragraph_selection() -> Result<(),
         .document()
         .body
         .iter()
-        .map(|block| match block {
+        .map(|block| match &**block {
             Block::Paragraph(paragraph) => paragraph_text(paragraph),
             _ => panic!("paste should leave only paragraphs"),
         })
@@ -379,7 +341,7 @@ fn paragraph_split_then_backspace_merges_compatible_siblings() {
     assert_eq!(session.document.body.len(), 2);
     assert!(session.run(Command::Delete(Direction::Backward)).is_ok());
     assert_eq!(session.document.body.len(), 1);
-    let paragraph = match &session.document.body[0] {
+    let paragraph = match &*session.document.body[0] {
         Block::Paragraph(paragraph) => paragraph,
         _ => panic!("merged block should be a paragraph"),
     };
@@ -402,26 +364,26 @@ fn section_title_enter_moves_suffix_to_new_first_body_paragraph() {
         inlines: vec![run("body")],
         mark_style: Default::default(),
         props: Default::default(),
-        extra: Default::default(),
     };
-    document.body = vec![Block::Environment(BlockEnvironment {
-        id: environment_id.clone(),
-        kind: BlockEnvironmentKind::Section,
-        definition_id: None,
-        props: Default::default(),
-        title: Some(Paragraph {
-            id: title_id.clone(),
-            language: None,
-            layout: None,
-            inlines: vec![run("ab")],
-            mark_style: Default::default(),
+    document.body = vec![
+        Block::Environment(BlockEnvironment {
+            id: environment_id.clone(),
+            kind: BlockEnvironmentKind::Section,
+            definition_id: None,
             props: Default::default(),
-            extra: Default::default(),
-        }),
-        children: vec![Block::Paragraph(existing)],
-        alignment: None,
-        extra: Default::default(),
-    })];
+            title: Some(Paragraph {
+                id: title_id.clone(),
+                language: None,
+                layout: None,
+                inlines: vec![run("ab")],
+                mark_style: Default::default(),
+                props: Default::default(),
+            }),
+            children: vec![Block::Paragraph(existing).into()],
+            alignment: None,
+        })
+        .into(),
+    ];
     let mut session = match Session::new(document) {
         Ok(session) => session,
         Err(error) => panic!("invalid section document: {error}"),
@@ -441,7 +403,7 @@ fn section_title_enter_moves_suffix_to_new_first_body_paragraph() {
             .is_ok()
     );
     assert!(session.run(Command::InsertParagraphBreak).is_ok());
-    let Block::Environment(environment) = &session.document.body[0] else {
+    let Block::Environment(environment) = &*session.document.body[0] else {
         panic!("section should remain in place");
     };
     let title = match &environment.title {
@@ -454,7 +416,7 @@ fn section_title_enter_moves_suffix_to_new_first_body_paragraph() {
     };
     assert_eq!(title_text, "a");
     assert_eq!(environment.children.len(), 2);
-    let Block::Paragraph(suffix) = &environment.children[0] else {
+    let Block::Paragraph(suffix) = &*environment.children[0] else {
         panic!("title suffix should become first body paragraph");
     };
     let suffix_text = match TextMap::new(suffix) {
@@ -477,35 +439,37 @@ fn section_title_enter_at_end_keeps_nested_body_order_and_creates_empty_paragrap
         inlines: vec![run("nested body")],
         mark_style: Default::default(),
         props: Default::default(),
-        extra: Default::default(),
     };
-    document.body = vec![Block::Environment(BlockEnvironment {
-        id: environment_id.clone(),
-        kind: BlockEnvironmentKind::Section,
-        definition_id: None,
-        props: Default::default(),
-        title: Some(Paragraph {
-            id: title_id.clone(),
-            language: None,
-            layout: None,
-            inlines: vec![run("end")],
-            mark_style: Default::default(),
-            props: Default::default(),
-            extra: Default::default(),
-        }),
-        children: vec![Block::Environment(BlockEnvironment {
-            id: nested_id.clone(),
-            kind: BlockEnvironmentKind::Custom,
+    document.body = vec![
+        Block::Environment(BlockEnvironment {
+            id: environment_id.clone(),
+            kind: BlockEnvironmentKind::Section,
             definition_id: None,
             props: Default::default(),
-            title: None,
-            children: vec![Block::Paragraph(nested_paragraph)],
+            title: Some(Paragraph {
+                id: title_id.clone(),
+                language: None,
+                layout: None,
+                inlines: vec![run("end")],
+                mark_style: Default::default(),
+                props: Default::default(),
+            }),
+            children: vec![
+                Block::Environment(BlockEnvironment {
+                    id: nested_id.clone(),
+                    kind: BlockEnvironmentKind::Custom,
+                    definition_id: None,
+                    props: Default::default(),
+                    title: None,
+                    children: vec![Block::Paragraph(nested_paragraph).into()],
+                    alignment: None,
+                })
+                .into(),
+            ],
             alignment: None,
-            extra: Default::default(),
-        })],
-        alignment: None,
-        extra: Default::default(),
-    })];
+        })
+        .into(),
+    ];
     let mut session = match Session::new(document) {
         Ok(session) => session,
         Err(error) => panic!("invalid section document: {error}"),
@@ -526,15 +490,15 @@ fn section_title_enter_at_end_keeps_nested_body_order_and_creates_empty_paragrap
     );
     assert!(session.run(Command::InsertParagraphBreak).is_ok());
 
-    let Block::Environment(section) = &session.document.body[0] else {
+    let Block::Environment(section) = &*session.document.body[0] else {
         panic!("section should remain in place");
     };
     assert_eq!(section.children.len(), 2);
-    let Block::Paragraph(suffix) = &section.children[0] else {
+    let Block::Paragraph(suffix) = &*section.children[0] else {
         panic!("an empty suffix paragraph should be inserted first");
     };
     assert!(suffix.inlines.is_empty());
-    let Block::Environment(nested) = &section.children[1] else {
+    let Block::Environment(nested) = &*section.children[1] else {
         panic!("existing nested content should retain its order");
     };
     assert_eq!(nested.id, nested_id);
@@ -546,32 +510,35 @@ fn selection_rejects_cross_title_body_range_before_installation() {
     let title_id = NodeId::generate();
     let environment_id = NodeId::generate();
     let body_id = NodeId::generate();
-    document.body = vec![Block::Environment(BlockEnvironment {
-        id: environment_id.clone(),
-        kind: BlockEnvironmentKind::Section,
-        definition_id: None,
-        props: Default::default(),
-        title: Some(Paragraph {
-            id: title_id.clone(),
-            language: None,
-            layout: None,
-            inlines: vec![run("title")],
-            mark_style: Default::default(),
+    document.body = vec![
+        Block::Environment(BlockEnvironment {
+            id: environment_id.clone(),
+            kind: BlockEnvironmentKind::Section,
+            definition_id: None,
             props: Default::default(),
-            extra: Default::default(),
-        }),
-        children: vec![Block::Paragraph(Paragraph {
-            id: body_id.clone(),
-            language: None,
-            layout: None,
-            inlines: vec![run("body")],
-            mark_style: Default::default(),
-            props: Default::default(),
-            extra: Default::default(),
-        })],
-        alignment: None,
-        extra: Default::default(),
-    })];
+            title: Some(Paragraph {
+                id: title_id.clone(),
+                language: None,
+                layout: None,
+                inlines: vec![run("title")],
+                mark_style: Default::default(),
+                props: Default::default(),
+            }),
+            children: vec![
+                Block::Paragraph(Paragraph {
+                    id: body_id.clone(),
+                    language: None,
+                    layout: None,
+                    inlines: vec![run("body")],
+                    mark_style: Default::default(),
+                    props: Default::default(),
+                })
+                .into(),
+            ],
+            alignment: None,
+        })
+        .into(),
+    ];
     let mut session = match Session::new(document) {
         Ok(session) => session,
         Err(error) => panic!("invalid section document: {error}"),
@@ -611,7 +578,6 @@ fn cross_environment_selection_rejects_delete_and_replacement_atomically() -> Re
         inlines: vec![run(text)],
         mark_style: Default::default(),
         props: Default::default(),
-        extra: Default::default(),
     };
     let custom_environment = |paragraph: Paragraph| {
         Block::Environment(BlockEnvironment {
@@ -620,9 +586,8 @@ fn cross_environment_selection_rejects_delete_and_replacement_atomically() -> Re
             definition_id: None,
             props: Default::default(),
             title: None,
-            children: vec![Block::Paragraph(paragraph)],
+            children: vec![Block::Paragraph(paragraph).into()],
             alignment: None,
-            extra: Default::default(),
         })
     };
     let first = paragraph("first");
@@ -630,7 +595,10 @@ fn cross_environment_selection_rejects_delete_and_replacement_atomically() -> Re
     let first_id = first.id.clone();
     let second_id = second.id.clone();
     let mut document = Document::blank();
-    document.body = vec![custom_environment(first), custom_environment(second)];
+    document.body = vec![
+        custom_environment(first).into(),
+        custom_environment(second).into(),
+    ];
     let mut session = Session::new(document)?;
     session.run(Command::SetSelection(Some(Selection {
         anchor: Pos {
@@ -674,7 +642,6 @@ fn environment_end_affinity_has_a_visible_transition() {
             definition_id: None,
             props: Default::default(),
             children: vec![run("B")],
-            extra: Default::default(),
         }),
         run("C"),
     ]);
@@ -749,7 +716,6 @@ fn soft_break_inside_an_environment_keeps_its_scope() {
             definition_id: None,
             props: Default::default(),
             children: vec![run("BC")],
-            extra: Default::default(),
         }),
     ]);
     let paragraph_id = session.selection.focus.paragraph_id.clone();
@@ -768,7 +734,7 @@ fn soft_break_inside_an_environment_keeps_its_scope() {
             .is_ok()
     );
     assert!(session.run(Command::InsertSoftBreak).is_ok());
-    let Block::Paragraph(paragraph) = &session.document.body[0] else {
+    let Block::Paragraph(paragraph) = &*session.document.body[0] else {
         panic!("paragraph should remain in place");
     };
     let map = match TextMap::new(paragraph) {
@@ -812,7 +778,6 @@ fn grapheme_boundaries_are_transparent_to_runs_and_environments() {
                 definition_id: None,
                 props: Default::default(),
                 children: vec![run("🏽‍")],
-                extra: Default::default(),
             }),
             ParagraphContent::Environment(InlineEnvironment {
                 id: NodeId::generate(),
@@ -820,13 +785,11 @@ fn grapheme_boundaries_are_transparent_to_runs_and_environments() {
                 definition_id: None,
                 props: Default::default(),
                 children: vec![run("💻")],
-                extra: Default::default(),
             }),
             run("क्ष بّ 中文"),
         ],
         mark_style: Default::default(),
         props: Default::default(),
-        extra: Default::default(),
     };
     let map = match TextMap::new(&paragraph) {
         Ok(map) => map,
@@ -868,7 +831,7 @@ fn input_keeps_original_unicode_codepoint_sequence() {
             .is_ok()
     );
 
-    let paragraph = match &session.document.body[0] {
+    let paragraph = match &*session.document.body[0] {
         Block::Paragraph(paragraph) => paragraph,
         _ => panic!("document should contain a paragraph"),
     };
@@ -903,7 +866,7 @@ fn typing_compacts_adjacent_default_runs_and_empty_placeholders() {
     assert!(session.run(Command::InsertText("a".to_owned())).is_ok());
     assert!(session.run(Command::InsertText("b".to_owned())).is_ok());
 
-    let Block::Paragraph(paragraph) = &session.document.body[0] else {
+    let Block::Paragraph(paragraph) = &*session.document.body[0] else {
         panic!("edited body should remain a paragraph");
     };
     assert_eq!(paragraph_text(paragraph), "Headingab");
@@ -933,7 +896,7 @@ fn reversed_selection_replacement_uses_the_ordered_text_range() {
     );
     assert!(session.run(Command::InsertText("X".to_owned())).is_ok());
 
-    let paragraph = match &session.document.body[0] {
+    let paragraph = match &*session.document.body[0] {
         Block::Paragraph(paragraph) => paragraph,
         _ => panic!("document should contain a paragraph"),
     };
@@ -950,13 +913,11 @@ fn replacement_across_runs_preserves_partial_run_metadata() {
         text: "ab".to_owned(),
         language: Some("en".to_owned()),
         props: BTreeMap::from([("underline".to_owned(), serde_json::json!(true))]),
-        extra: Default::default(),
     };
     let selected = Run {
         text: "CD".to_owned(),
         language: Some("fr".to_owned()),
         props: BTreeMap::from([("underline".to_owned(), serde_json::json!(true))]),
-        extra: Default::default(),
     };
     let mut session = session_with(vec![ParagraphContent::Text(TextFlow {
         runs: vec![
@@ -966,10 +927,8 @@ fn replacement_across_runs_preserves_partial_run_metadata() {
                 text: "xy".to_owned(),
                 language: Some("de".to_owned()),
                 props: Default::default(),
-                extra: Default::default(),
             },
         ],
-        extra: Default::default(),
     })]);
     let paragraph_id = session.selection.focus.paragraph_id.clone();
     let start = Pos {
@@ -993,7 +952,7 @@ fn replacement_across_runs_preserves_partial_run_metadata() {
     );
     assert!(session.run(Command::InsertText("X".to_owned())).is_ok());
 
-    let Block::Paragraph(paragraph) = &session.document.body[0] else {
+    let Block::Paragraph(paragraph) = &*session.document.body[0] else {
         panic!("edited body should remain a paragraph");
     };
     let ParagraphContent::Text(flow) = &paragraph.inlines[0] else {
@@ -1035,7 +994,7 @@ fn replacement_stays_at_the_original_cut_when_deletion_joins_graphemes() {
     );
     assert!(session.run(Command::InsertText("X".to_owned())).is_ok());
 
-    let Block::Paragraph(paragraph) = &session.document.body[0] else {
+    let Block::Paragraph(paragraph) = &*session.document.body[0] else {
         panic!("document should contain a paragraph");
     };
     assert_eq!(paragraph_text(paragraph), "🇦X🇧");
@@ -1067,7 +1026,7 @@ fn soft_break_replacement_stays_at_the_original_cut_when_graphemes_would_join() 
     );
     assert!(session.run(Command::InsertSoftBreak).is_ok());
 
-    let Block::Paragraph(paragraph) = &session.document.body[0] else {
+    let Block::Paragraph(paragraph) = &*session.document.body[0] else {
         panic!("document should contain a paragraph");
     };
     assert_eq!(paragraph_text(paragraph), "🇦\n🇧");
@@ -1097,11 +1056,11 @@ fn reversed_selection_split_uses_the_ordered_range() {
     assert!(session.run(Command::InsertParagraphBreak).is_ok());
 
     assert_eq!(session.document.body.len(), 2);
-    let left = match &session.document.body[0] {
+    let left = match &*session.document.body[0] {
         Block::Paragraph(paragraph) => paragraph,
         _ => panic!("left split should be a paragraph"),
     };
-    let right = match &session.document.body[1] {
+    let right = match &*session.document.body[1] {
         Block::Paragraph(paragraph) => paragraph,
         _ => panic!("right split should be a paragraph"),
     };
@@ -1137,11 +1096,11 @@ fn split_after_range_deletion_keeps_original_cut_when_graphemes_would_join() {
         Err(error) => panic!("selection split should succeed: {error}"),
     };
 
-    let left = match &session.document.body[0] {
+    let left = match &*session.document.body[0] {
         Block::Paragraph(paragraph) => paragraph,
         _ => panic!("left split should be a paragraph"),
     };
-    let right = match &session.document.body[1] {
+    let right = match &*session.document.body[1] {
         Block::Paragraph(paragraph) => paragraph,
         _ => panic!("right split should be a paragraph"),
     };
@@ -1238,7 +1197,7 @@ fn text_insertion_before_soft_break_keeps_document_order() {
         run("b"),
     ]);
     assert!(session.run(Command::InsertText("a".to_owned())).is_ok());
-    let Block::Paragraph(paragraph) = &session.document.body[0] else {
+    let Block::Paragraph(paragraph) = &*session.document.body[0] else {
         panic!("document should contain a paragraph");
     };
     assert_eq!(paragraph_text(paragraph), "a\nb");
@@ -1256,7 +1215,7 @@ fn soft_break_insertion_before_soft_break_keeps_document_order() {
         run("b"),
     ]);
     assert!(session.run(Command::InsertSoftBreak).is_ok());
-    let Block::Paragraph(paragraph) = &session.document.body[0] else {
+    let Block::Paragraph(paragraph) = &*session.document.body[0] else {
         panic!("document should contain a paragraph");
     };
     assert_eq!(paragraph_text(paragraph), "\n\nb");
@@ -1289,7 +1248,7 @@ fn upstream_insertion_at_paragraph_start_stays_before_existing_content() {
             .is_ok()
     );
     assert!(session.run(Command::InsertText("X".to_owned())).is_ok());
-    let Block::Paragraph(paragraph) = &session.document.body[0] else {
+    let Block::Paragraph(paragraph) = &*session.document.body[0] else {
         panic!("document should contain a paragraph");
     };
     assert_eq!(paragraph_text(paragraph), "XB");
@@ -1303,7 +1262,6 @@ fn upstream_insertion_at_environment_start_stays_outside_the_environment() {
         definition_id: None,
         props: Default::default(),
         children: vec![run("B")],
-        extra: Default::default(),
     })]);
     let paragraph_id = session.selection.focus.paragraph_id.clone();
     let caret = Pos {
@@ -1321,7 +1279,7 @@ fn upstream_insertion_at_environment_start_stays_outside_the_environment() {
             .is_ok()
     );
     assert!(session.run(Command::InsertText("X".to_owned())).is_ok());
-    let Block::Paragraph(paragraph) = &session.document.body[0] else {
+    let Block::Paragraph(paragraph) = &*session.document.body[0] else {
         panic!("document should contain a paragraph");
     };
     assert_eq!(paragraph_text(paragraph), "XB");
@@ -1341,7 +1299,6 @@ fn soft_break_boundary_affinity_preserves_environment_scope() {
             definition_id: None,
             props: Default::default(),
             children: vec![ParagraphContent::SoftBreak(Default::default())],
-            extra: Default::default(),
         }),
         ParagraphContent::SoftBreak(Default::default()),
         run("z"),
@@ -1362,7 +1319,7 @@ fn soft_break_boundary_affinity_preserves_environment_scope() {
             .is_ok()
     );
     assert!(session.run(Command::InsertText("X".to_owned())).is_ok());
-    let Block::Paragraph(paragraph) = &session.document.body[0] else {
+    let Block::Paragraph(paragraph) = &*session.document.body[0] else {
         panic!("document should contain a paragraph");
     };
     let ParagraphContent::Environment(bold) = &paragraph.inlines[0] else {
@@ -1384,7 +1341,6 @@ fn missing_soft_break_side_falls_back_outside_the_environment() {
             definition_id: None,
             props: Default::default(),
             children: vec![ParagraphContent::SoftBreak(Default::default())],
-            extra: Default::default(),
         })])
     };
     let mut at_start = make_session();
@@ -1404,7 +1360,7 @@ fn missing_soft_break_side_falls_back_outside_the_environment() {
             .is_ok()
     );
     assert!(at_start.run(Command::InsertText("X".to_owned())).is_ok());
-    let Block::Paragraph(start_paragraph) = &at_start.document.body[0] else {
+    let Block::Paragraph(start_paragraph) = &*at_start.document.body[0] else {
         panic!("document should contain a paragraph");
     };
     assert_eq!(paragraph_text(start_paragraph), "X\n");
@@ -1430,7 +1386,7 @@ fn missing_soft_break_side_falls_back_outside_the_environment() {
             .is_ok()
     );
     assert!(at_end.run(Command::InsertText("X".to_owned())).is_ok());
-    let Block::Paragraph(end_paragraph) = &at_end.document.body[0] else {
+    let Block::Paragraph(end_paragraph) = &*at_end.document.body[0] else {
         panic!("document should contain a paragraph");
     };
     assert_eq!(paragraph_text(end_paragraph), "\nX");
@@ -1467,7 +1423,7 @@ fn deleting_soft_break_snaps_caret_and_mapped_positions_after_regional_indicator
         Err(error) => panic!("soft break deletion should succeed: {error}"),
     };
     assert_eq!(session.selection.focus.offset, 0);
-    let Block::Paragraph(paragraph) = &session.document.body[0] else {
+    let Block::Paragraph(paragraph) = &*session.document.body[0] else {
         panic!("document should contain a paragraph");
     };
     assert_eq!(paragraph_text(paragraph), "🇺🇸");
@@ -1491,12 +1447,11 @@ fn paragraph_merge_snaps_caret_when_text_joins_into_a_grapheme() {
             inlines: vec![run(text)],
             mark_style: Default::default(),
             props: Default::default(),
-            extra: Default::default(),
         })
     };
     document.body = vec![
-        paragraph(left_id.clone(), "🇺"),
-        paragraph(right_id.clone(), "🇸"),
+        paragraph(left_id.clone(), "🇺").into(),
+        paragraph(right_id.clone(), "🇸").into(),
     ];
     let mut session = match Session::new(document) {
         Ok(session) => session,
@@ -1540,7 +1495,6 @@ fn text_edits_preserve_run_language_and_underline() {
         text: "ab".to_owned(),
         language: Some("en".to_owned()),
         props: BTreeMap::from([("underline".to_owned(), serde_json::json!(true))]),
-        extra: Default::default(),
     };
     let mut session = session_with(vec![text_flow(text_run)]);
     let paragraph_id = session.selection.focus.paragraph_id.clone();
@@ -1560,7 +1514,7 @@ fn text_edits_preserve_run_language_and_underline() {
     );
     assert!(session.run(Command::InsertText("X".to_owned())).is_ok());
 
-    let Block::Paragraph(paragraph) = &session.document.body[0] else {
+    let Block::Paragraph(paragraph) = &*session.document.body[0] else {
         panic!("document should contain a paragraph");
     };
     let ParagraphContent::Text(flow) = &paragraph.inlines[0] else {
@@ -1585,7 +1539,6 @@ fn opposite_edge_affinity_inserts_default_run_properties() {
             text: "ab".to_owned(),
             language: Some("zh-Hans".to_owned()),
             props: BTreeMap::from([("underline".to_owned(), serde_json::json!(true))]),
-            extra: Default::default(),
         };
         let mut session = session_with(vec![text_flow(run)]);
         let caret = Pos {
@@ -1604,7 +1557,7 @@ fn opposite_edge_affinity_inserts_default_run_properties() {
         );
         assert!(session.run(Command::InsertText("X".to_owned())).is_ok());
 
-        let Block::Paragraph(paragraph) = &session.document.body[0] else {
+        let Block::Paragraph(paragraph) = &*session.document.body[0] else {
             panic!("document should retain its paragraph");
         };
         let inserted = paragraph
@@ -1903,7 +1856,10 @@ fn cross_paragraph_selection_collapses_in_document_order() -> Result<(), EditErr
     last.inlines = vec![run("last")];
     let first_id = first.id.clone();
     let last_id = last.id.clone();
-    document.body = vec![Block::Paragraph(first), Block::Paragraph(last)];
+    document.body = vec![
+        Block::Paragraph(first).into(),
+        Block::Paragraph(last).into(),
+    ];
     let mut session = Session::new(document)?;
     let first = Pos {
         story: StoryId::Body,
@@ -1979,7 +1935,7 @@ fn visual_affinity_is_session_state_outside_the_logical_position() -> Result<(),
 #[test]
 fn invalid_selection_and_incompatible_merge_preserve_the_session() -> Result<(), EditError> {
     let mut document = Document::blank();
-    let Block::Paragraph(first) = &mut document.body[0] else {
+    let Block::Paragraph(first) = std::sync::Arc::make_mut(&mut document.body[0]) else {
         unreachable!();
     };
     first.inlines = vec![run("left")];
@@ -1990,7 +1946,7 @@ fn invalid_selection_and_incompatible_merge_preserve_the_session() -> Result<(),
         space_after_centipoints: Some(500),
         ..caret_doc::ParagraphLayoutOverrides::default()
     });
-    document.body.push(Block::Paragraph(second));
+    document.body.push(Block::Paragraph(second).into());
     let mut session = Session::new(document)?;
     let before_document = session.document().clone();
     let before_selection = session.selection().clone();
@@ -2104,7 +2060,7 @@ fn empty_runs_keep_their_order_when_inserting_soft_breaks() -> Result<(), EditEr
             focus: caret,
         })))?;
         session.run(Command::InsertSoftBreak)?;
-        let Block::Paragraph(paragraph) = &session.document().body[0] else {
+        let Block::Paragraph(paragraph) = &*session.document().body[0] else {
             unreachable!();
         };
         assert_eq!(paragraph.inlines.len(), 2);
@@ -2127,7 +2083,6 @@ fn backward_movement_at_environment_start_leaves_its_input_scope() -> Result<(),
             definition_id: None,
             props: Default::default(),
             children: vec![run("b")],
-            extra: Default::default(),
         }),
     ]);
     let inside = Pos {
@@ -2147,7 +2102,7 @@ fn backward_movement_at_environment_start_leaves_its_input_scope() -> Result<(),
     assert_eq!(session.selection().focus.affinity, Affinity::Upstream);
     session.run(Command::InsertText("outside".to_owned()))?;
 
-    let Block::Paragraph(paragraph) = &session.document().body[0] else {
+    let Block::Paragraph(paragraph) = &*session.document().body[0] else {
         unreachable!();
     };
     let ParagraphContent::Environment(environment) = &paragraph.inlines[1] else {
@@ -2209,7 +2164,7 @@ fn selected_delete_and_forward_paragraph_merge_publish_position_maps() -> Result
         .map(&right);
     assert_eq!(mapped_right.offset, 1);
     assert_eq!(mapped_right.paragraph_id, paragraph_id);
-    let Block::Paragraph(paragraph) = &session.document().body[0] else {
+    let Block::Paragraph(paragraph) = &*session.document().body[0] else {
         unreachable!();
     };
     assert_eq!(paragraph_text(paragraph), "ft");
@@ -2219,7 +2174,7 @@ fn selected_delete_and_forward_paragraph_merge_publish_position_maps() -> Result
 #[test]
 fn selected_backspace_merges_paragraphs_and_keeps_unselected_text() -> Result<(), EditError> {
     let mut document = Document::blank();
-    let Block::Paragraph(first) = &mut document.body[0] else {
+    let Block::Paragraph(first) = std::sync::Arc::make_mut(&mut document.body[0]) else {
         unreachable!();
     };
     first.inlines = vec![run("你好")];
@@ -2228,7 +2183,7 @@ fn selected_backspace_merges_paragraphs_and_keeps_unselected_text() -> Result<()
     let mut second = first.clone();
     second.id = second_id.clone();
     second.inlines = vec![run("世界")];
-    document.body.push(Block::Paragraph(second));
+    document.body.push(Block::Paragraph(second).into());
     let mut session = Session::new(document)?;
     let anchor = Pos {
         paragraph_id: first_id.clone(),
@@ -2247,7 +2202,7 @@ fn selected_backspace_merges_paragraphs_and_keeps_unselected_text() -> Result<()
     let effect = session.run(Command::Delete(Direction::Backward))?;
     assert!(effect.document_changed);
     assert_eq!(session.document.body.len(), 1);
-    let Block::Paragraph(merged) = &session.document.body[0] else {
+    let Block::Paragraph(merged) = &*session.document.body[0] else {
         unreachable!();
     };
     assert_eq!(paragraph_text(merged), "你界");
@@ -2273,7 +2228,7 @@ fn selected_backspace_merges_paragraphs_and_keeps_unselected_text() -> Result<()
 #[test]
 fn selected_text_is_extracted_by_the_session_without_layout() -> Result<(), EditError> {
     let mut document = Document::blank();
-    let Block::Paragraph(first) = &mut document.body[0] else {
+    let Block::Paragraph(first) = std::sync::Arc::make_mut(&mut document.body[0]) else {
         unreachable!();
     };
     first.inlines = vec![run("你好")];
@@ -2282,7 +2237,7 @@ fn selected_text_is_extracted_by_the_session_without_layout() -> Result<(), Edit
     let mut second = first.clone();
     second.id = second_id.clone();
     second.inlines = vec![run("world")];
-    document.body.push(Block::Paragraph(second));
+    document.body.push(Block::Paragraph(second).into());
     let mut session = Session::new(document)?;
     session.run(Command::SetSelection(Some(Selection {
         anchor: Pos {
@@ -2315,7 +2270,6 @@ fn selected_text_includes_title_and_body_across_environment_stories() -> Result<
         inlines: vec![run("Section title")],
         mark_style: Default::default(),
         props: Default::default(),
-        extra: Default::default(),
     };
     let body = Paragraph {
         id: body_id.clone(),
@@ -2324,7 +2278,6 @@ fn selected_text_includes_title_and_body_across_environment_stories() -> Result<
         inlines: vec![run("body text")],
         mark_style: Default::default(),
         props: Default::default(),
-        extra: Default::default(),
     };
     let before = Paragraph {
         id: NodeId::generate(),
@@ -2333,22 +2286,21 @@ fn selected_text_includes_title_and_body_across_environment_stories() -> Result<
         inlines: vec![run("before")],
         mark_style: Default::default(),
         props: Default::default(),
-        extra: Default::default(),
     };
     let before_id = before.id.clone();
     let mut document = Document::blank();
     document.body = vec![
-        Block::Paragraph(before),
+        Block::Paragraph(before).into(),
         Block::Environment(BlockEnvironment {
             id: environment_id.clone(),
             kind: BlockEnvironmentKind::Section,
             definition_id: None,
             props: Default::default(),
             title: Some(title),
-            children: vec![Block::Paragraph(body)],
+            children: vec![Block::Paragraph(body).into()],
             alignment: None,
-            extra: Default::default(),
-        }),
+        })
+        .into(),
     ];
     let mut session = Session::new(document)?;
 
@@ -2413,7 +2365,7 @@ fn selection_on_the_same_text_boundary_has_no_copied_text() -> Result<(), EditEr
 #[test]
 fn cross_paragraph_selection_is_replaced_by_enter() -> Result<(), EditError> {
     let mut document = Document::blank();
-    let Block::Paragraph(first) = &mut document.body[0] else {
+    let Block::Paragraph(first) = std::sync::Arc::make_mut(&mut document.body[0]) else {
         unreachable!();
     };
     first.inlines = vec![run("abc")];
@@ -2421,7 +2373,7 @@ fn cross_paragraph_selection_is_replaced_by_enter() -> Result<(), EditError> {
     let mut second = first.clone();
     second.id = NodeId::generate();
     second.inlines = vec![run("def")];
-    document.body.push(Block::Paragraph(second));
+    document.body.push(Block::Paragraph(second).into());
     let mut session = Session::new(document)?;
     let first = Pos {
         paragraph_id: first_id.clone(),
@@ -2434,7 +2386,7 @@ fn cross_paragraph_selection_is_replaced_by_enter() -> Result<(), EditError> {
             .document()
             .body
             .get(1)
-            .and_then(|block| match block {
+            .and_then(|block| match &**block {
                 Block::Paragraph(paragraph) => Some(paragraph.id.clone()),
                 _ => None,
             })
@@ -2455,16 +2407,16 @@ fn cross_paragraph_selection_is_replaced_by_enter() -> Result<(), EditError> {
         .document()
         .body
         .iter()
-        .map(|block| match block {
+        .map(|block| match &**block {
             Block::Paragraph(paragraph) => paragraph_text(paragraph),
             _ => panic!("enter replacement should keep only paragraphs"),
         })
         .collect::<Vec<_>>();
     assert_eq!(texts, ["a", "f"]);
-    let Block::Paragraph(left) = &session.document().body[0] else {
+    let Block::Paragraph(left) = &*session.document().body[0] else {
         unreachable!();
     };
-    let Block::Paragraph(right) = &session.document().body[1] else {
+    let Block::Paragraph(right) = &*session.document().body[1] else {
         unreachable!();
     };
     assert_eq!(left.id, first_id);
@@ -2477,7 +2429,7 @@ fn cross_paragraph_selection_is_replaced_by_enter() -> Result<(), EditError> {
 fn cross_paragraph_replacement_keeps_the_original_cut_when_graphemes_join() -> Result<(), EditError>
 {
     let mut document = Document::blank();
-    let Block::Paragraph(first) = &mut document.body[0] else {
+    let Block::Paragraph(first) = std::sync::Arc::make_mut(&mut document.body[0]) else {
         unreachable!();
     };
     first.inlines = vec![run("a")];
@@ -2486,7 +2438,7 @@ fn cross_paragraph_replacement_keeps_the_original_cut_when_graphemes_join() -> R
     second.id = NodeId::generate();
     second.inlines = vec![run("\u{301}b")];
     let second_id = second.id.clone();
-    document.body.push(Block::Paragraph(second));
+    document.body.push(Block::Paragraph(second).into());
     let mut session = Session::new(document)?;
     let start = Pos {
         paragraph_id: first_id,
@@ -2514,7 +2466,7 @@ fn cross_paragraph_replacement_keeps_the_original_cut_when_graphemes_join() -> R
         .ok_or(EditError::InvalidPosition)?;
     assert_eq!(mapped_start.offset, 1);
     assert_eq!(session.document().body.len(), 1);
-    let Block::Paragraph(paragraph) = &session.document().body[0] else {
+    let Block::Paragraph(paragraph) = &*session.document().body[0] else {
         unreachable!();
     };
     assert_eq!(paragraph_text(paragraph), "aX\u{301}b");
@@ -2549,7 +2501,7 @@ fn table_document_with_cells() -> (Document, NodeId, Vec<NodeId>) {
         _ => panic!("expected a table block"),
     };
     let mut document = Document::blank();
-    document.body.push(table);
+    document.body.push(table.into());
     let paragraph_ids = ["cell-paragraph-1", "cell-paragraph-2", "cell-paragraph-3"]
         .into_iter()
         .map(|id| NodeId::parse(id).unwrap_or_else(|error| panic!("paragraph id: {error}")))
@@ -2616,7 +2568,7 @@ fn table_cell_positions_compare_inside_one_cell_and_reject_cross_cell() {
     let index = build_paragraph_index(&document.body);
     let cell_story = |cell_index: usize| -> StoryId {
         for block in &document.body {
-            if let Block::Table(table) = block {
+            if let Block::Table(table) = &**block {
                 return StoryId::TableCell {
                     table_id: table.id.clone(),
                     row_id: table.rows[0].id.clone(),

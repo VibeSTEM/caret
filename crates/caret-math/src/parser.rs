@@ -57,7 +57,6 @@ struct MathNode {
     attributes: BTreeMap<String, String>,
     source_range: Option<Range<usize>>,
     children: Vec<MathNode>,
-    extra: BTreeMap<String, Value>,
 }
 
 /// 递归下降的嵌套上限。文档树深度另行检查，这里只防止栈被恶意输入耗尽。
@@ -133,7 +132,6 @@ fn parse_projection_with_source<'source>(
             let tree = MathTree {
                 schema_version: MATH_TREE_SCHEMA_VERSION,
                 root,
-                extra: BTreeMap::new(),
             };
             tree.validate().map_err(invalid_tree)?;
             let source_map = root_map
@@ -364,7 +362,6 @@ fn parse_align<'source>(
             let tree = MathTree {
                 schema_version: MATH_TREE_SCHEMA_VERSION,
                 root,
-                extra: BTreeMap::new(),
             };
             tree.validate().map_err(invalid_tree)?;
             trees.push(tree);
@@ -388,13 +385,11 @@ fn parse_align<'source>(
         align_rows.push(MathAlignRow {
             id: NodeId::generate(),
             cells: trees,
-            extra: BTreeMap::new(),
         });
     }
     let align = Align {
         id: NodeId::generate(),
         rows: align_rows,
-        extra: BTreeMap::new(),
     };
     align.validate().map_err(invalid_tree)?;
     MathProjection::align(
@@ -427,12 +422,11 @@ enum FlowRangeSource {
 /// 三个解析入口共用的流构建：按顺序展开条目为内容，并组装流与其来源映射。
 ///
 /// 各入口只保留真正不同的部分：条目来源（单个条目或整行子条目）、流的身份字段
-/// （新建 id 并清空 extra，或沿用行节点）以及流范围来源。内容追加与范围映射的
+/// （生成 ID 或沿用行节点 ID）以及流范围来源。内容追加与范围映射的
 /// 先后顺序保持不变：先逐条追加内容（失败即返回 `None`），再按需平移流范围。
 fn parser_flow_from_contents(
     nodes: impl IntoIterator<Item = MathNode>,
     id: NodeId,
-    extra: BTreeMap<String, Value>,
     capture_source_map: bool,
     source_offset: usize,
     source: &str,
@@ -451,7 +445,7 @@ fn parser_flow_from_contents(
             &mut text_state,
         )?;
     }
-    let flow = MathFlow { id, content, extra };
+    let flow = MathFlow { id, content };
     let flow_map = if let Some(content) = mapped_content {
         let range = match range_source {
             FlowRangeSource::Default => MathRangeSourceMap::default(),
@@ -476,7 +470,6 @@ fn parser_root_to_flow(
     parser_flow_from_contents(
         std::iter::once(root),
         NodeId::generate(),
-        BTreeMap::new(),
         capture_source_map,
         source_offset,
         source,
@@ -497,7 +490,6 @@ fn parser_slot_to_flow(
     parser_flow_from_contents(
         std::iter::once(node),
         NodeId::generate(),
-        BTreeMap::new(),
         capture_source_map,
         source_offset,
         source,
@@ -514,7 +506,6 @@ fn parser_row_to_flow(
     parser_flow_from_contents(
         row.children,
         row.id,
-        row.extra,
         capture_source_map,
         source_offset,
         source,
@@ -697,7 +688,6 @@ fn append_parser_node(
                 text: node.text,
                 attributes: node.attributes,
                 children,
-                extra: node.extra,
             }));
             if let Some(mapped_content) = mapped_content {
                 mapped_content.push(MathContentSourceMap::Math {
@@ -757,7 +747,6 @@ fn append_text_environment(
         definition_id: None,
         props,
         children,
-        extra: node.extra,
     }));
     if let Some(mapped_content) = mapped_content {
         mapped_content.push(MathContentSourceMap::Environment {
@@ -843,7 +832,6 @@ fn push_math_text(
                 text,
                 language: None,
                 props: BTreeMap::new(),
-                extra: BTreeMap::new(),
             });
             *text_state = source_range.as_ref().map(|range| (range.end, text_end));
             return Some(());
@@ -862,9 +850,7 @@ fn push_math_text(
             text,
             language: None,
             props: BTreeMap::new(),
-            extra: BTreeMap::new(),
         }],
-        extra: BTreeMap::new(),
     }));
     if let Some(mapped_content) = mapped_content {
         let range = mapped_range?;
@@ -1110,7 +1096,6 @@ impl<'s> Parser<'s> {
                 .collect(),
             source_range: range,
             children,
-            extra: BTreeMap::new(),
         }
     }
 

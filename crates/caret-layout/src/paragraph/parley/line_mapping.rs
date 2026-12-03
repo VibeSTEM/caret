@@ -6,6 +6,7 @@
 use caret_doc::DocumentUnits;
 use parley::Layout;
 
+use super::ShapingOffsetMap;
 use crate::{
     FontLineMetrics, InkBounds, InlineObjectLayout, InlineObjectMetrics, LineMetricsError,
     LineSpacing, ParagraphLayout, ParagraphLayoutError, ParagraphLine,
@@ -32,6 +33,7 @@ pub(super) struct ParagraphLineMapping {
 pub(super) fn make_paragraph_lines(
     text: &str,
     layout: &Layout<[u8; 4]>,
+    shaping_offsets: Option<&ShapingOffsetMap>,
     spacing: LineSpacing,
     line_grid_metrics: FontLineMetrics,
     line_grid_font_size_centipoints: u16,
@@ -84,7 +86,10 @@ pub(super) fn make_paragraph_lines(
     // 并从相邻视觉行移除占位字节，使源码范围与消费范围保持有序且互不重叠。
     let mut source_ranges = Vec::with_capacity(lines.len());
     for (line_index, line) in lines.iter().enumerate() {
-        let raw_range = line.text_range();
+        let shaped_range = line.text_range();
+        let raw_range = shaping_offsets.map_or(shaped_range.clone(), |map| {
+            map.to_logical(shaped_range.start)..map.to_logical(shaped_range.end)
+        });
         let owned_objects = object_lines
             .iter()
             .filter(|(_, _, object_line)| *object_line == line_index)

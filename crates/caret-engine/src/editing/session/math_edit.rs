@@ -117,8 +117,8 @@ pub(super) fn math_text_flow_boundary_is_shared(
 struct DisplayMathInsertPlan {
     container: BlockContainerPath,
     sibling_index: usize,
-    before: Block,
-    after: Vec<Block>,
+    before: Arc<Block>,
+    after: Vec<Arc<Block>>,
     next_position: Pos,
     target: MathEditTarget,
     cursor: usize,
@@ -131,9 +131,7 @@ fn empty_math_tree() -> MathTree {
         root: MathFlow {
             id: NodeId::generate(),
             content: Vec::new(),
-            extra: BTreeMap::new(),
         },
-        extra: BTreeMap::new(),
     }
 }
 
@@ -141,11 +139,11 @@ fn math_sequence_is_empty(contents: &[MathContent]) -> bool {
     contents.is_empty()
         || contents.iter().all(|content| {
             matches!(content, MathContent::Math(node)
-                if node.kind == MathNodeKind::Placeholder
-                    && node.text.is_none()
-                    && node.attributes.is_empty()
-                    && node.children.is_empty()
-                    && node.extra.is_empty())
+                            if node.kind == MathNodeKind::Placeholder
+                                && node.text.is_none()
+                                && node.attributes.is_empty()
+                                && node.children.is_empty()
+            )
         })
 }
 
@@ -308,24 +306,15 @@ pub(super) fn optional_placeholder_operand(
 
 pub(super) fn math_content_has_unknown_metadata(content: &MathContent) -> bool {
     match content {
-        MathContent::Text(text) => {
-            !text.extra.is_empty() || text.runs.iter().any(|run| !run.extra.is_empty())
-        }
-        MathContent::Math(node) => {
-            !node.extra.is_empty()
-                || node.children.iter().any(|flow| {
-                    !flow.extra.is_empty()
-                        || flow.content.iter().any(math_content_has_unknown_metadata)
-                })
-        }
-        MathContent::Environment(environment) => {
-            !environment.extra.is_empty()
-                || environment
-                    .children
-                    .iter()
-                    .any(math_content_has_unknown_metadata)
-        }
-        MathContent::SoftBreak(value) => !value.extra.is_empty(),
+        MathContent::Math(node) => node
+            .children
+            .iter()
+            .any(|flow| flow.content.iter().any(math_content_has_unknown_metadata)),
+        MathContent::Environment(environment) => environment
+            .children
+            .iter()
+            .any(math_content_has_unknown_metadata),
+        MathContent::Text(_) | MathContent::SoftBreak(_) => false,
         MathContent::Opaque(_) => true,
     }
 }
@@ -1045,11 +1034,11 @@ pub(super) fn history_position(edit: &MathEdit) -> MathEditPosition {
 }
 
 fn find_inline_math_in_blocks<'a>(
-    blocks: &'a [Block],
+    blocks: &'a [Arc<Block>],
     paragraph_id: &NodeId,
     math_id: &NodeId,
 ) -> Option<&'a InlineMath> {
-    blocks.iter().find_map(|block| match block {
+    blocks.iter().find_map(|block| match block.as_ref() {
         Block::Paragraph(paragraph) if &paragraph.id == paragraph_id => {
             find_inline_math(&paragraph.inlines, math_id)
         }
@@ -1488,7 +1477,6 @@ use symbol_input::{
 #[cfg(test)]
 use symbol_input::{
     display_math_block_with_id, display_math_block_with_projection, literal_symbol_text,
-    symbol_text,
 };
 #[cfg(test)]
 #[path = "math_edit/tests.rs"]

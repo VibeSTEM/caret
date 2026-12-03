@@ -1,6 +1,6 @@
 # Task 索引
 
-更新日期：2026-12-02。非平凡改动先从[模板](task/_template.md)建 task，在本索引登记，然后再动代码。行为规格在[架构](architecture/README.md)和[规范](standards/README.md)。2026-10-25 删去未执行的旧队列，现行任务从 001 重新编号。
+更新日期：2026-12-03。非平凡改动先从[模板](task/_template.md)建 task，在本索引登记，然后再动代码。行为规格在[架构](architecture/README.md)和[规范](standards/README.md)。2026-10-25 删去未执行的旧队列，现行任务从 001 重新编号。
 
 ## 使用方式
 
@@ -162,5 +162,24 @@
 | 128 | 质量清理 | [文档往返、格内粘贴与保存完成协议](task/128-health-followup.md) | P1 | 021、037、085、106、127 | M | done |
 | 129 | 性能 | [长文档保存与输入法性能](task/129-editor-save-and-ime-performance.md) | P2 | 030、041、128 | S | done |
 | 130 | 质量清理 | [关窗保存、交互测试代际与 IME 复制](task/130-health-followup.md) | P1 | 030、094、129 | M | done |
+| 131 | 依赖 | [标准库文件锁与传递依赖审计](task/131-standard-file-locks.md) | P1 | — | S | done |
+| 132 | 基准 | [收窄 Criterion 默认依赖](task/132-criterion-minimal-features.md) | P2 | 041 | S | done |
+| 133 | Qt | [收窄设置对话框的 Qt StateMachine 依赖](task/133-settings-dialog-state.md) | P2 | 039 | S | done |
+| 134 | 架构 | [拆分文档排版复用阶段](task/134-layout-reuse-stages.md) | P1 | 096 | M | done |
+| 135 | 测试 | [按行为拆分三处超长 Rust 单测](task/135-split-large-unit-tests.md) | P2 | 093 | M | done |
+| 136 | CI | [按实测耗时平衡 Nightly 基准分片](task/136-weighted-nightly-performance-shards.md) | P2 | 122 | S | done |
+| 137 | 性能 | [格式命令复用没改动的段落布局](task/137-formatting-layout-reuse.md) | P1 | 041 | M | done |
+| 138 | 依赖 | [运行时使用构建期主题目录](task/138-build-time-theme-catalog.md) | P1 | 120 | M | done |
+| 139 | 架构 | [移除已知节点构造器里的空扩展映射](task/139-strict-known-fields-without-extra.md) | P1 | 085 | L | done |
+| 140 | 架构 | [主题目录使用结构化 FFI 错误](task/140-structured-theme-ffi.md) | P1 | 125 | M | done |
+| 141 | 性能 | [定位大量系统字体下的长文档排版耗时](task/141-macos-large-font-profile.md) | P1 | 041 | L | done |
+| 142 | 架构 | [封装会话历史的状态和生命周期](task/142-session-history-state.md) | P1 | 095 | M | done |
+| 143 | 依赖 | [统一字体读取和轮廓栅格化依赖](task/143-unify-font-reader-versions.md) | P1 | 041 | L | done |
+| 144 | 架构 | [按职责拆分横向光标导航](task/144-split-horizontal-navigation.md) | P2 | 030 | M | done |
+| 145 | Miri | [使用内置字体扩大 caret-app 的 Miri 覆盖](task/145-miri-builtin-font-catalog.md) | P2 | 120、138 | M | done |
+| 146 | 架构 | [拆分历史补丁应用与字节估算模块](task/146-history-patch-modules.md) | P1 | 142 | M | done |
+| 147 | 性能 | [将编辑与撤销的正文复制限制在受影响块](task/147-document-block-copy-on-write.md) | P1 | 129、142、146 | L | done |
+| 148 | 性能 | [将单键布局维护限制在受影响的页和索引](task/148-incremental-page-layout.md) | P1 | 134、147 | L | done |
+| 149 | 性能 | [先显示大文档的可见页并按页传输布局](task/149-first-page-document-open.md) | P2 | 134、137、147、148 | L | done |
 
 分类描述任务主题；里程碑和实施边界写在对应任务中。任务拆分、状态变更及执行记录以各任务文档为准。

@@ -11,7 +11,6 @@ fn flow(content: Vec<MathContent>) -> MathFlow {
     MathFlow {
         id: NodeId::generate(),
         content,
-        extra: BTreeMap::new(),
     }
 }
 
@@ -19,7 +18,6 @@ fn tree(content: Vec<MathContent>) -> MathTree {
     MathTree {
         schema_version: caret_doc::MATH_TREE_SCHEMA_VERSION,
         root: flow(content),
-        extra: BTreeMap::new(),
     }
 }
 
@@ -30,7 +28,6 @@ fn node(kind: MathNodeKind, children: Vec<MathFlow>) -> MathContent {
         text: None,
         attributes: BTreeMap::new(),
         children,
-        extra: BTreeMap::new(),
     })
 }
 
@@ -40,9 +37,7 @@ fn text(value: &str) -> MathContent {
             text: value.to_owned(),
             language: None,
             props: BTreeMap::new(),
-            extra: BTreeMap::new(),
         }],
-        extra: BTreeMap::new(),
     })
 }
 
@@ -205,7 +200,6 @@ fn tree_position_order_wraps_nested_operands_and_rejects_other_hosts() {
             definition_id: None,
             props: BTreeMap::new(),
             children: vec![text("inside")],
-            extra: BTreeMap::new(),
         }),
         node(MathNodeKind::Row, vec![]),
     ]);
@@ -250,7 +244,6 @@ fn resolves_environment_children() {
         definition_id: None,
         props: BTreeMap::new(),
         children: vec![node(MathNodeKind::Row, vec![])],
-        extra: BTreeMap::new(),
     })]);
     let position = position(
         vec![MathSequenceStep::EnvironmentChildren { content_index: 0 }],
@@ -336,7 +329,6 @@ fn converts_environment_and_fixed_operand_text_boundaries() {
             definition_id: None,
             props: BTreeMap::new(),
             children: vec![text("bold")],
-            extra: BTreeMap::new(),
         }),
         node(
             MathNodeKind::Fraction,
@@ -395,9 +387,7 @@ fn align_text_positions_keep_stable_cell_identity() {
         rows: vec![MathAlignRow {
             id: row_id.clone(),
             cells: vec![cell_tree],
-            extra: BTreeMap::new(),
         }],
-        extra: BTreeMap::new(),
     };
     let tree = &align.rows[0].cells[0];
     let host = MathPositionHost::AlignCell { row_id, cell_id };

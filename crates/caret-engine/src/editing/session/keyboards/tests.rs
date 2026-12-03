@@ -19,9 +19,7 @@ fn text(text: &str) -> ParagraphContent {
             text: text.to_owned(),
             language: None,
             props: BTreeMap::new(),
-            extra: BTreeMap::new(),
         }],
-        extra: Default::default(),
     })
 }
 
@@ -49,7 +47,6 @@ fn environment(
         definition_id: None,
         props,
         children,
-        extra: BTreeMap::new(),
     })
 }
 
@@ -60,7 +57,7 @@ fn session_with_inlines(nodes: Vec<ParagraphContent>) -> (Session, NodeId) {
     };
     let paragraph_id = paragraph.id.clone();
     let mut document = Document::blank();
-    document.body = vec![Block::Paragraph(paragraph)];
+    document.body = vec![Block::Paragraph(paragraph).into()];
     let mut session =
         Session::new(document).unwrap_or_else(|error| panic!("session creation failed: {error}"));
     let position = body_position(&paragraph_id, 0, Affinity::Downstream);
@@ -322,15 +319,13 @@ fn backspace_cleanup_leaves_run_property_untouched() {
                 text: "ab".to_owned(),
                 language: None,
                 props: BTreeMap::from([("underline".to_owned(), serde_json::Value::Bool(true))]),
-                extra: BTreeMap::new(),
             }],
-            extra: Default::default(),
         })],
         ..Paragraph::empty(NodeId::generate())
     };
     let paragraph_id = paragraph.id.clone();
     let mut document = Document::blank();
-    document.body = vec![Block::Paragraph(paragraph)];
+    document.body = vec![Block::Paragraph(paragraph).into()];
     let mut session =
         Session::new(document).unwrap_or_else(|error| panic!("session creation failed: {error}"));
     collapse_at(&mut session, &paragraph_id, 2, Affinity::Upstream);
@@ -416,17 +411,17 @@ fn backspace_keeps_structure_range_deletion_ahead_of_empty_inline_cleanup() {
     let environment_id = NodeId::generate();
     let mut document = Document::blank();
     document.body = vec![
-        Block::Paragraph(paragraph),
+        Block::Paragraph(paragraph).into(),
         Block::Environment(caret_doc::BlockEnvironment {
             id: environment_id.clone(),
             kind: caret_doc::BlockEnvironmentKind::Custom,
             definition_id: None,
             props: BTreeMap::new(),
             title: None,
-            children: vec![Block::Paragraph(Paragraph::empty(NodeId::generate()))],
+            children: vec![Block::Paragraph(Paragraph::empty(NodeId::generate())).into()],
             alignment: None,
-            extra: BTreeMap::new(),
-        }),
+        })
+        .into(),
     ];
     let mut session =
         Session::new(document).unwrap_or_else(|error| panic!("session creation failed: {error}"));
@@ -463,7 +458,7 @@ fn backspace_after_pointer_selection_beside_empty_environment_cleans_it() {
         .unwrap_or_else(|error| panic!("backspace failed: {error}"));
 
     let document = session.document();
-    let Block::Paragraph(paragraph) = &document.body[0] else {
+    let Block::Paragraph(paragraph) = &*document.body[0] else {
         panic!("expected a paragraph");
     };
     assert_eq!(paragraph.inlines.len(), 1);

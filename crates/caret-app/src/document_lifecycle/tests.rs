@@ -10,7 +10,6 @@ use crate::settings::SettingsRuntime;
 use std::path::Path;
 use std::time::Duration;
 
-#[cfg_attr(miri, ignore = "Miri 不支持文档会话初始化使用的系统字体 FFI")]
 #[test]
 fn only_the_current_path_save_can_enable_autosave() -> Result<(), String> {
     let path = std::env::temp_dir().join(format!(
@@ -89,7 +88,6 @@ fn only_the_current_path_save_can_enable_autosave() -> Result<(), String> {
     std::fs::remove_file(path).map_err(|error| error.to_string())
 }
 
-#[cfg_attr(miri, ignore = "Miri 不支持文档会话初始化使用的系统字体 FFI")]
 #[test]
 fn cancelling_or_failing_startup_path_writes_the_disabled_preference() -> Result<(), String> {
     let path = std::env::temp_dir().join(format!(
@@ -132,7 +130,6 @@ fn cancelling_or_failing_startup_path_writes_the_disabled_preference() -> Result
     std::fs::remove_file(path).map_err(|error| error.to_string())
 }
 
-#[cfg_attr(miri, ignore = "Miri 不支持文档会话初始化使用的系统字体 FFI")]
 #[test]
 fn failed_preference_commit_leaves_the_saved_document_bound_and_unscheduled() -> Result<(), String>
 {
@@ -173,7 +170,6 @@ fn failed_preference_commit_leaves_the_saved_document_bound_and_unscheduled() ->
     Ok(())
 }
 
-#[cfg_attr(miri, ignore = "Miri 不支持文档会话初始化使用的系统字体 FFI")]
 #[test]
 fn session_replacement_invalidates_the_outstanding_path_attempt() -> Result<(), String> {
     let mut session = DocumentSessionService::new_blank()?;
@@ -239,7 +235,6 @@ fn earlier_recovery_deadline_wins() {
     ));
 }
 
-#[cfg_attr(miri, ignore = "Miri 不支持文档视图初始化调用的系统字体 FFI")]
 #[test]
 fn edit_command_coordinates_revision_scheduling_after_the_operation() -> Result<(), String> {
     use std::cell::Cell;
@@ -279,7 +274,6 @@ fn edit_command_coordinates_revision_scheduling_after_the_operation() -> Result<
     Ok(())
 }
 
-#[cfg_attr(miri, ignore = "Miri 不支持文档视图初始化调用的系统字体 FFI")]
 #[test]
 fn no_op_command_does_not_sample_time_or_schedule_a_revision() -> Result<(), String> {
     let mut session = DocumentSessionService::new_blank()?;

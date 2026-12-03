@@ -20,6 +20,10 @@
 #include <qcontainerfwd.h>
 #include <utility>
 
+#ifdef CARET_ENABLE_APP
+#include <caret_ffi.h>
+#endif
+
 namespace caret {
 namespace {
 
@@ -69,11 +73,6 @@ bool insert_token(const QString& name, const QJsonObject& spec, QVariantMap& tok
 } // namespace
 
 bool install_theme_catalog(const QByteArray& bytes) {
-    if (bytes.startsWith("error:")) {
-        std::fprintf(stderr, "caret: 主题目录不可用：%s\n", bytes.constData());
-        return false;
-    }
-
     QJsonParseError parse_error;
     const QJsonDocument document = QJsonDocument::fromJson(bytes, &parse_error);
     if (parse_error.error != QJsonParseError::NoError || !document.isObject()) {
@@ -115,5 +114,21 @@ bool install_theme_catalog(const QByteArray& bytes) {
     install_theme_snapshots(std::move(snapshots), active);
     return true;
 }
+
+#ifdef CARET_ENABLE_APP
+bool install_theme_catalog(const ffi::ThemeCatalogResult& result) {
+    if (!result.error_code.empty()) {
+        const QByteArray code(result.error_code.data(),
+                              static_cast<qsizetype>(result.error_code.size()));
+        const QByteArray message(result.error_message.data(),
+                                 static_cast<qsizetype>(result.error_message.size()));
+        std::fprintf(stderr, "caret: 主题目录不可用：%s: %s\n", code.constData(),
+                     message.constData());
+        return false;
+    }
+    return install_theme_catalog(
+        QByteArray(result.json.data(), static_cast<qsizetype>(result.json.size())));
+}
+#endif
 
 } // namespace caret

@@ -38,6 +38,8 @@ pub struct DocumentSessionService {
     recovery_baseline_digest: Option<String>,
 }
 
+pub use crate::document_view::{OpenLayoutPoll, PreparedLayoutFrames};
+
 impl DocumentSessionService {
     /// 创建新的未命名文档。
     pub fn new_blank() -> Result<Self, String> {
@@ -165,29 +167,48 @@ impl DocumentSessionService {
         path: &Path,
         next_session_generation: u64,
     ) -> Result<(Self, String), String> {
+        let mut candidate = Self::prepare_open_session(bytes, path, next_session_generation)?;
+        let snapshot = candidate.view.layout_snapshot_json()?;
+        Ok((candidate, snapshot))
+    }
+
+    /// 打开文档并返回可分别读取的二进制页面与段落批次。
+    pub fn prepare_open_frames(
+        bytes: &[u8],
+        path: &Path,
+        next_session_generation: u64,
+    ) -> Result<(Self, PreparedLayoutFrames), String> {
+        let mut candidate = Self::prepare_open_session(bytes, path, next_session_generation)?;
+        let pending = candidate.view.prepare_open_prefix()?;
+        let layout = candidate.view.layout_snapshot_value(None)?;
+        let mut frames = PreparedLayoutFrames::from_layout(layout)?;
+        frames.has_more_pages = pending;
+        Ok((candidate, frames))
+    }
+
+    fn prepare_open_session(
+        bytes: &[u8],
+        path: &Path,
+        next_session_generation: u64,
+    ) -> Result<Self, String> {
         let opened = open(bytes).map_err(|error| error.to_string())?;
         let OpenedDocument::Editable(file) = opened else {
             return Err("cdoc.safe_preview_read_only".to_owned());
         };
         let (file, document) = file.into_parts();
-        let mut candidate_view = DocumentViewRuntime::from_document(document)?;
-        let layout_snapshot = candidate_view.layout_snapshot_json()?;
-        Ok((
-            Self {
-                view: candidate_view,
-                file,
-                path: Some(path.to_path_buf()),
-                session_generation: next_session_generation,
-                saved_generation: 0,
-                saved_history_state_id: 0,
-                has_save_point: true,
-                baseline_digest: Some(content_digest(bytes)),
-                recovery_id: None,
-                recovery_original_path: None,
-                recovery_baseline_digest: None,
-            },
-            layout_snapshot,
-        ))
+        Ok(Self {
+            view: DocumentViewRuntime::from_document(document)?,
+            file,
+            path: Some(path.to_path_buf()),
+            session_generation: next_session_generation,
+            saved_generation: 0,
+            saved_history_state_id: 0,
+            has_save_point: true,
+            baseline_digest: Some(content_digest(bytes)),
+            recovery_id: None,
+            recovery_original_path: None,
+            recovery_baseline_digest: None,
+        })
     }
 
     /// 将冲突恢复快照打开为未命名且 dirty 的临时会话。

@@ -358,25 +358,16 @@ fn text_run_boxes_use_flow_path_and_run_index_instead_of_generated_ids() {
                 "underline".into(),
                 serde_json::Value::Bool(true),
             )]),
-            extra: std::collections::BTreeMap::from([(
-                "vendor-run-field".into(),
-                serde_json::Value::String("preserve".into()),
-            )]),
         },
         Run {
             text: "βeta".into(),
             language: Some("el".into()),
             props: Default::default(),
-            extra: Default::default(),
         },
     ];
     let root = MathFlow {
         id: root_id.clone(),
-        content: vec![FlowContent::Text(TextFlow {
-            runs: runs.clone(),
-            extra: Default::default(),
-        })],
-        extra: Default::default(),
+        content: vec![FlowContent::Text(TextFlow { runs: runs.clone() })],
     };
     let backend_nodes = crate::backend::flow_nodes_for_layout(&root);
     let layout_runs: Vec<_> = backend_nodes[0]
@@ -476,15 +467,10 @@ fn text_run_paths_include_nested_environment_children() {
                         text: "nested".into(),
                         language: Some("en".into()),
                         props: Default::default(),
-                        extra: Default::default(),
                     }],
-                    extra: Default::default(),
                 })],
-                extra: Default::default(),
             })],
-            extra: Default::default(),
         })],
-        extra: Default::default(),
     };
     let layout = layout_math(font(), &root, SIZE, MathStyle::Display)
         .unwrap_or_else(|error| panic!("布局输入应合法：{error}"));
@@ -534,7 +520,6 @@ fn empty_math_and_text_flows_emit_stable_position_boxes() {
     let empty_math_flow = MathFlow {
         id: NodeId::generate(),
         content: Vec::new(),
-        extra: Default::default(),
     };
     let empty_math_layout = layout_math(font(), &empty_math_flow, SIZE, MathStyle::Display)
         .unwrap_or_else(|error| panic!("布局输入应合法：{error}"));
@@ -590,9 +575,7 @@ fn empty_math_and_text_flows_emit_stable_position_boxes() {
                 text: None,
                 attributes: Default::default(),
                 children: Vec::new(),
-                extra: Default::default(),
             })],
-            extra: Default::default(),
         };
         let layout = layout_math(font(), &placeholder_root, SIZE, style)
             .unwrap_or_else(|error| panic!("单 Placeholder 宿主根应合法：{error}"));
@@ -627,7 +610,6 @@ fn empty_math_and_text_flows_emit_stable_position_boxes() {
     let empty_text_flow = MathFlow {
         id: NodeId::generate(),
         content: vec![FlowContent::Text(TextFlow::default())],
-        extra: Default::default(),
     };
     let empty_text_layout = layout_math(font(), &empty_text_flow, SIZE, MathStyle::Display)
         .unwrap_or_else(|error| panic!("布局输入应合法：{error}"));
@@ -649,7 +631,6 @@ fn inline_advance_is_zero_only_for_empty_inline_hosts() {
         let empty_math_flow = MathFlow {
             id: NodeId::generate(),
             content: Vec::new(),
-            extra: Default::default(),
         };
         let empty_inline = layout_math(font(), &empty_math_flow, size, MathStyle::Inline)
             .unwrap_or_else(|error| panic!("空行内宿主应合法：{error}"));
@@ -672,9 +653,7 @@ fn inline_advance_is_zero_only_for_empty_inline_hosts() {
                 text: None,
                 attributes: Default::default(),
                 children: Vec::new(),
-                extra: Default::default(),
             })],
-            extra: Default::default(),
         };
         let placeholder_inline = layout_math(font(), &placeholder_root, size, MathStyle::Inline)
             .unwrap_or_else(|error| panic!("单 Placeholder 行内宿主应合法：{error}"));
@@ -927,7 +906,6 @@ fn empty_flow_inside_row_keeps_slot_with_or_without_text_shaper() {
     let flow = MathFlow {
         id: NodeId::generate(),
         content: Vec::new(),
-        extra: Default::default(),
     };
     let flow_id = flow.id.clone();
     let row = MathNode {
@@ -936,12 +914,10 @@ fn empty_flow_inside_row_keeps_slot_with_or_without_text_shaper() {
         text: None,
         attributes: Default::default(),
         children: vec![flow],
-        extra: Default::default(),
     };
     let root = MathFlow {
         id: NodeId::generate(),
         content: vec![MathContent::Math(row)],
-        extra: Default::default(),
     };
     let plain = layout_math(font(), &root, SIZE, MathStyle::Display)
         .unwrap_or_else(|error| panic!("布局输入应合法：{error}"));
@@ -971,7 +947,6 @@ fn empty_flow_inside_row_keeps_slot_with_or_without_text_shaper() {
     let empty_host = MathFlow {
         id: NodeId::generate(),
         content: Vec::new(),
-        extra: Default::default(),
     };
     let mut host_shaper = UnexpectedTextShaper;
     let host = layout_math_with_text_shaper(
@@ -1011,9 +986,7 @@ fn transparent_single_glyph_row_preserves_script_and_accent_geometry() {
             children: vec![MathFlow {
                 id: NodeId::generate(),
                 content: vec![MathContent::Math(base)],
-                extra: Default::default(),
             }],
-            extra: Default::default(),
         };
         let inner_row_id = inner_row.id.clone();
         let outer_row = MathNode {
@@ -1024,9 +997,7 @@ fn transparent_single_glyph_row_preserves_script_and_accent_geometry() {
             children: vec![MathFlow {
                 id: NodeId::generate(),
                 content: vec![MathContent::Math(inner_row)],
-                extra: Default::default(),
             }],
-            extra: Default::default(),
         };
         let outer_row_id = outer_row.id.clone();
         base_flow.content = vec![MathContent::Math(outer_row)];
@@ -1173,7 +1144,6 @@ fn soft_break_without_text_shaper_is_rejected() {
     let root = MathFlow {
         id: NodeId::generate(),
         content: vec![MathContent::SoftBreak(caret_doc::SoftBreak::default())],
-        extra: Default::default(),
     };
     let error = layout_math(font(), &root, SIZE, MathStyle::Inline)
         .err()
@@ -1254,9 +1224,7 @@ fn text_islands_follow_editable_flow_boundaries() {
                 text: value.to_owned(),
                 language: None,
                 props: Default::default(),
-                extra: Default::default(),
             }],
-            extra: Default::default(),
         })
     };
     let bold_id = NodeId::generate();
@@ -1277,11 +1245,9 @@ fn text_islands_follow_editable_flow_boundaries() {
                         text: Some("x".to_owned()),
                         attributes: Default::default(),
                         children: Vec::new(),
-                        extra: Default::default(),
                     }),
                     text("z"),
                 ],
-                extra: Default::default(),
             }),
             text("c"),
             MathContent::SoftBreak(caret_doc::SoftBreak::default()),
@@ -1299,22 +1265,15 @@ fn text_islands_follow_editable_flow_boundaries() {
                     MathFlow {
                         id: NodeId::generate(),
                         content: vec![text("u")],
-                        extra: Default::default(),
                     },
                     MathFlow {
                         id: NodeId::generate(),
                         content: vec![text("v")],
-                        extra: Default::default(),
                     },
                 ],
-                extra: Default::default(),
             }),
-            MathContent::Text(TextFlow {
-                runs: Vec::new(),
-                extra: Default::default(),
-            }),
+            MathContent::Text(TextFlow { runs: Vec::new() }),
         ],
-        extra: Default::default(),
     };
     let root = MathFlow {
         id: NodeId::generate(),
@@ -1324,9 +1283,7 @@ fn text_islands_follow_editable_flow_boundaries() {
             text: None,
             attributes: Default::default(),
             children: vec![nested_flow],
-            extra: Default::default(),
         })],
-        extra: Default::default(),
     };
     let mut shaper = RecordingTextShaper {
         requests: Vec::new(),
@@ -1368,7 +1325,6 @@ fn text_islands_follow_editable_flow_boundaries() {
     let space_root = MathFlow {
         id: NodeId::generate(),
         content: vec![text("m"), text("n")],
-        extra: Default::default(),
     };
     let mut backend_nodes = crate::backend::flow_nodes_for_layout(&space_root);
     backend_nodes[0].children.insert(
@@ -1491,9 +1447,7 @@ fn flow_and_text_style_boxes_are_unique_and_cover_math_islands() {
                 text: value.to_owned(),
                 language: None,
                 props: Default::default(),
-                extra: Default::default(),
             }],
-            extra: Default::default(),
         })
     };
     let math_symbol = || {
@@ -1503,7 +1457,6 @@ fn flow_and_text_style_boxes_are_unique_and_cover_math_islands() {
             text: Some("x".to_owned()),
             attributes: Default::default(),
             children: Vec::new(),
-            extra: Default::default(),
         })
     };
     let environment = |id, kind, props, children| {
@@ -1513,7 +1466,6 @@ fn flow_and_text_style_boxes_are_unique_and_cover_math_islands() {
             definition_id: None,
             props,
             children,
-            extra: Default::default(),
         })
     };
     let find_container = |layout: &MathLayout, id: &NodeId| -> MathNodeBox {
@@ -1554,7 +1506,6 @@ fn flow_and_text_style_boxes_are_unique_and_cover_math_islands() {
             Default::default(),
             vec![math_symbol()],
         )],
-        extra: Default::default(),
     };
     let mut shaper = RecordingShaper::default();
     let pure_layout =
@@ -1578,7 +1529,6 @@ fn flow_and_text_style_boxes_are_unique_and_cover_math_islands() {
             BTreeMap::from([("enabled".to_owned(), serde_json::json!(false))]),
             vec![text("x")],
         )],
-        extra: Default::default(),
     };
     let denominator = MathFlow {
         id: denominator_flow_id.clone(),
@@ -1588,7 +1538,6 @@ fn flow_and_text_style_boxes_are_unique_and_cover_math_islands() {
             BTreeMap::from([("enabled".to_owned(), serde_json::json!(false))]),
             vec![text("y")],
         )],
-        extra: Default::default(),
     };
     let fraction = MathContent::Math(MathNode {
         id: NodeId::generate(),
@@ -1596,7 +1545,6 @@ fn flow_and_text_style_boxes_are_unique_and_cover_math_islands() {
         text: None,
         attributes: Default::default(),
         children: vec![numerator, denominator],
-        extra: Default::default(),
     });
     let root = MathFlow {
         id: NodeId::generate(),
@@ -1616,7 +1564,6 @@ fn flow_and_text_style_boxes_are_unique_and_cover_math_islands() {
                 )],
             )],
         )],
-        extra: Default::default(),
     };
     let first_request = shaper.requests.len();
     let layout = layout_math_with_text_shaper(font(), &root, SIZE, MathStyle::Inline, &mut shaper)
@@ -1689,9 +1636,7 @@ fn math_backend_resolves_nested_theme_font_templates_like_body_styles() {
                 text: "x".to_owned(),
                 language: None,
                 props: BTreeMap::new(),
-                extra: BTreeMap::new(),
             }],
-            extra: BTreeMap::new(),
         })
     };
     let flow = MathFlow {
@@ -1709,13 +1654,10 @@ fn math_backend_resolves_nested_theme_font_templates_like_body_styles() {
                     definition_id: Some("math-font/serif".to_owned()),
                     props: BTreeMap::new(),
                     children: vec![text()],
-                    extra: BTreeMap::new(),
                 }),
                 text(),
             ],
-            extra: BTreeMap::new(),
         })],
-        extra: BTreeMap::new(),
     };
 
     let nodes = crate::backend::flow_nodes_for_layout_with_templates(&flow, Some(&templates));
@@ -1747,9 +1689,7 @@ fn math_template_layout_rejects_unresolved_definition_ids() {
             definition_id: Some("missing-variant".to_owned()),
             props: BTreeMap::new(),
             children: vec![MathContent::Text(TextFlow::default())],
-            extra: BTreeMap::new(),
         })],
-        extra: BTreeMap::new(),
     };
 
     assert_eq!(
@@ -1791,9 +1731,7 @@ fn no_shaper_font_environment_preserves_inherited_math_emphasis() {
                 text: "x".to_owned(),
                 language: None,
                 props: BTreeMap::new(),
-                extra: BTreeMap::new(),
             }],
-            extra: BTreeMap::new(),
         })
     };
     let styled = MathFlow {
@@ -1809,16 +1747,12 @@ fn no_shaper_font_environment_preserves_inherited_math_emphasis() {
                 definition_id: None,
                 props: BTreeMap::new(),
                 children: vec![text()],
-                extra: BTreeMap::new(),
             })],
-            extra: BTreeMap::new(),
         })],
-        extra: BTreeMap::new(),
     };
     let plain = MathFlow {
         id: NodeId::generate(),
         content: vec![text()],
-        extra: BTreeMap::new(),
     };
 
     let styled =
@@ -1847,9 +1781,7 @@ fn no_shaper_nested_font_and_emphasis_layout_matches_tex_style_commands() {
                 text: "x".to_owned(),
                 language: None,
                 props: BTreeMap::new(),
-                extra: BTreeMap::new(),
             }],
-            extra: BTreeMap::new(),
         })
     };
     let environment = |kind, props, child| {
@@ -1859,13 +1791,11 @@ fn no_shaper_nested_font_and_emphasis_layout_matches_tex_style_commands() {
             definition_id: None,
             props,
             children: vec![child],
-            extra: BTreeMap::new(),
         })
     };
     let flow = |content| MathFlow {
         id: NodeId::generate(),
         content: vec![content],
-        extra: BTreeMap::new(),
     };
     let enabled = BTreeMap::from([("enabled".to_owned(), serde_json::json!(true))]);
     let disabled = BTreeMap::from([("enabled".to_owned(), serde_json::json!(false))]);

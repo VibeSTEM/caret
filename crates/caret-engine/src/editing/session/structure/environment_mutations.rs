@@ -89,7 +89,7 @@ impl Session {
         let before_selection = self.selection.clone();
         let before_anchor_visual_affinity = self.selection_anchor_visual_affinity;
         let before_visual_affinity = self.selection_visual_affinity;
-        let before_state_id = self.history_state_id;
+        let before_state_id = self.history.state_id();
         let position_map =
             (kind == BlockEnvironmentKind::Section).then(|| PositionMap::StoryChange {
                 paragraph_id: position.paragraph_id.clone(),
@@ -153,7 +153,6 @@ impl Session {
             title: Some(Paragraph::empty(NodeId::generate())),
             children: Vec::new(),
             alignment: None,
-            extra: BTreeMap::new(),
         };
         let Some(siblings) = paragraph_ops::block_list_in_container_mut(
             &mut std::sync::Arc::make_mut(&mut self.document).body,
@@ -164,7 +163,10 @@ impl Session {
         if sibling_index > siblings.len() {
             return Err(EditError::InvalidPosition);
         }
-        siblings.insert(sibling_index, Block::Environment(environment.clone()));
+        siblings.insert(
+            sibling_index,
+            Block::Environment(environment.clone()).into(),
+        );
         if let Err(error) = self.document.validate() {
             if let Some(siblings) = paragraph_ops::block_list_in_container_mut(
                 &mut std::sync::Arc::make_mut(&mut self.document).body,
@@ -178,7 +180,7 @@ impl Session {
         let before_selection = self.selection.clone();
         let before_anchor_visual_affinity = self.selection_anchor_visual_affinity;
         let before_visual_affinity = self.selection_visual_affinity;
-        let before_state_id = self.history_state_id;
+        let before_state_id = self.history.state_id();
         let title = environment
             .title
             .as_ref()
@@ -243,7 +245,9 @@ impl Session {
         let container = location.container;
         let siblings = block_list_in_container(&self.document.body, &container)
             .ok_or(EditError::InvalidPosition)?;
-        let Some(Block::Environment(environment)) = siblings.get(sibling_index) else {
+        let Some(Block::Environment(environment)) =
+            siblings.get(sibling_index).map(std::sync::Arc::as_ref)
+        else {
             return Err(EditError::InvalidPosition);
         };
         if only_empty && environment_has_content(environment)? {
@@ -260,7 +264,7 @@ impl Session {
         };
         let mut promoted = Vec::with_capacity(environment.children.len() + 1);
         if let Some(title) = &environment.title {
-            promoted.push(Block::Paragraph(title.clone()));
+            promoted.push(Block::Paragraph(title.clone()).into());
         }
         promoted.extend(environment.children.iter().cloned());
         siblings.splice(sibling_index..=sibling_index, promoted);
@@ -268,7 +272,7 @@ impl Session {
         let before_selection = self.selection.clone();
         let before_anchor_visual_affinity = self.selection_anchor_visual_affinity;
         let before_visual_affinity = self.selection_visual_affinity;
-        let before_state_id = self.history_state_id;
+        let before_state_id = self.history.state_id();
         let position_map = title_id.map(|paragraph_id| PositionMap::StoryChange {
             paragraph_id,
             from: StoryId::EnvironmentTitle(environment.id.clone()),

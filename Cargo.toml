@@ -33,7 +33,6 @@ repository = "https://github.com/VibeSTEM/caret"
 [workspace.dependencies]
 libc = "0.2"
 base64 = "0.23.1"
-fs4 = { version = "1.1.0", default-features = false, features = ["sync"] }
 caret-app = { path = "crates/caret-app", version = "0.1.0" }
 caret-doc = { path = "crates/caret-doc", version = "0.1.0" }
 caret-engine = { path = "crates/caret-engine", version = "0.1.0" }
@@ -50,20 +49,23 @@ cc = "=1.4.6"
 cxx = "=1.0.202"
 cxx-build = "=1.0.202"
 serde_json = "1.0"
+ciborium = "0.2.2"
 unicode-segmentation = "=1.13.3"
 undo = "=0.52.0"
-parley_engine = { version = "=0.12.0", features = ["complex-scripts"] }
-parley = { version = "=0.12.0", features = ["complex-scripts"] }
-swash = "=0.2.10"
-# caret-math 读取 OpenType MATH 表；0.45 起才提供 tables::math，parley 仍用 0.41，见 deny.toml。
-read-fonts = "=0.45.0"
-skrifa = "=0.44.0"
-fontique = { version = "=0.12.0", features = ["system", "fontconfig-dlopen"] }
+parley_engine = { version = "=0.13.0", features = ["complex-scripts"] }
+parley = { version = "=0.13.0", features = ["complex-scripts"] }
+vello_cpu = "=0.4.0"
+glifo = "=0.5.0"
+zeno = "=0.3.3"
+# 正文、公式和字形栅格化共用同一套 OpenType 字体读表。
+read-fonts = "=0.46.0"
+skrifa = "=0.49.0"
+fontique = { version = "=0.13.0", features = ["system", "fontconfig-dlopen"] }
 linebender_resource_handle = "=0.1.1"
 icu_segmenter = { version = "=2.3.0", features = ["unstable"] }
 icu_locale_core = "2.3.0"
 icu_properties = { version = "=2.3.0", features = ["compiled_data"] }
-criterion = "0.8.2"
+criterion = { version = "0.8.2", default-features = false, features = ["cargo_bench_support"] }
 pest = "2.8"
 pest_derive = "2.8"
 quick-xml = { version = "0.41", features = ["serialize"] }

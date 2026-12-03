@@ -13,6 +13,8 @@ class ShellLoadTest final : public ShellTestBase {
     void autoScrollTextMovesOnlyWhenActiveAndOverflowing();
     void autoScrollTextRepeatsWithTheDocumentedPauseCycle();
     void settingsDialogDraftCancelAndFailure();
+    void settingsDialogDuplicateActionsPreserveStateNotifications();
+    void settingsDialogOpenReadsDependenciesAtTransitionTime();
     void unknownIconRefusesColoring();
     void documentModeSelectorTracksLocalChoice();
     void newDocumentDialogHasNoProcessFields();

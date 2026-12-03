@@ -47,7 +47,8 @@ fn unsupported_host_commands_do_not_escape_formula_editing() -> Result<(), EditE
     session.run(Command::InsertInlineMath(r"\frac{p}{q}".to_owned()))?;
     session.run(Command::EnterMath(Direction::Backward))?;
 
-    let Some(Block::Paragraph(paragraph)) = session.document().body.first() else {
+    let Some(Block::Paragraph(paragraph)) = session.document().body.first().map(AsRef::as_ref)
+    else {
         return Err(EditError::InvalidPosition);
     };
     let [ParagraphContent::Environment(environment)] = paragraph.inlines.as_slice() else {
@@ -159,27 +160,22 @@ fn deleting_empty_math_snaps_caret_when_adjacent_text_joins_a_grapheme() -> Resu
                 text: "a".to_owned(),
                 language: None,
                 props: BTreeMap::new(),
-                extra: BTreeMap::new(),
             }],
-            extra: BTreeMap::new(),
         }),
         ParagraphContent::Math(InlineMath {
             id: NodeId::generate(),
             math_tree,
-            extra: BTreeMap::new(),
         }),
         ParagraphContent::Text(caret_doc::TextFlow {
             runs: vec![Run {
                 text: "\u{301}".to_owned(),
                 language: None,
                 props: BTreeMap::new(),
-                extra: BTreeMap::new(),
             }],
-            extra: BTreeMap::new(),
         }),
     ];
     let mut document = Document::blank();
-    document.body = vec![Block::Paragraph(paragraph)];
+    document.body = vec![Block::Paragraph(paragraph).into()];
     let mut session = Session::new(document)?;
     let mut after_math = session.selection().focus.clone();
     after_math.offset = "a".len() + OBJECT_REPLACEMENT.len_utf8();
@@ -226,7 +222,7 @@ fn caret_can_stop_between_inline_math_and_following_combining_text() -> Result<(
     session.run(Command::InsertInlineMath("x".to_owned()))?;
     session.run(Command::InsertText("\u{301}".to_owned()))?;
 
-    let inline_count = match session.document().body.first() {
+    let inline_count = match session.document().body.first().map(AsRef::as_ref) {
         Some(Block::Paragraph(paragraph)) => paragraph.inlines.len(),
         _ => return Err(EditError::InvalidPosition),
     };
@@ -319,7 +315,7 @@ fn math_text_command_replaces_root_selection_and_undo_restores_its_tree_focus()
 
         accept(&mut session, "text")?;
         assert!(matches!(
-            session.document().body.first(),
+            session.document().body.first().map(AsRef::as_ref),
             Some(Block::Paragraph(Paragraph { inlines, .. }))
                 if matches!(inlines.as_slice(), [ParagraphContent::Text(text)]
                     if text.runs.iter().all(|run| run.text.is_empty()))
@@ -358,6 +354,7 @@ fn math_text_input_preserves_run_boundaries_and_language() -> Result<(), EditErr
     let Some(Block::Paragraph(paragraph)) = std::sync::Arc::make_mut(&mut session.document)
         .body
         .first_mut()
+        .map(std::sync::Arc::make_mut)
     else {
         return Err(EditError::InvalidPosition);
     };
@@ -370,13 +367,11 @@ fn math_text_input_preserves_run_boundaries_and_language() -> Result<(), EditErr
             text: "a".to_owned(),
             language: None,
             props: Default::default(),
-            extra: Default::default(),
         },
         caret_doc::Run {
             text: "b".to_owned(),
             language: Some("fr".to_owned()),
             props: Default::default(),
-            extra: Default::default(),
         },
     ];
 
@@ -541,46 +536,6 @@ fn pending_run_property_covers_a_regional_indicator_pair_across_textflows()
     assert!(second.runs.iter().any(|run| {
         run.text == "🇽" && run.props.get("underline") == Some(&serde_json::Value::Bool(true))
     }));
-    Ok(())
-}
-
-#[test]
-fn cross_flow_grapheme_format_rejects_unknown_run_metadata_without_partial_commit()
--> Result<(), Box<dyn std::error::Error>> {
-    let mut session = session_with_text("")?;
-    insert_equation_text(&mut session, "\\text{a}\\text{}")?;
-    let edit = session
-        .math_edit()
-        .cloned()
-        .ok_or(EditError::InvalidPosition)?;
-    let path = path::root_text_flow_path(session.math_tree_for_edit(&edit, None)?, false, None)
-        .ok_or(EditError::InvalidPosition)?;
-    session.enter_math_text_branch(path, 0);
-    let Some(Block::Equation(equation)) = std::sync::Arc::make_mut(&mut session.document)
-        .body
-        .first_mut()
-    else {
-        return Err(EditError::InvalidPosition.into());
-    };
-    let adjacent = MathTextFlowPath::new(vec![MathTextFlowPathStep::Content(0)], None);
-    adjacent
-        .resolve_structurally_mut(&mut equation.math_tree)
-        .and_then(|text| text.runs.first_mut())
-        .ok_or(EditError::InvalidPosition)?
-        .extra
-        .insert("futureRunField".to_owned(), serde_json::json!("opaque"));
-    session.run(Command::ToggleRunUnderline)?;
-    let document_before = session.document().clone();
-    let edit_before = session.math_edit().cloned();
-    let generation_before = session.document_generation();
-
-    assert!(matches!(
-        session.run(Command::InsertText("\u{301}".to_owned())),
-        Err(EditError::UnsupportedOpaqueContent)
-    ));
-    assert_eq!(session.document(), &document_before);
-    assert_eq!(session.math_edit(), edit_before.as_ref());
-    assert_eq!(session.document_generation(), generation_before);
     Ok(())
 }
 
@@ -1085,111 +1040,6 @@ fn regional_indicator_resegmentation_keeps_tree_caret_and_history_consistent()
 }
 
 #[test]
-fn regional_indicator_resegmentation_rejects_opaque_node_changes_atomically()
--> Result<(), EditError> {
-    let mut insertion = session_with_text("").map_err(test_error)?;
-    insertion.begin_inline_math()?;
-    insertion.run(Command::InsertText("🇦🇧".to_owned()))?;
-    let (paragraph_id, math_id) = {
-        let edit = insertion.math_edit().ok_or(EditError::InvalidPosition)?;
-        let MathEditTarget::Inline {
-            paragraph_id,
-            math_id,
-        } = &edit.target
-        else {
-            return Err(EditError::InvalidPosition);
-        };
-        (paragraph_id.clone(), math_id.clone())
-    };
-    let paragraph = std::sync::Arc::make_mut(&mut insertion.document)
-        .body
-        .iter_mut()
-        .find_map(|block| match block {
-            Block::Paragraph(paragraph) if paragraph.id == paragraph_id => Some(paragraph),
-            _ => None,
-        })
-        .ok_or(EditError::InvalidPosition)?;
-    let math =
-        find_inline_math_mut(&mut paragraph.inlines, &math_id).ok_or(EditError::InvalidPosition)?;
-    let Some(MathContent::Math(opaque)) = math.math_tree.root.content.first_mut() else {
-        return Err(EditError::InvalidPosition);
-    };
-    opaque
-        .extra
-        .insert("futureSymbolValue".to_owned(), serde_json::json!(true));
-    insertion.run(Command::MoveCaret(Direction::Backward))?;
-
-    let document_before = insertion.document().clone();
-    let edit_before = insertion.math_edit().cloned();
-    let selection_before = insertion.selection().clone();
-    let generation_before = insertion.document_generation();
-    let history_before = insertion.history_state_id();
-    assert_eq!(
-        insertion.run(Command::InsertText("🇨".to_owned())),
-        Err(EditError::UnsupportedOpaqueContent)
-    );
-    assert_eq!(insertion.document(), &document_before);
-    assert_eq!(insertion.math_edit(), edit_before.as_ref());
-    assert_eq!(insertion.selection(), &selection_before);
-    assert_eq!(insertion.document_generation(), generation_before);
-    assert_eq!(insertion.history_state_id(), history_before);
-
-    let mut deletion = session_with_text("").map_err(test_error)?;
-    deletion.begin_inline_math()?;
-    deletion.run(Command::InsertText("🇨x🇦🇧".to_owned()))?;
-    let (paragraph_id, math_id) = {
-        let edit = deletion.math_edit().ok_or(EditError::InvalidPosition)?;
-        let MathEditTarget::Inline {
-            paragraph_id,
-            math_id,
-        } = &edit.target
-        else {
-            return Err(EditError::InvalidPosition);
-        };
-        (paragraph_id.clone(), math_id.clone())
-    };
-    let paragraph = std::sync::Arc::make_mut(&mut deletion.document)
-        .body
-        .iter_mut()
-        .find_map(|block| match block {
-            Block::Paragraph(paragraph) if paragraph.id == paragraph_id => Some(paragraph),
-            _ => None,
-        })
-        .ok_or(EditError::InvalidPosition)?;
-    let math =
-        find_inline_math_mut(&mut paragraph.inlines, &math_id).ok_or(EditError::InvalidPosition)?;
-    let Some(MathContent::Math(opaque)) = math
-        .math_tree
-        .root
-        .content
-        .iter_mut()
-        .find(|content| symbol_text(content).is_some_and(|text| text == "🇦🇧"))
-    else {
-        return Err(EditError::InvalidPosition);
-    };
-    opaque
-        .extra
-        .insert("futureSymbolValue".to_owned(), serde_json::json!(true));
-    deletion.run(Command::MoveCaret(Direction::Backward))?;
-
-    let document_before = deletion.document().clone();
-    let edit_before = deletion.math_edit().cloned();
-    let selection_before = deletion.selection().clone();
-    let generation_before = deletion.document_generation();
-    let history_before = deletion.history_state_id();
-    assert_eq!(
-        deletion.run(Command::Delete(Direction::Backward)),
-        Err(EditError::UnsupportedOpaqueContent)
-    );
-    assert_eq!(deletion.document(), &document_before);
-    assert_eq!(deletion.math_edit(), edit_before.as_ref());
-    assert_eq!(deletion.selection(), &selection_before);
-    assert_eq!(deletion.document_generation(), generation_before);
-    assert_eq!(deletion.history_state_id(), history_before);
-    Ok(())
-}
-
-#[test]
 fn tree_symbol_deletion_resegments_combining_graphemes_and_history() -> Result<(), EditError> {
     let mut session = session_with_text("").map_err(test_error)?;
     session.begin_inline_math()?;
@@ -1252,60 +1102,6 @@ fn tree_symbol_deletion_resegments_combining_graphemes_and_history() -> Result<(
 }
 
 #[test]
-fn tree_symbol_deletion_rejects_opaque_resegmentation_atomically() -> Result<(), EditError> {
-    let mut session = session_with_text("").map_err(test_error)?;
-    session.begin_inline_math()?;
-    session.run(Command::InsertText("e+".to_owned()))?;
-    append_test_literal_symbol(&mut session, "\u{301}")?;
-    let (paragraph_id, math_id) = {
-        let edit = session.math_edit().ok_or(EditError::InvalidPosition)?;
-        let MathEditTarget::Inline {
-            paragraph_id,
-            math_id,
-        } = &edit.target
-        else {
-            return Err(EditError::InvalidPosition);
-        };
-        (paragraph_id.clone(), math_id.clone())
-    };
-    let paragraph = std::sync::Arc::make_mut(&mut session.document)
-        .body
-        .iter_mut()
-        .find_map(|block| match block {
-            Block::Paragraph(paragraph) if paragraph.id == paragraph_id => Some(paragraph),
-            _ => None,
-        })
-        .ok_or(EditError::InvalidPosition)?;
-    let math =
-        find_inline_math_mut(&mut paragraph.inlines, &math_id).ok_or(EditError::InvalidPosition)?;
-    let Some(MathContent::Math(opaque)) = math.math_tree.root.content.get_mut(2) else {
-        return Err(EditError::InvalidPosition);
-    };
-    opaque
-        .extra
-        .insert("futureSymbolValue".to_owned(), serde_json::json!(true));
-
-    session.run(Command::MoveCaret(Direction::Forward))?;
-    session.run(Command::MoveCaret(Direction::Backward))?;
-    session.run(Command::MoveCaret(Direction::Backward))?;
-    let document_before = session.document().clone();
-    let edit_before = session.math_edit().cloned();
-    let selection_before = session.selection().clone();
-    let generation_before = session.document_generation();
-    let history_before = session.history_state_id();
-    assert_eq!(
-        session.run(Command::Delete(Direction::Forward)),
-        Err(EditError::UnsupportedOpaqueContent)
-    );
-    assert_eq!(session.document(), &document_before);
-    assert_eq!(session.math_edit(), edit_before.as_ref());
-    assert_eq!(session.selection(), &selection_before);
-    assert_eq!(session.document_generation(), generation_before);
-    assert_eq!(session.history_state_id(), history_before);
-    Ok(())
-}
-
-#[test]
 fn tree_native_large_regional_indicator_input_is_batched() -> Result<(), EditError> {
     const REGIONAL_INDICATOR_COUNT: usize = 2_048;
     let source = "🇦".repeat(REGIONAL_INDICATOR_COUNT);
@@ -1332,54 +1128,6 @@ fn tree_native_large_regional_indicator_input_is_batched() -> Result<(), EditErr
             .iter()
             .all(|content| literal_symbol_text(content) == Some("🇦🇦"))
     );
-    Ok(())
-}
-
-#[test]
-fn tree_grapheme_merge_preserves_unknown_symbol_metadata_atomically() -> Result<(), EditError> {
-    let mut session = session_with_text("").map_err(test_error)?;
-    session.begin_inline_math()?;
-    session.run(Command::InsertText("👩👩".to_owned()))?;
-    let edit = session.math_edit().ok_or(EditError::InvalidPosition)?;
-    let MathEditTarget::Inline {
-        paragraph_id,
-        math_id,
-    } = &edit.target
-    else {
-        return Err(EditError::InvalidPosition);
-    };
-    let paragraph_id = paragraph_id.clone();
-    let math_id = math_id.clone();
-    let paragraph = std::sync::Arc::make_mut(&mut session.document)
-        .body
-        .iter_mut()
-        .find_map(|block| match block {
-            Block::Paragraph(paragraph) if paragraph.id == paragraph_id => Some(paragraph),
-            _ => None,
-        })
-        .ok_or(EditError::InvalidPosition)?;
-    let math =
-        find_inline_math_mut(&mut paragraph.inlines, &math_id).ok_or(EditError::InvalidPosition)?;
-    let Some(MathContent::Math(right)) = math.math_tree.root.content.get_mut(1) else {
-        return Err(EditError::InvalidPosition);
-    };
-    right
-        .extra
-        .insert("futureSymbolValue".to_owned(), serde_json::json!(true));
-    session.run(Command::MoveCaret(Direction::Backward))?;
-
-    let document_before = session.document().clone();
-    let edit_before = session.math_edit().cloned();
-    let generation_before = session.document_generation();
-    let history_before = session.history_state_id();
-    assert_eq!(
-        session.run(Command::InsertText("\u{200d}".to_owned())),
-        Err(EditError::UnsupportedOpaqueContent)
-    );
-    assert_eq!(session.document(), &document_before);
-    assert_eq!(session.math_edit(), edit_before.as_ref());
-    assert_eq!(session.document_generation(), generation_before);
-    assert_eq!(session.history_state_id(), history_before);
     Ok(())
 }
 
@@ -1508,7 +1256,7 @@ fn tree_boundary_delete_removes_one_text_grapheme_and_preserves_text_metadata()
         .insert("underline".to_owned(), serde_json::json!(true));
     let equation_id = equation.id.clone();
     let mut document = Document::blank();
-    document.body.push(Block::Equation(equation));
+    document.body.push(Block::Equation(equation).into());
     let mut session = Session::new(document)?;
     let position = MathTreePosition {
         host: MathPositionHost::Equation {
@@ -1592,7 +1340,7 @@ fn text_island_escapes_literal_tex_characters_and_keeps_atomic_history()
     let MathEditBranch::Text { path, .. } = &edit.branch else {
         return Err(EditError::InvalidPosition.into());
     };
-    let Some(Block::Equation(equation)) = session.document().body.first() else {
+    let Some(Block::Equation(equation)) = session.document().body.first().map(AsRef::as_ref) else {
         return Err(EditError::InvalidPosition.into());
     };
     let text = path
@@ -1701,7 +1449,7 @@ fn math_text_command_line_can_split_out_inline_math() -> Result<(), Box<dyn std:
         session.math_edit().map(|edit| &edit.branch),
         Some(MathEditBranch::Tree { path, .. }) if path.steps().is_empty()
     ));
-    let Block::Equation(equation) = session
+    let Block::Equation(equation) = &**session
         .document()
         .body
         .first()
@@ -1756,7 +1504,7 @@ fn math_split_command_is_unavailable_for_cross_text_flow_selection()
     insert_equation_text(&mut session, r"\text{ab}+\text{cd}")?;
     move_into_math_text(&mut session)?;
 
-    let Block::Equation(equation) = session
+    let Block::Equation(equation) = &**session
         .document()
         .body
         .first()
@@ -1811,7 +1559,7 @@ fn math_text_math_commandline_templates_enter_the_nested_math_node()
         MathEditBranch::Tree { path, .. }
             if matches!(path.steps(), [MathSequenceStep::Operand { operand_index: 0, .. }])
     ));
-    let Some(Block::Equation(equation)) = session.document().body.first() else {
+    let Some(Block::Equation(equation)) = session.document().body.first().map(AsRef::as_ref) else {
         return Err(EditError::InvalidPosition.into());
     };
     assert_eq!(
@@ -1820,7 +1568,7 @@ fn math_text_math_commandline_templates_enter_the_nested_math_node()
     );
     assert_eq!(edit.cursor, 0);
     session.run(Command::InsertText("1".to_owned()))?;
-    let Some(Block::Equation(equation)) = session.document().body.first() else {
+    let Some(Block::Equation(equation)) = session.document().body.first().map(AsRef::as_ref) else {
         return Err(EditError::InvalidPosition.into());
     };
     assert_eq!(
@@ -1828,7 +1576,7 @@ fn math_text_math_commandline_templates_enter_the_nested_math_node()
         r"\text{a}\frac{1}{}\text{b}"
     );
     session.run(Command::Undo)?;
-    let Some(Block::Equation(equation)) = session.document().body.first() else {
+    let Some(Block::Equation(equation)) = session.document().body.first().map(AsRef::as_ref) else {
         return Err(EditError::InvalidPosition.into());
     };
     assert_eq!(
@@ -1840,7 +1588,7 @@ fn math_text_math_commandline_templates_enter_the_nested_math_node()
         matches!(edit.branch, MathEditBranch::Text { .. }) && edit.source_projection.is_none()
     }));
     assert!(matches!(
-        session.document().body.first(),
+        session.document().body.first().map(AsRef::as_ref),
         Some(Block::Equation(equation))
             if caret_math::serialize_tree(&equation.math_tree) == r"\text{ab}"
     ));
@@ -2096,7 +1844,7 @@ fn math_split_inline_accepts_text_island_regional_indicator_selection()
         session.math_edit().map(|edit| &edit.branch),
         Some(MathEditBranch::Tree { path, .. }) if path.steps().is_empty()
     ));
-    let Some(Block::Equation(equation)) = session.document().body.first() else {
+    let Some(Block::Equation(equation)) = session.document().body.first().map(AsRef::as_ref) else {
         return Err(EditError::InvalidPosition.into());
     };
     assert!(
@@ -2218,45 +1966,6 @@ fn equation_text_delete_snaps_after_graphemes_join() -> Result<(), Box<dyn std::
 
     assert_eq!(inline_source(&session).as_deref(), Some("\\text{🇦🇧}"));
     assert_eq!(session.math_edit().map(|edit| edit.cursor), Some(0));
-    Ok(())
-}
-
-#[test]
-fn cross_run_grapheme_delete_preserves_unknown_run_fields_atomically()
--> Result<(), Box<dyn std::error::Error>> {
-    let mut session = session_with_text("")?;
-    insert_equation_text(&mut session, "\\text{a\u{0301}}")?;
-    move_into_math_text(&mut session)?;
-    let equation = match std::sync::Arc::make_mut(&mut session.document)
-        .body
-        .first_mut()
-    {
-        Some(Block::Equation(equation)) => equation,
-        _ => return Err(EditError::InvalidPosition.into()),
-    };
-    let text =
-        first_math_text_flow_mut(&mut equation.math_tree.root).ok_or(EditError::InvalidPosition)?;
-    text.runs[0].text = "a".to_owned();
-    text.runs.push(caret_doc::Run {
-        text: "\u{0301}".to_owned(),
-        language: None,
-        props: Default::default(),
-        extra: std::collections::BTreeMap::from([(
-            "vendorRun".to_owned(),
-            serde_json::Value::Bool(true),
-        )]),
-    });
-    let before = session.document().clone();
-    let before_edit = session.math_edit().cloned();
-    let before_generation = session.document_generation();
-
-    assert_eq!(
-        session.run(Command::Delete(Direction::Backward)),
-        Err(EditError::UnsupportedOpaqueContent)
-    );
-    assert_eq!(session.document(), &before);
-    assert_eq!(session.math_edit(), before_edit.as_ref());
-    assert_eq!(session.document_generation(), before_generation);
     Ok(())
 }
 
@@ -2533,7 +2242,7 @@ fn equation_command_inserts_block_after_text_and_round_trips()
     );
     assert_eq!(session.document().body.len(), 3);
     session.run(Command::InsertText("a+b".to_owned()))?;
-    let Some(Block::Equation(equation)) = session.document().body.get(1) else {
+    let Some(Block::Equation(equation)) = session.document().body.get(1).map(AsRef::as_ref) else {
         panic!("expected equation block");
     };
     assert_eq!(caret_math::serialize_tree(&equation.math_tree), "a+b");
@@ -2576,13 +2285,13 @@ fn equation_command_splits_text_at_the_insertion_caret() -> Result<(), Box<dyn s
     accept(&mut session, "equation")?;
 
     assert_eq!(session.document().body.len(), 3);
-    let Some(Block::Paragraph(before)) = session.document().body.first() else {
+    let Some(Block::Paragraph(before)) = session.document().body.first().map(AsRef::as_ref) else {
         panic!("expected paragraph before equation");
     };
-    let Some(Block::Equation(_)) = session.document().body.get(1) else {
+    let Some(Block::Equation(_)) = session.document().body.get(1).map(AsRef::as_ref) else {
         panic!("expected equation at caret");
     };
-    let Some(Block::Paragraph(after)) = session.document().body.get(2) else {
+    let Some(Block::Paragraph(after)) = session.document().body.get(2).map(AsRef::as_ref) else {
         panic!("expected paragraph after equation");
     };
     assert_eq!(TextMap::new(before)?.text, "ab");
@@ -2590,7 +2299,8 @@ fn equation_command_splits_text_at_the_insertion_caret() -> Result<(), Box<dyn s
 
     session.run(Command::Undo)?;
     assert_eq!(session.document().body.len(), 1);
-    let Some(Block::Paragraph(restored)) = session.document().body.first() else {
+    let Some(Block::Paragraph(restored)) = session.document().body.first().map(AsRef::as_ref)
+    else {
         panic!("undo should restore the original paragraph");
     };
     assert_eq!(TextMap::new(restored)?.text, "abcd");

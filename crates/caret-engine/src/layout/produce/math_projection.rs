@@ -28,7 +28,7 @@ impl MathProjectionIndex {
 }
 
 pub(super) fn collect_math_hosts(
-    blocks: &[Block],
+    blocks: &[Arc<Block>],
     hosts: &mut HashMap<NodeId, MathTextLayoutHost>,
 ) {
     fn inline(
@@ -55,7 +55,8 @@ pub(super) fn collect_math_hosts(
             }
         }
     }
-    for block in blocks {
+    for shared_block in blocks {
+        let block = shared_block.as_ref();
         match block {
             Block::Paragraph(paragraph) => inline(&paragraph.inlines, &paragraph.id, hosts),
             Block::Environment(environment) => {

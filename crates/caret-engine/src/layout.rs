@@ -109,7 +109,7 @@ pub struct LaidOutParagraph {
     /// 行内公式 token 到同一布局代际 Parley 文本岛 sidecar 的映射。
     inline_math_text_layouts: Arc<[HashMap<u64, MathTextSidecar>]>,
     utf16_checkpoints: Arc<[(usize, usize)]>,
-    pub(crate) line_locations: Vec<Option<CaretLineLocation>>,
+    pub(crate) line_locations: Arc<Vec<Option<CaretLineLocation>>>,
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -262,6 +262,7 @@ pub(crate) struct PageGeometries {
 #[derive(Debug, Clone)]
 pub struct DocumentLayoutSnapshot {
     pub session_id: Option<NodeId>,
+    source_document: Option<Arc<caret_doc::Document>>,
     pub document_generation: u64,
     pub font_generation: u64,
     /// 文档显式请求的数学字体不可用时，保留请求并回退到内置 STIX Two Math。
@@ -273,7 +274,7 @@ pub struct DocumentLayoutSnapshot {
     resolved_text_settings: ResolvedDocumentTextSettings,
     base_style: ShapingStyle,
     pub paragraphs: Vec<LaidOutParagraph>,
-    pub pages: Vec<PageLayoutSnapshot>,
+    pub pages: Arc<Vec<PageLayoutSnapshot>>,
     pub environment_ranges: Vec<PageEnvironmentRange>,
     /// 已排版的块级公式，页面片段通过 ID 引用同一份 MathBox。
     pub math_blocks: HashMap<NodeId, Arc<caret_math::layout::MathLayout>>,
@@ -286,7 +287,7 @@ pub struct DocumentLayoutSnapshot {
     math_block_sources: HashMap<NodeId, MathBlockSource>,
     math_hosts: HashMap<NodeId, MathTextLayoutHost>,
     math_projection_index: MathProjectionIndex,
-    paragraph_lookup: HashMap<NodeId, usize>,
+    paragraph_lookup: Arc<HashMap<NodeId, usize>>,
 }
 
 /// 按页面和数学节点索引已生成的公式页面投影。

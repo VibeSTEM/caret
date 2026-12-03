@@ -10,7 +10,7 @@ publish = false
 
 [dependencies]
 base64.workspace = true
-serde.workspace = true
+serde = { workspace = true, features = ["rc"] }
 serde_json = { workspace = true, features = ["unbounded_depth"] }
 
 [lints]

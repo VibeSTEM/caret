@@ -63,7 +63,6 @@ fn wrap_root_contents_in_row(tree: &mut MathTree, flow_count: usize) {
         flows.push(MathFlow {
             id: NodeId::generate(),
             content: contents[offset..offset + count].to_vec(),
-            extra: BTreeMap::new(),
         });
         offset += count;
     }
@@ -73,15 +72,13 @@ fn wrap_root_contents_in_row(tree: &mut MathTree, flow_count: usize) {
         text: None,
         attributes: BTreeMap::new(),
         children: flows,
-        extra: BTreeMap::new(),
     })];
 }
 
 #[test]
-fn tree_reconciliation_preserves_persistent_metadata_without_ranges() {
-    let (mut target, _) = parse_tree("x+y");
+fn tree_reconciliation_preserves_node_identity_without_ranges() {
+    let (target, _) = parse_tree("x+y");
     let (parsed, _) = parse_tree("x+y");
-    target.extra.insert("futureTreeField".into(), json!(1));
     let node_id = match target.root.content.first() {
         Some(MathContent::Math(node)) => node.id.clone(),
         _ => panic!("expected math node"),
@@ -107,12 +104,9 @@ fn tree_reconciliation_rejects_different_semantics() {
 }
 
 #[test]
-fn align_reconciliation_preserves_persistent_metadata_only_for_equal_semantics() {
-    let (mut target, _) = parse_align(r"\begin{aligned}x&y\\a&b\end{aligned}");
+fn align_reconciliation_preserves_node_identity_only_for_equal_semantics() {
+    let (target, _) = parse_align(r"\begin{aligned}x&y\\a&b\end{aligned}");
     let (parsed, _) = parse_align(r"\begin{aligned}x&y\\a&b\end{aligned}");
-    target.rows[0]
-        .extra
-        .insert("futureRowField".into(), json!(true));
     let reconciled = reconcile_align_ranges(&target, &parsed)
         .unwrap_or_else(|| panic!("matching semantics should reconcile"));
     assert_eq!(reconciled, target);
@@ -181,7 +175,6 @@ fn sidecar_reconciliation_maps_transparent_root_row_text_and_mixed_contents() {
             && let Some(run) = text.runs.first_mut()
         {
             run.props.insert("underline".into(), json!(true));
-            run.extra.insert("vendorRun".into(), json!("kept"));
         }
 
         let reconciled = parsed_map
@@ -326,7 +319,7 @@ fn sidecar_reconciliation_rejects_stale_ranges_and_ambiguous_transparent_row_map
     let Some(MathContent::Math(row)) = ambiguous_target.root.content.first_mut() else {
         panic!("expected Row");
     };
-    row.extra.insert("vendorRow".into(), json!("unowned"));
+    row.attributes.insert("atomClass".into(), "ord".into());
     assert!(
         parsed_map
             .reconcile_for_tree(&parsed, &ambiguous_target, None, ambiguous_source, None)
@@ -371,10 +364,7 @@ fn sidecar_reconciliation_maps_trailing_empty_text_anchor_after_math() {
     target
         .root
         .content
-        .push(MathContent::Text(caret_doc::TextFlow {
-            runs: Vec::new(),
-            extra: BTreeMap::new(),
-        }));
+        .push(MathContent::Text(caret_doc::TextFlow { runs: Vec::new() }));
 
     let reconciled = parsed_map
         .reconcile_for_tree(&parsed, &target, None, source, None)

@@ -60,7 +60,6 @@ pub(in crate::editing::session::math_edit) fn apply_math_text_split_tree_edit(
             text: None,
             attributes: Default::default(),
             children: Vec::new(),
-            extra: Default::default(),
         }));
     }
     if split.has_right {
@@ -85,7 +84,6 @@ fn text_flow_fragment(
             text: String::new(),
             language: None,
             props: Default::default(),
-            extra: Default::default(),
         });
     }
     let mut fragment = original.clone();

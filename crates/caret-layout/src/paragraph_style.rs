@@ -157,10 +157,7 @@ mod tests {
         let style = resolve_paragraph_style(
             &DocumentSettings::default(),
             Some(&ParagraphLayoutOverrides {
-                line_spacing: Some(ParagraphLineSpacing::Exactly {
-                    centipoints: 1400,
-                    extra: Default::default(),
-                }),
+                line_spacing: Some(ParagraphLineSpacing::Exactly { centipoints: 1400 }),
                 space_after_centipoints: Some(500),
                 keep_with_next: Some(true),
                 ..ParagraphLayoutOverrides::default()
@@ -197,10 +194,7 @@ mod tests {
         let error = resolve_paragraph_style(
             &DocumentSettings::default(),
             Some(&ParagraphLayoutOverrides {
-                line_spacing: Some(ParagraphLineSpacing::Multiple {
-                    percent: 0,
-                    extra: Default::default(),
-                }),
+                line_spacing: Some(ParagraphLineSpacing::Multiple { percent: 0 }),
                 ..ParagraphLayoutOverrides::default()
             }),
         );

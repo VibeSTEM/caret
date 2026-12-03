@@ -11,10 +11,7 @@ mod layout;
 mod navigation;
 
 fn text_flow(run: Run) -> ParagraphContent {
-    ParagraphContent::Text(TextFlow {
-        runs: vec![run],
-        extra: Default::default(),
-    })
+    ParagraphContent::Text(TextFlow { runs: vec![run] })
 }
 
 /// 构造只含一个纯文本 run 的段落，供各交互测试模块共用。
@@ -24,7 +21,6 @@ fn paragraph_with_text(text: &str) -> Paragraph {
         text: text.to_owned(),
         language: None,
         props: Default::default(),
-        extra: Default::default(),
     }));
     paragraph
 }

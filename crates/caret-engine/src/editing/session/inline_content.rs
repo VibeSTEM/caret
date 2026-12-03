@@ -287,7 +287,6 @@ impl Session {
         let math = caret_doc::InlineMath {
             id: caret_doc::NodeId::generate(),
             math_tree,
-            extra: Default::default(),
         };
         let math_id = math.id.clone();
         let node = caret_doc::ParagraphContent::Math(math);

@@ -91,7 +91,7 @@ impl Session {
                 before: plan.before_paragraphs,
                 after: plan.after_paragraphs,
                 merge_group: None,
-                merge_epoch: self.history_merge_epoch,
+                merge_epoch: self.history.merge_epoch(),
             });
         }
         let before = self.capture_structure_edit_before_state();
@@ -185,7 +185,7 @@ impl Session {
                 before: before_paragraphs,
                 after: after_paragraphs,
                 merge_group: None,
-                merge_epoch: self.history_merge_epoch,
+                merge_epoch: self.history.merge_epoch(),
             });
         }
         if inserted.selection_changed {
@@ -219,8 +219,8 @@ impl Session {
             structure_selection: self.structure_selection.clone(),
             host_caret_position: self.host_caret_position.clone(),
             pending_inline_style: self.pending_inline_style.clone(),
-            history_state_id: self.history_state_id,
-            history_merge_epoch: self.history_merge_epoch,
+            history_state_id: self.history.state_id(),
+            history_merge_epoch: self.history.merge_epoch(),
             document_generation: self.document_generation,
         }
     }
@@ -239,8 +239,8 @@ impl Session {
         self.structure_selection = restore.structure_selection;
         self.set_host_caret_position(restore.host_caret_position);
         self.pending_inline_style = restore.pending_inline_style;
-        self.history_state_id = restore.history_state_id;
-        self.history_merge_epoch = restore.history_merge_epoch;
+        self.history.set_state_id(restore.history_state_id);
+        self.history.set_merge_epoch(restore.history_merge_epoch);
         self.document_generation = restore.document_generation;
     }
 
@@ -309,7 +309,7 @@ impl Session {
                 let sibling_index = document_after_nodes.body.len();
                 document_after_nodes
                     .body
-                    .push(Block::Paragraph((*paragraph).clone()));
+                    .push(Block::Paragraph((*paragraph).clone()).into());
                 node_patches.push(DocumentPatch::ParagraphInsertion {
                     parent_environment_ids: Vec::new(),
                     sibling_index,
@@ -334,10 +334,12 @@ impl Session {
             if build_paragraph_index(&document.body).is_empty() {
                 let paragraph = Box::new(Paragraph::empty(NodeId::generate()));
                 let sibling_index = document_after_nodes.body.len();
-                document.body.push(Block::Paragraph((*paragraph).clone()));
+                document
+                    .body
+                    .push(Block::Paragraph((*paragraph).clone()).into());
                 document_after_nodes
                     .body
-                    .push(Block::Paragraph((*paragraph).clone()));
+                    .push(Block::Paragraph((*paragraph).clone()).into());
                 node_patches.push(DocumentPatch::ParagraphInsertion {
                     parent_environment_ids: Vec::new(),
                     sibling_index,
@@ -353,12 +355,21 @@ impl Session {
             }
             before_ids.sort();
             before_ids.dedup();
+            let after_text_index = build_paragraph_index(&document.body);
             for (target, range) in parts.formula_ranges() {
                 let crate::MathEditTarget::Inline { math_id, .. } = target else {
                     return Err(EditError::InvalidPosition);
                 };
-                let formula = find_inline_math_in_blocks_mut(&mut document.body, math_id)
+                let paragraph_id = find_inline_math_paragraph_id(&document.body, math_id)
                     .ok_or(EditError::InvalidPosition)?;
+                let location = after_text_index
+                    .get(&paragraph_id)
+                    .ok_or(EditError::InvalidPosition)?;
+                let paragraph = paragraph_at_location_mut(&mut document.body, location)
+                    .ok_or(EditError::InvalidPosition)?;
+                let formula =
+                    super::super::math_edit::find_inline_math_mut(&mut paragraph.inlines, math_id)
+                        .ok_or(EditError::InvalidPosition)?;
                 range.delete_from(&mut formula.math_tree)?;
             }
             document
@@ -438,7 +449,7 @@ impl Session {
             let sibling_index = document_after_nodes.body.len();
             document_after_nodes
                 .body
-                .push(Block::Paragraph((*paragraph).clone()));
+                .push(Block::Paragraph((*paragraph).clone()).into());
             node_patches.push(DocumentPatch::ParagraphInsertion {
                 parent_environment_ids: Vec::new(),
                 sibling_index,
@@ -466,10 +477,12 @@ impl Session {
             let paragraph = Box::new(Paragraph::empty(NodeId::generate()));
             // 补位段落追加在节点删除后文档的末尾，重放顺序才与 before 快照一致。
             let sibling_index = document_after_nodes.body.len();
-            document.body.push(Block::Paragraph((*paragraph).clone()));
+            document
+                .body
+                .push(Block::Paragraph((*paragraph).clone()).into());
             document_after_nodes
                 .body
-                .push(Block::Paragraph((*paragraph).clone()));
+                .push(Block::Paragraph((*paragraph).clone()).into());
             node_patches.push(DocumentPatch::ParagraphInsertion {
                 parent_environment_ids: Vec::new(),
                 sibling_index,
@@ -856,7 +869,7 @@ impl Session {
                     .count()
                     == siblings.len();
             let after = if empties_cell {
-                vec![Block::Paragraph(Paragraph::empty(NodeId::generate()))]
+                vec![Block::Paragraph(Paragraph::empty(NodeId::generate())).into()]
             } else {
                 Vec::new()
             };
@@ -921,7 +934,10 @@ impl Session {
                 DocumentPatch::BlockRange {
                     container, after, ..
                 } if container.innermost_cell() == Some(&cell) => {
-                    let [Block::Paragraph(paragraph)] = after.as_slice() else {
+                    let [block] = after.as_slice() else {
+                        return None;
+                    };
+                    let Block::Paragraph(paragraph) = block.as_ref() else {
                         return None;
                     };
                     Some(&paragraph.id)
@@ -1071,7 +1087,7 @@ fn remove_range_paragraphs(
         let siblings = block_list_by_container_mut(&mut document.body, &location.container)
             .ok_or(EditError::InvalidPosition)?;
         if !matches!(
-            siblings.get(sibling_index),
+            siblings.get(sibling_index).map(Arc::as_ref),
             Some(Block::Paragraph(paragraph)) if paragraph.id == location.paragraph_id
         ) {
             return Err(EditError::InvalidPosition);
@@ -1082,7 +1098,7 @@ fn remove_range_paragraphs(
                 Some(caret_structure::ContainerStep::TableCell(_))
             )
         {
-            let Block::Paragraph(paragraph) = &mut siblings[sibling_index] else {
+            let Block::Paragraph(paragraph) = Arc::make_mut(&mut siblings[sibling_index]) else {
                 return Err(EditError::InvalidPosition);
             };
             paragraph.inlines.clear();
@@ -1094,50 +1110,10 @@ fn remove_range_paragraphs(
     Ok(retained)
 }
 
-/// 在范围删改后的文档中按稳定公式 ID 定位行内公式，允许其段落在合并中迁移。
-fn find_inline_math_in_blocks_mut<'a>(
-    blocks: &'a mut [Block],
-    math_id: &NodeId,
-) -> Option<&'a mut caret_doc::InlineMath> {
-    for block in blocks {
-        match block {
-            Block::Paragraph(paragraph) => {
-                if let Some(math) =
-                    super::super::math_edit::find_inline_math_mut(&mut paragraph.inlines, math_id)
-                {
-                    return Some(math);
-                }
-            }
-            Block::Environment(environment) => {
-                if let Some(title) = &mut environment.title
-                    && let Some(math) =
-                        super::super::math_edit::find_inline_math_mut(&mut title.inlines, math_id)
-                {
-                    return Some(math);
-                }
-                if let Some(math) =
-                    find_inline_math_in_blocks_mut(&mut environment.children, math_id)
-                {
-                    return Some(math);
-                }
-            }
-            Block::Table(table) => {
-                for cell in table.rows.iter_mut().flat_map(|row| &mut row.cells) {
-                    if let Some(math) = find_inline_math_in_blocks_mut(&mut cell.blocks, math_id) {
-                        return Some(math);
-                    }
-                }
-            }
-            Block::Equation(_) | Block::Align(_) | Block::ExplicitBreak(_) | Block::Opaque(_) => {}
-        }
-    }
-    None
-}
-
 /// 查找公式在规划后文档中的新宿主段落 ID。
-fn find_inline_math_paragraph_id(blocks: &[Block], math_id: &NodeId) -> Option<NodeId> {
+fn find_inline_math_paragraph_id(blocks: &[Arc<Block>], math_id: &NodeId) -> Option<NodeId> {
     for block in blocks {
-        match block {
+        match block.as_ref() {
             Block::Paragraph(paragraph)
                 if super::super::math_edit::find_inline_math(&paragraph.inlines, math_id)
                     .is_some() =>

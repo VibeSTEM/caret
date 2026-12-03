@@ -1,6 +1,6 @@
 # `.cdoc` 存储格式
 
-更新日期：2026-12-01。本文是原生文件信封、兼容和原子写入语义的权威定义。持久化节点结构见[文档树与结构](document-structure.md)。文档范围和任务状态见[架构总览](../../README.md)与[任务索引](../../../task-index.md)。
+更新日期：2026-12-03。本文是原生文件信封、兼容和原子写入语义的权威定义。持久化节点结构见[文档树与结构](document-structure.md)。文档范围和任务状态见[架构总览](../../README.md)与[任务索引](../../../task-index.md)。
 
 `requiredFeatures` 使用稳定的 `caret.` 命名空间。下表定义各能力的语义与声明规则；已发布的能力 ID 语义不可变。
 
@@ -103,3 +103,17 @@ Page 与 Inline 自定义环境分别使用 scope 专属的必需能力标识；
 | `ExplicitBreak.kind` | 缺省、空字符串或 `page` | 分页 |
 
 每个发布过的版本留一份夹具：读、写、再读必须相等；更高版本必须报错。本文的版本迁移契约适用于已发布格式；未稳定发布的早期开发分支不构成兼容承诺。
+
+### Rust 构造器迁移
+
+更新 `caret-doc` 调用方时，从字面量及模式中移除空的 `extra` 字段。可继续用 `Document::blank()` 和 `Paragraph::empty(id)` 创建新内容。受影响的类型如下：
+
+- 文档与存储为 `CdocFile`、`Document`、`DocumentSettings`、`PageSection` 和 `Media`。
+- 正文为 `BlockEnvironment`、`ExplicitBreak`、`InlineEnvironment`、`Paragraph`、`ParagraphLayoutStyle`、`ParagraphLayoutOverrides`、`Run`、`TextFlow` 和 `SoftBreak`。
+- 公式为 `MathTree`、`MathFlow`、`MathNode`、`InlineMath`、`Equation`、`Align` 和 `MathAlignRow`。
+
+自然行距使用 `ParagraphLineSpacing::Natural {}`。`Multiple`、`AtLeast`、`Exactly` 分别只填写 `percent`、`min_centipoints`、`centipoints`。`caret-math` 的 `MathLossReason::ExtraField` 分支已移除，匹配该枚举的调用方可删除对应分支。
+
+已知节点的业务数据使用声明的字段，例如 `Run.props` 或 `MathNode.attributes`，并遵守上表的值域。检查未知字段拒绝行为的 Rust 测试应提供原始 JSON 并断言解码错误。
+
+现有 `.cdoc` 文件继续按原 schema 读取。未知节点走 `Opaque` 路径。`ThemeSnapshot.extra` 继续保存未来版本主题快照的字段，以便只读预览。

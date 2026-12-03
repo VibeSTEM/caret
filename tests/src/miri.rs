@@ -10,8 +10,7 @@ use crate::paths::{repository_root, target_root};
 /// 2026-09-22 是 1.100 开发周期内、已验证 `str::trim_prefix` 稳定且 `miri`
 /// 组件可用的 nightly；相比旧日期只升级到满足 API 边界的最近版本。
 const MIRI_NIGHTLY: &str = "nightly-2026-09-22";
-/// 在 Miri 语义内运行一组 Cargo 测试目标。
-fn miri_test(args: &[&str]) -> Result<(), Box<dyn Error>> {
+fn miri_command(args: &[&str]) -> Result<Command, Box<dyn Error>> {
     let mut test = Command::new("cargo");
     test.arg(format!("+{MIRI_NIGHTLY}"))
         .args(["miri", "test", "--locked"])
@@ -19,12 +18,66 @@ fn miri_test(args: &[&str]) -> Result<(), Box<dyn Error>> {
         .env("MIRIFLAGS", "-Zmiri-disable-isolation")
         .env("CARGO_TARGET_DIR", target_root().join("miri"))
         .current_dir(repository_root()?);
-    run("cargo miri test", test)
+    Ok(test)
+}
+
+const APP_TEST_ARGS: &[&str] = &["-p", "caret-app", "--lib"];
+
+fn app_shard(listing: &str, index: usize, count: usize) -> Vec<&str> {
+    let mut names: Vec<_> = listing
+        .lines()
+        .filter_map(|line| line.strip_suffix(": test"))
+        .collect();
+    names.sort_unstable();
+    names.into_iter().skip(index - 1).step_by(count).collect()
+}
+
+fn test_app(shard: Option<(usize, usize)>) -> Result<(), Box<dyn Error>> {
+    let Some((index, count)) = shard else {
+        return run("Miri caret-app", miri_command(APP_TEST_ARGS)?);
+    };
+    let mut list_args = APP_TEST_ARGS.to_vec();
+    list_args.extend(["--", "--list"]);
+    let output = miri_command(&list_args)?.output()?;
+    if !output.status.success() {
+        return Err(format!(
+            "Miri 测试列表读取失败：{}",
+            String::from_utf8_lossy(&output.stderr)
+        )
+        .into());
+    }
+    let listing = String::from_utf8(output.stdout)?;
+    let names = app_shard(&listing, index, count);
+    if names.is_empty() {
+        return Err(format!("Miri 分片 {index}/{count} 没有测试").into());
+    }
+    let mut arguments = APP_TEST_ARGS.to_vec();
+    arguments.extend(["--", "--exact"]);
+    arguments.extend(names);
+    run("Miri caret-app 分片", miri_command(&arguments)?)
+}
+
+fn parse_shard(arguments: &[String]) -> Result<Option<(usize, usize)>, Box<dyn Error>> {
+    match arguments {
+        [] => Ok(None),
+        [flag, selection] if flag == "--shard" => {
+            let (index, count) = selection
+                .split_once('/')
+                .ok_or("Miri 分片格式应为 --shard 序号/总数")?;
+            let (index, count): (usize, usize) = (index.parse()?, count.parse()?);
+            if index == 0 || index > count {
+                return Err("Miri 分片序号必须在 1 到总数之间".into());
+            }
+            Ok(Some((index, count)))
+        }
+        _ => Err("ub-check 仅接受 --shard 序号/总数".into()),
+    }
 }
 
 /// 只解释执行纯 Rust 的应用服务和 DSL 测试，不构建 Qt、CXX 或启动进程。
 /// 路径和设置测试需要真实临时目录，因此关闭宿主文件操作隔离。
-pub(super) fn miri() -> Result<(), Box<dyn Error>> {
+pub(super) fn miri(arguments: Vec<String>) -> Result<(), Box<dyn Error>> {
+    let shard = parse_shard(&arguments)?;
     let already_installed = Command::new("rustup")
         .args(["run", MIRI_NIGHTLY, "cargo", "miri", "--version"])
         .output()
@@ -40,7 +93,20 @@ pub(super) fn miri() -> Result<(), Box<dyn Error>> {
         ]);
         run("安装 Miri 工具链", install)?;
     }
-    miri_test(&["-p", "caret-app", "--lib"])?;
+    test_app(shard)?;
+    if shard.is_some_and(|(index, _)| index != 1) {
+        return Ok(());
+    }
+    run(
+        "Miri 内置字体目录",
+        miri_command(&[
+            "-p",
+            "caret-layout",
+            "--lib",
+            "--",
+            "miri_font_catalog_contains_only_the_embedded_families",
+        ])?,
+    )?;
     // 保留诊断、文档格式化、TS 输出和 parser 前置限额等纯 Rust DSL 测试。
     for test in [
         "diagnostic::tests::",
@@ -48,7 +114,10 @@ pub(super) fn miri() -> Result<(), Box<dyn Error>> {
         "ts::tests::",
         "artifact::tests::aggregate_input_bytes_are_bounded_before_parsing",
     ] {
-        miri_test(&["-p", "caret-dsl-core", "--lib", "--", test])?;
+        run(
+            "Miri caret-dsl-core",
+            miri_command(&["-p", "caret-dsl-core", "--lib", "--", test])?,
+        )?;
     }
     Ok(())
 }
@@ -59,7 +128,16 @@ mod tests {
     use std::error::Error;
     use std::path::Path;
 
-    const MAX_CARET_APP_MIRI_IGNORES: usize = 306;
+    const MAX_CARET_APP_MIRI_IGNORES: usize = 7;
+
+    #[test]
+    fn miri_shards_cover_each_test_once_and_reject_invalid_selection() {
+        let listing = "z: test\nb: test\na: test\nd: benchmark\n3 tests, 1 benchmark";
+        assert_eq!(super::app_shard(listing, 1, 2), ["a", "z"]);
+        assert_eq!(super::app_shard(listing, 2, 2), ["b"]);
+        assert!(super::parse_shard(&["--shard".to_owned(), "0/2".to_owned()]).is_err());
+        assert!(super::parse_shard(&["--shard".to_owned(), "3/2".to_owned()]).is_err());
+    }
 
     /// 跳过 Rust 注释与字符串字面量，统计真实 `#[cfg_attr(miri, ignore ...)]` 属性数量，
     /// 避免被 rustfmt 多行换行漏计或被注释文本误计。
@@ -237,8 +315,8 @@ fn two() {}
             if file.ends_with("settings/theme/tests.rs") {
                 assert_eq!(
                     count,
-                    7,
-                    "{} 应精确保留 7 处直接 ThemeService::new Miri ignore",
+                    5,
+                    "{} 仅应忽略直接调用测试专用 parser 的 5 个 Miri 用例",
                     file.display()
                 );
             }

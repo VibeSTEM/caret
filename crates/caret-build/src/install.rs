@@ -4,9 +4,8 @@
 // 署名：Yuki Lu
 
 use std::fs;
+use std::fs::TryLockError;
 use std::path::{Path, PathBuf};
-
-use fs4::{FileExt, TryLockError};
 
 use crate::archive::{download, extract, sha256_file};
 use crate::assets::Tool;
@@ -119,11 +118,12 @@ pub fn install_lock(toolchain_root: &Path, name: &str) -> Result<fs::File, Strin
         .open(locks.join(format!("{name}.lock")))
         .map_err(|e| e.to_string())?;
     // 未竞争时不输出；只有真的发生等待才记录，避免例行日志刷屏。
-    match FileExt::try_lock(&file) {
+    match file.try_lock() {
         Ok(()) => {}
         Err(TryLockError::WouldBlock) => {
             eprintln!("[caret-tools] {name}：等待安装锁");
-            FileExt::lock(&file).map_err(|error| format!("获取 {name} 安装锁失败：{error}"))?;
+            file.lock()
+                .map_err(|error| format!("获取 {name} 安装锁失败：{error}"))?;
             eprintln!("[caret-tools] {name}：已获得安装锁");
         }
         Err(TryLockError::Error(error)) => return Err(format!("获取 {name} 安装锁失败：{error}")),

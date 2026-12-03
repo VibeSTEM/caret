@@ -4,6 +4,7 @@
 // 署名：Yuki Lu
 
 use super::{Block, BlockAlignment, NodeId};
+use std::sync::Arc;
 
 /// 行列样式规则使用的轴；范围按所选方向共享一个对齐状态。
 #[derive(
@@ -70,5 +71,5 @@ pub struct TableRow {
 pub struct TableCell {
     pub id: NodeId,
     pub alignment: Option<BlockAlignment>,
-    pub blocks: Vec<Block>,
+    pub blocks: Vec<Arc<Block>>,
 }

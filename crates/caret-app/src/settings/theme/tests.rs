@@ -7,7 +7,7 @@ const LIGHT: &str = include_str!("../../../../../qml/Themes/light.pa");
 const DARK: &str = include_str!("../../../../../qml/Themes/dark.pa");
 
 fn service() -> Result<ThemeService, ThemeError> {
-    ThemeService::new(
+    ThemeService::from_sources(
         GUI,
         vec![
             ("light".to_owned(), LIGHT.to_owned()),
@@ -17,13 +17,9 @@ fn service() -> Result<ThemeService, ThemeError> {
     )
 }
 
-#[cfg_attr(
-    miri,
-    ignore = "Miri 不支持 ThemeService::new（pest/stacker）使用的外部汇编栈指针"
-)]
 #[test]
 fn built_in_themes_merge_full_typed_snapshots() -> Result<(), ThemeError> {
-    let mut service = service()?;
+    let mut service = builtin_theme_service()?;
     assert_eq!(service.current().id, "light");
     assert_eq!(service.theme_ids().collect::<Vec<_>>(), ["dark", "light"]);
     let dark = service.select("dark")?;
@@ -56,12 +52,12 @@ fn built_in_themes_merge_full_typed_snapshots() -> Result<(), ThemeError> {
 
 #[cfg_attr(
     miri,
-    ignore = "Miri 不支持 ThemeService::new（pest/stacker）使用的外部汇编栈指针"
+    ignore = "Miri 不支持测试专用 ThemeService::from_sources（pest/stacker）使用的外部汇编栈指针"
 )]
 #[test]
 fn missing_default_theme_is_rejected() {
     assert_eq!(
-        ThemeService::new(
+        ThemeService::from_sources(
             GUI,
             vec![
                 ("light".to_owned(), LIGHT.to_owned()),
@@ -77,7 +73,7 @@ fn missing_default_theme_is_rejected() {
 
 #[cfg_attr(
     miri,
-    ignore = "Miri 不支持 ThemeService::new（pest/stacker）使用的外部汇编栈指针"
+    ignore = "Miri 不支持测试专用 ThemeService::from_sources（pest/stacker）使用的外部汇编栈指针"
 )]
 #[test]
 fn themes_can_override_typed_layout_tokens() -> Result<(), ThemeError> {
@@ -85,7 +81,7 @@ fn themes_can_override_typed_layout_tokens() -> Result<(), ThemeError> {
             "kind: theme\n",
             "kind: theme\n\nvalues:\n  control-height: int = 48\n  font-body: int = 15\n  caret-width-centipixels: int = 125\n",
         );
-    let mut service = ThemeService::new(
+    let mut service = ThemeService::from_sources(
         GUI,
         vec![
             ("light".to_owned(), layout_overrides),
@@ -123,7 +119,7 @@ fn themes_can_override_typed_layout_tokens() -> Result<(), ThemeError> {
 
 #[cfg_attr(
     miri,
-    ignore = "Miri 不支持 ThemeService::new（pest/stacker）使用的外部汇编栈指针"
+    ignore = "Miri 不支持测试专用 ThemeService::from_sources（pest/stacker）使用的外部汇编栈指针"
 )]
 #[test]
 fn optional_visual_tokens_allow_zero_but_required_dimensions_remain_positive()
@@ -132,7 +128,7 @@ fn optional_visual_tokens_allow_zero_but_required_dimensions_remain_positive()
             "kind: theme\n",
             "kind: theme\n\nvalues:\n  spacing-small: int = 0\n  radius-small: int = 0\n  border-width: int = 0\n  tool-tip-delay: int = 0\n",
         );
-    let mut service = ThemeService::new(
+    let mut service = ThemeService::from_sources(
         GUI,
         vec![
             ("light".to_owned(), zero_visual_values),
@@ -158,7 +154,7 @@ fn optional_visual_tokens_allow_zero_but_required_dimensions_remain_positive()
         "kind: theme\n\nvalues:\n  control-height: int = 0\n",
     );
     assert_eq!(
-        ThemeService::new(
+        ThemeService::from_sources(
             GUI,
             vec![
                 ("light".to_owned(), zero_control_height),
@@ -173,13 +169,9 @@ fn optional_visual_tokens_allow_zero_but_required_dimensions_remain_positive()
     Ok(())
 }
 
-#[cfg_attr(
-    miri,
-    ignore = "Miri 不支持 ThemeService::new（pest/stacker）使用的外部汇编栈指针"
-)]
 #[test]
 fn invalid_theme_selection_preserves_current_snapshot() -> Result<(), ThemeError> {
-    let mut service = service()?;
+    let mut service = builtin_theme_service()?;
     service.select("light")?;
     let before = service.current().clone();
     assert_eq!(
@@ -192,13 +184,13 @@ fn invalid_theme_selection_preserves_current_snapshot() -> Result<(), ThemeError
 
 #[cfg_attr(
     miri,
-    ignore = "Miri 不支持 ThemeService::new（pest/stacker）使用的外部汇编栈指针"
+    ignore = "Miri 不支持测试专用 ThemeService::from_sources（pest/stacker）使用的外部汇编栈指针"
 )]
 #[test]
 fn schema_rejects_unknown_and_invalid_color_tokens() -> Result<(), ThemeError> {
     let unknown = DARK.replace("color-panel", "color-unknown");
     assert_eq!(
-        ThemeService::new(
+        ThemeService::from_sources(
             GUI,
             vec![
                 ("light".to_owned(), unknown),
@@ -211,7 +203,7 @@ fn schema_rejects_unknown_and_invalid_color_tokens() -> Result<(), ThemeError> {
         Some("theme.unknown_or_disallowed_token")
     );
 
-    let mut incomplete = ThemeService::new(
+    let mut incomplete = ThemeService::from_sources(
         GUI,
         vec![
             ("light".to_owned(), LIGHT.to_owned()),
@@ -234,7 +226,7 @@ fn schema_rejects_unknown_and_invalid_color_tokens() -> Result<(), ThemeError> {
 
     let invalid = DARK.replace("#292a2d", "not-a-color");
     assert_eq!(
-        ThemeService::new(
+        ThemeService::from_sources(
             GUI,
             vec![
                 ("light".to_owned(), invalid),
@@ -250,7 +242,7 @@ fn schema_rejects_unknown_and_invalid_color_tokens() -> Result<(), ThemeError> {
     let wrong_color_type =
         DARK.replace("color-panel: string = \"#292a2d\"", "color-panel: int = 12");
     assert_eq!(
-        ThemeService::new(
+        ThemeService::from_sources(
             GUI,
             vec![
                 ("light".to_owned(), wrong_color_type),
@@ -268,7 +260,7 @@ fn schema_rejects_unknown_and_invalid_color_tokens() -> Result<(), ThemeError> {
         "kind: theme\n\nvalues:\n  control-height: string = \"large\"\n",
     );
     assert_eq!(
-        ThemeService::new(
+        ThemeService::from_sources(
             GUI,
             vec![
                 ("light".to_owned(), wrong_layout_type),
@@ -286,7 +278,7 @@ fn schema_rejects_unknown_and_invalid_color_tokens() -> Result<(), ThemeError> {
         "kind: theme\n\nvalues:\n  control-height: int = 5000\n",
     );
     assert_eq!(
-        ThemeService::new(
+        ThemeService::from_sources(
             GUI,
             vec![
                 ("light".to_owned(), out_of_range_override),
@@ -303,13 +295,13 @@ fn schema_rejects_unknown_and_invalid_color_tokens() -> Result<(), ThemeError> {
 
 #[cfg_attr(
     miri,
-    ignore = "Miri 不支持 ThemeService::new（pest/stacker）使用的外部汇编栈指针"
+    ignore = "Miri 不支持测试专用 ThemeService::from_sources（pest/stacker）使用的外部汇编栈指针"
 )]
 #[test]
 fn baseline_requires_all_tokens_and_rejects_out_of_range_values() {
     let missing = GUI.replace("  control-height: int = 24\n", "");
     assert_eq!(
-        ThemeService::new(
+        ThemeService::from_sources(
             &missing,
             vec![
                 ("light".to_owned(), LIGHT.to_owned()),
@@ -324,7 +316,7 @@ fn baseline_requires_all_tokens_and_rejects_out_of_range_values() {
 
     let oversized = GUI.replace("control-height: int = 24", "control-height: int = 5000");
     assert_eq!(
-        ThemeService::new(
+        ThemeService::from_sources(
             &oversized,
             vec![
                 ("light".to_owned(), LIGHT.to_owned()),
@@ -353,7 +345,65 @@ fn builtin_catalog_json_carries_the_light_panel_color() {
 #[test]
 fn prebuilt_theme_service_matches_parsed_builtin_themes() -> Result<(), ThemeError> {
     let parsed = service()?;
-    let prebuilt = prebuilt_builtin_theme_service()?;
+    let mut parsed = parsed;
+    let mut prebuilt = builtin_theme_service()?;
+    assert_eq!(parsed.current(), prebuilt.current());
+    assert_eq!(
+        parsed.theme_ids().collect::<Vec<_>>(),
+        prebuilt.theme_ids().collect::<Vec<_>>()
+    );
+    for theme_id in parsed.theme_ids().map(str::to_owned).collect::<Vec<_>>() {
+        assert_eq!(parsed.select(&theme_id)?, prebuilt.select(&theme_id)?);
+    }
     assert_eq!(prebuilt.bridge_json()?, parsed.bridge_json()?);
     Ok(())
+}
+
+#[test]
+fn generated_catalog_validator_preserves_invalid_value_diagnostics() {
+    let cases = [
+        (
+            "color-panel",
+            ThemeLiteral::String("not-a-color".to_owned()),
+            "theme.invalid_color",
+        ),
+        (
+            "color-panel",
+            ThemeLiteral::Int(1),
+            "theme.invalid_token_type",
+        ),
+        (
+            "control-height",
+            ThemeLiteral::Int(5000),
+            "theme.token_out_of_range",
+        ),
+        (
+            "control-height",
+            ThemeLiteral::Resource("qrc:/not-a-theme-token".to_owned()),
+            "theme.invalid_token_type",
+        ),
+    ];
+
+    for (key, invalid_value, expected_code) in cases {
+        let baseline = builtin_catalog::builtin_baseline_entries();
+        let mut themes = builtin_catalog::builtin_theme_entries();
+        let Some((_, dark_entries)) = themes.iter_mut().find(|(id, _)| *id == "dark") else {
+            panic!("生成目录应包含 dark 主题");
+        };
+        let Some((_, value)) = dark_entries
+            .iter_mut()
+            .find(|(entry_key, _)| *entry_key == key)
+        else {
+            panic!("生成的 dark 主题应包含 {key}");
+        };
+        *value = invalid_value;
+
+        assert_eq!(
+            ThemeService::assemble_themes(&baseline, &themes, DEFAULT_THEME_ID)
+                .err()
+                .map(|error| error.code),
+            Some(expected_code),
+            "{key} 的无效值应保留原诊断码"
+        );
+    }
 }

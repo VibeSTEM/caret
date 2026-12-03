@@ -9,9 +9,10 @@ use crate::editing::text_map::{TextMap, split_inline_nodes};
 use crate::editing::{EditError, Pos};
 use caret_doc::{
     Align, Block, ClipboardFragment, ClipboardFragmentShape, MathTree, NodeId, Paragraph,
-    ParagraphContent, ParagraphLineSpacing,
+    ParagraphContent,
 };
 use caret_math::{MathFragment, MathInputKind, ParsedMath};
+use std::sync::Arc;
 
 /// 一个复制单元：已按选区裁切的规范块。
 struct CopyUnit {
@@ -231,19 +232,19 @@ impl Session {
 
     fn collect_copy_units(
         &self,
-        blocks: &[Block],
+        blocks: &[Arc<Block>],
         path: &mut Vec<usize>,
         context: &CopyContext<'_>,
     ) -> Result<Vec<CopyUnit>, EditError> {
         let mut units = Vec::new();
         for (index, block) in blocks.iter().enumerate() {
             path.push(index);
-            match block {
+            match block.as_ref() {
                 Block::Table(table) => {
                     if context.atomic_blocks.contains(&table.id) {
                         validate_copy_block(block)?;
                         units.push(CopyUnit {
-                            block: block.clone(),
+                            block: block.as_ref().clone(),
                             clipped_start: false,
                             clipped_end: false,
                         });
@@ -272,7 +273,7 @@ impl Session {
                     if context.environments.contains(&environment.id) {
                         validate_copy_block(block)?;
                         units.push(CopyUnit {
-                            block: block.clone(),
+                            block: block.as_ref().clone(),
                             clipped_start: false,
                             clipped_end: false,
                         });
@@ -293,7 +294,7 @@ impl Session {
                     if self.block_selected_for_copy(block, path, context)? {
                         validate_copy_block(block)?;
                         units.push(CopyUnit {
-                            block: block.clone(),
+                            block: block.as_ref().clone(),
                             clipped_start: false,
                             clipped_end: false,
                         });
@@ -303,7 +304,7 @@ impl Session {
                     if self.block_path_strictly_inside(path, context)? {
                         validate_copy_block(block)?;
                         units.push(CopyUnit {
-                            block: block.clone(),
+                            block: block.as_ref().clone(),
                             clipped_start: false,
                             clipped_end: false,
                         });
@@ -453,56 +454,19 @@ fn checked_align_tex(align: &Align) -> Result<String, EditError> {
     Ok(caret_math::wrap_tex(&tex, MathInputKind::Align))
 }
 
-fn ensure_empty_extra(
-    extra: &std::collections::BTreeMap<String, serde_json::Value>,
-) -> Result<(), EditError> {
-    if extra.is_empty() {
-        Ok(())
-    } else {
-        Err(EditError::UnsupportedOpaqueContent)
-    }
-}
-
 pub(super) fn validate_copy_paragraph(paragraph: &Paragraph) -> Result<(), EditError> {
-    ensure_empty_extra(&paragraph.extra)?;
-    if let Some(layout) = &paragraph.layout {
-        ensure_empty_extra(&layout.extra)?;
-        if let Some(line_spacing) = &layout.line_spacing {
-            let extra = match line_spacing {
-                ParagraphLineSpacing::Natural { extra }
-                | ParagraphLineSpacing::Multiple { extra, .. }
-                | ParagraphLineSpacing::AtLeast { extra, .. }
-                | ParagraphLineSpacing::Exactly { extra, .. } => extra,
-            };
-            ensure_empty_extra(extra)?;
-        }
-    }
     validate_copy_inlines(&paragraph.inlines)
 }
 
 fn validate_copy_inlines(inlines: &[ParagraphContent]) -> Result<(), EditError> {
     for content in inlines {
         match content {
-            ParagraphContent::Text(flow) => {
-                ensure_empty_extra(&flow.extra)?;
-                for run in &flow.runs {
-                    ensure_empty_extra(&run.extra)?;
-                }
-            }
             ParagraphContent::Environment(environment) => {
-                ensure_empty_extra(&environment.extra)?;
                 validate_copy_inlines(&environment.children)?;
             }
-            ParagraphContent::SoftBreak(soft_break) => {
-                ensure_empty_extra(&soft_break.extra)?;
-            }
-            ParagraphContent::Math(math) => {
-                if !math.extra.is_empty() {
-                    return Err(EditError::ClipboardMathLoss(
-                        "inline math has unknown extension fields".to_owned(),
-                    ));
-                }
-            }
+            ParagraphContent::Text(_)
+            | ParagraphContent::SoftBreak(_)
+            | ParagraphContent::Math(_) => {}
             ParagraphContent::Opaque(_) => return Err(EditError::UnsupportedOpaqueContent),
         }
     }
@@ -513,7 +477,6 @@ pub(super) fn validate_copy_block(block: &Block) -> Result<(), EditError> {
     match block {
         Block::Paragraph(paragraph) => validate_copy_paragraph(paragraph),
         Block::Environment(environment) => {
-            ensure_empty_extra(&environment.extra)?;
             if let Some(title) = &environment.title {
                 validate_copy_paragraph(title)?;
             }
@@ -522,22 +485,7 @@ pub(super) fn validate_copy_block(block: &Block) -> Result<(), EditError> {
             }
             Ok(())
         }
-        Block::Equation(equation) => {
-            if !equation.extra.is_empty() {
-                return Err(EditError::ClipboardMathLoss(
-                    "equation has unknown extension fields".to_owned(),
-                ));
-            }
-            Ok(())
-        }
-        Block::Align(align) => {
-            if !align.extra.is_empty() {
-                return Err(EditError::ClipboardMathLoss(
-                    "align has unknown extension fields".to_owned(),
-                ));
-            }
-            Ok(())
-        }
+        Block::Equation(_) | Block::Align(_) => Ok(()),
         Block::Table(table) => {
             for row in &table.rows {
                 for cell in &row.cells {
@@ -548,7 +496,7 @@ pub(super) fn validate_copy_block(block: &Block) -> Result<(), EditError> {
             }
             Ok(())
         }
-        Block::ExplicitBreak(explicit_break) => ensure_empty_extra(&explicit_break.extra),
+        Block::ExplicitBreak(_) => Ok(()),
         Block::Opaque(_) => Err(EditError::UnsupportedOpaqueContent),
     }
 }
@@ -590,7 +538,6 @@ fn block_clipboard_text(block: &Block) -> Result<String, EditError> {
         Block::Equation(equation) => checked_tex(&equation.math_tree, MathInputKind::Equation),
         Block::Align(align) => checked_align_tex(align),
         Block::Environment(environment) => {
-            ensure_empty_extra(&environment.extra)?;
             let mut parts = Vec::new();
             if let Some(title) = &environment.title {
                 parts.push(paragraph_clipboard_text(title)?);

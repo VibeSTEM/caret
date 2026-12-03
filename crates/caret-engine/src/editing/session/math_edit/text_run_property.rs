@@ -136,7 +136,7 @@ impl Session {
         }
         let before_selection = self.selection.clone();
         let before_affinity = self.selection_visual_affinity;
-        let state_id = self.history_state_id;
+        let state_id = self.history.state_id();
         let before_math = history_position(edit);
         self.pending_inline_style
             .set_run_property(descriptor, enabled);

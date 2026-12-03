@@ -6,8 +6,8 @@ use super::{
     InlineEnvironmentKind, MATH_ACCENTS, MATH_ATOM_CLASSES, MATH_DELIMITER_SIZES,
     MATH_DELIMITER_VALUES, MATH_MATRIX_STYLES, MATH_TREE_SCHEMA_VERSION, MAX_MATH_TREE_DEPTH,
     MAX_MATH_TREE_PAYLOAD_BYTES, MathAlignRow, MathAtomClass, MathContent, MathDelimiterSize,
-    MathFlow, MathNode, MathNodeKind, MathTree, NodeId, OpaqueNode, ParagraphLineSpacing, Run,
-    TextFlow, is_valid_language_tag,
+    MathFlow, MathNode, MathNodeKind, MathTree, NodeId, OpaqueNode, Run, TextFlow,
+    is_valid_language_tag,
 };
 use std::collections::BTreeMap;
 
@@ -307,47 +307,54 @@ fn block_alignment_has_stable_wire_names_and_requires_the_feature()
     };
 
     let mut document = Document::blank();
-    let Block::Paragraph(mut paragraph) = document.body.remove(0) else {
+    let Block::Paragraph(mut paragraph) = document.body.remove(0).as_ref().clone() else {
         unreachable!();
     };
     paragraph.layout = Some(ParagraphLayoutOverrides {
         alignment: Some(BlockAlignment::Left),
         ..ParagraphLayoutOverrides::default()
     });
-    document.body = vec![Block::Environment(BlockEnvironment {
-        id: NodeId::generate(),
-        kind: BlockEnvironmentKind::Section,
-        definition_id: None,
-        props: BTreeMap::new(),
-        alignment: Some(BlockAlignment::Center),
-        title: None,
-        children: vec![Block::Table(Table {
+    document.body = vec![
+        Block::Environment(BlockEnvironment {
             id: NodeId::generate(),
-            alignment_ranges: vec![TableAlignmentRange {
-                axis: TableAlignmentAxis::Column,
-                start: 0,
-                end: 1,
-                alignment: BlockAlignment::Center,
-            }],
-            rows: vec![TableRow {
-                id: NodeId::generate(),
-                cells: vec![TableCell {
+            kind: BlockEnvironmentKind::Section,
+            definition_id: None,
+            props: BTreeMap::new(),
+            alignment: Some(BlockAlignment::Center),
+            title: None,
+            children: vec![
+                Block::Table(Table {
                     id: NodeId::generate(),
-                    alignment: Some(BlockAlignment::Right),
-                    blocks: vec![Block::Paragraph(Paragraph::empty(NodeId::generate()))],
-                }],
-            }],
-        })],
-        extra: BTreeMap::new(),
-    })];
+                    alignment_ranges: vec![TableAlignmentRange {
+                        axis: TableAlignmentAxis::Column,
+                        start: 0,
+                        end: 1,
+                        alignment: BlockAlignment::Center,
+                    }],
+                    rows: vec![TableRow {
+                        id: NodeId::generate(),
+                        cells: vec![TableCell {
+                            id: NodeId::generate(),
+                            alignment: Some(BlockAlignment::Right),
+                            blocks: vec![
+                                Block::Paragraph(Paragraph::empty(NodeId::generate())).into(),
+                            ],
+                        }],
+                    }],
+                })
+                .into(),
+            ],
+        })
+        .into(),
+    ];
     // 段落对齐放在表格单元格中，确保所有受支持的对齐归属都经过检查。
-    let Block::Environment(environment) = &mut document.body[0] else {
+    let Block::Environment(environment) = std::sync::Arc::make_mut(&mut document.body[0]) else {
         unreachable!();
     };
-    let Block::Table(table) = &mut environment.children[0] else {
+    let Block::Table(table) = std::sync::Arc::make_mut(&mut environment.children[0]) else {
         unreachable!();
     };
-    table.rows[0].cells[0].blocks[0] = Block::Paragraph(paragraph);
+    table.rows[0].cells[0].blocks[0] = Block::Paragraph(paragraph).into();
     let features = document.required_features();
     assert!(
         features
@@ -406,7 +413,7 @@ fn alignment_points_is_rejected_on_adjustable_non_align_owners() {
         TableAlignmentAxis, TableAlignmentRange, TableCell, TableRow,
     };
     let mut document = Document::blank();
-    let Block::Paragraph(paragraph) = document.body.remove(0) else {
+    let Block::Paragraph(paragraph) = document.body.remove(0).as_ref().clone() else {
         unreachable!();
     };
     for block in [
@@ -424,8 +431,7 @@ fn alignment_points_is_rejected_on_adjustable_non_align_owners() {
             props: BTreeMap::new(),
             alignment: Some(BlockAlignment::AlignmentPoints),
             title: None,
-            children: vec![Block::Paragraph(paragraph.clone())],
-            extra: BTreeMap::new(),
+            children: vec![Block::Paragraph(paragraph.clone()).into()],
         }),
         Block::Table(Table {
             id: NodeId::generate(),
@@ -440,25 +446,27 @@ fn alignment_points_is_rejected_on_adjustable_non_align_owners() {
                 cells: vec![TableCell {
                     id: NodeId::generate(),
                     alignment: Some(BlockAlignment::AlignmentPoints),
-                    blocks: vec![Block::Paragraph(paragraph.clone())],
+                    blocks: vec![Block::Paragraph(paragraph.clone()).into()],
                 }],
             }],
         }),
     ] {
-        document.body = vec![block];
+        document.body = vec![block.into()];
         assert!(document.validate().is_err());
     }
 
-    document.body = vec![Block::Environment(BlockEnvironment {
-        id: NodeId::generate(),
-        kind: BlockEnvironmentKind::Alignment,
-        definition_id: None,
-        props: BTreeMap::new(),
-        alignment: Some(BlockAlignment::AlignmentPoints),
-        title: None,
-        children: vec![Block::Paragraph(paragraph)],
-        extra: BTreeMap::new(),
-    })];
+    document.body = vec![
+        Block::Environment(BlockEnvironment {
+            id: NodeId::generate(),
+            kind: BlockEnvironmentKind::Alignment,
+            definition_id: None,
+            props: BTreeMap::new(),
+            alignment: Some(BlockAlignment::AlignmentPoints),
+            title: None,
+            children: vec![Block::Paragraph(paragraph).into()],
+        })
+        .into(),
+    ];
     assert!(document.validate().is_ok());
     assert!(
         document
@@ -486,7 +494,7 @@ fn table_alignment_ranges_are_compact_validated_and_backward_compatible()
                     .map(|_| TableCell {
                         id: NodeId::generate(),
                         alignment: None,
-                        blocks: vec![Block::Paragraph(Paragraph::empty(NodeId::generate()))],
+                        blocks: vec![Block::Paragraph(Paragraph::empty(NodeId::generate())).into()],
                     })
                     .collect(),
             })
@@ -538,7 +546,7 @@ fn table_alignment_ranges_are_compact_validated_and_backward_compatible()
     );
 
     let mut document = Document::blank();
-    document.body = vec![Block::Table(table.clone())];
+    document.body = vec![Block::Table(table.clone()).into()];
     let old_shape = serde_json::to_value(&document)?;
     let old_table = &old_shape["body"][0];
     assert!(old_table.get("alignmentRanges").is_none());
@@ -546,7 +554,7 @@ fn table_alignment_ranges_are_compact_validated_and_backward_compatible()
 
     let mut ranged_table = table.clone();
     ranged_table.alignment_ranges = crossing_ranges.to_vec();
-    document.body = vec![Block::Table(ranged_table)];
+    document.body = vec![Block::Table(ranged_table).into()];
     assert!(
         document
             .required_features()
@@ -583,7 +591,7 @@ fn alignment_block_and_inline_alignment_use_layout_metadata()
         "children": [{"type": "paragraph", "id": "block-paragraph", "inlines": []}]
     }]))?;
     block_document.validate()?;
-    let Block::Environment(block) = &block_document.body[0] else {
+    let Block::Environment(block) = block_document.body[0].as_ref() else {
         panic!("Alignment must decode as a block environment");
     };
     assert_eq!(block.kind, BlockEnvironmentKind::Alignment);
@@ -606,7 +614,7 @@ fn alignment_block_and_inline_alignment_use_layout_metadata()
         }]
     }]))?;
     inline_document.validate()?;
-    let Block::Paragraph(paragraph) = &inline_document.body[0] else {
+    let Block::Paragraph(paragraph) = inline_document.body[0].as_ref() else {
         panic!("expected paragraph containing an inline Alignment");
     };
     let ParagraphContent::Environment(environment) = &paragraph.inlines[0] else {
@@ -898,19 +906,15 @@ fn custom_default_font_size_declares_its_required_capability() {
 fn invalid_paragraph_line_spacing_is_rejected() {
     let mut document = Document::blank();
     document.global_settings.paragraph_layout.line_spacing =
-        super::ParagraphLineSpacing::Multiple {
-            percent: 0,
-            extra: BTreeMap::new(),
-        };
+        super::ParagraphLineSpacing::Multiple { percent: 0 };
     assert!(document.validate().is_err());
 
     let mut document = Document::blank();
-    if let Some(super::Block::Paragraph(paragraph)) = document.body.first_mut() {
+    if let Some(super::Block::Paragraph(paragraph)) =
+        document.body.first_mut().map(std::sync::Arc::make_mut)
+    {
         paragraph.layout = Some(super::ParagraphLayoutOverrides {
-            line_spacing: Some(super::ParagraphLineSpacing::Exactly {
-                centipoints: 0,
-                extra: BTreeMap::new(),
-            }),
+            line_spacing: Some(super::ParagraphLineSpacing::Exactly { centipoints: 0 }),
             ..super::ParagraphLayoutOverrides::default()
         });
     }
@@ -920,7 +924,9 @@ fn invalid_paragraph_line_spacing_is_rejected() {
 #[test]
 fn paragraph_layout_rejects_unknown_optional_fields() -> Result<(), Box<dyn std::error::Error>> {
     let mut document = Document::blank();
-    if let Some(Block::Paragraph(paragraph)) = document.body.first_mut() {
+    if let Some(Block::Paragraph(paragraph)) =
+        document.body.first_mut().map(std::sync::Arc::make_mut)
+    {
         paragraph.layout = Some(super::ParagraphLayoutOverrides::default());
     }
     let encoded = serde_json::to_value(document)?;
@@ -957,7 +963,6 @@ fn paragraph_layout_rejects_unknown_optional_fields() -> Result<(), Box<dyn std:
 fn line_spacing_fields_serialize_as_camel_case() -> Result<(), Box<dyn std::error::Error>> {
     let encoded = serde_json::to_value(super::ParagraphLineSpacing::AtLeast {
         min_centipoints: 1200,
-        extra: BTreeMap::new(),
     })?;
 
     assert_eq!(encoded["kind"], "atLeast");
@@ -1174,7 +1179,6 @@ fn align_validation_rejects_ids_shared_across_rows_and_cells() {
         MathFlow {
             id: NodeId::generate(),
             content: vec![MathContent::Math(node)],
-            extra: BTreeMap::new(),
         }
     }
     fn tree(root_id: NodeId) -> MathTree {
@@ -1186,9 +1190,7 @@ fn align_validation_rejects_ids_shared_across_rows_and_cells() {
                 text: Some("x".into()),
                 attributes: BTreeMap::from([("atomClass".into(), "ord".into())]),
                 children: Vec::new(),
-                extra: BTreeMap::new(),
             }),
-            extra: BTreeMap::new(),
         }
     }
 
@@ -1198,9 +1200,7 @@ fn align_validation_rejects_ids_shared_across_rows_and_cells() {
         rows: vec![MathAlignRow {
             id: NodeId::generate(),
             cells: vec![tree(shared_id.clone()), tree(shared_id)],
-            extra: BTreeMap::new(),
         }],
-        extra: BTreeMap::new(),
     };
     assert!(align.validate().is_err());
 
@@ -1217,7 +1217,6 @@ fn math_validation_enforces_tree_payload_and_shape_limits() {
         MathFlow {
             id: NodeId::generate(),
             content: vec![MathContent::Math(node)],
-            extra: BTreeMap::new(),
         }
     }
     fn tree_with_depth(depth: usize) -> MathTree {
@@ -1227,7 +1226,6 @@ fn math_validation_enforces_tree_payload_and_shape_limits() {
             text: None,
             attributes: BTreeMap::new(),
             children: Vec::new(),
-            extra: BTreeMap::new(),
         };
         for _ in 1..depth {
             root = MathNode {
@@ -1236,30 +1234,32 @@ fn math_validation_enforces_tree_payload_and_shape_limits() {
                 text: None,
                 attributes: BTreeMap::new(),
                 children: vec![as_flow(root)],
-                extra: BTreeMap::new(),
             };
         }
         MathTree {
             schema_version: MATH_TREE_SCHEMA_VERSION,
             root: as_flow(root),
-            extra: BTreeMap::new(),
         }
     }
 
     let mut document = Document::blank();
-    document.body = vec![Block::Equation(Equation {
-        id: NodeId::generate(),
-        math_tree: tree_with_depth(MAX_MATH_TREE_DEPTH),
-        extra: BTreeMap::new(),
-    })];
+    document.body = vec![
+        Block::Equation(Equation {
+            id: NodeId::generate(),
+            math_tree: tree_with_depth(MAX_MATH_TREE_DEPTH),
+        })
+        .into(),
+    ];
     assert!(document.validate().is_ok());
 
     let mut too_deep = Document::blank();
-    too_deep.body = vec![Block::Equation(Equation {
-        id: NodeId::generate(),
-        math_tree: tree_with_depth(MAX_MATH_TREE_DEPTH + 1),
-        extra: BTreeMap::new(),
-    })];
+    too_deep.body = vec![
+        Block::Equation(Equation {
+            id: NodeId::generate(),
+            math_tree: tree_with_depth(MAX_MATH_TREE_DEPTH + 1),
+        })
+        .into(),
+    ];
     assert!(too_deep.validate().is_err());
 
     let too_long = MathTree {
@@ -1271,13 +1271,9 @@ fn math_validation_enforces_tree_payload_and_shape_limits() {
                     text: "x".repeat(MAX_MATH_TREE_PAYLOAD_BYTES + 1),
                     language: None,
                     props: BTreeMap::new(),
-                    extra: BTreeMap::new(),
                 }],
-                extra: BTreeMap::new(),
             })],
-            extra: BTreeMap::new(),
         },
-        extra: BTreeMap::new(),
     };
     assert!(too_long.validate().is_err());
 
@@ -1301,17 +1297,16 @@ fn math_validation_enforces_tree_payload_and_shape_limits() {
                 text: None,
                 attributes: BTreeMap::new(),
                 children: Vec::new(),
-                extra: BTreeMap::new(),
             })],
-            extra: BTreeMap::new(),
         }),
-        extra: BTreeMap::new(),
     };
-    oversized_columns.body = vec![Block::Equation(Equation {
-        id: NodeId::generate(),
-        math_tree: tree,
-        extra: BTreeMap::new(),
-    })];
+    oversized_columns.body = vec![
+        Block::Equation(Equation {
+            id: NodeId::generate(),
+            math_tree: tree,
+        })
+        .into(),
+    ];
     assert!(oversized_columns.validate().is_err());
 }
 
@@ -1323,9 +1318,7 @@ fn math_inline_environments_obey_math_depth_limit() {
                 text: "x".to_owned(),
                 language: None,
                 props: BTreeMap::new(),
-                extra: BTreeMap::new(),
             }],
-            extra: BTreeMap::new(),
         });
         for _ in 0..environment_depth {
             content = MathContent::Environment(InlineEnvironment {
@@ -1334,7 +1327,6 @@ fn math_inline_environments_obey_math_depth_limit() {
                 definition_id: None,
                 props: BTreeMap::new(),
                 children: vec![content],
-                extra: BTreeMap::new(),
             });
         }
         let tree = MathTree {
@@ -1342,16 +1334,16 @@ fn math_inline_environments_obey_math_depth_limit() {
             root: MathFlow {
                 id: NodeId::generate(),
                 content: vec![content],
-                extra: BTreeMap::new(),
             },
-            extra: BTreeMap::new(),
         };
         let mut document = Document::blank();
-        document.body = vec![Block::Equation(Equation {
-            id: NodeId::generate(),
-            math_tree: tree,
-            extra: BTreeMap::new(),
-        })];
+        document.body = vec![
+            Block::Equation(Equation {
+                id: NodeId::generate(),
+                math_tree: tree,
+            })
+            .into(),
+        ];
         document
     }
 
@@ -1377,13 +1369,11 @@ fn math_inline_environments_obey_math_depth_limit() {
             definition_id: None,
             props: BTreeMap::new(),
             children: Vec::new(),
-            extra: BTreeMap::new(),
         }),
     ] {
         let mut deepest_flow = MathFlow {
             id: NodeId::generate(),
             content: vec![leaf],
-            extra: BTreeMap::new(),
         };
         for _ in 0..MAX_MATH_TREE_DEPTH {
             deepest_flow = MathFlow {
@@ -1394,21 +1384,20 @@ fn math_inline_environments_obey_math_depth_limit() {
                     text: None,
                     attributes: BTreeMap::new(),
                     children: vec![deepest_flow],
-                    extra: BTreeMap::new(),
                 })],
-                extra: BTreeMap::new(),
             };
         }
         let mut document = Document::blank();
-        document.body = vec![Block::Equation(Equation {
-            id: NodeId::generate(),
-            math_tree: MathTree {
-                schema_version: MATH_TREE_SCHEMA_VERSION,
-                root: deepest_flow,
-                extra: BTreeMap::new(),
-            },
-            extra: BTreeMap::new(),
-        })];
+        document.body = vec![
+            Block::Equation(Equation {
+                id: NodeId::generate(),
+                math_tree: MathTree {
+                    schema_version: MATH_TREE_SCHEMA_VERSION,
+                    root: deepest_flow,
+                },
+            })
+            .into(),
+        ];
         assert_eq!(document.validate(), Err(super::ModelError::NestingLimit));
     }
 }
@@ -1425,15 +1414,11 @@ fn math_text_runs_count_toward_the_tree_node_limit() {
                         text: String::new(),
                         language: None,
                         props: BTreeMap::new(),
-                        extra: BTreeMap::new(),
                     };
                     super::MAX_MATH_TREE_NODES
                 ],
-                extra: BTreeMap::new(),
             })],
-            extra: BTreeMap::new(),
         },
-        extra: BTreeMap::new(),
     };
     assert!(tree.validate().is_err());
 }
@@ -1441,12 +1426,11 @@ fn math_text_runs_count_toward_the_tree_node_limit() {
 #[test]
 fn custom_environment_names_are_optional_and_validated_by_unicode_character_count() {
     let mut document = Document::blank();
-    let Block::Paragraph(paragraph) = document.body.remove(0) else {
+    let Block::Paragraph(paragraph) = document.body.remove(0).as_ref().clone() else {
         unreachable!();
     };
-    document
-        .body
-        .push(Block::Environment(super::BlockEnvironment {
+    document.body.push(
+        Block::Environment(super::BlockEnvironment {
             id: super::NodeId::generate(),
             kind: super::BlockEnvironmentKind::Custom,
             definition_id: None,
@@ -1455,13 +1439,14 @@ fn custom_environment_names_are_optional_and_validated_by_unicode_character_coun
                 serde_json::Value::String("自定义环境".to_owned()),
             )]),
             title: None,
-            children: vec![Block::Paragraph(paragraph)],
+            children: vec![Block::Paragraph(paragraph).into()],
             alignment: None,
-            extra: BTreeMap::new(),
-        }));
+        })
+        .into(),
+    );
     assert!(document.validate().is_ok());
 
-    let Block::Environment(environment) = &mut document.body[0] else {
+    let Block::Environment(environment) = std::sync::Arc::make_mut(&mut document.body[0]) else {
         unreachable!();
     };
     environment.props.insert(
@@ -1469,7 +1454,7 @@ fn custom_environment_names_are_optional_and_validated_by_unicode_character_coun
         serde_json::Value::String("字".repeat(128)),
     );
     assert!(document.validate().is_ok());
-    let Block::Environment(environment) = &mut document.body[0] else {
+    let Block::Environment(environment) = std::sync::Arc::make_mut(&mut document.body[0]) else {
         unreachable!();
     };
     environment.props.insert(
@@ -1483,21 +1468,21 @@ fn custom_environment_names_are_optional_and_validated_by_unicode_character_coun
 fn custom_environment_display_name_rejects_empty_and_non_text_values() {
     for value in [serde_json::json!("  "), serde_json::json!(42)] {
         let mut document = Document::blank();
-        let Block::Paragraph(paragraph) = document.body.remove(0) else {
+        let Block::Paragraph(paragraph) = document.body.remove(0).as_ref().clone() else {
             unreachable!();
         };
-        document
-            .body
-            .push(Block::Environment(super::BlockEnvironment {
+        document.body.push(
+            Block::Environment(super::BlockEnvironment {
                 id: super::NodeId::generate(),
                 kind: super::BlockEnvironmentKind::Custom,
                 definition_id: None,
                 props: BTreeMap::from([("displayName".to_owned(), value)]),
                 title: None,
-                children: vec![Block::Paragraph(paragraph)],
+                children: vec![Block::Paragraph(paragraph).into()],
                 alignment: None,
-                extra: BTreeMap::new(),
-            }));
+            })
+            .into(),
+        );
         assert!(document.validate().is_err());
     }
 }
@@ -1510,7 +1495,9 @@ fn inline_format_values_and_nesting_are_validated() -> Result<(), Box<dyn std::e
         ("font", serde_json::json!({"fontFamily": 42})),
     ] {
         let mut document = Document::blank();
-        let Some(Block::Paragraph(paragraph)) = document.body.first_mut() else {
+        let Some(Block::Paragraph(paragraph)) =
+            document.body.first_mut().map(std::sync::Arc::make_mut)
+        else {
             return Err("blank paragraph is missing".into());
         };
         paragraph
@@ -1530,9 +1517,7 @@ fn inline_format_values_and_nesting_are_validated() -> Result<(), Box<dyn std::e
             text: "x".to_owned(),
             language: None,
             props: BTreeMap::new(),
-            extra: BTreeMap::new(),
         }],
-        extra: BTreeMap::new(),
     });
     for _ in 0..65 {
         inline = super::ParagraphContent::Environment(super::InlineEnvironment {
@@ -1541,11 +1526,11 @@ fn inline_format_values_and_nesting_are_validated() -> Result<(), Box<dyn std::e
             definition_id: None,
             props: BTreeMap::new(),
             children: vec![inline],
-            extra: BTreeMap::new(),
         });
     }
     let mut document = Document::blank();
-    let Some(Block::Paragraph(paragraph)) = document.body.first_mut() else {
+    let Some(Block::Paragraph(paragraph)) = document.body.first_mut().map(std::sync::Arc::make_mut)
+    else {
         return Err("blank paragraph is missing".into());
     };
     paragraph.inlines.push(inline);
@@ -1667,202 +1652,71 @@ fn known_node_properties_accept_only_registered_values() -> Result<(), Box<dyn s
 }
 
 #[test]
-fn known_textflow_extras_and_retired_math_source_fields_are_rejected() {
-    let mut plain_text = Document::blank();
-    let Some(Block::Paragraph(paragraph)) = plain_text.body.first_mut() else {
-        panic!("blank document should contain a paragraph");
-    };
-    paragraph
-        .inlines
-        .push(super::ParagraphContent::Text(TextFlow {
-            runs: Vec::new(),
-            extra: BTreeMap::from([(
-                "sourceRange".to_owned(),
-                serde_json::json!({"vendor": true}),
-            )]),
-        }));
-    assert!(serde_json::to_value(plain_text).is_err());
-
-    let mut math_text = Document::blank();
-    math_text.body.push(Block::Equation(Equation {
-        id: NodeId::generate(),
-        math_tree: MathTree {
-            schema_version: MATH_TREE_SCHEMA_VERSION,
-            root: MathFlow {
-                id: NodeId::generate(),
-                content: vec![MathContent::Text(TextFlow {
-                    runs: Vec::new(),
-                    extra: BTreeMap::from([("sourceMap".to_owned(), serde_json::json!([]))]),
-                })],
-                extra: BTreeMap::new(),
-            },
-            extra: BTreeMap::new(),
-        },
-        extra: BTreeMap::new(),
+fn strict_document_dtos_reject_unknown_fields_at_every_level()
+-> Result<(), Box<dyn std::error::Error>> {
+    let mut document = serde_json::to_value(Document::blank())?;
+    document["globalSettings"]["paragraphLayout"]["lineSpacing"] =
+        serde_json::json!({"kind": "natural"});
+    document["body"][0]["layout"] = serde_json::json!({});
+    document["body"][0]["inlines"] = serde_json::json!([
+        {"type": "text", "runs": [{"text": "body"}]},
+        {"type": "softBreak"}
+    ]);
+    let body = document["body"]
+        .as_array_mut()
+        .ok_or("missing test document body")?;
+    body.push(serde_json::json!({
+        "type": "equation", "id": "equation", "mathTree": {
+            "schemaVersion": MATH_TREE_SCHEMA_VERSION, "root": {
+                "id": "root", "content": [
+                    {"type": "text", "runs": [{"text": "math text"}]},
+                    {"type": "math", "id": "symbol", "kind": "symbol", "text": "f"}
+                ]
+            }
+        }
     }));
-    assert!(matches!(
-        math_text.validate(),
-        Err(super::ModelError::InvalidDocument(message))
-            if message == "retired math source fields are not valid in the current schema"
-    ));
-}
-
-#[test]
-fn known_math_structures_reject_arbitrary_extra_fields() {
-    let mut document = Document::blank();
-    document.body.push(Block::Equation(Equation {
-        id: NodeId::generate(),
-        math_tree: MathTree {
-            schema_version: MATH_TREE_SCHEMA_VERSION,
-            root: MathFlow {
-                id: NodeId::generate(),
-                content: vec![MathContent::Text(TextFlow {
-                    runs: Vec::new(),
-                    extra: BTreeMap::new(),
-                })],
-                extra: BTreeMap::from([("futureFlowField".to_owned(), serde_json::json!(true))]),
-            },
-            extra: BTreeMap::new(),
-        },
-        extra: BTreeMap::new(),
+    body.push(serde_json::json!({
+        "type": "align", "id": "align", "rows": [{"id": "row", "cells": []}]
     }));
-    assert!(serde_json::to_value(&document).is_err());
-    assert!(document.validate().is_err());
-
-    let mut document = Document::blank();
-    document.body.push(Block::Equation(Equation {
-        id: NodeId::generate(),
-        math_tree: MathTree {
-            schema_version: MATH_TREE_SCHEMA_VERSION,
-            root: MathFlow {
-                id: NodeId::generate(),
-                content: vec![MathContent::Math(MathNode {
-                    id: NodeId::generate(),
-                    kind: super::MathNodeKind::Symbol,
-                    text: Some("x".to_owned()),
-                    attributes: BTreeMap::new(),
-                    children: Vec::new(),
-                    extra: BTreeMap::from([(
-                        "futureNodeField".to_owned(),
-                        serde_json::json!(true),
-                    )]),
-                })],
-                extra: BTreeMap::new(),
-            },
-            extra: BTreeMap::from([("futureTreeField".to_owned(), serde_json::json!(true))]),
-        },
-        extra: BTreeMap::new(),
+    body.push(serde_json::json!({
+        "type": "environment", "scope": "block", "kind": "section",
+        "id": "section", "children": [{"type": "paragraph", "id": "child"}]
     }));
-    assert!(serde_json::to_value(document).is_err());
-}
+    body.push(serde_json::json!({"type": "explicitBreak", "kind": "page"}));
+    let _: Document = serde_json::from_value(document.clone())?;
 
-#[test]
-fn document_validation_rejects_programmatic_extras_on_known_dtos() {
-    let unknown = || BTreeMap::from([("vendorField".to_owned(), serde_json::json!(true))]);
-    let assert_invalid = |document: Document| assert!(document.validate().is_err());
-
-    let mut document = Document::blank();
-    document.extra = unknown();
-    assert_invalid(document);
-
-    let mut document = Document::blank();
-    document.global_settings.extra = unknown();
-    assert_invalid(document);
-
-    let mut document = Document::blank();
-    document.global_settings.paragraph_layout.extra = unknown();
-    assert_invalid(document);
-
-    let mut document = Document::blank();
-    document.global_settings.paragraph_layout.line_spacing =
-        ParagraphLineSpacing::Natural { extra: unknown() };
-    assert_invalid(document);
-
-    let mut document = Document::blank();
-    document.body.push(Block::Align(Align {
-        id: NodeId::generate(),
-        rows: vec![MathAlignRow {
-            id: NodeId::generate(),
-            cells: vec![],
-            extra: unknown(),
-        }],
-        extra: BTreeMap::new(),
-    }));
-    assert_invalid(document);
-
-    let mut document = Document::blank();
-    document.page_sections[0].extra = unknown();
-    assert_invalid(document);
-
-    let mut document = Document::blank();
-    let Some(Block::Paragraph(paragraph)) = document.body.first_mut() else {
-        panic!("blank document should contain a paragraph");
-    };
-    paragraph.extra = unknown();
-    assert_invalid(document);
-
-    let mut document = Document::blank();
-    let Some(Block::Paragraph(paragraph)) = document.body.first_mut() else {
-        panic!("blank document should contain a paragraph");
-    };
-    paragraph.layout = Some(super::ParagraphLayoutOverrides {
-        extra: unknown(),
-        ..Default::default()
-    });
-    assert_invalid(document);
-
-    let mut document = Document::blank();
-    let Some(Block::Paragraph(paragraph)) = document.body.first_mut() else {
-        panic!("blank document should contain a paragraph");
-    };
-    paragraph
-        .inlines
-        .push(super::ParagraphContent::Text(TextFlow {
-            runs: vec![Run {
-                text: "text".to_owned(),
-                language: None,
-                props: BTreeMap::new(),
-                extra: unknown(),
-            }],
-            extra: BTreeMap::new(),
-        }));
-    assert_invalid(document);
-
-    let mut document = Document::blank();
-    let Some(Block::Paragraph(paragraph)) = document.body.first_mut() else {
-        panic!("blank document should contain a paragraph");
-    };
-    paragraph
-        .inlines
-        .push(super::ParagraphContent::Text(TextFlow {
-            runs: Vec::new(),
-            extra: unknown(),
-        }));
-    assert_invalid(document);
-
-    let mut document = Document::blank();
-    document
-        .body
-        .push(Block::Environment(super::BlockEnvironment {
-            id: NodeId::generate(),
-            kind: super::BlockEnvironmentKind::Section,
-            definition_id: None,
-            props: BTreeMap::new(),
-            alignment: None,
-            title: None,
-            children: vec![],
-            extra: unknown(),
-        }));
-    assert_invalid(document);
-
-    let mut document = Document::blank();
-    document
-        .body
-        .push(Block::ExplicitBreak(super::ExplicitBreak {
-            kind: "page".to_owned(),
-            extra: unknown(),
-        }));
-    assert_invalid(document);
+    for (path, field) in [
+        ("", "vendor"),
+        ("/globalSettings", "vendor"),
+        ("/globalSettings/paragraphLayout", "vendor"),
+        ("/globalSettings/paragraphLayout/lineSpacing", "vendor"),
+        ("/pageSections/0", "vendor"),
+        ("/body/0", "vendor"),
+        ("/body/0/layout", "vendor"),
+        ("/body/0/inlines/0", "sourceRange"),
+        ("/body/0/inlines/0/runs/0", "vendor"),
+        ("/body/0/inlines/1", "vendor"),
+        ("/body/1/mathTree", "vendor"),
+        ("/body/1/mathTree/root", "vendor"),
+        ("/body/1/mathTree/root/content/0", "sourceMap"),
+        ("/body/1/mathTree/root/content/1", "vendor"),
+        ("/body/2/rows/0", "vendor"),
+        ("/body/3", "vendor"),
+        ("/body/4", "vendor"),
+    ] {
+        let mut invalid = document.clone();
+        let object = invalid.pointer_mut(path).ok_or("invalid test JSON path")?;
+        object[field] = serde_json::json!(true);
+        let error = serde_json::from_value::<Document>(invalid)
+            .err()
+            .ok_or_else(|| format!("unknown field {field} accepted at {path}"))?;
+        let diagnostic = error.to_string();
+        assert!(
+            diagnostic.contains(field) || diagnostic.contains("invalid known math encoding"),
+            "{path}: {error}"
+        );
+    }
+    Ok(())
 }
 
 #[test]
@@ -1908,19 +1762,19 @@ fn non_current_math_schema_versions_are_rejected_by_typed_paths() {
 
     // 程序化构造的模型同样由 Document::validate 拒绝未来版本。
     let mut document = Document::blank();
-    document.body.push(Block::Equation(Equation {
-        id: NodeId::generate(),
-        math_tree: MathTree {
-            schema_version: MATH_TREE_SCHEMA_VERSION + 1,
-            root: MathFlow {
-                id: NodeId::generate(),
-                content: Vec::new(),
-                extra: BTreeMap::new(),
+    document.body.push(
+        Block::Equation(Equation {
+            id: NodeId::generate(),
+            math_tree: MathTree {
+                schema_version: MATH_TREE_SCHEMA_VERSION + 1,
+                root: MathFlow {
+                    id: NodeId::generate(),
+                    content: Vec::new(),
+                },
             },
-            extra: BTreeMap::new(),
-        },
-        extra: BTreeMap::new(),
-    }));
+        })
+        .into(),
+    );
     assert!(document.validate().is_err());
 }
 
@@ -2035,8 +1889,55 @@ fn table_known_structures_reject_unknown_fields() {
 
 fn validate_table_body(block: Block) -> Result<(), super::ModelError> {
     let mut document = Document::blank();
-    document.body = vec![block];
+    document.body = vec![block.into()];
     document.validate()
+}
+
+#[test]
+fn cloning_document_shares_untouched_blocks_and_preserves_serialized_body_shape()
+-> Result<(), Box<dyn std::error::Error>> {
+    use std::sync::Arc;
+
+    let paragraph_id = NodeId::generate();
+    let sibling_id = NodeId::generate();
+    let original = Document {
+        body: vec![
+            Arc::new(Block::Paragraph(super::Paragraph::empty(
+                paragraph_id.clone(),
+            ))),
+            Arc::new(Block::ExplicitBreak(super::ExplicitBreak::default())),
+        ],
+        ..Document::blank()
+    };
+    let original_wire = serde_json::to_value(&original)?;
+    let cloned = original.clone();
+
+    assert!(Arc::ptr_eq(&original.body[0], &cloned.body[0]));
+    assert!(Arc::ptr_eq(&original.body[1], &cloned.body[1]));
+    assert_eq!(serde_json::to_value(&cloned)?, original_wire);
+    assert_eq!(original_wire["body"].as_array().map(Vec::len), Some(2));
+
+    let mut edited = cloned;
+    let Block::Paragraph(paragraph) = Arc::make_mut(&mut edited.body[0]) else {
+        panic!("the first body node should be a paragraph");
+    };
+    paragraph.id = sibling_id;
+
+    assert!(!Arc::ptr_eq(&original.body[0], &edited.body[0]));
+    assert!(Arc::ptr_eq(&original.body[1], &edited.body[1]));
+    let Block::Paragraph(original_paragraph) = original.body[0].as_ref() else {
+        panic!("the original body node should remain a paragraph");
+    };
+    assert_eq!(original_paragraph.id, paragraph_id);
+    assert_ne!(
+        serde_json::to_value(&edited)?["body"][0],
+        original_wire["body"][0]
+    );
+    assert_eq!(
+        serde_json::to_value(&edited)?["body"][1],
+        original_wire["body"][1]
+    );
+    Ok(())
 }
 
 #[test]
@@ -2080,7 +1981,7 @@ fn valid_table_contributes_the_capability_and_validates() {
     let block: Block = serde_json::from_value(table_block_json())
         .unwrap_or_else(|error| panic!("table must parse: {error}"));
     let mut document = Document::blank();
-    document.body = vec![block];
+    document.body = vec![block.into()];
     document
         .validate()
         .unwrap_or_else(|error| panic!("valid table must validate: {error}"));

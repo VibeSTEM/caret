@@ -14,9 +14,8 @@ fn section(title: &str, body: &str) -> Block {
         definition_id: None,
         props: BTreeMap::new(),
         title: Some(paragraph_with_text(title)),
-        children: vec![Block::Paragraph(paragraph_with_text(body))],
+        children: vec![Block::Paragraph(paragraph_with_text(body)).into()],
         alignment: None,
-        extra: BTreeMap::new(),
     })
 }
 
@@ -48,13 +47,9 @@ fn align_text_tree(text: &str) -> caret_doc::MathTree {
                     text: text.to_owned(),
                     language: None,
                     props: BTreeMap::new(),
-                    extra: BTreeMap::new(),
                 }],
-                extra: BTreeMap::new(),
             })],
-            extra: BTreeMap::new(),
         },
-        extra: BTreeMap::new(),
     }
 }
 
@@ -69,11 +64,8 @@ fn inline_math_tree() -> caret_doc::MathTree {
                 text: Some("x".to_owned()),
                 attributes: BTreeMap::new(),
                 children: Vec::new(),
-                extra: BTreeMap::new(),
             })],
-            extra: BTreeMap::new(),
         },
-        extra: BTreeMap::new(),
     }
 }
 
@@ -86,9 +78,7 @@ fn symbol_flow(text: &str) -> caret_doc::MathFlow {
             text: Some(text.to_owned()),
             attributes: BTreeMap::new(),
             children: Vec::new(),
-            extra: BTreeMap::new(),
         })],
-        extra: BTreeMap::new(),
     }
 }
 
@@ -116,7 +106,6 @@ fn inline_subsup_document(superscript: Option<&str>) -> (Document, NodeId, NodeI
     let mut root = caret_doc::MathFlow {
         id: NodeId::generate(),
         content: ["s", "a", "d"].into_iter().map(symbol_content).collect(),
-        extra: BTreeMap::new(),
     };
     root.content
         .push(caret_doc::MathContent::Math(caret_doc::MathNode {
@@ -131,12 +120,10 @@ fn inline_subsup_document(superscript: Option<&str>) -> (Document, NodeId, NodeI
                     || caret_doc::MathFlow {
                         id: NodeId::generate(),
                         content: Vec::new(),
-                        extra: BTreeMap::new(),
                     },
                     symbol_flow_with_atom_class,
                 ),
             ],
-            extra: BTreeMap::new(),
         }));
     root.content.push(symbol_content("a"));
 
@@ -148,13 +135,11 @@ fn inline_subsup_document(superscript: Option<&str>) -> (Document, NodeId, NodeI
             math_tree: caret_doc::MathTree {
                 schema_version: caret_doc::MATH_TREE_SCHEMA_VERSION,
                 root,
-                extra: BTreeMap::new(),
             },
-            extra: BTreeMap::new(),
         }));
     let paragraph_id = paragraph.id.clone();
     let mut document = Document::blank();
-    document.body = vec![Block::Paragraph(paragraph)];
+    document.body = vec![Block::Paragraph(paragraph).into()];
     (document, paragraph_id, math_id)
 }
 
@@ -172,9 +157,7 @@ fn inline_superscript_document() -> (Document, NodeId, NodeId) {
                 symbol_flow_with_atom_class("x"),
                 symbol_flow_with_atom_class("a"),
             ],
-            extra: BTreeMap::new(),
         })],
-        extra: BTreeMap::new(),
     };
     let mut paragraph = Paragraph::empty(paragraph_id.clone());
     paragraph
@@ -184,12 +167,10 @@ fn inline_superscript_document() -> (Document, NodeId, NodeId) {
             math_tree: caret_doc::MathTree {
                 schema_version: caret_doc::MATH_TREE_SCHEMA_VERSION,
                 root,
-                extra: BTreeMap::new(),
             },
-            extra: BTreeMap::new(),
         }));
     let mut document = Document::blank();
-    document.body = vec![Block::Paragraph(paragraph)];
+    document.body = vec![Block::Paragraph(paragraph).into()];
     (document, paragraph_id, math_id)
 }
 
@@ -202,9 +183,7 @@ fn placeholder_flow() -> caret_doc::MathFlow {
             text: None,
             attributes: BTreeMap::new(),
             children: Vec::new(),
-            extra: BTreeMap::new(),
         })],
-        extra: BTreeMap::new(),
     }
 }
 
@@ -220,18 +199,17 @@ fn fraction_document() -> (Document, NodeId) {
                 text: None,
                 attributes: BTreeMap::from([("style".to_owned(), "frac".to_owned())]),
                 children: vec![symbol_flow("a"), symbol_flow("b")],
-                extra: BTreeMap::new(),
             })],
-            extra: BTreeMap::new(),
         },
-        extra: BTreeMap::new(),
     };
     let mut document = Document::blank();
-    document.body.push(Block::Equation(caret_doc::Equation {
-        id: block_id.clone(),
-        math_tree,
-        extra: BTreeMap::new(),
-    }));
+    document.body.push(
+        Block::Equation(caret_doc::Equation {
+            id: block_id.clone(),
+            math_tree,
+        })
+        .into(),
+    );
     (document, block_id)
 }
 
@@ -241,9 +219,7 @@ fn math_text_content(text: &str) -> caret_doc::MathContent {
             text: text.to_owned(),
             language: None,
             props: BTreeMap::new(),
-            extra: BTreeMap::new(),
         }],
-        extra: BTreeMap::new(),
     })
 }
 
@@ -255,13 +231,11 @@ fn align_document(cells: &[&str]) -> Document {
             .map(|text| caret_doc::MathAlignRow {
                 id: NodeId::generate(),
                 cells: vec![align_text_tree(text)],
-                extra: BTreeMap::new(),
             })
             .collect(),
-        extra: BTreeMap::new(),
     };
     let mut document = Document::blank();
-    document.body.push(Block::Align(align));
+    document.body.push(Block::Align(align).into());
     document
 }
 
@@ -274,15 +248,12 @@ fn formula_block(align: bool) -> (Block, NodeId) {
             rows: vec![caret_doc::MathAlignRow {
                 id: NodeId::generate(),
                 cells: vec![tree],
-                extra: BTreeMap::new(),
             }],
-            extra: BTreeMap::new(),
         })
     } else {
         Block::Equation(caret_doc::Equation {
             id: id.clone(),
             math_tree: tree,
-            extra: BTreeMap::new(),
         })
     };
     (block, id)
@@ -314,7 +285,6 @@ fn set_body_caret(
     Ok(())
 }
 
-#[cfg_attr(miri, ignore = "Miri 不支持文档视图初始化调用的系统字体 FFI")]
 #[test]
 fn horizontal_navigation_enters_adjacent_inline_and_display_math_from_both_sides()
 -> Result<(), Box<dyn std::error::Error>> {
@@ -337,14 +307,16 @@ fn horizontal_navigation_enters_adjacent_inline_and_display_math_from_both_sides
                         .push(ParagraphContent::Math(caret_doc::InlineMath {
                             id: math_id.clone(),
                             math_tree: inline_math_tree(),
-                            extra: BTreeMap::new(),
                         }));
-                    document.body = vec![Block::Paragraph(before)];
+                    document.body = vec![Block::Paragraph(before).into()];
                     math_id
                 } else {
                     let (formula, formula_id) = formula_block(align);
-                    document.body =
-                        vec![Block::Paragraph(before), formula, Block::Paragraph(after)];
+                    document.body = vec![
+                        Block::Paragraph(before).into(),
+                        formula.into(),
+                        Block::Paragraph(after).into(),
+                    ];
                     formula_id
                 };
 
@@ -413,7 +385,6 @@ fn horizontal_navigation_enters_adjacent_inline_and_display_math_from_both_sides
     Ok(())
 }
 
-#[cfg_attr(miri, ignore = "Miri 不支持文档视图初始化调用的系统字体 FFI")]
 #[test]
 fn horizontal_navigation_crosses_the_page_break_after_a_table()
 -> Result<(), Box<dyn std::error::Error>> {
@@ -430,15 +401,16 @@ fn horizontal_navigation_crosses_the_page_break_after_a_table()
                 cells: vec![caret_doc::TableCell {
                     id: NodeId::generate(),
                     alignment: None,
-                    blocks: vec![Block::Paragraph(Paragraph::empty(NodeId::generate()))],
+                    blocks: vec![Block::Paragraph(Paragraph::empty(NodeId::generate())).into()],
                 }],
             }],
-        }),
+        })
+        .into(),
         Block::ExplicitBreak(caret_doc::ExplicitBreak {
             kind: "page".to_owned(),
-            extra: BTreeMap::new(),
-        }),
-        Block::Paragraph(after),
+        })
+        .into(),
+        Block::Paragraph(after).into(),
     ];
     let mut runtime = DocumentViewRuntime::new(document.clone())?;
     set_body_caret(&mut runtime, after_id.clone(), 0)?;
@@ -461,7 +433,6 @@ fn horizontal_navigation_crosses_the_page_break_after_a_table()
     Ok(())
 }
 
-#[cfg_attr(miri, ignore = "Miri 不支持文档视图初始化调用的系统字体 FFI")]
 #[test]
 fn dragging_from_text_to_inline_math_in_another_cell_previews_the_whole_table()
 -> Result<(), Box<dyn std::error::Error>> {
@@ -479,31 +450,32 @@ fn dragging_from_text_to_inline_math_in_another_cell_previews_the_whole_table()
             text: None,
             attributes: BTreeMap::new(),
             children: vec![align_text_tree("abc").root],
-            extra: BTreeMap::new(),
         }));
     math.inlines
         .push(ParagraphContent::Math(caret_doc::InlineMath {
             id: math_id.clone(),
             math_tree,
-            extra: BTreeMap::new(),
         }));
     let table_id = NodeId::generate();
     let mut document = Document::blank();
-    document.body = vec![Block::Table(caret_doc::Table {
-        id: table_id.clone(),
-        alignment_ranges: Vec::new(),
-        rows: vec![caret_doc::TableRow {
-            id: NodeId::generate(),
-            cells: [text, math]
-                .into_iter()
-                .map(|paragraph| caret_doc::TableCell {
-                    id: NodeId::generate(),
-                    alignment: None,
-                    blocks: vec![Block::Paragraph(paragraph)],
-                })
-                .collect(),
-        }],
-    })];
+    document.body = vec![
+        Block::Table(caret_doc::Table {
+            id: table_id.clone(),
+            alignment_ranges: Vec::new(),
+            rows: vec![caret_doc::TableRow {
+                id: NodeId::generate(),
+                cells: [text, math]
+                    .into_iter()
+                    .map(|paragraph| caret_doc::TableCell {
+                        id: NodeId::generate(),
+                        alignment: None,
+                        blocks: vec![Block::Paragraph(paragraph).into()],
+                    })
+                    .collect(),
+            }],
+        })
+        .into(),
+    ];
     let mut runtime = DocumentViewRuntime::new(document.clone())?;
     let initial: Value = serde_json::from_str(&runtime.interaction_state_json()?)?;
     let hit_map: Value = serde_json::from_str(&runtime.drag_hit_map_json(0)?)?;
@@ -577,7 +549,6 @@ fn dragging_from_text_to_inline_math_in_another_cell_previews_the_whole_table()
     Ok(())
 }
 
-#[cfg_attr(miri, ignore = "Miri 不支持文档视图初始化调用的系统字体 FFI")]
 #[test]
 fn body_drag_from_preedit_only_offset_rehits_across_table_cells()
 -> Result<(), Box<dyn std::error::Error>> {
@@ -585,25 +556,28 @@ fn body_drag_from_preedit_only_offset_rehits_across_table_cells()
     let first_cell_id = NodeId::generate();
     let second_cell_id = NodeId::generate();
     let mut document = Document::blank();
-    document.body = vec![Block::Table(caret_doc::Table {
-        id: table_id.clone(),
-        alignment_ranges: Vec::new(),
-        rows: vec![caret_doc::TableRow {
-            id: NodeId::generate(),
-            cells: vec![
-                caret_doc::TableCell {
-                    id: first_cell_id.clone(),
-                    alignment: None,
-                    blocks: vec![Block::Paragraph(Paragraph::empty(NodeId::generate()))],
-                },
-                caret_doc::TableCell {
-                    id: second_cell_id.clone(),
-                    alignment: None,
-                    blocks: vec![Block::Paragraph(Paragraph::empty(NodeId::generate()))],
-                },
-            ],
-        }],
-    })];
+    document.body = vec![
+        Block::Table(caret_doc::Table {
+            id: table_id.clone(),
+            alignment_ranges: Vec::new(),
+            rows: vec![caret_doc::TableRow {
+                id: NodeId::generate(),
+                cells: vec![
+                    caret_doc::TableCell {
+                        id: first_cell_id.clone(),
+                        alignment: None,
+                        blocks: vec![Block::Paragraph(Paragraph::empty(NodeId::generate())).into()],
+                    },
+                    caret_doc::TableCell {
+                        id: second_cell_id.clone(),
+                        alignment: None,
+                        blocks: vec![Block::Paragraph(Paragraph::empty(NodeId::generate())).into()],
+                    },
+                ],
+            }],
+        })
+        .into(),
+    ];
     let mut runtime = DocumentViewRuntime::new(document.clone())?;
     runtime.input_method_event_json("nihong".to_owned(), String::new(), 0, 0, 6)?;
     let preview: Value = serde_json::from_str(&runtime.drag_hit_map_json(0)?)?;
@@ -675,7 +649,6 @@ fn body_drag_from_preedit_only_offset_rehits_across_table_cells()
     Ok(())
 }
 
-#[cfg_attr(miri, ignore = "Miri 不支持文档视图初始化调用的系统字体 FFI")]
 #[test]
 fn stale_body_preedit_hits_cannot_cancel_a_newer_composition()
 -> Result<(), Box<dyn std::error::Error>> {
@@ -746,7 +719,6 @@ fn stale_body_preedit_hits_cannot_cancel_a_newer_composition()
     Ok(())
 }
 
-#[cfg_attr(miri, ignore = "Miri 不支持文档视图初始化调用的系统字体 FFI")]
 #[test]
 fn vertical_navigation_leaves_math_block_boundary_for_adjacent_visual_paragraph()
 -> Result<(), Box<dyn std::error::Error>> {
@@ -757,7 +729,11 @@ fn vertical_navigation_leaves_math_block_boundary_for_adjacent_visual_paragraph(
         let after = paragraph_with_text("after");
         let after_id = after.id.clone();
         let (formula, block_id) = formula_block(align);
-        document.body = vec![Block::Paragraph(before), formula, Block::Paragraph(after)];
+        document.body = vec![
+            Block::Paragraph(before).into(),
+            formula.into(),
+            Block::Paragraph(after).into(),
+        ];
 
         use caret_engine::{Direction, DocumentRangeEndpoint};
         for (approach, side, start, delta, goal, offset, crosses) in [
@@ -845,24 +821,25 @@ fn table_between_paragraphs() -> (Document, NodeId, NodeId, NodeId, [NodeId; 2])
                 alignment: None,
                 blocks: (0..2 + row * 2)
                     .map(|_| Block::Paragraph(paragraph_with_text("cell line")))
+                    .map(Into::into)
                     .collect(),
             }],
         })
         .collect();
     let mut document = Document::blank();
     document.body = vec![
-        Block::Paragraph(before),
+        Block::Paragraph(before).into(),
         Block::Table(caret_doc::Table {
             id: table_id.clone(),
             alignment_ranges: Vec::new(),
             rows,
-        }),
-        Block::Paragraph(after),
+        })
+        .into(),
+        Block::Paragraph(after).into(),
     ];
     (document, before_id, after_id, table_id, cell_ids)
 }
 
-#[cfg_attr(miri, ignore = "Miri 不支持文档视图初始化调用的系统字体 FFI")]
 #[test]
 fn table_boundary_caret_centers_on_the_visible_edge_row() -> Result<(), Box<dyn std::error::Error>>
 {
@@ -914,15 +891,16 @@ fn table_boundary_caret_centers_on_the_visible_edge_row() -> Result<(), Box<dyn 
     Ok(())
 }
 
-#[cfg_attr(miri, ignore = "Miri 不支持文档视图初始化调用的系统字体 FFI")]
 #[test]
 fn vertical_navigation_leaves_a_clipped_table_row_on_the_next_page()
 -> Result<(), Box<dyn std::error::Error>> {
     let (mut document, _, after, table_id, _) = table_between_paragraphs();
-    let Block::Table(table) = &mut document.body[1] else {
+    let Block::Table(table) = std::sync::Arc::make_mut(&mut document.body[1]) else {
         unreachable!()
     };
-    let Block::Paragraph(paragraph) = &mut table.rows[1].cells[0].blocks[0] else {
+    let Block::Paragraph(paragraph) =
+        std::sync::Arc::make_mut(&mut table.rows[1].cells[0].blocks[0])
+    else {
         unreachable!()
     };
     let line = paragraph_with_text("another line").inlines;
@@ -953,18 +931,18 @@ fn vertical_navigation_leaves_a_clipped_table_row_on_the_next_page()
     Ok(())
 }
 
-#[cfg_attr(miri, ignore = "Miri 不支持文档视图初始化调用的系统字体 FFI")]
 #[test]
 fn shift_vertical_crosses_each_adjacent_atomic_block_in_one_key()
 -> Result<(), Box<dyn std::error::Error>> {
     use caret_engine::{Direction, DocumentRangeEndpoint};
 
     let (document, before, after, table, _) = table_between_paragraphs();
-    for (block, block_id) in [
-        (document.body[1].clone(), table),
-        formula_block(false),
-        formula_block(true),
-    ] {
+    let mut blocks = vec![(document.body[1].clone(), table)];
+    for align in [false, true] {
+        let (block, id) = formula_block(align);
+        blocks.push((block.into(), id));
+    }
+    for (block, block_id) in blocks {
         let mut document = document.clone();
         document.body[1] = block;
         for (delta, start, target, side, target_offset) in [
@@ -1004,18 +982,18 @@ fn shift_vertical_crosses_each_adjacent_atomic_block_in_one_key()
     Ok(())
 }
 
-#[cfg_attr(miri, ignore = "Miri 不支持文档视图初始化调用的系统字体 FFI")]
 #[test]
 fn shift_vertical_from_line_start_selects_text_before_the_atomic_block()
 -> Result<(), Box<dyn std::error::Error>> {
     use caret_engine::{Direction, DocumentRangeEndpoint};
 
     let (document, before, after, table, _) = table_between_paragraphs();
-    for (block, block_id) in [
-        (document.body[1].clone(), table),
-        formula_block(false),
-        formula_block(true),
-    ] {
+    let mut blocks = vec![(document.body[1].clone(), table)];
+    for align in [false, true] {
+        let (block, id) = formula_block(align);
+        blocks.push((block.into(), id));
+    }
+    for (block, block_id) in blocks {
         let mut document = document.clone();
         document.body[1] = block;
         let mut runtime = DocumentViewRuntime::new(document.clone())?;
@@ -1060,7 +1038,6 @@ fn shift_vertical_from_line_start_selects_text_before_the_atomic_block()
     Ok(())
 }
 
-#[cfg_attr(miri, ignore = "Miri 不支持文档视图初始化调用的系统字体 FFI")]
 #[test]
 fn vertical_arrows_keep_adjacent_tables_atomic_in_both_directions()
 -> Result<(), Box<dyn std::error::Error>> {
@@ -1128,7 +1105,6 @@ fn vertical_arrows_keep_adjacent_tables_atomic_in_both_directions()
     Ok(())
 }
 
-#[cfg_attr(miri, ignore = "Miri 不支持文档视图初始化调用的系统字体 FFI")]
 #[test]
 fn vertical_arrows_reach_the_table_entry_of_an_adjacent_environment()
 -> Result<(), Box<dyn std::error::Error>> {
@@ -1150,7 +1126,7 @@ fn vertical_arrows_reach_the_table_entry_of_an_adjacent_environment()
         container.title = None;
         container.children = vec![document.body[index].clone()];
         let environment_id = container.id.clone();
-        document.body[index] = Block::Environment(container);
+        document.body[index] = Block::Environment(container).into();
 
         for extend in [false, true] {
             let mut runtime = DocumentViewRuntime::new(document.clone())?;
@@ -1206,14 +1182,13 @@ fn vertical_arrows_reach_the_table_entry_of_an_adjacent_environment()
     Ok(())
 }
 
-#[cfg_attr(miri, ignore = "Miri 不支持文档视图初始化调用的系统字体 FFI")]
 #[test]
 fn shift_vertical_reaches_the_table_after_the_last_visual_line()
 -> Result<(), Box<dyn std::error::Error>> {
     use caret_engine::{Direction, DocumentRangeEndpoint};
 
     let (mut document, before, _, table, _) = table_between_paragraphs();
-    let Block::Paragraph(paragraph) = &mut document.body[0] else {
+    let Block::Paragraph(paragraph) = std::sync::Arc::make_mut(&mut document.body[0]) else {
         unreachable!()
     };
     paragraph
@@ -1257,7 +1232,6 @@ fn shift_vertical_reaches_the_table_after_the_last_visual_line()
     Ok(())
 }
 
-#[cfg_attr(miri, ignore = "Miri 不支持文档视图初始化调用的系统字体 FFI")]
 #[test]
 fn vertical_navigation_visits_each_neighboring_display_row_and_section_title()
 -> Result<(), Box<dyn std::error::Error>> {
@@ -1268,7 +1242,12 @@ fn vertical_navigation_visits_each_neighboring_display_row_and_section_title()
     let environment = section("title", "body");
     let (environment_id, title, body_id) = section_environment_ids(&environment);
     let mut document = Document::blank();
-    document.body = vec![Block::Paragraph(before), first, second, environment];
+    document.body = vec![
+        Block::Paragraph(before).into(),
+        first.into(),
+        second.into(),
+        environment.into(),
+    ];
     let mut runtime = DocumentViewRuntime::new(document)?;
     set_body_caret(&mut runtime, before_id, 0)?;
     for block_id in [&first_id, &second_id] {
@@ -1298,7 +1277,6 @@ fn vertical_navigation_visits_each_neighboring_display_row_and_section_title()
     Ok(())
 }
 
-#[cfg_attr(miri, ignore = "Miri 不支持文档视图初始化调用的系统字体 FFI")]
 #[test]
 fn vertical_navigation_does_not_enter_adjacent_inline_math()
 -> Result<(), Box<dyn std::error::Error>> {
@@ -1308,11 +1286,10 @@ fn vertical_navigation_does_not_enter_adjacent_inline_math()
         .push(ParagraphContent::Math(caret_doc::InlineMath {
             id: NodeId::generate(),
             math_tree: inline_math_tree(),
-            extra: BTreeMap::new(),
         }));
     let paragraph_id = paragraph.id.clone();
     let mut document = Document::blank();
-    document.body = vec![Block::Paragraph(paragraph)];
+    document.body = vec![Block::Paragraph(paragraph).into()];
 
     for (offset, line_delta) in [(1 + '\u{fffc}'.len_utf8(), -1), (1, 1)] {
         let mut runtime = DocumentViewRuntime::new(document.clone())?;
@@ -1323,7 +1300,6 @@ fn vertical_navigation_does_not_enter_adjacent_inline_math()
     Ok(())
 }
 
-#[cfg_attr(miri, ignore = "Miri 不支持文档视图初始化调用的系统字体 FFI")]
 #[test]
 fn horizontal_navigation_enters_inline_math_in_section_title_from_both_sides()
 -> Result<(), Box<dyn std::error::Error>> {
@@ -1342,7 +1318,6 @@ fn horizontal_navigation_enters_inline_math_in_section_title_from_both_sides()
             .push(ParagraphContent::Math(caret_doc::InlineMath {
                 id: math_id.clone(),
                 math_tree: inline_math_tree(),
-                extra: BTreeMap::new(),
             }));
         let mut document = Document::blank();
         let environment_id = environment.id.clone();
@@ -1352,7 +1327,7 @@ fn horizontal_navigation_enters_inline_math_in_section_title_from_both_sides()
             .unwrap_or_else(|| panic!("section title should exist"))
             .id
             .clone();
-        document.body.push(Block::Environment(environment));
+        document.body.push(Block::Environment(environment).into());
         let mut runtime = DocumentViewRuntime::new(document)?;
         let offset = if forward {
             "title".len()
@@ -1386,7 +1361,6 @@ fn horizontal_navigation_enters_inline_math_in_section_title_from_both_sides()
     Ok(())
 }
 
-#[cfg_attr(miri, ignore = "Miri 不支持文档视图初始化调用的系统字体 FFI")]
 #[test]
 fn visual_line_edge_navigation_does_not_enter_inline_math_it_skips()
 -> Result<(), Box<dyn std::error::Error>> {
@@ -1396,10 +1370,11 @@ fn visual_line_edge_navigation_does_not_enter_inline_math_it_skips()
         .push(ParagraphContent::Math(caret_doc::InlineMath {
             id: NodeId::generate(),
             math_tree: inline_math_tree(),
-            extra: BTreeMap::new(),
         }));
     let mut document = Document::blank();
-    document.body.push(Block::Paragraph(paragraph.clone()));
+    document
+        .body
+        .push(Block::Paragraph(paragraph.clone()).into());
     let mut runtime = DocumentViewRuntime::new(document)?;
     set_body_caret(&mut runtime, paragraph.id, 0)?;
 
@@ -1413,7 +1388,6 @@ fn visual_line_edge_navigation_does_not_enter_inline_math_it_skips()
     Ok(())
 }
 
-#[cfg_attr(miri, ignore = "Miri 不支持文档视图初始化调用的系统字体 FFI")]
 #[test]
 fn invalid_horizontal_candidate_does_not_enter_adjacent_display_math()
 -> Result<(), Box<dyn std::error::Error>> {
@@ -1423,7 +1397,11 @@ fn invalid_horizontal_candidate_does_not_enter_adjacent_display_math()
     let after_id = after.id.clone();
     let (formula, _) = formula_block(false);
     let mut document = Document::blank();
-    document.body = vec![Block::Paragraph(before), formula, Block::Paragraph(after)];
+    document.body = vec![
+        Block::Paragraph(before).into(),
+        formula.into(),
+        Block::Paragraph(after).into(),
+    ];
     let mut runtime = DocumentViewRuntime::new(document)?;
     set_body_caret(&mut runtime, before_id, "before".len())?;
     let document_before = runtime.session.document().clone();
@@ -1457,7 +1435,6 @@ fn invalid_horizontal_candidate_does_not_enter_adjacent_display_math()
     Ok(())
 }
 
-#[cfg_attr(miri, ignore = "Miri 不支持文档视图初始化调用的系统字体 FFI")]
 #[test]
 fn horizontal_navigation_rejects_interior_candidate_across_display_math()
 -> Result<(), Box<dyn std::error::Error>> {
@@ -1467,7 +1444,11 @@ fn horizontal_navigation_rejects_interior_candidate_across_display_math()
     let after_id = after.id.clone();
     let (formula, _) = formula_block(false);
     let mut document = Document::blank();
-    document.body = vec![Block::Paragraph(before), formula, Block::Paragraph(after)];
+    document.body = vec![
+        Block::Paragraph(before).into(),
+        formula.into(),
+        Block::Paragraph(after).into(),
+    ];
     let mut runtime = DocumentViewRuntime::new(document)?;
     set_body_caret(&mut runtime, before_id, 2)?;
     let document_before = runtime.session.document().clone();
@@ -1499,7 +1480,6 @@ fn horizontal_navigation_rejects_interior_candidate_across_display_math()
     Ok(())
 }
 
-#[cfg_attr(miri, ignore = "Miri 不支持文档视图初始化调用的系统字体 FFI")]
 #[test]
 fn horizontal_navigation_enters_display_math_at_document_edges()
 -> Result<(), Box<dyn std::error::Error>> {
@@ -1513,10 +1493,10 @@ fn horizontal_navigation_enters_display_math_at_document_edges()
             let after_id = after.id.clone();
             let (formula, formula_id) = formula_block(align);
             let (paragraph, offset) = if forward {
-                document.body = vec![Block::Paragraph(before), formula];
+                document.body = vec![Block::Paragraph(before).into(), formula.into()];
                 (before_id, "before".len())
             } else {
-                document.body = vec![formula, Block::Paragraph(after)];
+                document.body = vec![formula.into(), Block::Paragraph(after).into()];
                 (after_id, 0)
             };
             let mut runtime = DocumentViewRuntime::new(document)?;
@@ -1550,7 +1530,6 @@ fn horizontal_navigation_enters_display_math_at_document_edges()
     Ok(())
 }
 
-#[cfg_attr(miri, ignore = "Miri 不支持文档视图初始化调用的系统字体 FFI")]
 #[test]
 fn display_math_has_a_shared_outer_stop_for_reentry_and_text_materialization()
 -> Result<(), Box<dyn std::error::Error>> {
@@ -1560,7 +1539,11 @@ fn display_math_has_a_shared_outer_stop_for_reentry_and_text_materialization()
         let before_id = before.id.clone();
         let after = paragraph_with_text("after");
         let (formula, formula_id) = formula_block(align);
-        document.body = vec![Block::Paragraph(before), formula, Block::Paragraph(after)];
+        document.body = vec![
+            Block::Paragraph(before).into(),
+            formula.into(),
+            Block::Paragraph(after).into(),
+        ];
 
         let mut runtime = DocumentViewRuntime::new(document)?;
         set_body_caret(&mut runtime, before_id, "before".len())?;
@@ -1588,7 +1571,11 @@ fn display_math_has_a_shared_outer_stop_for_reentry_and_text_materialization()
         let after = paragraph_with_text("after");
         let after_id = after.id.clone();
         let (formula, pass_formula_id) = formula_block(align);
-        pass_document.body = vec![Block::Paragraph(before), formula, Block::Paragraph(after)];
+        pass_document.body = vec![
+            Block::Paragraph(before).into(),
+            formula.into(),
+            Block::Paragraph(after).into(),
+        ];
         let mut pass_runtime = DocumentViewRuntime::new(pass_document)?;
         set_body_caret(&mut pass_runtime, before_id, "before".len())?;
         pass_runtime.move_visual_caret_json(true, false)?;
@@ -1610,7 +1597,11 @@ fn display_math_has_a_shared_outer_stop_for_reentry_and_text_materialization()
         let before_id = before.id.clone();
         let after = paragraph_with_text("after");
         let (formula, typing_formula_id) = formula_block(align);
-        typing_document.body = vec![Block::Paragraph(before), formula, Block::Paragraph(after)];
+        typing_document.body = vec![
+            Block::Paragraph(before).into(),
+            formula.into(),
+            Block::Paragraph(after).into(),
+        ];
         let mut typing_runtime = DocumentViewRuntime::new(typing_document)?;
         set_body_caret(&mut typing_runtime, before_id, "before".len())?;
         typing_runtime.move_visual_caret_json(true, false)?;
@@ -1634,7 +1625,6 @@ fn display_math_has_a_shared_outer_stop_for_reentry_and_text_materialization()
     Ok(())
 }
 
-#[cfg_attr(miri, ignore = "Miri 不支持文档视图初始化调用的系统字体 FFI")]
 #[test]
 fn backspace_at_empty_line_after_equation_removes_line_and_enters_formula()
 -> Result<(), Box<dyn std::error::Error>> {
@@ -1645,10 +1635,10 @@ fn backspace_at_empty_line_after_equation_removes_line_and_enters_formula()
     let after = paragraph_with_text("after");
     let mut document = Document::blank();
     document.body = vec![
-        Block::Paragraph(before),
-        formula,
-        Block::Paragraph(empty_line),
-        Block::Paragraph(after),
+        Block::Paragraph(before).into(),
+        formula.into(),
+        Block::Paragraph(empty_line).into(),
+        Block::Paragraph(after).into(),
     ];
     let before = document.clone();
     let mut runtime = DocumentViewRuntime::new(document)?;
@@ -1679,7 +1669,6 @@ fn backspace_at_empty_line_after_equation_removes_line_and_enters_formula()
     Ok(())
 }
 
-#[cfg_attr(miri, ignore = "Miri 不支持文档视图初始化调用的系统字体 FFI")]
 #[test]
 fn backspace_after_consecutive_math_blocks_enters_the_last_block()
 -> Result<(), Box<dyn std::error::Error>> {
@@ -1691,11 +1680,11 @@ fn backspace_after_consecutive_math_blocks_enters_the_last_block()
     let after = paragraph_with_text("after");
     let mut document = Document::blank();
     document.body = vec![
-        Block::Paragraph(before),
-        equation,
-        align,
-        Block::Paragraph(empty_line),
-        Block::Paragraph(after),
+        Block::Paragraph(before).into(),
+        equation.into(),
+        align.into(),
+        Block::Paragraph(empty_line).into(),
+        Block::Paragraph(after).into(),
     ];
     let mut runtime = DocumentViewRuntime::new(document)?;
     set_body_caret(&mut runtime, empty_line_id, 0)?;
@@ -1722,7 +1711,6 @@ fn backspace_after_consecutive_math_blocks_enters_the_last_block()
     Ok(())
 }
 
-#[cfg_attr(miri, ignore = "Miri 不支持文档视图初始化调用的系统字体 FFI")]
 #[test]
 fn backspace_after_nested_math_uses_a_surviving_body_anchor()
 -> Result<(), Box<dyn std::error::Error>> {
@@ -1736,29 +1724,34 @@ fn backspace_after_nested_math_uses_a_surviving_body_anchor()
         definition_id: None,
         props: BTreeMap::new(),
         title: Some(paragraph_with_text("title")),
-        children: vec![formula, Block::Paragraph(empty_line)],
+        children: vec![formula.into(), Block::Paragraph(empty_line).into()],
         alignment: None,
-        extra: BTreeMap::new(),
     };
     let mut document = Document::blank();
-    document.body = vec![Block::Paragraph(outside), Block::Environment(section)];
+    document.body = vec![
+        Block::Paragraph(outside).into(),
+        Block::Environment(section).into(),
+    ];
     let mut runtime = DocumentViewRuntime::new(document)?;
     set_body_caret(&mut runtime, empty_line_id.clone(), 0)?;
 
     runtime.delete_backward_json()?;
 
-    let Block::Environment(section) = &runtime.document().body[1] else {
+    let Block::Environment(section) = &*runtime.document().body[1] else {
         panic!("document should retain the Section")
     };
     assert_eq!(section.children.len(), 1);
-    assert!(matches!(section.children.first(), Some(Block::Equation(_))));
+    assert!(matches!(
+        section.children.first().map(std::sync::Arc::as_ref),
+        Some(Block::Equation(_))
+    ));
     assert!(matches!(
         runtime.session.math_edit().map(|edit| &edit.target),
         Some(caret_engine::MathEditTarget::Block { block_id, .. }) if block_id == &formula_id
     ));
 
     runtime.undo_json()?;
-    let Block::Environment(section) = &runtime.document().body[1] else {
+    let Block::Environment(section) = &*runtime.document().body[1] else {
         panic!("undo should restore the Section")
     };
     assert_eq!(section.children.len(), 2);
@@ -1767,7 +1760,7 @@ fn backspace_after_nested_math_uses_a_surviving_body_anchor()
         empty_line_id
     );
     runtime.redo_json()?;
-    let Block::Environment(section) = &runtime.document().body[1] else {
+    let Block::Environment(section) = &*runtime.document().body[1] else {
         panic!("redo should retain the Section")
     };
     assert_eq!(section.children.len(), 1);
@@ -1775,7 +1768,6 @@ fn backspace_after_nested_math_uses_a_surviving_body_anchor()
     Ok(())
 }
 
-#[cfg_attr(miri, ignore = "Miri 不支持文档视图初始化调用的系统字体 FFI")]
 #[test]
 fn backspace_at_a_virtual_math_boundary_does_not_delete_the_adjacent_paragraph()
 -> Result<(), Box<dyn std::error::Error>> {
@@ -1786,10 +1778,10 @@ fn backspace_at_a_virtual_math_boundary_does_not_delete_the_adjacent_paragraph()
     let after = paragraph_with_text("after");
     let mut document = Document::blank();
     document.body = vec![
-        Block::Paragraph(before),
-        formula,
-        Block::Paragraph(empty_line),
-        Block::Paragraph(after),
+        Block::Paragraph(before).into(),
+        formula.into(),
+        Block::Paragraph(empty_line).into(),
+        Block::Paragraph(after).into(),
     ];
     let mut runtime = DocumentViewRuntime::new(document)?;
     set_body_caret(&mut runtime, before_id.clone(), "before".len())?;
@@ -1817,7 +1809,6 @@ fn backspace_at_a_virtual_math_boundary_does_not_delete_the_adjacent_paragraph()
     Ok(())
 }
 
-#[cfg_attr(miri, ignore = "Miri 不支持文档视图初始化调用的系统字体 FFI")]
 #[test]
 fn math_tree_vertical_navigation_moves_between_fraction_operands()
 -> Result<(), Box<dyn std::error::Error>> {
@@ -1923,7 +1914,6 @@ fn math_tree_vertical_navigation_moves_between_fraction_operands()
     Ok(())
 }
 
-#[cfg_attr(miri, ignore = "Miri 不支持文档视图初始化调用的系统字体 FFI")]
 #[test]
 fn subsup_pointer_focus_routes_backspace_and_mod_backspace_by_operand_path()
 -> Result<(), Box<dyn std::error::Error>> {
@@ -1983,7 +1973,7 @@ fn subsup_pointer_focus_routes_backspace_and_mod_backspace_by_operand_path()
         .ok_or_else(|| std::io::Error::other("Backspace left MathTree focus"))?;
     assert_eq!(after_script_backspace.path, superscript_path);
     assert_eq!(after_script_backspace.offset, 0);
-    let Block::Paragraph(paragraph) = &runtime.session.document().body[0] else {
+    let Block::Paragraph(paragraph) = &*runtime.session.document().body[0] else {
         return Err("inline math paragraph disappeared after script Backspace".into());
     };
     let ParagraphContent::Math(math) = &paragraph.inlines[0] else {
@@ -2006,7 +1996,7 @@ fn subsup_pointer_focus_routes_backspace_and_mod_backspace_by_operand_path()
             })
     );
     runtime.handle_editor_key_json("backspace")?;
-    let Block::Paragraph(paragraph) = &runtime.session.document().body[0] else {
+    let Block::Paragraph(paragraph) = &*runtime.session.document().body[0] else {
         return Err("inline math paragraph disappeared after Backspace".into());
     };
     let ParagraphContent::Math(math) = &paragraph.inlines[0] else {
@@ -2108,7 +2098,7 @@ fn subsup_pointer_focus_routes_backspace_and_mod_backspace_by_operand_path()
         .session
         .focus_math_structure_hit(&root_hit, runtime.layout.font_generation())?;
     runtime.handle_editor_key_json("backspace")?;
-    let Block::Paragraph(paragraph) = &runtime.session.document().body[0] else {
+    let Block::Paragraph(paragraph) = &*runtime.session.document().body[0] else {
         return Err("inline math paragraph disappeared after root-end Backspace".into());
     };
     let ParagraphContent::Math(math) = &paragraph.inlines[0] else {
@@ -2123,7 +2113,6 @@ fn subsup_pointer_focus_routes_backspace_and_mod_backspace_by_operand_path()
     Ok(())
 }
 
-#[cfg_attr(miri, ignore = "Miri 不支持文档视图初始化调用的系统字体 FFI")]
 #[test]
 fn subsup_base_start_pointer_focus_supports_mod_backspace() -> Result<(), Box<dyn std::error::Error>>
 {
@@ -2176,7 +2165,6 @@ fn subsup_base_start_pointer_focus_supports_mod_backspace() -> Result<(), Box<dy
     Ok(())
 }
 
-#[cfg_attr(miri, ignore = "Miri 不支持文档视图初始化调用的系统字体 FFI")]
 #[test]
 fn inserting_before_superscript_base_then_mod_backspace_succeeds()
 -> Result<(), Box<dyn std::error::Error>> {
@@ -2233,12 +2221,11 @@ fn inserting_before_superscript_base_then_mod_backspace_succeeds()
     Ok(())
 }
 
-#[cfg_attr(miri, ignore = "Miri 不支持文档视图初始化调用的系统字体 FFI")]
 #[test]
 fn typing_at_empty_superscript_base_fills_its_placeholder() -> Result<(), Box<dyn std::error::Error>>
 {
     let (mut document, paragraph_id, math_id) = inline_superscript_document();
-    let Block::Paragraph(paragraph) = &mut document.body[0] else {
+    let Block::Paragraph(paragraph) = std::sync::Arc::make_mut(&mut document.body[0]) else {
         return Err("expected paragraph".into());
     };
     let ParagraphContent::Math(math) = &mut paragraph.inlines[0] else {
@@ -2287,7 +2274,7 @@ fn typing_at_empty_superscript_base_fills_its_placeholder() -> Result<(), Box<dy
         .ok_or_else(|| std::io::Error::other("placeholder replacement left MathTree focus"))?;
     assert_eq!(after_insert.path, position.path);
     assert_eq!(after_insert.offset, 1);
-    let Block::Paragraph(paragraph) = &runtime.session.document().body[0] else {
+    let Block::Paragraph(paragraph) = &*runtime.session.document().body[0] else {
         return Err("paragraph disappeared after placeholder replacement".into());
     };
     let ParagraphContent::Math(math) = &paragraph.inlines[0] else {
@@ -2304,7 +2291,6 @@ fn typing_at_empty_superscript_base_fills_its_placeholder() -> Result<(), Box<dy
     Ok(())
 }
 
-#[cfg_attr(miri, ignore = "Miri 不支持文档视图初始化调用的系统字体 FFI")]
 #[test]
 fn math_tree_vertical_navigation_enters_textflow_in_an_operand()
 -> Result<(), Box<dyn std::error::Error>> {
@@ -2312,7 +2298,8 @@ fn math_tree_vertical_navigation_enters_textflow_in_an_operand()
     let Some(Block::Equation(equation)) = document
         .body
         .iter_mut()
-        .find(|block| matches!(block, Block::Equation(_)))
+        .find(|block| matches!(&***block, Block::Equation(_)))
+        .map(std::sync::Arc::make_mut)
     else {
         return Err("fraction fixture is not an equation".into());
     };
@@ -2361,7 +2348,6 @@ fn math_tree_vertical_navigation_enters_textflow_in_an_operand()
     Ok(())
 }
 
-#[cfg_attr(miri, ignore = "Miri 不支持文档视图初始化调用的系统字体 FFI")]
 #[test]
 fn math_tree_vertical_navigation_keeps_empty_fraction_operand_insertable()
 -> Result<(), Box<dyn std::error::Error>> {
@@ -2369,7 +2355,8 @@ fn math_tree_vertical_navigation_keeps_empty_fraction_operand_insertable()
     let Some(Block::Equation(equation)) = document
         .body
         .iter_mut()
-        .find(|block| matches!(block, Block::Equation(_)))
+        .find(|block| matches!(&***block, Block::Equation(_)))
+        .map(std::sync::Arc::make_mut)
     else {
         return Err("fraction fixture is not an equation".into());
     };
@@ -2462,7 +2449,8 @@ fn math_tree_vertical_navigation_keeps_empty_fraction_operand_insertable()
         .document()
         .body
         .iter()
-        .find(|block| matches!(block, Block::Equation(_)))
+        .find(|block| matches!(&***block, Block::Equation(_)))
+        .map(std::sync::Arc::as_ref)
     else {
         return Err("fraction disappeared after inserting into denominator".into());
     };
@@ -2482,7 +2470,6 @@ fn math_tree_vertical_navigation_keeps_empty_fraction_operand_insertable()
     Ok(())
 }
 
-#[cfg_attr(miri, ignore = "Miri 不支持文档视图初始化调用的系统字体 FFI")]
 #[test]
 fn math_tree_focus_after_required_placeholder_is_normalized_before_typing()
 -> Result<(), Box<dyn std::error::Error>> {
@@ -2490,7 +2477,8 @@ fn math_tree_focus_after_required_placeholder_is_normalized_before_typing()
     let Some(Block::Equation(equation)) = document
         .body
         .iter_mut()
-        .find(|block| matches!(block, Block::Equation(_)))
+        .find(|block| matches!(&***block, Block::Equation(_)))
+        .map(std::sync::Arc::make_mut)
     else {
         return Err("fraction fixture is not an equation".into());
     };
@@ -2573,7 +2561,8 @@ fn math_tree_focus_after_required_placeholder_is_normalized_before_typing()
         .document()
         .body
         .iter()
-        .find(|block| matches!(block, Block::Equation(_)))
+        .find(|block| matches!(&***block, Block::Equation(_)))
+        .map(std::sync::Arc::as_ref)
     else {
         return Err("fraction disappeared after typing".into());
     };
@@ -2600,7 +2589,6 @@ fn math_tree_focus_after_required_placeholder_is_normalized_before_typing()
     Ok(())
 }
 
-#[cfg_attr(miri, ignore = "Miri 不支持文档视图初始化调用的系统字体 FFI")]
 #[test]
 fn math_tree_focus_normalizes_a_stale_hit_after_required_placeholder()
 -> Result<(), Box<dyn std::error::Error>> {
@@ -2608,7 +2596,8 @@ fn math_tree_focus_normalizes_a_stale_hit_after_required_placeholder()
     let Some(Block::Equation(equation)) = document
         .body
         .iter_mut()
-        .find(|block| matches!(block, Block::Equation(_)))
+        .find(|block| matches!(&***block, Block::Equation(_)))
+        .map(std::sync::Arc::make_mut)
     else {
         return Err("fraction fixture is not an equation".into());
     };
@@ -2666,12 +2655,12 @@ fn math_tree_focus_normalizes_a_stale_hit_after_required_placeholder()
     );
 
     runtime.insert_text_json("x".to_owned())?;
-    let Block::Equation(equation) = runtime
+    let Block::Equation(equation) = &**runtime
         .session
         .document()
         .body
         .iter()
-        .find(|block| matches!(block, Block::Equation(_)))
+        .find(|block| matches!(&***block, Block::Equation(_)))
         .ok_or_else(|| std::io::Error::other("fraction disappeared after typing"))?
     else {
         return Err("fraction disappeared after typing".into());
@@ -2704,7 +2693,6 @@ fn math_tree_focus_normalizes_a_stale_hit_after_required_placeholder()
     Ok(())
 }
 
-#[cfg_attr(miri, ignore = "Miri 不支持文档视图初始化调用的系统字体 FFI")]
 #[test]
 fn math_tree_vertical_navigation_escapes_nested_fraction_to_outer_sibling()
 -> Result<(), Box<dyn std::error::Error>> {
@@ -2712,7 +2700,8 @@ fn math_tree_vertical_navigation_escapes_nested_fraction_to_outer_sibling()
     let Some(Block::Equation(equation)) = document
         .body
         .iter_mut()
-        .find(|block| matches!(block, Block::Equation(_)))
+        .find(|block| matches!(&***block, Block::Equation(_)))
+        .map(std::sync::Arc::make_mut)
     else {
         return Err("fraction fixture is not an equation".into());
     };
@@ -2726,7 +2715,6 @@ fn math_tree_vertical_navigation_escapes_nested_fraction_to_outer_sibling()
         text: None,
         attributes: BTreeMap::from([("style".to_owned(), "frac".to_owned())]),
         children: vec![symbol_flow("a"), symbol_flow("b")],
-        extra: BTreeMap::new(),
     };
     outer_fraction.children[0].content = vec![caret_doc::MathContent::Math(inner_fraction)];
 
@@ -2782,12 +2770,15 @@ fn math_tree_vertical_navigation_escapes_nested_fraction_to_outer_sibling()
     Ok(())
 }
 
-#[cfg_attr(miri, ignore = "Miri 不支持文档视图初始化调用的系统字体 FFI")]
 #[test]
 fn undo_restores_anchor_visual_side_at_a_soft_wrap_boundary()
 -> Result<(), Box<dyn std::error::Error>> {
-    let mut runtime = DocumentViewRuntime::new_blank()?;
-    let original_text = "The quick brown fox jumps over the lazy dog. ".repeat(6);
+    let mut document = Document::blank();
+    let mut geometry = document.page_sections[0].geometry()?;
+    geometry.margins.right = geometry.page_size_pt().0 - geometry.margins.left - 105.0;
+    document.page_sections[0].set_geometry(geometry)?;
+    let mut runtime = DocumentViewRuntime::new(document)?;
+    let original_text = "The quick brown fox jumps over the lazy dog. ".to_owned();
     runtime.insert_text_json(original_text.clone())?;
     let paragraph_id = runtime.session.selection().focus.paragraph_id.to_string();
     let hit_map: Value = serde_json::from_str(&runtime.drag_hit_map_json(0)?)?;
@@ -2856,7 +2847,6 @@ fn undo_restores_anchor_visual_side_at_a_soft_wrap_boundary()
     Ok(())
 }
 
-#[cfg_attr(miri, ignore = "Miri 不支持文档视图初始化调用的系统字体 FFI")]
 #[test]
 fn math_textflow_vertical_navigation_enters_a_math_tree_operand()
 -> Result<(), Box<dyn std::error::Error>> {
@@ -2864,7 +2854,8 @@ fn math_textflow_vertical_navigation_enters_a_math_tree_operand()
     let Some(Block::Equation(equation)) = document
         .body
         .iter_mut()
-        .find(|block| matches!(block, Block::Equation(_)))
+        .find(|block| matches!(&***block, Block::Equation(_)))
+        .map(std::sync::Arc::make_mut)
     else {
         return Err("fraction fixture is not an equation".into());
     };
@@ -2930,7 +2921,6 @@ fn math_textflow_vertical_navigation_enters_a_math_tree_operand()
     Ok(())
 }
 
-#[cfg_attr(miri, ignore = "Miri 不支持文档视图初始化调用的系统字体 FFI")]
 #[test]
 fn math_textflow_vertical_navigation_enters_next_align_row_tree_slot()
 -> Result<(), Box<dyn std::error::Error>> {
@@ -2940,23 +2930,19 @@ fn math_textflow_vertical_navigation_enters_next_align_row_tree_slot()
             caret_doc::MathAlignRow {
                 id: NodeId::generate(),
                 cells: vec![align_text_tree("ab")],
-                extra: BTreeMap::new(),
             },
             caret_doc::MathAlignRow {
                 id: NodeId::generate(),
                 cells: vec![caret_doc::MathTree {
                     schema_version: caret_doc::MATH_TREE_SCHEMA_VERSION,
                     root: placeholder_flow(),
-                    extra: BTreeMap::new(),
                 }],
-                extra: BTreeMap::new(),
             },
         ],
-        extra: BTreeMap::new(),
     };
     let expected_row = align.rows[1].id.clone();
     let mut document = Document::blank();
-    document.body.push(Block::Align(align.clone()));
+    document.body.push(Block::Align(align.clone()).into());
     let mut runtime = DocumentViewRuntime::new(document)?;
     runtime.layout_snapshot_json()?;
     let target = caret_engine::MathEditTarget::Block {
@@ -2997,7 +2983,6 @@ fn math_textflow_vertical_navigation_enters_next_align_row_tree_slot()
     Ok(())
 }
 
-#[cfg_attr(miri, ignore = "Miri 不支持文档视图初始化调用的系统字体 FFI")]
 #[test]
 fn unsupported_line_edge_navigation_preserves_formula_focus()
 -> Result<(), Box<dyn std::error::Error>> {
@@ -3125,7 +3110,6 @@ fn assert_align_caret_is_nearest_to_x(
     Ok(())
 }
 
-#[cfg_attr(miri, ignore = "Miri 不支持文档视图初始化调用的系统字体 FFI")]
 #[test]
 fn drag_hit_map_keeps_soft_break_carets_but_omits_its_highlight_geometry()
 -> Result<(), Box<dyn std::error::Error>> {
@@ -3167,7 +3151,6 @@ fn drag_hit_map_keeps_soft_break_carets_but_omits_its_highlight_geometry()
     Ok(())
 }
 
-#[cfg_attr(miri, ignore = "Miri 不支持文档视图初始化调用的系统字体 FFI")]
 #[test]
 fn visual_navigation_keeps_selection_and_vertical_line_target()
 -> Result<(), Box<dyn std::error::Error>> {
@@ -3217,7 +3200,6 @@ fn visual_navigation_keeps_selection_and_vertical_line_target()
     Ok(())
 }
 
-#[cfg_attr(miri, ignore = "Miri 不支持文档视图初始化调用的系统字体 FFI")]
 #[test]
 fn visual_navigation_crosses_paragraph_boundaries() -> Result<(), Box<dyn std::error::Error>> {
     let mut runtime = DocumentViewRuntime::new_blank()?;
@@ -3271,19 +3253,18 @@ fn visual_navigation_crosses_paragraph_boundaries() -> Result<(), Box<dyn std::e
     Ok(())
 }
 
-#[cfg_attr(miri, ignore = "Miri 不支持文档视图初始化调用的系统字体 FFI")]
 #[test]
 fn align_vertical_navigation_moves_between_row_and_neighboring_paragraph_edges()
 -> Result<(), Box<dyn std::error::Error>> {
     let mut document = align_document(&["first", "second"]);
     document.body.remove(0);
-    let align_id = match &document.body[0] {
+    let align_id = match &*document.body[0] {
         Block::Align(align) => align.id.clone(),
         _ => unreachable!(),
     };
     let before = paragraph_with_text("before");
     let before_id = before.id.clone();
-    document.body.insert(0, Block::Paragraph(before));
+    document.body.insert(0, Block::Paragraph(before).into());
     let mut runtime = DocumentViewRuntime::new(document)?;
     place_caret_in_align_cell(&mut runtime, 1, 0, 3)?;
     let target_x = align_caret_x(&mut runtime)?;
@@ -3295,7 +3276,6 @@ fn align_vertical_navigation_moves_between_row_and_neighboring_paragraph_edges()
         .math_text_input_context()
         .ok_or_else(|| std::io::Error::other("Up left Align text focus"))?;
     assert_eq!(context.focus.path.align_cell(), Some((0, 0)));
-    assert_eq!(context.focus.offset, 0);
     assert_align_caret_is_nearest_to_x(&mut runtime, target_x)?;
     assert!(context.surrounding_text.contains("first"));
 
@@ -3330,7 +3310,6 @@ fn align_vertical_navigation_moves_between_row_and_neighboring_paragraph_edges()
     Ok(())
 }
 
-#[cfg_attr(miri, ignore = "Miri 不支持文档视图初始化调用的系统字体 FFI")]
 #[test]
 fn align_vertical_navigation_preserves_target_x_across_short_rows()
 -> Result<(), Box<dyn std::error::Error>> {
@@ -3375,7 +3354,6 @@ fn align_vertical_navigation_preserves_target_x_across_short_rows()
     Ok(())
 }
 
-#[cfg_attr(miri, ignore = "Miri 不支持文档视图初始化调用的系统字体 FFI")]
 #[test]
 fn align_vertical_navigation_enters_an_empty_cell_and_recovers_text_focus()
 -> Result<(), Box<dyn std::error::Error>> {
@@ -3409,7 +3387,6 @@ fn align_vertical_navigation_enters_an_empty_cell_and_recovers_text_focus()
     Ok(())
 }
 
-#[cfg_attr(miri, ignore = "Miri 不支持文档视图初始化调用的系统字体 FFI")]
 #[test]
 fn shift_down_at_an_align_text_island_boundary_keeps_selection_stable()
 -> Result<(), Box<dyn std::error::Error>> {
@@ -3442,7 +3419,6 @@ fn shift_down_at_an_align_text_island_boundary_keeps_selection_stable()
     Ok(())
 }
 
-#[cfg_attr(miri, ignore = "Miri 不支持文档视图初始化调用的系统字体 FFI")]
 #[test]
 fn shift_navigation_selects_an_environment_across_its_title_story_boundary()
 -> Result<(), Box<dyn std::error::Error>> {
@@ -3460,7 +3436,7 @@ fn shift_navigation_selects_an_environment_across_its_title_story_boundary()
         _ => unreachable!(),
     };
     let mut document = Document::blank();
-    document.body = vec![section_block];
+    document.body = vec![section_block.into()];
     let mut runtime = DocumentViewRuntime::new(document)?;
     let title_end = serde_json::json!({
         "paragraphId": title_id.to_string(),
@@ -3495,7 +3471,7 @@ fn shift_navigation_selects_an_environment_across_its_title_story_boundary()
     let (environment_id, body_id) = match &section_block {
         Block::Environment(environment) => (
             environment.id.clone(),
-            match &environment.children[0] {
+            match &*environment.children[0] {
                 Block::Paragraph(paragraph) => paragraph.id.clone(),
                 _ => return Err("Section body should begin with a paragraph".into()),
             },
@@ -3504,8 +3480,8 @@ fn shift_navigation_selects_an_environment_across_its_title_story_boundary()
     };
     let mut document = Document::blank();
     document.body = vec![
-        section_block,
-        Block::Paragraph(paragraph_with_text("after")),
+        section_block.into(),
+        Block::Paragraph(paragraph_with_text("after")).into(),
     ];
     let mut runtime = DocumentViewRuntime::new(document)?;
     let body_end = serde_json::json!({
@@ -3531,7 +3507,6 @@ fn shift_navigation_selects_an_environment_across_its_title_story_boundary()
     Ok(())
 }
 
-#[cfg_attr(miri, ignore = "Miri 不支持文档视图初始化调用的系统字体 FFI")]
 #[test]
 fn pointer_selection_rejects_invalid_utf8_positions_before_selecting_environment()
 -> Result<(), Box<dyn std::error::Error>> {
@@ -3540,7 +3515,7 @@ fn pointer_selection_rejects_invalid_utf8_positions_before_selecting_environment
         Block::Environment(environment) => (
             environment.id.clone(),
             section_title_id(environment)?,
-            match &environment.children[0] {
+            match &*environment.children[0] {
                 Block::Paragraph(paragraph) => paragraph.id.clone(),
                 _ => return Err("Section body should be a paragraph".into()),
             },
@@ -3548,7 +3523,7 @@ fn pointer_selection_rejects_invalid_utf8_positions_before_selecting_environment
         _ => unreachable!(),
     };
     let mut document = Document::blank();
-    document.body = vec![section_block];
+    document.body = vec![section_block.into()];
     let mut runtime = DocumentViewRuntime::new(document)?;
     let anchor = serde_json::json!({
         "paragraphId": title_id.to_string(),
@@ -3576,7 +3551,6 @@ fn pointer_selection_rejects_invalid_utf8_positions_before_selecting_environment
     Ok(())
 }
 
-#[cfg_attr(miri, ignore = "Miri 不支持文档视图初始化调用的系统字体 FFI")]
 #[test]
 fn pointer_selection_preserves_text_before_a_section_and_selects_the_section()
 -> Result<(), Box<dyn std::error::Error>> {
@@ -3587,10 +3561,10 @@ fn pointer_selection_preserves_text_before_a_section_and_selects_the_section()
     };
     let mut document = Document::blank();
     document.body = vec![
-        Block::Paragraph(paragraph_with_text("outside")),
-        section_block,
+        Block::Paragraph(paragraph_with_text("outside")).into(),
+        section_block.into(),
     ];
-    let outside_id = match &document.body[0] {
+    let outside_id = match &*document.body[0] {
         Block::Paragraph(paragraph) => paragraph.id.clone(),
         _ => unreachable!(),
     };
@@ -3634,7 +3608,6 @@ fn pointer_selection_preserves_text_before_a_section_and_selects_the_section()
     Ok(())
 }
 
-#[cfg_attr(miri, ignore = "Miri 不支持文档视图初始化调用的系统字体 FFI")]
 #[test]
 fn pointer_selection_can_cover_two_adjacent_block_environments()
 -> Result<(), Box<dyn std::error::Error>> {
@@ -3650,9 +3623,9 @@ fn pointer_selection_can_cover_two_adjacent_block_environments()
     };
     let mut document = Document::blank();
     document.body = vec![
-        first,
-        Block::Paragraph(paragraph_with_text("middle")),
-        second,
+        first.into(),
+        Block::Paragraph(paragraph_with_text("middle")).into(),
+        second.into(),
     ];
     let mut runtime = DocumentViewRuntime::new(document)?;
     let anchor = serde_json::json!({
@@ -3684,7 +3657,6 @@ fn pointer_selection_can_cover_two_adjacent_block_environments()
     Ok(())
 }
 
-#[cfg_attr(miri, ignore = "Miri 不支持文档视图初始化调用的系统字体 FFI")]
 #[test]
 fn pointer_selection_from_outside_to_outside_includes_the_intervening_environment()
 -> Result<(), Box<dyn std::error::Error>> {
@@ -3695,15 +3667,15 @@ fn pointer_selection_from_outside_to_outside_includes_the_intervening_environmen
     };
     let mut document = Document::blank();
     document.body = vec![
-        Block::Paragraph(paragraph_with_text("before")),
-        section_block,
-        Block::Paragraph(paragraph_with_text("after")),
+        Block::Paragraph(paragraph_with_text("before")).into(),
+        section_block.into(),
+        Block::Paragraph(paragraph_with_text("after")).into(),
     ];
-    let before_id = match &document.body[0] {
+    let before_id = match &*document.body[0] {
         Block::Paragraph(paragraph) => paragraph.id.clone(),
         _ => unreachable!(),
     };
-    let after_id = match &document.body[2] {
+    let after_id = match &*document.body[2] {
         Block::Paragraph(paragraph) => paragraph.id.clone(),
         _ => unreachable!(),
     };
@@ -3739,7 +3711,6 @@ fn pointer_selection_from_outside_to_outside_includes_the_intervening_environmen
     Ok(())
 }
 
-#[cfg_attr(miri, ignore = "Miri 不支持文档视图初始化调用的系统字体 FFI")]
 #[test]
 fn shift_right_keeps_a_contiguous_selection_across_paragraph_section_paragraph()
 -> Result<(), Box<dyn std::error::Error>> {
@@ -3750,15 +3721,15 @@ fn shift_right_keeps_a_contiguous_selection_across_paragraph_section_paragraph()
     };
     let mut document = Document::blank();
     document.body = vec![
-        Block::Paragraph(paragraph_with_text("before")),
-        section_block,
-        Block::Paragraph(paragraph_with_text("after")),
+        Block::Paragraph(paragraph_with_text("before")).into(),
+        section_block.into(),
+        Block::Paragraph(paragraph_with_text("after")).into(),
     ];
-    let before_id = match &document.body[0] {
+    let before_id = match &*document.body[0] {
         Block::Paragraph(paragraph) => paragraph.id.clone(),
         _ => unreachable!(),
     };
-    let after_id = match &document.body[2] {
+    let after_id = match &*document.body[2] {
         Block::Paragraph(paragraph) => paragraph.id.clone(),
         _ => unreachable!(),
     };
@@ -3808,7 +3779,6 @@ fn shift_right_keeps_a_contiguous_selection_across_paragraph_section_paragraph()
     Ok(())
 }
 
-#[cfg_attr(miri, ignore = "Miri 不支持文档视图初始化调用的系统字体 FFI")]
 #[test]
 fn shift_down_keeps_a_contiguous_selection_across_paragraph_section_paragraph()
 -> Result<(), Box<dyn std::error::Error>> {
@@ -3819,15 +3789,15 @@ fn shift_down_keeps_a_contiguous_selection_across_paragraph_section_paragraph()
     };
     let mut document = Document::blank();
     document.body = vec![
-        Block::Paragraph(paragraph_with_text("before")),
-        section_block,
-        Block::Paragraph(paragraph_with_text("after")),
+        Block::Paragraph(paragraph_with_text("before")).into(),
+        section_block.into(),
+        Block::Paragraph(paragraph_with_text("after")).into(),
     ];
-    let before_id = match &document.body[0] {
+    let before_id = match &*document.body[0] {
         Block::Paragraph(paragraph) => paragraph.id.clone(),
         _ => unreachable!(),
     };
-    let after_id = match &document.body[2] {
+    let after_id = match &*document.body[2] {
         Block::Paragraph(paragraph) => paragraph.id.clone(),
         _ => unreachable!(),
     };
@@ -3876,7 +3846,6 @@ fn shift_down_keeps_a_contiguous_selection_across_paragraph_section_paragraph()
     Ok(())
 }
 
-#[cfg_attr(miri, ignore = "Miri 不支持文档视图初始化调用的系统字体 FFI")]
 #[test]
 fn shift_vertical_selects_section_across_its_title_story_boundary()
 -> Result<(), Box<dyn std::error::Error>> {
@@ -3886,7 +3855,7 @@ fn shift_vertical_selects_section_across_its_title_story_boundary()
         _ => unreachable!(),
     };
     let mut document = Document::blank();
-    document.body = vec![section_block];
+    document.body = vec![section_block.into()];
     let mut runtime = DocumentViewRuntime::new(document)?;
     let title_start = serde_json::json!({
         "paragraphId": title_id.to_string(),
@@ -3907,7 +3876,6 @@ fn shift_vertical_selects_section_across_its_title_story_boundary()
     Ok(())
 }
 
-#[cfg_attr(miri, ignore = "Miri 不支持文档视图初始化调用的系统字体 FFI")]
 #[test]
 fn shift_horizontal_keeps_the_original_paragraph_anchor_when_entering_a_section()
 -> Result<(), Box<dyn std::error::Error>> {
@@ -3918,10 +3886,10 @@ fn shift_horizontal_keeps_the_original_paragraph_anchor_when_entering_a_section(
     };
     let mut document = Document::blank();
     document.body = vec![
-        Block::Paragraph(paragraph_with_text("outside")),
-        section_block,
+        Block::Paragraph(paragraph_with_text("outside")).into(),
+        section_block.into(),
     ];
-    let outside_id = match &document.body[0] {
+    let outside_id = match &*document.body[0] {
         Block::Paragraph(paragraph) => paragraph.id.clone(),
         _ => unreachable!(),
     };
@@ -3981,21 +3949,20 @@ fn shift_horizontal_keeps_the_original_paragraph_anchor_when_entering_a_section(
     Ok(())
 }
 
-#[cfg_attr(miri, ignore = "Miri 不支持文档视图初始化调用的系统字体 FFI")]
 #[test]
 fn visual_navigation_stops_between_adjacent_environments_without_creating_a_line()
 -> Result<(), Box<dyn std::error::Error>> {
     let first = section("first", "body");
     let second = section("second", "body");
     let first_body_id = match &first {
-        Block::Environment(environment) => match &environment.children[0] {
+        Block::Environment(environment) => match &*environment.children[0] {
             Block::Paragraph(paragraph) => paragraph.id.clone(),
             _ => unreachable!(),
         },
         _ => unreachable!(),
     };
     let mut document = Document::blank();
-    document.body = vec![first, second];
+    document.body = vec![first.into(), second.into()];
     let mut runtime = DocumentViewRuntime::new(document)?;
     let endpoint = serde_json::json!({
         "paragraphId": first_body_id.to_string(),
@@ -4020,12 +3987,11 @@ fn visual_navigation_stops_between_adjacent_environments_without_creating_a_line
             .map(Vec::len),
         Some(0)
     );
-    assert!(matches!(runtime.document().body[0], Block::Environment(_)));
-    assert!(matches!(runtime.document().body[1], Block::Environment(_)));
+    assert!(matches!(*runtime.document().body[0], Block::Environment(_)));
+    assert!(matches!(*runtime.document().body[1], Block::Environment(_)));
     Ok(())
 }
 
-#[cfg_attr(miri, ignore = "Miri 不支持文档视图初始化调用的系统字体 FFI")]
 #[test]
 fn horizontal_navigation_keeps_the_boundary_stop_for_an_empty_environment_paragraph()
 -> Result<(), Box<dyn std::error::Error>> {
@@ -4034,7 +4000,7 @@ fn horizontal_navigation_keeps_the_boundary_stop_for_an_empty_environment_paragr
     let (first_environment_id, first_body_id) = match &first {
         Block::Environment(environment) => (
             environment.id.clone(),
-            match &environment.children[0] {
+            match &*environment.children[0] {
                 Block::Paragraph(paragraph) => paragraph.id.clone(),
                 _ => unreachable!(),
             },
@@ -4042,7 +4008,7 @@ fn horizontal_navigation_keeps_the_boundary_stop_for_an_empty_environment_paragr
         _ => unreachable!(),
     };
     let mut document = Document::blank();
-    document.body = vec![first, second];
+    document.body = vec![first.into(), second.into()];
     let mut runtime = DocumentViewRuntime::new(document)?;
     set_body_caret(&mut runtime, first_body_id.clone(), 0)?;
     let generation = runtime.document_generation();
@@ -4061,7 +4027,6 @@ fn horizontal_navigation_keeps_the_boundary_stop_for_an_empty_environment_paragr
     Ok(())
 }
 
-#[cfg_attr(miri, ignore = "Miri 不支持文档视图初始化调用的系统字体 FFI")]
 #[test]
 fn repeated_arrow_from_outer_stop_enters_the_adjacent_environment()
 -> Result<(), Box<dyn std::error::Error>> {
@@ -4070,7 +4035,7 @@ fn repeated_arrow_from_outer_stop_enters_the_adjacent_environment()
     let (first_environment_id, first_body_id) = match &first {
         Block::Environment(environment) => (
             environment.id.clone(),
-            match &environment.children[0] {
+            match &*environment.children[0] {
                 Block::Paragraph(paragraph) => paragraph.id.clone(),
                 _ => unreachable!(),
             },
@@ -4082,7 +4047,7 @@ fn repeated_arrow_from_outer_stop_enters_the_adjacent_environment()
         _ => unreachable!(),
     };
     let mut document = Document::blank();
-    document.body = vec![first, second];
+    document.body = vec![first.into(), second.into()];
     let mut runtime = DocumentViewRuntime::new(document)?;
     let first_body_end = serde_json::json!({
         "paragraphId": first_body_id.to_string(),
@@ -4119,7 +4084,7 @@ fn repeated_arrow_from_outer_stop_enters_the_adjacent_environment()
     let second = section("Second", "two");
     let (first_body_id, second_environment_id, second_title_id) = match (&first, &second) {
         (Block::Environment(first), Block::Environment(second)) => (
-            match &first.children[0] {
+            match &*first.children[0] {
                 Block::Paragraph(paragraph) => paragraph.id.clone(),
                 _ => unreachable!(),
             },
@@ -4129,7 +4094,7 @@ fn repeated_arrow_from_outer_stop_enters_the_adjacent_environment()
         _ => unreachable!(),
     };
     let mut document = Document::blank();
-    document.body = vec![first, second];
+    document.body = vec![first.into(), second.into()];
     let mut runtime = DocumentViewRuntime::new(document)?;
     let second_title_start = serde_json::json!({
         "paragraphId": second_title_id.to_string(),
@@ -4156,7 +4121,6 @@ fn repeated_arrow_from_outer_stop_enters_the_adjacent_environment()
     Ok(())
 }
 
-#[cfg_attr(miri, ignore = "Miri 不支持文档视图初始化调用的系统字体 FFI")]
 #[test]
 fn body_drag_from_block_boundary_composition_preview_uses_virtual_edge()
 -> Result<(), Box<dyn std::error::Error>> {
@@ -4165,7 +4129,11 @@ fn body_drag_from_block_boundary_composition_preview_uses_virtual_edge()
     let after = paragraph_with_text("after");
     let (formula, formula_id) = formula_block(false);
     let mut document = Document::blank();
-    document.body = vec![Block::Paragraph(before), formula, Block::Paragraph(after)];
+    document.body = vec![
+        Block::Paragraph(before).into(),
+        formula.into(),
+        Block::Paragraph(after).into(),
+    ];
 
     let mut runtime = DocumentViewRuntime::new(document)?;
     set_body_caret(&mut runtime, before_id.clone(), "before".len())?;
@@ -4280,7 +4248,6 @@ fn body_drag_from_block_boundary_composition_preview_uses_virtual_edge()
     Ok(())
 }
 
-#[cfg_attr(miri, ignore = "Miri 不支持文档视图初始化调用的系统字体 FFI")]
 #[test]
 fn block_boundary_preedit_drag_into_table_formula_keeps_tree_anchor_versioned()
 -> Result<(), Box<dyn std::error::Error>> {
@@ -4290,7 +4257,7 @@ fn block_boundary_preedit_drag_into_table_formula_keeps_tree_anchor_versioned()
     let equation_id = NodeId::generate();
     let mut document = Document::blank();
     document.body = vec![
-        Block::Paragraph(before),
+        Block::Paragraph(before).into(),
         Block::Table(caret_doc::Table {
             id: table_id.clone(),
             alignment_ranges: Vec::new(),
@@ -4299,14 +4266,17 @@ fn block_boundary_preedit_drag_into_table_formula_keeps_tree_anchor_versioned()
                 cells: vec![caret_doc::TableCell {
                     id: NodeId::generate(),
                     alignment: None,
-                    blocks: vec![Block::Equation(caret_doc::Equation {
-                        id: equation_id.clone(),
-                        math_tree: align_text_tree("x"),
-                        extra: BTreeMap::new(),
-                    })],
+                    blocks: vec![
+                        Block::Equation(caret_doc::Equation {
+                            id: equation_id.clone(),
+                            math_tree: align_text_tree("x"),
+                        })
+                        .into(),
+                    ],
                 }],
             }],
-        }),
+        })
+        .into(),
     ];
     let mut runtime = DocumentViewRuntime::new(document)?;
     runtime.layout_snapshot_json()?;
@@ -4415,7 +4385,6 @@ fn block_boundary_preedit_drag_into_table_formula_keeps_tree_anchor_versioned()
     Ok(())
 }
 
-#[cfg_attr(miri, ignore = "Miri 不支持文档视图初始化调用的系统字体 FFI")]
 #[test]
 fn typing_after_structural_navigation_uses_the_visible_paragraph()
 -> Result<(), Box<dyn std::error::Error>> {
@@ -4423,7 +4392,7 @@ fn typing_after_structural_navigation_uses_the_visible_paragraph()
     let (section_id, body_id) = match &section_block {
         Block::Environment(environment) => (
             environment.id.clone(),
-            match &environment.children[0] {
+            match &*environment.children[0] {
                 Block::Paragraph(paragraph) => paragraph.id.clone(),
                 _ => return Err("Section body should be a paragraph".into()),
             },
@@ -4433,7 +4402,7 @@ fn typing_after_structural_navigation_uses_the_visible_paragraph()
     let after = paragraph_with_text("after");
     let after_paragraph_id = after.id.clone();
     let mut document = Document::blank();
-    document.body = vec![section_block, Block::Paragraph(after)];
+    document.body = vec![section_block.into(), Block::Paragraph(after).into()];
     let mut runtime = DocumentViewRuntime::new(document)?;
     let end_of_body = serde_json::json!({
         "paragraphId": body_id.to_string(),
@@ -4462,7 +4431,6 @@ fn typing_after_structural_navigation_uses_the_visible_paragraph()
     Ok(())
 }
 
-#[cfg_attr(miri, ignore = "Miri 不支持文档视图初始化调用的系统字体 FFI")]
 #[test]
 fn typing_at_environment_exit_uses_a_full_snapshot_for_the_new_paragraph()
 -> Result<(), Box<dyn std::error::Error>> {
@@ -4470,7 +4438,7 @@ fn typing_at_environment_exit_uses_a_full_snapshot_for_the_new_paragraph()
     let (section_id, body_id) = match &section_block {
         Block::Environment(environment) => (
             environment.id.clone(),
-            match &environment.children[0] {
+            match &*environment.children[0] {
                 Block::Paragraph(paragraph) => paragraph.id.clone(),
                 _ => return Err("Section body should be a paragraph".into()),
             },
@@ -4479,8 +4447,8 @@ fn typing_at_environment_exit_uses_a_full_snapshot_for_the_new_paragraph()
     };
     let mut document = Document::blank();
     document.body = vec![
-        section_block,
-        Block::Paragraph(paragraph_with_text("after")),
+        section_block.into(),
+        Block::Paragraph(paragraph_with_text("after")).into(),
     ];
     let mut runtime = DocumentViewRuntime::new(document)?;
     let end_of_body = serde_json::json!({
@@ -4507,7 +4475,6 @@ fn typing_at_environment_exit_uses_a_full_snapshot_for_the_new_paragraph()
     Ok(())
 }
 
-#[cfg_attr(miri, ignore = "Miri 不支持文档视图初始化调用的系统字体 FFI")]
 #[test]
 fn pointer_selection_across_section_title_and_body_selects_the_whole_environment()
 -> Result<(), Box<dyn std::error::Error>> {
@@ -4516,7 +4483,7 @@ fn pointer_selection_across_section_title_and_body_selects_the_whole_environment
         Block::Environment(environment) => (
             environment.id.clone(),
             section_title_id(environment)?,
-            match &environment.children[0] {
+            match &*environment.children[0] {
                 Block::Paragraph(paragraph) => paragraph.id.clone(),
                 _ => return Err("Section body should be a paragraph".into()),
             },
@@ -4524,7 +4491,7 @@ fn pointer_selection_across_section_title_and_body_selects_the_whole_environment
         _ => unreachable!(),
     };
     let mut document = Document::blank();
-    document.body = vec![section_block];
+    document.body = vec![section_block.into()];
     let mut runtime = DocumentViewRuntime::new(document)?;
     let title_start = serde_json::json!({
         "paragraphId": title_id.to_string(),
@@ -4574,7 +4541,6 @@ fn pointer_selection_across_section_title_and_body_selects_the_whole_environment
     Ok(())
 }
 
-#[cfg_attr(miri, ignore = "Miri 不支持文档视图初始化调用的系统字体 FFI")]
 #[test]
 fn shift_left_from_section_start_selects_the_whole_environment()
 -> Result<(), Box<dyn std::error::Error>> {
@@ -4585,8 +4551,8 @@ fn shift_left_from_section_start_selects_the_whole_environment()
     };
     let mut document = Document::blank();
     document.body = vec![
-        Block::Paragraph(paragraph_with_text("before")),
-        section_block,
+        Block::Paragraph(paragraph_with_text("before")).into(),
+        section_block.into(),
     ];
     let mut runtime = DocumentViewRuntime::new(document)?;
     let title_start = serde_json::json!({
@@ -4613,7 +4579,6 @@ fn shift_left_from_section_start_selects_the_whole_environment()
     Ok(())
 }
 
-#[cfg_attr(miri, ignore = "Miri 不支持文档视图初始化调用的系统字体 FFI")]
 #[test]
 fn escape_cancels_environment_selection_before_leaving_it() -> Result<(), Box<dyn std::error::Error>>
 {
@@ -4623,7 +4588,7 @@ fn escape_cancels_environment_selection_before_leaving_it() -> Result<(), Box<dy
         _ => unreachable!(),
     };
     let mut document = Document::blank();
-    document.body = vec![section];
+    document.body = vec![section.into()];
     let mut runtime = DocumentViewRuntime::new(document)?;
     let title_end = serde_json::json!({
         "paragraphId": title_id.to_string(),
@@ -4653,7 +4618,6 @@ fn escape_cancels_environment_selection_before_leaving_it() -> Result<(), Box<dy
     Ok(())
 }
 
-#[cfg_attr(miri, ignore = "Miri 不支持文档视图初始化调用的系统字体 FFI")]
 #[test]
 fn deleting_selected_environment_through_runtime_is_undoable()
 -> Result<(), Box<dyn std::error::Error>> {
@@ -4663,7 +4627,7 @@ fn deleting_selected_environment_through_runtime_is_undoable()
         _ => unreachable!(),
     };
     let mut document = Document::blank();
-    document.body = vec![section];
+    document.body = vec![section.into()];
     let mut runtime = DocumentViewRuntime::new(document)?;
     let title_end = serde_json::json!({
         "paragraphId": title_id.to_string(),
@@ -4690,16 +4654,15 @@ fn deleting_selected_environment_through_runtime_is_undoable()
             .document()
             .body
             .iter()
-            .all(|block| !matches!(block, Block::Environment(_)))
+            .all(|block| !matches!(&**block, Block::Environment(_)))
     );
     runtime.undo_json()?;
     assert!(
-        matches!(&runtime.document().body[0], Block::Environment(environment) if environment.id == environment_id)
+        matches!(&*runtime.document().body[0], Block::Environment(environment) if environment.id == environment_id)
     );
     Ok(())
 }
 
-#[cfg_attr(miri, ignore = "Miri 不支持文档视图初始化调用的系统字体 FFI")]
 #[test]
 fn environment_virtual_stops_use_outer_geometry_and_insert_outside_paragraphs()
 -> Result<(), Box<dyn std::error::Error>> {
@@ -4708,7 +4671,7 @@ fn environment_virtual_stops_use_outer_geometry_and_insert_outside_paragraphs()
         Block::Environment(environment) => (
             environment.id.clone(),
             section_title_id(environment)?,
-            match &environment.children[0] {
+            match &*environment.children[0] {
                 Block::Paragraph(paragraph) => paragraph.id.clone(),
                 _ => unreachable!(),
             },
@@ -4717,7 +4680,7 @@ fn environment_virtual_stops_use_outer_geometry_and_insert_outside_paragraphs()
     };
 
     let mut document = Document::blank();
-    document.body = vec![section_block.clone()];
+    document.body = vec![section_block.clone().into()];
     let mut before_runtime = DocumentViewRuntime::new(document)?;
     let title_start = serde_json::json!({
         "paragraphId": title_id.to_string(),
@@ -4767,12 +4730,12 @@ fn environment_virtual_stops_use_outer_geometry_and_insert_outside_paragraphs()
         title_id
     );
     assert!(matches!(
-        &before_runtime.document().body[1],
+        &*before_runtime.document().body[1],
         Block::Environment(environment) if environment.id == environment_id
     ));
 
     let mut document = Document::blank();
-    document.body = vec![section_block];
+    document.body = vec![section_block.into()];
     let mut after_runtime = DocumentViewRuntime::new(document)?;
     let body_end = serde_json::json!({
         "paragraphId": body_id.to_string(),
@@ -4807,7 +4770,7 @@ fn environment_virtual_stops_use_outer_geometry_and_insert_outside_paragraphs()
     after_runtime.insert_text_json("after".to_owned())?;
     assert_eq!(after_runtime.document().body.len(), 2);
     assert!(matches!(
-        &after_runtime.document().body[0],
+        &*after_runtime.document().body[0],
         Block::Environment(environment) if environment.id == environment_id
     ));
     assert_eq!(block_text(&after_runtime.document().body[1]), Some("after"));
@@ -4822,7 +4785,6 @@ fn environment_virtual_stops_use_outer_geometry_and_insert_outside_paragraphs()
     Ok(())
 }
 
-#[cfg_attr(miri, ignore = "Miri 不支持文档视图初始化调用的系统字体 FFI")]
 #[test]
 fn existing_paragraphs_do_not_skip_environment_outer_stops()
 -> Result<(), Box<dyn std::error::Error>> {
@@ -4831,7 +4793,7 @@ fn existing_paragraphs_do_not_skip_environment_outer_stops()
         Block::Environment(environment) => (
             environment.id.clone(),
             section_title_id(environment)?,
-            match &environment.children[0] {
+            match &*environment.children[0] {
                 Block::Paragraph(paragraph) => paragraph.id.clone(),
                 _ => unreachable!(),
             },
@@ -4840,9 +4802,9 @@ fn existing_paragraphs_do_not_skip_environment_outer_stops()
     };
     let mut document = Document::blank();
     document.body = vec![
-        Block::Paragraph(paragraph_with_text("before")),
-        section_block,
-        Block::Paragraph(paragraph_with_text("after")),
+        Block::Paragraph(paragraph_with_text("before")).into(),
+        section_block.into(),
+        Block::Paragraph(paragraph_with_text("after")).into(),
     ];
 
     let mut before_runtime = DocumentViewRuntime::new(document.clone())?;
@@ -4874,7 +4836,7 @@ fn existing_paragraphs_do_not_skip_environment_outer_stops()
         Some("inserted before")
     );
     assert!(matches!(
-        before_runtime.document().body[2],
+        *before_runtime.document().body[2],
         Block::Environment(_)
     ));
 
@@ -4911,7 +4873,7 @@ fn existing_paragraphs_do_not_skip_environment_outer_stops()
     after_runtime.insert_text_json("inserted after".to_owned())?;
     assert_eq!(after_runtime.document().body.len(), 4);
     assert!(matches!(
-        after_runtime.document().body[1],
+        *after_runtime.document().body[1],
         Block::Environment(_)
     ));
     assert_eq!(
@@ -4921,7 +4883,6 @@ fn existing_paragraphs_do_not_skip_environment_outer_stops()
     Ok(())
 }
 
-#[cfg_attr(miri, ignore = "Miri 不支持文档视图初始化调用的系统字体 FFI")]
 #[test]
 fn rtl_visual_right_exit_uses_logical_start_boundary() -> Result<(), Box<dyn std::error::Error>> {
     let before = section("before", "body");
@@ -4936,7 +4897,7 @@ fn rtl_visual_right_exit_uses_logical_start_boundary() -> Result<(), Box<dyn std
         _ => unreachable!(),
     };
     let mut document = Document::blank();
-    document.body = vec![before, rtl];
+    document.body = vec![before.into(), rtl.into()];
     let mut runtime = DocumentViewRuntime::new(document)?;
     let endpoint = serde_json::json!({
         "paragraphId": title_id.to_string(),
@@ -4955,12 +4916,11 @@ fn rtl_visual_right_exit_uses_logical_start_boundary() -> Result<(), Box<dyn std
         outside["currentStructure"].as_array().map(Vec::len),
         Some(0)
     );
-    assert!(matches!(runtime.document().body[0], Block::Environment(_)));
-    assert!(matches!(runtime.document().body[1], Block::Environment(_)));
+    assert!(matches!(*runtime.document().body[0], Block::Environment(_)));
+    assert!(matches!(*runtime.document().body[1], Block::Environment(_)));
     Ok(())
 }
 
-#[cfg_attr(miri, ignore = "Miri 不支持文档视图初始化调用的系统字体 FFI")]
 #[test]
 fn exiting_nested_environment_reuses_existing_parent_paragraph()
 -> Result<(), Box<dyn std::error::Error>> {
@@ -4975,9 +4935,8 @@ fn exiting_nested_environment_reuses_existing_parent_paragraph()
         definition_id: None,
         props: BTreeMap::new(),
         title: None,
-        children: vec![Block::Paragraph(inner_paragraph)],
+        children: vec![Block::Paragraph(inner_paragraph).into()],
         alignment: None,
-        extra: BTreeMap::new(),
     });
     let outer = Block::Environment(BlockEnvironment {
         id: NodeId::generate(),
@@ -4985,12 +4944,11 @@ fn exiting_nested_environment_reuses_existing_parent_paragraph()
         definition_id: None,
         props: BTreeMap::new(),
         title: Some(outer_title),
-        children: vec![inner, Block::Paragraph(parent_paragraph)],
+        children: vec![inner.into(), Block::Paragraph(parent_paragraph).into()],
         alignment: None,
-        extra: BTreeMap::new(),
     });
     let mut document = Document::blank();
-    document.body = vec![outer];
+    document.body = vec![outer.into()];
     let mut runtime = DocumentViewRuntime::new(document)?;
     let endpoint = serde_json::json!({
         "paragraphId": inner_id.to_string(),
@@ -5014,7 +4972,6 @@ fn exiting_nested_environment_reuses_existing_parent_paragraph()
     Ok(())
 }
 
-#[cfg_attr(miri, ignore = "Miri 不支持文档视图初始化调用的系统字体 FFI")]
 #[test]
 fn section_title_navigation_and_backspace_keep_story_and_layout_in_sync()
 -> Result<(), Box<dyn std::error::Error>> {
@@ -5043,13 +5000,13 @@ fn section_title_navigation_and_backspace_keep_story_and_layout_in_sync()
 
     runtime.move_visual_caret_json(true, false)?;
     assert_eq!(runtime.document().body.len(), 2);
-    assert!(matches!(runtime.document().body[1], Block::Environment(_)));
+    assert!(matches!(*runtime.document().body[1], Block::Environment(_)));
     assert!(runtime.session.block_boundary_exit().is_some());
 
-    let Block::Environment(section) = &runtime.document().body[1] else {
+    let Block::Environment(section) = &*runtime.document().body[1] else {
         return Err("预期文档第二项为 Section".into());
     };
-    let body_id = match &section.children[0] {
+    let body_id = match &*section.children[0] {
         Block::Paragraph(paragraph) => paragraph.id.clone(),
         _ => return Err("预期 Section 正文为段落".into()),
     };
@@ -5071,7 +5028,7 @@ fn section_title_navigation_and_backspace_keep_story_and_layout_in_sync()
         deleted["documentGeneration"],
         runtime.session.document_generation().to_string()
     );
-    let Block::Environment(section) = &runtime.document().body[1] else {
+    let Block::Environment(section) = &*runtime.document().body[1] else {
         return Err("退格后 Section 应保留".into());
     };
     assert!(section.children.is_empty());
@@ -5094,14 +5051,13 @@ fn section_title_navigation_and_backspace_keep_story_and_layout_in_sync()
         restored["documentGeneration"],
         runtime.session.document_generation().to_string()
     );
-    let Block::Environment(section) = &runtime.document().body[1] else {
+    let Block::Environment(section) = &*runtime.document().body[1] else {
         return Err("撤销后 Section 应保留".into());
     };
     assert_eq!(section.children.len(), 1);
     Ok(())
 }
 
-#[cfg_attr(miri, ignore = "Miri 不支持文档视图初始化调用的系统字体 FFI")]
 #[test]
 fn section_title_drag_selection_uses_the_title_story() -> Result<(), Box<dyn std::error::Error>> {
     let mut runtime = DocumentViewRuntime::new_blank()?;
@@ -5110,11 +5066,11 @@ fn section_title_drag_selection_uses_the_title_story() -> Result<(), Box<dyn std
     runtime.command_line_command_json("type", "section".to_owned())?;
     runtime.command_line_command_json("accept", String::new())?;
 
-    let section_id = match &runtime.document().body[1] {
+    let section_id = match &*runtime.document().body[1] {
         Block::Environment(section) => section.id.clone(),
         _ => return Err("预期文档首项为 Section".into()),
     };
-    let title_id = match &runtime.document().body[1] {
+    let title_id = match &*runtime.document().body[1] {
         Block::Environment(section) => section
             .title
             .as_ref()
@@ -5161,7 +5117,6 @@ fn section_title_drag_selection_uses_the_title_story() -> Result<(), Box<dyn std
     Ok(())
 }
 
-#[cfg_attr(miri, ignore = "Miri 不支持文档视图初始化调用的系统字体 FFI")]
 #[test]
 fn structure_navigation_commands_update_interaction_snapshot_without_editing_document()
 -> Result<(), Box<dyn std::error::Error>> {
@@ -5183,7 +5138,6 @@ fn structure_navigation_commands_update_interaction_snapshot_without_editing_doc
     Ok(())
 }
 
-#[cfg_attr(miri, ignore = "Miri 不支持文档视图初始化调用的系统字体 FFI")]
 #[test]
 fn structure_selection_action_expands_through_the_public_runtime_entry_point()
 -> Result<(), Box<dyn std::error::Error>> {
@@ -5200,7 +5154,6 @@ fn structure_selection_action_expands_through_the_public_runtime_entry_point()
     Ok(())
 }
 
-#[cfg_attr(miri, ignore = "Miri 不支持文档视图初始化调用的系统字体 FFI")]
 #[test]
 fn drag_hit_map_is_page_local_and_release_commits_one_selection()
 -> Result<(), Box<dyn std::error::Error>> {
@@ -5267,7 +5220,6 @@ fn drag_hit_map_is_page_local_and_release_commits_one_selection()
     Ok(())
 }
 
-#[cfg_attr(miri, ignore = "Miri 不支持文档视图初始化调用的系统字体 FFI")]
 #[test]
 fn pointer_selection_preserves_inline_math_endpoint_order_and_supports_cross_paragraph_ranges()
 -> Result<(), Box<dyn std::error::Error>> {
@@ -5406,7 +5358,6 @@ fn pointer_selection_preserves_inline_math_endpoint_order_and_supports_cross_par
     Ok(())
 }
 
-#[cfg_attr(miri, ignore = "Miri 不支持文档视图初始化调用的系统字体 FFI")]
 #[test]
 fn pointer_selection_handles_nested_inline_math_sequences() -> Result<(), Box<dyn std::error::Error>>
 {
@@ -5486,7 +5437,6 @@ fn pointer_selection_handles_nested_inline_math_sequences() -> Result<(), Box<dy
     Ok(())
 }
 
-#[cfg_attr(miri, ignore = "Miri 不支持文档视图初始化调用的系统字体 FFI")]
 #[test]
 fn pointer_selection_crossing_inline_math_hosts_selects_their_document_range()
 -> Result<(), Box<dyn std::error::Error>> {
@@ -5499,7 +5449,7 @@ fn pointer_selection_crossing_inline_math_hosts_selects_their_document_range()
         ];
         tree
     });
-    let Block::Paragraph(paragraph) = &mut document.body[1] else {
+    let Block::Paragraph(paragraph) = std::sync::Arc::make_mut(&mut document.body[1]) else {
         return Err("middle document block should be a paragraph".into());
     };
     let second_math_id = NodeId::generate();
@@ -5510,7 +5460,6 @@ fn pointer_selection_crossing_inline_math_hosts_selects_their_document_range()
         .push(ParagraphContent::Math(caret_doc::InlineMath {
             id: second_math_id.clone(),
             math_tree: second_tree,
-            extra: BTreeMap::new(),
         }));
     let mut runtime = DocumentViewRuntime::new(document)?;
     let hit_map: Value = serde_json::from_str(&runtime.drag_hit_map_json(0)?)?;
@@ -5550,7 +5499,6 @@ fn pointer_selection_crossing_inline_math_hosts_selects_their_document_range()
     Ok(())
 }
 
-#[cfg_attr(miri, ignore = "Miri 不支持文档视图初始化调用的系统字体 FFI")]
 #[test]
 fn body_drag_into_inline_math_text_stays_in_the_shared_pointer_domain()
 -> Result<(), Box<dyn std::error::Error>> {
@@ -5564,15 +5512,12 @@ fn body_drag_into_inline_math_text_stays_in_the_shared_pointer_domain()
             caret_doc::MathFlow {
                 id: NodeId::generate(),
                 content: vec![math_text_content("ab")],
-                extra: BTreeMap::new(),
             },
             caret_doc::MathFlow {
                 id: NodeId::generate(),
                 content: vec![math_text_content("cd")],
-                extra: BTreeMap::new(),
             },
         ],
-        extra: BTreeMap::new(),
     })];
     let (document, _, paragraph_id, _) = document_with_middle_inline_math(tree);
     let mut runtime = DocumentViewRuntime::new(document)?;
@@ -5708,7 +5653,6 @@ fn body_drag_into_inline_math_text_stays_in_the_shared_pointer_domain()
     Ok(())
 }
 
-#[cfg_attr(miri, ignore = "Miri 不支持文档视图初始化调用的系统字体 FFI")]
 #[test]
 fn body_drag_from_another_paragraph_into_inline_math_keeps_document_anchor()
 -> Result<(), Box<dyn std::error::Error>> {
@@ -5721,9 +5665,7 @@ fn body_drag_from_another_paragraph_into_inline_math_keeps_document_anchor()
         children: vec![caret_doc::MathFlow {
             id: NodeId::generate(),
             content: vec![math_text_content("ab")],
-            extra: BTreeMap::new(),
         }],
-        extra: BTreeMap::new(),
     })];
     let (document, above_id, middle_id, _) = document_with_middle_inline_math(tree);
     let mut runtime = DocumentViewRuntime::new(document)?;
@@ -5793,24 +5735,21 @@ fn math_text_drag_runtime_with_text(text: &str) -> Result<DocumentViewRuntime, S
                     text: text.to_owned(),
                     language: None,
                     props: BTreeMap::new(),
-                    extra: BTreeMap::new(),
                 }],
-                extra: BTreeMap::new(),
             })],
-            extra: BTreeMap::new(),
         },
-        extra: BTreeMap::new(),
     };
     let mut document = Document::blank();
-    document.body.push(Block::Equation(caret_doc::Equation {
-        id: NodeId::generate(),
-        math_tree,
-        extra: BTreeMap::new(),
-    }));
+    document.body.push(
+        Block::Equation(caret_doc::Equation {
+            id: NodeId::generate(),
+            math_tree,
+        })
+        .into(),
+    );
     DocumentViewRuntime::new(document)
 }
 
-#[cfg_attr(miri, ignore = "Miri 不支持文档视图初始化调用的系统字体 FFI")]
 #[test]
 fn math_text_drag_order_ordinal_tracks_multibyte_utf8_offsets() -> Result<(), String> {
     let mut runtime = math_text_drag_runtime_with_text("你1234567890好")?;
@@ -5862,7 +5801,6 @@ fn math_text_drag_order_ordinal_tracks_multibyte_utf8_offsets() -> Result<(), St
     Ok(())
 }
 
-#[cfg_attr(miri, ignore = "Miri 不支持文档视图初始化调用的系统字体 FFI")]
 #[test]
 fn math_text_drag_reuses_the_shared_hit_map_and_replaces_the_selected_grapheme()
 -> Result<(), Box<dyn std::error::Error>> {
@@ -5931,7 +5869,6 @@ fn math_text_drag_reuses_the_shared_hit_map_and_replaces_the_selected_grapheme()
     Ok(())
 }
 
-#[cfg_attr(miri, ignore = "Miri 不支持文档视图初始化调用的系统字体 FFI")]
 #[test]
 fn stale_math_drag_stops_do_not_change_the_session() -> Result<(), Box<dyn std::error::Error>> {
     let mut runtime = math_text_drag_runtime()?;
@@ -5962,7 +5899,6 @@ fn stale_math_drag_stops_do_not_change_the_session() -> Result<(), Box<dyn std::
     Ok(())
 }
 
-#[cfg_attr(miri, ignore = "Miri 不支持文档视图初始化调用的系统字体 FFI")]
 #[test]
 fn math_drag_stops_from_a_reopened_session_are_rejected() -> Result<(), Box<dyn std::error::Error>>
 {
@@ -5989,7 +5925,6 @@ fn math_drag_stops_from_a_reopened_session_are_rejected() -> Result<(), Box<dyn 
     Ok(())
 }
 
-#[cfg_attr(miri, ignore = "Miri 不支持文档视图初始化调用的系统字体 FFI")]
 #[test]
 fn math_drag_cancels_body_preedit_and_moves_focus_atomically()
 -> Result<(), Box<dyn std::error::Error>> {
@@ -6022,7 +5957,6 @@ fn math_drag_cancels_body_preedit_and_moves_focus_atomically()
     Ok(())
 }
 
-#[cfg_attr(miri, ignore = "Miri 不支持文档视图初始化调用的系统字体 FFI")]
 #[test]
 fn zero_length_math_drag_enters_formula_text_without_changing_generation()
 -> Result<(), Box<dyn std::error::Error>> {
@@ -6043,7 +5977,6 @@ fn zero_length_math_drag_enters_formula_text_without_changing_generation()
     Ok(())
 }
 
-#[cfg_attr(miri, ignore = "Miri 不支持文档视图初始化调用的系统字体 FFI")]
 #[test]
 fn math_drag_during_math_preedit_rehits_original_text_positions()
 -> Result<(), Box<dyn std::error::Error>> {
@@ -6107,19 +6040,17 @@ fn math_drag_during_math_preedit_rehits_original_text_positions()
     Ok(())
 }
 
-#[cfg_attr(miri, ignore = "Miri 不支持文档视图初始化调用的系统字体 FFI")]
 #[test]
 fn cross_paragraph_cjk_drag_stops_commit_a_valid_selection()
 -> Result<(), Box<dyn std::error::Error>> {
     let mut document = Document::blank();
-    let Block::Paragraph(first) = &mut document.body[0] else {
+    let Block::Paragraph(first) = std::sync::Arc::make_mut(&mut document.body[0]) else {
         unreachable!();
     };
     first.inlines = vec![text_flow(Run {
         text: "你好".to_owned(),
         language: Some("zh".to_owned()),
         props: Default::default(),
-        extra: Default::default(),
     })];
     let mut second = first.clone();
     second.id = caret_doc::NodeId::generate();
@@ -6127,9 +6058,8 @@ fn cross_paragraph_cjk_drag_stops_commit_a_valid_selection()
         text: "世界".to_owned(),
         language: Some("zh".to_owned()),
         props: Default::default(),
-        extra: Default::default(),
     })];
-    document.body.push(Block::Paragraph(second));
+    document.body.push(Block::Paragraph(second).into());
     let mut runtime = DocumentViewRuntime::new(document)?;
     let hit_map: Value = serde_json::from_str(&runtime.drag_hit_map_json(0)?)?;
     let stops = hit_map["stops"]
@@ -6183,16 +6113,16 @@ fn cross_paragraph_cjk_drag_stops_commit_a_valid_selection()
     Ok(())
 }
 
-#[cfg_attr(miri, ignore = "Miri 不支持文档视图初始化调用的系统字体 FFI")]
 #[test]
 fn page_click_updates_the_rust_session_selection() -> Result<(), Box<dyn std::error::Error>> {
     let mut document = Document::blank();
-    if let Some(Block::Paragraph(paragraph)) = document.body.first_mut() {
+    if let Some(Block::Paragraph(paragraph)) =
+        document.body.first_mut().map(std::sync::Arc::make_mut)
+    {
         paragraph.inlines.push(text_flow(Run {
             text: "a".to_owned(),
             language: None,
             props: Default::default(),
-            extra: Default::default(),
         }));
     } else {
         panic!("blank document should start with a paragraph");
@@ -6243,11 +6173,10 @@ fn page_click_updates_the_rust_session_selection() -> Result<(), Box<dyn std::er
     Ok(())
 }
 
-#[cfg_attr(miri, ignore = "Miri 不支持文档视图初始化调用的系统字体 FFI")]
 #[test]
 fn current_structure_exposes_heading_kind_and_level() -> Result<(), Box<dyn std::error::Error>> {
     let mut document = caret_doc::Document::blank();
-    let Block::Paragraph(paragraph) = &mut document.body[0] else {
+    let Block::Paragraph(paragraph) = std::sync::Arc::make_mut(&mut document.body[0]) else {
         return Err("blank document must contain a paragraph".into());
     };
     paragraph
@@ -6273,13 +6202,11 @@ fn paragraph_with_inline_math(
         .push(ParagraphContent::Math(caret_doc::InlineMath {
             id: math_id.clone(),
             math_tree,
-            extra: BTreeMap::new(),
         }));
     paragraph.inlines.push(text_flow(Run {
         text: after.to_owned(),
         language: None,
         props: BTreeMap::new(),
-        extra: BTreeMap::new(),
     }));
     (paragraph, math_id)
 }
@@ -6295,9 +6222,9 @@ fn document_with_middle_inline_math(
     let below_id = below.id.clone();
     let mut document = Document::blank();
     document.body = vec![
-        Block::Paragraph(above),
-        Block::Paragraph(middle),
-        Block::Paragraph(below),
+        Block::Paragraph(above).into(),
+        Block::Paragraph(middle).into(),
+        Block::Paragraph(below).into(),
     ];
     (document, above_id, middle_id, below_id)
 }
@@ -6313,11 +6240,8 @@ fn inline_fraction_tree() -> caret_doc::MathTree {
                 text: None,
                 attributes: BTreeMap::from([("style".to_owned(), "frac".to_owned())]),
                 children: vec![symbol_flow("a"), symbol_flow("b")],
-                extra: BTreeMap::new(),
             })],
-            extra: BTreeMap::new(),
         },
-        extra: BTreeMap::new(),
     }
 }
 
@@ -6359,7 +6283,6 @@ fn enter_inline_math_text_island(
     Err("inline math text island focus was not reached".into())
 }
 
-#[cfg_attr(miri, ignore = "Miri 不支持文档视图初始化调用的系统字体 FFI")]
 #[test]
 fn inline_math_vertical_navigation_exits_and_moves_to_adjacent_visual_line()
 -> Result<(), Box<dyn std::error::Error>> {
@@ -6396,7 +6319,6 @@ fn inline_math_vertical_navigation_exits_and_moves_to_adjacent_visual_line()
     Ok(())
 }
 
-#[cfg_attr(miri, ignore = "Miri 不支持文档视图初始化调用的系统字体 FFI")]
 #[test]
 fn inline_math_shift_vertical_navigation_extends_document_selection()
 -> Result<(), Box<dyn std::error::Error>> {
@@ -6426,7 +6348,6 @@ fn inline_math_shift_vertical_navigation_extends_document_selection()
     Ok(())
 }
 
-#[cfg_attr(miri, ignore = "Miri 不支持文档视图初始化调用的系统字体 FFI")]
 #[test]
 fn shift_down_stops_at_equation_after_inline_math_range_before_continuing()
 -> Result<(), Box<dyn std::error::Error>> {
@@ -6437,7 +6358,6 @@ fn shift_down_stops_at_equation_after_inline_math_range_before_continuing()
         .push(ParagraphContent::Math(caret_doc::InlineMath {
             id: math_id.clone(),
             math_tree: inline_math_tree(),
-            extra: BTreeMap::new(),
         }));
     let paragraph_id = paragraph.id.clone();
     let (equation, equation_id) = formula_block(false);
@@ -6445,9 +6365,9 @@ fn shift_down_stops_at_equation_after_inline_math_range_before_continuing()
     let after_id = after.id.clone();
     let mut document = Document::blank();
     document.body = vec![
-        Block::Paragraph(paragraph),
-        equation,
-        Block::Paragraph(after),
+        Block::Paragraph(paragraph).into(),
+        equation.into(),
+        Block::Paragraph(after).into(),
     ];
     let mut runtime = DocumentViewRuntime::new(document)?;
     runtime.layout_snapshot_json()?;
@@ -6507,7 +6427,6 @@ fn shift_down_stops_at_equation_after_inline_math_range_before_continuing()
     Ok(())
 }
 
-#[cfg_attr(miri, ignore = "Miri 不支持文档视图初始化调用的系统字体 FFI")]
 #[test]
 fn inline_math_fraction_vertical_navigation_moves_inside_then_exits()
 -> Result<(), Box<dyn std::error::Error>> {
@@ -6549,7 +6468,6 @@ fn inline_math_fraction_vertical_navigation_moves_inside_then_exits()
     Ok(())
 }
 
-#[cfg_attr(miri, ignore = "Miri 不支持文档视图初始化调用的系统字体 FFI")]
 #[test]
 fn inline_math_text_island_vertical_edge_exits_at_the_document_edge()
 -> Result<(), Box<dyn std::error::Error>> {
@@ -6570,7 +6488,6 @@ fn inline_math_text_island_vertical_edge_exits_at_the_document_edge()
     Ok(())
 }
 
-#[cfg_attr(miri, ignore = "Miri 不支持文档视图初始化调用的系统字体 FFI")]
 #[test]
 fn inline_math_vertical_navigation_at_document_edges_only_exits_the_formula()
 -> Result<(), Box<dyn std::error::Error>> {
@@ -6581,7 +6498,7 @@ fn inline_math_vertical_navigation_at_document_edges_only_exits_the_formula()
         let (middle, _) = paragraph_with_inline_math("ab", inline_math_tree(), "cd");
         let middle_id = middle.id.clone();
         let mut document = Document::blank();
-        document.body = vec![Block::Paragraph(middle)];
+        document.body = vec![Block::Paragraph(middle).into()];
         let mut runtime = DocumentViewRuntime::new(document)?;
         runtime.layout_snapshot_json()?;
         enter_inline_math_tree(&mut runtime, &middle_id, 2)?;
@@ -6599,7 +6516,6 @@ fn inline_math_vertical_navigation_at_document_edges_only_exits_the_formula()
     Ok(())
 }
 
-#[cfg_attr(miri, ignore = "Miri 不支持文档视图初始化调用的系统字体 FFI")]
 #[test]
 fn command_query_vertical_navigation_does_not_leave_inline_math()
 -> Result<(), Box<dyn std::error::Error>> {
@@ -6625,7 +6541,6 @@ fn command_query_vertical_navigation_does_not_leave_inline_math()
     Ok(())
 }
 
-#[cfg_attr(miri, ignore = "Miri 不支持文档视图初始化调用的系统字体 FFI")]
 #[test]
 fn ime_composition_vertical_navigation_does_not_leave_inline_math()
 -> Result<(), Box<dyn std::error::Error>> {
@@ -6648,7 +6563,6 @@ fn ime_composition_vertical_navigation_does_not_leave_inline_math()
     Ok(())
 }
 
-#[cfg_attr(miri, ignore = "Miri 不支持文档视图初始化调用的系统字体 FFI")]
 #[test]
 fn empty_inline_math_vertical_navigation_exits_the_formula()
 -> Result<(), Box<dyn std::error::Error>> {
@@ -6736,7 +6650,6 @@ fn rectangle_bounds(value: &Value) -> Vec<RectangleBounds> {
         .unwrap_or_default()
 }
 
-#[cfg_attr(miri, ignore = "Miri 不支持文档视图初始化调用的系统字体 FFI")]
 #[test]
 fn inline_environment_highlight_excludes_adjacent_inline_math()
 -> Result<(), Box<dyn std::error::Error>> {
@@ -6747,7 +6660,6 @@ fn inline_environment_highlight_excludes_adjacent_inline_math()
         .push(ParagraphContent::Math(caret_doc::InlineMath {
             id: NodeId::generate(),
             math_tree: inline_math_tree(),
-            extra: BTreeMap::new(),
         }));
     paragraph
         .inlines
@@ -6760,12 +6672,10 @@ fn inline_environment_highlight_excludes_adjacent_inline_math()
                 text: "ab".to_owned(),
                 language: None,
                 props: BTreeMap::new(),
-                extra: BTreeMap::new(),
             })],
-            extra: BTreeMap::new(),
         }));
     let mut document = Document::blank();
-    document.body = vec![Block::Paragraph(paragraph)];
+    document.body = vec![Block::Paragraph(paragraph).into()];
     let mut runtime = DocumentViewRuntime::new(document)?;
     runtime.layout_snapshot_json()?;
     set_body_caret(&mut runtime, paragraph_id.clone(), 4)?;
@@ -6791,7 +6701,6 @@ fn inline_environment_highlight_excludes_adjacent_inline_math()
     Ok(())
 }
 
-#[cfg_attr(miri, ignore = "Miri 不支持文档视图初始化调用的系统字体 FFI")]
 #[test]
 fn text_selection_after_inline_math_excludes_the_math_box() -> Result<(), Box<dyn std::error::Error>>
 {
@@ -6802,16 +6711,14 @@ fn text_selection_after_inline_math_excludes_the_math_box() -> Result<(), Box<dy
         .push(ParagraphContent::Math(caret_doc::InlineMath {
             id: NodeId::generate(),
             math_tree: inline_math_tree(),
-            extra: BTreeMap::new(),
         }));
     paragraph.inlines.push(text_flow(Run {
         text: "ab".to_owned(),
         language: None,
         props: BTreeMap::new(),
-        extra: BTreeMap::new(),
     }));
     let mut document = Document::blank();
-    document.body = vec![Block::Paragraph(paragraph)];
+    document.body = vec![Block::Paragraph(paragraph).into()];
     let mut runtime = DocumentViewRuntime::new(document)?;
     runtime.layout_snapshot_json()?;
     let anchor = caret_engine::Pos {
@@ -6858,15 +6765,14 @@ fn consecutive_math_blocks_document() -> (Document, NodeId, NodeId, NodeId, Node
     let after_id = after.id.clone();
     let mut document = Document::blank();
     document.body = vec![
-        Block::Paragraph(before),
-        first,
-        second,
-        Block::Paragraph(after),
+        Block::Paragraph(before).into(),
+        first.into(),
+        second.into(),
+        Block::Paragraph(after).into(),
     ];
     (document, before_id, first_id, second_id, after_id)
 }
 
-#[cfg_attr(miri, ignore = "Miri 不支持文档视图初始化调用的系统字体 FFI")]
 #[test]
 fn arrow_keys_enter_consecutive_display_math_blocks_one_at_a_time()
 -> Result<(), Box<dyn std::error::Error>> {
@@ -6923,7 +6829,6 @@ fn arrow_keys_enter_consecutive_display_math_blocks_one_at_a_time()
     Ok(())
 }
 
-#[cfg_attr(miri, ignore = "Miri 不支持文档视图初始化调用的系统字体 FFI")]
 #[test]
 fn shift_arrows_include_consecutive_display_math_blocks_one_at_a_time()
 -> Result<(), Box<dyn std::error::Error>> {
@@ -7002,7 +6907,7 @@ fn section_environment_ids(block: &Block) -> (NodeId, NodeId, NodeId) {
         .title
         .as_ref()
         .unwrap_or_else(|| panic!("expected environment title"));
-    let Block::Paragraph(body) = environment
+    let Block::Paragraph(body) = &**environment
         .children
         .first()
         .unwrap_or_else(|| panic!("expected environment body paragraph"))
@@ -7012,7 +6917,6 @@ fn section_environment_ids(block: &Block) -> (NodeId, NodeId, NodeId) {
     (environment.id.clone(), title.id.clone(), body.id.clone())
 }
 
-#[cfg_attr(miri, ignore = "Miri 不支持文档视图初始化调用的系统字体 FFI")]
 #[test]
 fn horizontal_navigation_steps_through_equation_before_section()
 -> Result<(), Box<dyn std::error::Error>> {
@@ -7024,10 +6928,10 @@ fn horizontal_navigation_steps_through_equation_before_section()
     let after = paragraph_with_text("q");
     let mut document = Document::blank();
     document.body = vec![
-        Block::Paragraph(before),
-        equation,
-        environment,
-        Block::Paragraph(after),
+        Block::Paragraph(before).into(),
+        equation.into(),
+        environment.into(),
+        Block::Paragraph(after).into(),
     ];
     let mut runtime = DocumentViewRuntime::new(document)?;
     runtime.layout_snapshot_json()?;
@@ -7070,21 +6974,21 @@ fn horizontal_navigation_steps_through_equation_before_section()
     let mut runtime = DocumentViewRuntime::new({
         let mut document = Document::blank();
         document.body = vec![
-            Block::Paragraph(paragraph_with_text("p")),
-            section("s", "body"),
-            formula_block(false).0,
-            Block::Paragraph(paragraph_with_text("q")),
+            Block::Paragraph(paragraph_with_text("p")).into(),
+            section("s", "body").into(),
+            formula_block(false).0.into(),
+            Block::Paragraph(paragraph_with_text("q")).into(),
         ];
         document
     })?;
     runtime.layout_snapshot_json()?;
-    let q_id = match &runtime.document().body[3] {
+    let q_id = match &*runtime.document().body[3] {
         Block::Paragraph(paragraph) => paragraph.id.clone(),
         _ => unreachable!(),
     };
     set_body_caret(&mut runtime, q_id, 0)?;
     runtime.move_visual_caret_json(false, false)?;
-    let reverse_equation_id = match &runtime.document().body[2] {
+    let reverse_equation_id = match &*runtime.document().body[2] {
         Block::Equation(equation) => equation.id.clone(),
         _ => unreachable!(),
     };
@@ -7099,7 +7003,6 @@ fn horizontal_navigation_steps_through_equation_before_section()
     Ok(())
 }
 
-#[cfg_attr(miri, ignore = "Miri 不支持文档视图初始化调用的系统字体 FFI")]
 #[test]
 fn shift_navigation_adds_equation_and_section_one_unit_at_a_time()
 -> Result<(), Box<dyn std::error::Error>> {
@@ -7111,10 +7014,10 @@ fn shift_navigation_adds_equation_and_section_one_unit_at_a_time()
     let after = paragraph_with_text("q");
     let mut document = Document::blank();
     document.body = vec![
-        Block::Paragraph(before),
-        equation,
-        environment,
-        Block::Paragraph(after),
+        Block::Paragraph(before).into(),
+        equation.into(),
+        environment.into(),
+        Block::Paragraph(after).into(),
     ];
     let mut runtime = DocumentViewRuntime::new(document)?;
     runtime.layout_snapshot_json()?;
@@ -7142,7 +7045,6 @@ fn shift_navigation_adds_equation_and_section_one_unit_at_a_time()
     Ok(())
 }
 
-#[cfg_attr(miri, ignore = "Miri 不支持文档视图初始化调用的系统字体 FFI")]
 #[test]
 fn backward_navigation_steps_through_section_before_equation()
 -> Result<(), Box<dyn std::error::Error>> {
@@ -7157,10 +7059,10 @@ fn backward_navigation_steps_through_section_before_equation()
     let after_id = after.id.clone();
     let mut document = Document::blank();
     document.body = vec![
-        Block::Paragraph(before),
-        environment,
-        equation,
-        Block::Paragraph(after),
+        Block::Paragraph(before).into(),
+        environment.into(),
+        equation.into(),
+        Block::Paragraph(after).into(),
     ];
     let mut runtime = DocumentViewRuntime::new(document)?;
     runtime.layout_snapshot_json()?;
@@ -7200,7 +7102,6 @@ fn backward_navigation_steps_through_section_before_equation()
     Ok(())
 }
 
-#[cfg_attr(miri, ignore = "Miri 不支持文档视图初始化调用的系统字体 FFI")]
 #[test]
 fn shift_navigation_backward_adds_equation_then_section_one_unit_at_a_time()
 -> Result<(), Box<dyn std::error::Error>> {
@@ -7212,10 +7113,10 @@ fn shift_navigation_backward_adds_equation_then_section_one_unit_at_a_time()
     let after_id = after.id.clone();
     let mut document = Document::blank();
     document.body = vec![
-        Block::Paragraph(before),
-        environment,
-        equation,
-        Block::Paragraph(after),
+        Block::Paragraph(before).into(),
+        environment.into(),
+        equation.into(),
+        Block::Paragraph(after).into(),
     ];
     let mut runtime = DocumentViewRuntime::new(document)?;
     runtime.layout_snapshot_json()?;
@@ -7243,7 +7144,6 @@ fn shift_navigation_backward_adds_equation_then_section_one_unit_at_a_time()
     Ok(())
 }
 
-#[cfg_attr(miri, ignore = "Miri 不支持文档视图初始化调用的系统字体 FFI")]
 #[test]
 fn shift_navigation_adds_consecutive_environments_one_at_a_time()
 -> Result<(), Box<dyn std::error::Error>> {
@@ -7256,10 +7156,10 @@ fn shift_navigation_adds_consecutive_environments_one_at_a_time()
     let after = paragraph_with_text("q");
     let mut document = Document::blank();
     document.body = vec![
-        Block::Paragraph(before),
-        first,
-        second,
-        Block::Paragraph(after),
+        Block::Paragraph(before).into(),
+        first.into(),
+        second.into(),
+        Block::Paragraph(after).into(),
     ];
     let mut runtime = DocumentViewRuntime::new(document)?;
     runtime.layout_snapshot_json()?;
@@ -7279,7 +7179,6 @@ fn shift_navigation_adds_consecutive_environments_one_at_a_time()
     Ok(())
 }
 
-#[cfg_attr(miri, ignore = "Miri 不支持文档视图初始化调用的系统字体 FFI")]
 #[test]
 fn horizontal_navigation_steps_through_equation_inside_environment()
 -> Result<(), Box<dyn std::error::Error>> {
@@ -7294,15 +7193,18 @@ fn horizontal_navigation_steps_through_equation_inside_environment()
         definition_id: None,
         props: BTreeMap::new(),
         title: Some(paragraph_with_text("S")),
-        children: vec![Block::Paragraph(a), equation, Block::Paragraph(b)],
+        children: vec![
+            Block::Paragraph(a).into(),
+            equation.into(),
+            Block::Paragraph(b).into(),
+        ],
         alignment: None,
-        extra: BTreeMap::new(),
     });
     let mut document = Document::blank();
     document.body = vec![
-        Block::Paragraph(paragraph_with_text("p")),
-        environment,
-        Block::Paragraph(paragraph_with_text("q")),
+        Block::Paragraph(paragraph_with_text("p")).into(),
+        environment.into(),
+        Block::Paragraph(paragraph_with_text("q")).into(),
     ];
     let mut runtime = DocumentViewRuntime::new(document)?;
     runtime.layout_snapshot_json()?;
@@ -7345,20 +7247,23 @@ fn horizontal_navigation_steps_through_equation_inside_environment()
             definition_id: None,
             props: BTreeMap::new(),
             title: Some(paragraph_with_text("S")),
-            children: vec![Block::Paragraph(a), equation, Block::Paragraph(b)],
+            children: vec![
+                Block::Paragraph(a).into(),
+                equation.into(),
+                Block::Paragraph(b).into(),
+            ],
             alignment: None,
-            extra: BTreeMap::new(),
         });
-        document.body = vec![environment];
+        document.body = vec![environment.into()];
         document
     })?;
     runtime.layout_snapshot_json()?;
-    let section_block_id = match &runtime.document().body[0] {
+    let section_block_id = match &*runtime.document().body[0] {
         Block::Environment(environment) => environment.id.clone(),
         _ => unreachable!(),
     };
-    let first_child_a = match &runtime.document().body[0] {
-        Block::Environment(environment) => match &environment.children[0] {
+    let first_child_a = match &*runtime.document().body[0] {
+        Block::Environment(environment) => match &*environment.children[0] {
             Block::Paragraph(paragraph) => paragraph.id.clone(),
             _ => unreachable!(),
         },
@@ -7398,7 +7303,6 @@ fn set_title_caret(
     Ok(())
 }
 
-#[cfg_attr(miri, ignore = "Miri 不支持文档视图初始化调用的系统字体 FFI")]
 #[test]
 fn horizontal_navigation_from_environment_outer_stop_stops_at_equation()
 -> Result<(), Box<dyn std::error::Error>> {
@@ -7409,10 +7313,10 @@ fn horizontal_navigation_from_environment_outer_stop_stops_at_equation()
     let after = paragraph_with_text("q");
     let mut document = Document::blank();
     document.body = vec![
-        Block::Paragraph(before),
-        environment.clone(),
-        equation,
-        Block::Paragraph(after),
+        Block::Paragraph(before).into(),
+        environment.clone().into(),
+        equation.into(),
+        Block::Paragraph(after).into(),
     ];
     let mut runtime = DocumentViewRuntime::new(document)?;
     runtime.layout_snapshot_json()?;
@@ -7457,10 +7361,10 @@ fn horizontal_navigation_from_environment_outer_stop_stops_at_equation()
     let (environment_id, title_id, _body_id) = section_environment_ids(&environment);
     let after = paragraph_with_text("q");
     document.body = vec![
-        Block::Paragraph(paragraph_with_text("p")),
-        equation,
-        environment,
-        Block::Paragraph(after),
+        Block::Paragraph(paragraph_with_text("p")).into(),
+        equation.into(),
+        environment.into(),
+        Block::Paragraph(after).into(),
     ];
     let mut runtime = DocumentViewRuntime::new(document)?;
     runtime.layout_snapshot_json()?;
@@ -7495,7 +7399,6 @@ fn horizontal_navigation_from_environment_outer_stop_stops_at_equation()
     Ok(())
 }
 
-#[cfg_attr(miri, ignore = "Miri 不支持文档视图初始化调用的系统字体 FFI")]
 #[test]
 fn horizontal_navigation_returns_to_equation_between_two_environments()
 -> Result<(), Box<dyn std::error::Error>> {
@@ -7506,11 +7409,11 @@ fn horizontal_navigation_returns_to_equation_between_two_environments()
     let (_second_id, second_title, _second_body) = section_environment_ids(&second);
     let mut document = Document::blank();
     document.body = vec![
-        Block::Paragraph(paragraph_with_text("p")),
-        first,
-        equation,
-        second,
-        Block::Paragraph(paragraph_with_text("q")),
+        Block::Paragraph(paragraph_with_text("p")).into(),
+        first.into(),
+        equation.into(),
+        second.into(),
+        Block::Paragraph(paragraph_with_text("q")).into(),
     ];
     let mut runtime = DocumentViewRuntime::new(document)?;
     runtime.layout_snapshot_json()?;
@@ -7552,7 +7455,6 @@ fn horizontal_navigation_returns_to_equation_between_two_environments()
     Ok(())
 }
 
-#[cfg_attr(miri, ignore = "Miri 不支持文档视图初始化调用的系统字体 FFI")]
 #[test]
 fn shift_left_from_selected_environment_continues_by_document_units()
 -> Result<(), Box<dyn std::error::Error>> {
@@ -7567,11 +7469,11 @@ fn shift_left_from_selected_environment_continues_by_document_units()
     let after_id = after.id.clone();
     let mut document = Document::blank();
     document.body = vec![
-        Block::Paragraph(before),
-        first,
-        equation,
-        second,
-        Block::Paragraph(after),
+        Block::Paragraph(before).into(),
+        first.into(),
+        equation.into(),
+        second.into(),
+        Block::Paragraph(after).into(),
     ];
     let mut runtime = DocumentViewRuntime::new(document)?;
     runtime.layout_snapshot_json()?;
@@ -7631,7 +7533,6 @@ fn shift_left_from_selected_environment_continues_by_document_units()
     Ok(())
 }
 
-#[cfg_attr(miri, ignore = "Miri 不支持文档视图初始化调用的系统字体 FFI")]
 #[test]
 fn shift_right_from_text_adds_environment_equation_environment_by_document_units()
 -> Result<(), Box<dyn std::error::Error>> {
@@ -7646,11 +7547,11 @@ fn shift_right_from_text_adds_environment_equation_environment_by_document_units
     let after_id = after.id.clone();
     let mut document = Document::blank();
     document.body = vec![
-        Block::Paragraph(before),
-        first,
-        equation,
-        second,
-        Block::Paragraph(after),
+        Block::Paragraph(before).into(),
+        first.into(),
+        equation.into(),
+        second.into(),
+        Block::Paragraph(after).into(),
     ];
     let mut runtime = DocumentViewRuntime::new(document)?;
     runtime.layout_snapshot_json()?;
@@ -7689,7 +7590,6 @@ fn shift_right_from_text_adds_environment_equation_environment_by_document_units
     Ok(())
 }
 
-#[cfg_attr(miri, ignore = "Miri 不支持文档视图初始化调用的系统字体 FFI")]
 #[test]
 fn inline_math_partial_root_selection_publishes_both_parts_and_its_caret()
 -> Result<(), Box<dyn std::error::Error>> {
@@ -7736,7 +7636,6 @@ fn inline_math_partial_root_selection_publishes_both_parts_and_its_caret()
     Ok(())
 }
 
-#[cfg_attr(miri, ignore = "Miri 不支持文档视图初始化调用的系统字体 FFI")]
 #[test]
 fn rtl_visual_arrow_enters_inline_math_from_the_crossed_side()
 -> Result<(), Box<dyn std::error::Error>> {
@@ -7752,7 +7651,6 @@ fn rtl_visual_arrow_enters_inline_math_from_the_crossed_side()
             .push(ParagraphContent::Math(caret_doc::InlineMath {
                 id: NodeId::generate(),
                 math_tree,
-                extra: BTreeMap::new(),
             }));
         paragraph
             .inlines
@@ -7761,13 +7659,11 @@ fn rtl_visual_arrow_enters_inline_math_from_the_crossed_side()
                     text: "شكرا".to_owned(),
                     language: None,
                     props: BTreeMap::new(),
-                    extra: BTreeMap::new(),
                 }],
-                extra: BTreeMap::new(),
             }));
         let paragraph_id = paragraph.id.clone();
         let mut document = Document::blank();
-        document.body.push(Block::Paragraph(paragraph));
+        document.body.push(Block::Paragraph(paragraph).into());
         let mut entered = Vec::new();
         for right in [false, true] {
             let mut runtime = DocumentViewRuntime::new(document.clone())?;
@@ -7857,7 +7753,6 @@ fn rtl_visual_arrow_enters_inline_math_from_the_crossed_side()
     Ok(())
 }
 
-#[cfg_attr(miri, ignore = "Miri 不支持文档视图初始化调用的系统字体 FFI")]
 #[test]
 fn rtl_pointer_math_selection_continues_in_focus_local_direction()
 -> Result<(), Box<dyn std::error::Error>> {
@@ -7873,7 +7768,6 @@ fn rtl_pointer_math_selection_continues_in_focus_local_direction()
         .push(ParagraphContent::Math(caret_doc::InlineMath {
             id: math_id.clone(),
             math_tree,
-            extra: BTreeMap::new(),
         }));
     paragraph
         .inlines
@@ -7882,12 +7776,10 @@ fn rtl_pointer_math_selection_continues_in_focus_local_direction()
                 text: "شكرا".to_owned(),
                 language: None,
                 props: BTreeMap::new(),
-                extra: BTreeMap::new(),
             }],
-            extra: BTreeMap::new(),
         }));
     let mut document = Document::blank();
-    document.body.push(Block::Paragraph(paragraph));
+    document.body.push(Block::Paragraph(paragraph).into());
     for boundary in [10, 13] {
         let mut runtime = DocumentViewRuntime::new(document.clone())?;
         let hit_map: Value = serde_json::from_str(&runtime.drag_hit_map_json(0)?)?;
@@ -7959,7 +7851,6 @@ fn rtl_pointer_math_selection_continues_in_focus_local_direction()
     Ok(())
 }
 
-#[cfg_attr(miri, ignore = "Miri 不支持文档视图初始化调用的系统字体 FFI")]
 #[test]
 fn math_text_range_rechecks_local_direction_after_bidi_boundary()
 -> Result<(), Box<dyn std::error::Error>> {
@@ -7973,15 +7864,13 @@ fn math_text_range_rechecks_local_direction_after_bidi_boundary()
             caret_doc::MathFlow {
                 id: NodeId::generate(),
                 content: vec![math_text_content("abc "), math_text_content("אבג")],
-                extra: BTreeMap::new(),
             },
             symbol_flow("z"),
         ],
-        extra: BTreeMap::new(),
     })];
     let (document, _, paragraph_id, _) = document_with_middle_inline_math(tree);
     let mut runtime = DocumentViewRuntime::new(document)?;
-    let math_id = match &runtime.session.document().body[1] {
+    let math_id = match &*runtime.session.document().body[1] {
         Block::Paragraph(paragraph) => match &paragraph.inlines[1] {
             ParagraphContent::Math(math) => math.id.to_string(),
             _ => return Err("middle inline object should be a formula".into()),
@@ -8123,7 +8012,6 @@ fn math_text_range_rechecks_local_direction_after_bidi_boundary()
     Ok(())
 }
 
-#[cfg_attr(miri, ignore = "Miri 不支持文档视图初始化调用的系统字体 FFI")]
 #[test]
 fn math_text_range_exits_single_nested_text_flow_at_visual_edge()
 -> Result<(), Box<dyn std::error::Error>> {
@@ -8140,13 +8028,11 @@ fn math_text_range_exits_single_nested_text_flow_at_visual_edge()
                 math_text_content("אבג"),
                 symbol_content("x"),
             ],
-            extra: BTreeMap::new(),
         }],
-        extra: BTreeMap::new(),
     })];
     let (document, _, paragraph_id, _) = document_with_middle_inline_math(tree);
     let mut runtime = DocumentViewRuntime::new(document)?;
-    let math_id = match &runtime.session.document().body[1] {
+    let math_id = match &*runtime.session.document().body[1] {
         Block::Paragraph(paragraph) => match &paragraph.inlines[1] {
             ParagraphContent::Math(math) => math.id.to_string(),
             _ => return Err("middle inline object should be a formula".into()),
@@ -8257,7 +8143,6 @@ fn math_text_range_exits_single_nested_text_flow_at_visual_edge()
     Ok(())
 }
 
-#[cfg_attr(miri, ignore = "Miri 不支持文档视图初始化调用的系统字体 FFI")]
 #[test]
 fn rtl_inline_math_visual_right_edge_uses_body_visual_side()
 -> Result<(), Box<dyn std::error::Error>> {
@@ -8274,14 +8159,12 @@ fn rtl_inline_math_visual_right_edge_uses_body_visual_side()
                 math_text_content("אבג"),
                 symbol_content("x"),
             ],
-            extra: BTreeMap::new(),
         }],
-        extra: BTreeMap::new(),
     })];
     let (paragraph, math_id) = paragraph_with_inline_math("אב", tree, "גד");
     let paragraph_id = paragraph.id.clone();
     let mut document = Document::blank();
-    document.body = vec![Block::Paragraph(paragraph)];
+    document.body = vec![Block::Paragraph(paragraph).into()];
     let mut runtime = DocumentViewRuntime::new(document)?;
     let hit_map: Value = serde_json::from_str(&runtime.drag_hit_map_json(0)?)?;
     let stops = hit_map["stops"].as_array().ok_or("drag map has no stops")?;
@@ -8347,7 +8230,6 @@ fn rtl_inline_math_visual_right_edge_uses_body_visual_side()
     Ok(())
 }
 
-#[cfg_attr(miri, ignore = "Miri 不支持文档视图初始化调用的系统字体 FFI")]
 #[test]
 fn math_text_range_visits_local_sibling_before_exiting_its_math_node()
 -> Result<(), Box<dyn std::error::Error>> {
@@ -8361,15 +8243,13 @@ fn math_text_range_visits_local_sibling_before_exiting_its_math_node()
             caret_doc::MathFlow {
                 id: NodeId::generate(),
                 content: vec![math_text_content("abc"), symbol_content("x")],
-                extra: BTreeMap::new(),
             },
             symbol_flow("z"),
         ],
-        extra: BTreeMap::new(),
     })];
     let (document, _, paragraph_id, _) = document_with_middle_inline_math(tree);
     let mut runtime = DocumentViewRuntime::new(document)?;
-    let math_id = match &runtime.session.document().body[1] {
+    let math_id = match &*runtime.session.document().body[1] {
         Block::Paragraph(paragraph) => match &paragraph.inlines[1] {
             ParagraphContent::Math(math) => math.id.to_string(),
             _ => return Err("middle inline object should be a formula".into()),
