@@ -26,16 +26,16 @@
 ## 验收标准
 
 - [x] 生产移除 Swash，正文和公式共用一份 read-fonts 与 skrifa。删除依赖审计的 read-fonts 重复例外。
-- [ ] 字形栅格、正文与公式布局测试和基准；cargo tree -d 及 cargo deny。
+- [x] 运行字形栅格、正文与公式布局测试和基准，检查依赖树与 `cargo deny`。
 
 ## 验证计划与结果
 
 | 日期 | 环境 / 命令 | 预期 | 实际结果 |
 | --- | --- | --- | --- |
-| — | 字形栅格、正文与公式布局测试和基准；cargo tree -d 及 cargo deny。 | 符合验收标准 | 待执行 |
-
-| 2026-12-03 | 统一依赖候选的 Rust 测试与 Clippy | 保留布局和交互契约 | caret-layout 178、caret-engine 1019、caret-app 424、caret-ffi 26 项通过；受影响 crate 的全目标 Clippy 通过。 |
-| 2026-12-03 | 栅格专用测试、Miri 字体目录 | 保留合成与相位 | 8 项栅格测试（含 sbix、TTC、合成粗体及正负倾角）和内置 Miri 字体目录通过。 |
+| 2026-12-03 | 统一依赖候选的 Rust 测试与 Clippy | 保留布局和交互契约 | caret-layout 178、caret-engine 1019、caret-app 424、caret-ffi 26 项通过。受影响 crate 的全目标 Clippy 通过。 |
+| 2026-12-03 | macOS 栅格专用测试、Miri 字体目录 | 保留彩色、合成与相位 | 10 项栅格测试通过，覆盖 sbix、TTC、BGRA、单色遮罩、损坏彩色资源回退、合成粗体和正负倾角。内置 Miri 字体目录通过。 |
+| 2026-12-03 | `cargo tree --workspace --target all -d` 与 `cargo deny --offline check` | 统一读取版本并通过审计 | 锁文件仅有 read-fonts 0.46 和 skrifa 0.49，Swash 已移除。依赖审计通过。 |
+| 2026-12-03 | Apple M4，同机 Criterion release 复测 Parley 0.13 候选与原实现 | 检查正文排版和栅格热点 | 字形缓存命中从 356.38 到 352.79 ns，未命中从 16.04 到 15.85 µs。两组 100k 空格密集正文置信区间重叠，机器负载下存在波动。 |
 
 ## 风险与回退
 
@@ -46,6 +46,7 @@
 - 2026-12-03：核实两个 read-fonts 构建单元。轮廓使用 skrifa 与 zeno，彩色和位图字形由 Glifo/Vello CPU 绘制。Vello CPU 0.4 与 Parley/Fontique 0.13 使用同一 skrifa/read-fonts。
 - Parley 0.13 要求每个行内盒对应 U+FFFC。文档的公式对象保留原有逻辑坐标，额外对齐盒只进入塑形输入，行、caret 和选区用按占位稀疏记录的映射恢复源字节位置。
 - 断行按 Parley 的两次回调顺序消费，重复对象和强制换行有回归用例。普通字形的合成粗体走 Vello；应用合成斜体前按倾角扩展栅格边界。
+- 嵌入位图直接解码所选 strike。当 COLR 或 PNG 数据损坏时，依次尝试剩余资源，保留可用的字形。
 
 ## 完成摘要
 

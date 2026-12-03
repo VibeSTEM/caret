@@ -6,20 +6,22 @@
 use parley::FontData;
 use skrifa::{
     FontRef, GlyphId, MetadataProvider,
-    bitmap::{BitmapGlyph, Origin},
+    bitmap::{BitmapData, BitmapFormat, BitmapGlyph, MaskData, Origin},
     color::{Brush, ColorGlyph, ColorPainter, CompositeMode, Transform},
     instance::{LocationRef, NormalizedCoord, Size},
     outline::{DrawSettings, OutlinePen, pen::ControlBoundsPen},
     raw::TableProvider,
+    string::StringId,
 };
 use std::{
     collections::{HashMap, VecDeque},
+    io::Cursor,
     sync::Arc,
 };
 use vello_cpu::{
-    Glyph, Pixmap, RenderContext, Resources,
+    Glyph, Image, ImageSource, Pixmap, RenderContext, Resources,
     color::{AlphaColor, Srgb},
-    kurbo::Affine,
+    kurbo::{Affine, Rect},
 };
 use zeno::{
     Angle, Command, Mask, Origin as MaskOrigin, PathBuilder, Transform as ZenoTransform, Vector,
@@ -136,16 +138,7 @@ impl GlyphRasterizer {
             .map(NormalizedCoord::from_bits)
             .collect();
         let location = LocationRef::new(&coords);
-        let image = if let Some(color) = face.color_glyphs().get(glyph) {
-            rasterize_color_glyph(font, &face, color, glyph, location, options)?
-        } else if let Some(bitmap) = face
-            .bitmap_strikes()
-            .glyph_for_size(Size::new(options.pixels_per_em), glyph)
-        {
-            rasterize_bitmap_glyph(font, &face, bitmap, glyph, options)?
-        } else {
-            rasterize_outline_glyph(font, &face, glyph, location, options)?
-        };
+        let image = rasterize_glyph(font, &face, glyph, location, options)?;
         let image = Arc::new(image);
         if image.pixels.len() <= MAX_GLYPH_CACHE_BYTES {
             while self.cache_bytes.saturating_add(image.pixels.len()) > MAX_GLYPH_CACHE_BYTES
@@ -169,6 +162,42 @@ impl GlyphRasterizer {
         }
         Some((key, image))
     }
+}
+
+fn rasterize_glyph(
+    font: &FontData,
+    face: &FontRef<'_>,
+    glyph: GlyphId,
+    location: LocationRef<'_>,
+    options: GlyphRasterOptions<'_>,
+) -> Option<RasterizedGlyph> {
+    if let Some(color) = face.color_glyphs().get(glyph)
+        && let Some(image) = rasterize_color_glyph(font, face, color, glyph, location, options)
+    {
+        return Some(image);
+    }
+    let bitmap = face
+        .bitmap_strikes()
+        .glyph_for_size(Size::new(options.pixels_per_em), glyph);
+    if let Some(color) = bitmap
+        .as_ref()
+        .filter(|glyph| !matches!(glyph.data, BitmapData::Mask(_)))
+        && let Some(image) = rasterize_bitmap_glyph(face, color, options)
+    {
+        return Some(image);
+    }
+    let outline = rasterize_outline_glyph(font, face, glyph, location, options);
+    if outline
+        .as_ref()
+        .is_some_and(|image| !image.pixels.is_empty())
+    {
+        return outline;
+    }
+    bitmap
+        .as_ref()
+        .filter(|glyph| matches!(glyph.data, BitmapData::Mask(_)))
+        .and_then(|bitmap| rasterize_bitmap_glyph(face, bitmap, options))
+        .or(outline)
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -337,27 +366,106 @@ fn rasterize_color_glyph(
 }
 
 fn rasterize_bitmap_glyph(
-    font: &FontData,
     face: &FontRef<'_>,
-    bitmap: BitmapGlyph<'_>,
-    gid: GlyphId,
+    bitmap: &BitmapGlyph<'_>,
     options: GlyphRasterOptions<'_>,
 ) -> Option<RasterizedGlyph> {
+    let source = decode_bitmap(bitmap, options.foreground)?;
     let upem = f32::from(face.head().ok()?.units_per_em());
     let x_scale = options.pixels_per_em / bitmap.ppem_x;
     let y_scale = options.pixels_per_em / bitmap.ppem_y;
-    let outer_x = bitmap.bearing_x * options.pixels_per_em / upem;
-    let outer_y = -bitmap.bearing_y * options.pixels_per_em / upem;
+    let apple_emoji = matches!(bitmap.data, BitmapData::Png(_))
+        && face.bitmap_strikes().format() == Some(BitmapFormat::Sbix)
+        && face
+            .localized_strings(StringId::POSTSCRIPT_NAME)
+            .any(|name| name.chars().eq("AppleColorEmoji".chars()));
+    // Apple Color Emoji 的 sbix 使用固定基线偏移，沿用字体渲染器的度量约定。
+    let (outer_x, outer_y) = if apple_emoji {
+        (0.0, options.pixels_per_em / 8.0)
+    } else {
+        let font_scale = options.pixels_per_em / upem;
+        (
+            bitmap.bearing_x * font_scale,
+            -bitmap.bearing_y * font_scale,
+        )
+    };
     let origin_y = match bitmap.placement_origin {
         Origin::TopLeft => 0.0,
-        Origin::BottomLeft => -(bitmap.height as f32),
+        Origin::BottomLeft => -f32::from(source.height()),
     };
     let min_x = outer_x + x_scale * bitmap.inner_bearing_x;
-    let max_x = min_x + x_scale * bitmap.width as f32;
+    let max_x = min_x + x_scale * f32::from(source.width());
     let min_y_down = outer_y + y_scale * (-bitmap.inner_bearing_y + origin_y);
-    let max_y_down = min_y_down + y_scale * bitmap.height as f32;
+    let max_y_down = min_y_down + y_scale * f32::from(source.height());
     let bounds = Bounds::new(min_x, -max_y_down, max_x, -min_y_down)?;
-    render_vello(font, gid, bounds, options)
+    let rect = Rect::new(
+        0.0,
+        0.0,
+        f64::from(source.width()),
+        f64::from(source.height()),
+    );
+    let image = Image {
+        image: ImageSource::Pixmap(Arc::new(source)),
+        sampler: Default::default(),
+    };
+    let location = Affine::translate((f64::from(min_x), f64::from(min_y_down)))
+        * Affine::scale_non_uniform(f64::from(x_scale), f64::from(y_scale));
+    render_surface(bounds, options, |context, _, (baseline_x, baseline_y)| {
+        let baseline = Affine::translate((
+            baseline_x as f64 + f64::from(options.pixel_phase[0]),
+            baseline_y as f64 + f64::from(options.pixel_phase[1]),
+        ));
+        context
+            .set_transform(baseline * device_skew(options).unwrap_or(Affine::IDENTITY) * location);
+        context.set_paint(image);
+        context.fill_rect(&rect);
+        Some(())
+    })
+}
+
+fn decode_bitmap(bitmap: &BitmapGlyph<'_>, foreground: [u8; 4]) -> Option<Pixmap> {
+    if let BitmapData::Png(data) = bitmap.data {
+        // IHDR 中的真实尺寸可能与 strike 元数据不同，先限制解码分配。
+        let width = u32::from_be_bytes(data.get(16..20)?.try_into().ok()?);
+        let height = u32::from_be_bytes(data.get(20..24)?.try_into().ok()?);
+        checked_surface(width, height, 4)?;
+        return Pixmap::from_png(Cursor::new(data)).ok();
+    }
+    let width = u16::try_from(bitmap.width).ok()?;
+    let height = u16::try_from(bitmap.height).ok()?;
+    checked_surface(bitmap.width, bitmap.height, 4)?;
+    let mut target = Pixmap::new(width, height);
+    match &bitmap.data {
+        BitmapData::Bgra(data) => {
+            let length = pixel_len(bitmap.width, bitmap.height, 4)?;
+            let pixels = data.get(..length)?.as_chunks::<4>().0;
+            let rgba = target.data_as_u8_slice_mut().as_chunks_mut::<4>().0;
+            for (output, &[b, g, r, a]) in rgba.iter_mut().zip(pixels) {
+                *output = [r, g, b, a];
+            }
+        }
+        BitmapData::Mask(mask) => {
+            let bits = usize::from(mask.bpp);
+            let pixels = pixel_len(bitmap.width, bitmap.height, 1)?;
+            let length = if mask.is_packed {
+                (pixels * bits).div_ceil(8)
+            } else {
+                (usize::from(width) * bits).div_ceil(8) * usize::from(height)
+            };
+            let data = MaskData {
+                data: mask.data.get(..length)?,
+                ..mask.clone()
+            };
+            let mut coverage = vec![0; pixels];
+            data.decode_to_slice(bitmap.width, bitmap.height, &mut coverage)
+                .ok()?;
+            target
+                .data_as_u8_slice_mut()
+                .copy_from_slice(&colorize_alpha(&coverage, foreground)?);
+        }
+        BitmapData::Png(_) => return None,
+    }
+    Some(target)
 }
 
 fn rasterize_outline_glyph(
@@ -369,8 +477,10 @@ fn rasterize_outline_glyph(
 ) -> Option<RasterizedGlyph> {
     if options.synthesis.embolden()
         && let Some(bounds) = outline_bounds(face, gid, location, options.pixels_per_em)
+        && let Some(bold) = render_vello(font, gid, bounds, options)
+        && !bold.pixels.is_empty()
     {
-        return render_vello(font, gid, bounds, options);
+        return Some(bold);
     }
     let Some(outline) = face.outline_glyphs().get(gid) else {
         let ink = face
@@ -435,21 +545,68 @@ impl OutlinePen for ZenoPath<'_> {
 fn render_vello(
     font: &FontData,
     gid: GlyphId,
-    mut bounds: Bounds,
+    bounds: Bounds,
     options: GlyphRasterOptions<'_>,
 ) -> Option<RasterizedGlyph> {
+    render_surface(
+        bounds,
+        options,
+        |context, resources, (baseline_x, baseline_y)| {
+            context.set_paint(AlphaColor::<Srgb>::from_rgba8(
+                options.foreground[0],
+                options.foreground[1],
+                options.foreground[2],
+                options.foreground[3],
+            ));
+            let glyph = Glyph {
+                id: gid.to_u32(),
+                x: baseline_x as f32 + options.pixel_phase[0],
+                y: baseline_y as f32 + options.pixel_phase[1],
+            };
+            let mut run = context
+                .glyph_run(resources, font)
+                .font_size(options.pixels_per_em)
+                .normalized_coords(options.normalized_coords)
+                .hint(false);
+            if let Some(skew) = device_skew(options) {
+                run = run.glyph_transform(skew);
+            }
+            if options.synthesis.embolden() {
+                run =
+                    run.font_embolden(glifo::FontEmbolden::new(vello_cpu::kurbo::Diagonal2::new(
+                        f64::from(options.pixels_per_em * 0.03),
+                        f64::from(options.pixels_per_em * 0.03),
+                    )));
+            }
+            run.fill_glyphs([glyph].into_iter()).ok()
+        },
+    )
+}
+
+fn device_skew(options: GlyphRasterOptions<'_>) -> Option<Affine> {
+    // 字体的 Y 向上，Vello 的设备坐标 Y 向下。
+    options
+        .synthesis
+        .skew()
+        .map(|skew| Affine::skew(-f64::from(skew.to_radians()), 0.0))
+}
+
+fn render_surface(
+    mut bounds: Bounds,
+    options: GlyphRasterOptions<'_>,
+    draw: impl FnOnce(&mut RenderContext, &mut Resources, (i64, i64)) -> Option<()>,
+) -> Option<RasterizedGlyph> {
     if options.synthesis.embolden() {
-        let e = options.pixels_per_em * 0.03;
+        let padding = options.pixels_per_em * 0.03;
         bounds = Bounds::new(
-            bounds.min_x - e,
-            bounds.min_y - e,
-            bounds.max_x + e,
-            bounds.max_y + e,
+            bounds.min_x - padding,
+            bounds.min_y - padding,
+            bounds.max_x + padding,
+            bounds.max_y + padding,
         )?;
     }
-    let skew_radians = options.synthesis.skew().map(f32::to_radians);
-    if let Some(skew) = skew_radians {
-        bounds = bounds.skew_horizontally(skew.tan())?;
+    if let Some(skew) = options.synthesis.skew() {
+        bounds = bounds.skew_horizontally(skew.to_radians().tan())?;
     }
     let min_x = f64::from(bounds.min_x).floor() as i64;
     let max_x = f64::from(bounds.max_x).ceil() as i64;
@@ -458,43 +615,17 @@ fn render_vello(
     let w = u32::try_from(max_x.checked_sub(min_x)?.checked_add(2 * RENDER_PADDING)?).ok()?;
     let h = u32::try_from(max_y.checked_sub(min_y)?.checked_add(2 * RENDER_PADDING)?).ok()?;
     checked_surface(w, h, 4)?;
-    let bx = RENDER_PADDING.checked_sub(min_x)?;
-    let by = RENDER_PADDING.checked_add(max_y)?;
+    let baseline_x = RENDER_PADDING.checked_sub(min_x)?;
+    let baseline_y = RENDER_PADDING.checked_add(max_y)?;
     let width = u16::try_from(w).ok()?;
     let height = u16::try_from(h).ok()?;
     let mut context = RenderContext::new(width, height);
     let mut resources = Resources::new();
-    context.set_paint(AlphaColor::<Srgb>::from_rgba8(
-        options.foreground[0],
-        options.foreground[1],
-        options.foreground[2],
-        options.foreground[3],
-    ));
-    let glyph = Glyph {
-        id: gid.to_u32(),
-        x: bx as f32 + options.pixel_phase[0],
-        y: by as f32 + options.pixel_phase[1],
-    };
-    let mut run = context
-        .glyph_run(&mut resources, font)
-        .font_size(options.pixels_per_em)
-        .normalized_coords(options.normalized_coords)
-        .hint(false);
-    if let Some(skew) = skew_radians {
-        // 字体边界是 Y 向上，Vello 的设备坐标是 Y 向下。
-        run = run.glyph_transform(Affine::skew(-f64::from(skew), 0.0));
-    }
-    if options.synthesis.embolden() {
-        run = run.font_embolden(glifo::FontEmbolden::new(vello_cpu::kurbo::Diagonal2::new(
-            f64::from(options.pixels_per_em * 0.03),
-            f64::from(options.pixels_per_em * 0.03),
-        )));
-    }
-    run.fill_glyphs([glyph].into_iter()).ok()?;
+    draw(&mut context, &mut resources, (baseline_x, baseline_y))?;
     context.flush();
     let mut target = Pixmap::new(width, height);
     context.render(&mut target, &mut resources);
-    crop_pixmap(target, bx, by)
+    crop_pixmap(target, baseline_x, baseline_y)
 }
 
 fn crop_pixmap(target: Pixmap, baseline_x: i64, baseline_y: i64) -> Option<RasterizedGlyph> {

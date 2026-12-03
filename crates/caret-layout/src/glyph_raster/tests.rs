@@ -169,6 +169,168 @@ fn vello_render_keeps_both_edges_of_a_large_synthetic_oblique_glyph()
     Ok(())
 }
 
+#[test]
+fn embedded_bgra_and_mask_strikes_render_without_glifo_format_support()
+-> Result<(), Box<dyn std::error::Error>> {
+    use skrifa::bitmap::{BitmapData, BitmapGlyph, MaskData, Origin};
+
+    let font = FontData::new(
+        Blob::from(caret_font_roles::default_math_font().to_vec()),
+        0,
+    );
+    let face = skrifa::FontRef::from_index(font.data.as_ref(), 0)?;
+    let options = GlyphRasterOptions {
+        foreground: [255, 0, 0, 255],
+        ..glyph_options()
+    };
+    let make_bitmap = |data| BitmapGlyph {
+        data,
+        bearing_x: 0.0,
+        bearing_y: 0.0,
+        inner_bearing_x: 0.0,
+        inner_bearing_y: 0.0,
+        ppem_x: options.pixels_per_em,
+        ppem_y: options.pixels_per_em,
+        advance: None,
+        width: 2,
+        height: 1,
+        placement_origin: Origin::TopLeft,
+    };
+
+    let bgra = make_bitmap(BitmapData::Bgra(&[8, 16, 24, 128, 30, 20, 10, 255]));
+    let image = super::rasterize_bitmap_glyph(&face, &bgra, options)
+        .ok_or("expected a rendered BGRA strike")?;
+    assert_eq!(
+        (image.width, image.height, image.left, image.top),
+        (2, 1, 0, 0)
+    );
+    assert_eq!(image.pixels, [24, 16, 8, 128, 10, 20, 30, 255]);
+
+    let mask = make_bitmap(BitmapData::Mask(MaskData {
+        bpp: 2,
+        is_packed: false,
+        data: &[0b01_10_00_00, 0], // 行范围只包含首字节。
+    }));
+    let image = super::rasterize_bitmap_glyph(&face, &mask, options)
+        .ok_or("expected a rendered monochrome strike")?;
+    assert_eq!(
+        (image.width, image.height, image.left, image.top),
+        (2, 1, 0, 0)
+    );
+    assert_eq!(image.pixels, [85, 0, 0, 85, 170, 0, 0, 170]);
+
+    let truncated = make_bitmap(BitmapData::Bgra(&[8, 16, 24, 128]));
+    assert!(super::rasterize_bitmap_glyph(&face, &truncated, options).is_none());
+    Ok(())
+}
+
+#[test]
+fn broken_colr_falls_back_to_png_and_broken_png_to_outline()
+-> Result<(), Box<dyn std::error::Error>> {
+    use skrifa::{MetadataProvider, raw::TableProvider};
+    use vello_cpu::Pixmap;
+
+    let bytes = caret_font_roles::default_math_font();
+    let face = skrifa::FontRef::new(bytes)?;
+    let glyph = face.charmap().map('I').ok_or("expected a fallback glyph")?;
+    let glyph_index = u16::try_from(glyph.to_u32())?;
+    let glyph_count = u32::from(face.maxp()?.num_glyphs());
+    // COLRv0 查得到 base glyph，图层索引 1 超出单一 layer 的范围。
+    let mut colr = vec![0, 0, 0, 1, 0, 0, 0, 14, 0, 0, 0, 20, 0, 1];
+    colr.extend(glyph_index.to_be_bytes());
+    colr.extend([0, 1, 0, 1]);
+    colr.extend(glyph_index.to_be_bytes());
+    colr.extend([0xff, 0xff]);
+
+    let mut pixel = Pixmap::new(1, 1);
+    pixel
+        .data_as_u8_slice_mut()
+        .copy_from_slice(&[0, 0, 255, 255]);
+    let mut png = pixel.into_png()?;
+    let png_len = u32::try_from(png.len())?;
+    let mut rasterizer = GlyphRasterizer::default();
+    let base_font = FontData::new(Blob::from(bytes.to_vec()), 0);
+    let outline = rasterizer
+        .rasterize(&base_font, glyph.to_u32(), glyph_options())
+        .ok_or("expected the normal outline")?;
+    for valid_png in [true, false] {
+        // 一个 16 ppem 的 sbix strike，只有目标 glyph 具有 PNG 数据。
+        let mut sbix = vec![0, 1, 0, 1, 0, 0, 0, 1, 0, 0, 0, 12, 0, 16, 0, 72];
+        let glyph_data_offset = 4 + (glyph_count + 1) * 4;
+        for index in 0..=glyph_count {
+            let offset = if index > u32::from(glyph_index) {
+                glyph_data_offset + 8 + png_len
+            } else {
+                glyph_data_offset
+            };
+            sbix.extend(offset.to_be_bytes());
+        }
+        sbix.extend([0, 2, 0, 3, b'p', b'n', b'g', b' ']);
+        if !valid_png {
+            png[0] = 0;
+        }
+        sbix.extend_from_slice(&png);
+        let font = font_with_bitmap_and_color(&face, &sbix, &colr)?;
+        let face = skrifa::FontRef::new(font.data.as_ref())?;
+        assert!(face.color_glyphs().get(glyph).is_some());
+        assert!(
+            face.bitmap_strikes()
+                .glyph_for_size(skrifa::instance::Size::new(16.0), glyph)
+                .is_some()
+        );
+        let rendered = rasterizer
+            .rasterize(&font, glyph.to_u32(), glyph_options())
+            .ok_or("expected a fallback raster")?;
+        if valid_png {
+            assert_eq!((rendered.left, rendered.top), (2, 4));
+            assert_eq!(rendered.pixels, [0, 0, 255, 255]);
+        } else {
+            assert_eq!(rendered, outline);
+        }
+    }
+    Ok(())
+}
+
+fn font_with_bitmap_and_color(
+    face: &skrifa::FontRef<'_>,
+    sbix: &[u8],
+    colr: &[u8],
+) -> Result<FontData, Box<dyn std::error::Error>> {
+    use skrifa::raw::types::Tag;
+
+    let mut tables: Vec<_> = face
+        .table_directory()
+        .table_records()
+        .iter()
+        .filter_map(|record| {
+            let tag = record.tag();
+            Some((tag, face.table_data(tag)?.as_bytes()))
+        })
+        .collect();
+    tables.extend([(Tag::new(b"sbix"), sbix), (Tag::new(b"COLR"), colr)]);
+    tables.sort_unstable_by_key(|(tag, _)| *tag);
+    let header = face
+        .data()
+        .as_bytes()
+        .get(..4)
+        .ok_or("invalid font header")?;
+    let mut font = header.to_vec();
+    font.extend(u16::try_from(tables.len())?.to_be_bytes());
+    font.extend([0; 6]);
+    let mut contents = Vec::new();
+    let table_start = 12 + tables.len() * 16;
+    for (tag, data) in tables {
+        font.extend(tag.to_be_bytes());
+        font.extend([0; 4]); // 读取器不校验测试表的 checksum。
+        font.extend(u32::try_from(table_start + contents.len())?.to_be_bytes());
+        font.extend(u32::try_from(data.len())?.to_be_bytes());
+        contents.extend_from_slice(data);
+        contents.resize(contents.len().next_multiple_of(4), 0);
+    }
+    font.extend(contents);
+    Ok(FontData::new(Blob::from(font), 0))
+}
+
 #[cfg(target_os = "macos")]
 #[test]
 fn ttc_faces_do_not_share_raster_cache_entries() -> Result<(), Box<dyn std::error::Error>> {
