@@ -90,8 +90,15 @@ impl DocumentViewRuntime {
     }
 
     pub(crate) fn new(document: Document) -> Result<Self, String> {
-        let session = Session::new(document).map_err(|error| error.to_string())?;
         let layout = DocumentLayoutRuntime::new_system().map_err(|error| error.to_string())?;
+        Self::with_layout(document, layout)
+    }
+
+    pub(crate) fn with_layout(
+        document: Document,
+        layout: DocumentLayoutRuntime,
+    ) -> Result<Self, String> {
+        let session = Session::new(document).map_err(|error| error.to_string())?;
         Ok(Self {
             session,
             layout,
@@ -113,6 +120,13 @@ impl DocumentViewRuntime {
 
     pub(crate) fn from_document(document: Document) -> Result<Self, String> {
         Self::new(document)
+    }
+
+    pub(crate) fn from_document_with_layout(
+        document: Document,
+        layout: DocumentLayoutRuntime,
+    ) -> Result<Self, String> {
+        Self::with_layout(document, layout)
     }
 
     /// 当前文档内容修订代际；导航与绘制状态变化不推进此值。

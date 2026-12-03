@@ -531,7 +531,7 @@ void ShellDocumentFileTest::confirmedConflictReplacementWritesCurrentDocument() 
     auto* active_runtime = caret::document_runtime();
     QVERIFY(active_runtime != nullptr);
     const auto expected_snapshot = caret::ffi::document_save_snapshot(*active_runtime);
-    QVERIFY(expected_snapshot.error.empty());
+    QVERIFY(expected_snapshot.status.code.empty());
     QByteArray expected_contents;
     expected_contents.reserve(static_cast<qsizetype>(expected_snapshot.bytes.size()));
     for (const std::uint8_t byte : expected_snapshot.bytes) {
@@ -660,7 +660,7 @@ void ShellDocumentFileTest::manualSaveConflictReplaceBacksUpExternalBytesBeforeW
     auto* active_runtime = caret::document_runtime();
     QVERIFY(active_runtime != nullptr);
     const auto expected_snapshot = caret::ffi::document_save_snapshot(*active_runtime);
-    QVERIFY(expected_snapshot.error.empty());
+    QVERIFY(expected_snapshot.status.code.empty());
     QByteArray expected_contents;
     expected_contents.reserve(static_cast<qsizetype>(expected_snapshot.bytes.size()));
     for (const std::uint8_t byte : expected_snapshot.bytes) {

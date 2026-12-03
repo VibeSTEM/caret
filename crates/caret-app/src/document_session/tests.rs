@@ -821,7 +821,7 @@ fn binary_open_frames_round_trip_the_complete_layout_in_document_order()
     }
     let mut view = crate::document_view::DocumentViewRuntime::from_document(document)?;
     let expected = view.layout_snapshot_value(None)?;
-    let frames = super::PreparedLayoutFrames::from_layout(expected.clone())?;
+    let frames = view.open_layout_frames()?;
     let mut metadata: serde_json::Value = ciborium::de::from_reader(frames.metadata.as_slice())?;
     assert!(metadata.get("pages").is_none());
     assert!(metadata.get("paragraphs").is_none());

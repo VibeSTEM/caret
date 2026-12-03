@@ -226,7 +226,11 @@ impl DocumentLayoutView {
                 Vec::new()
             },
             paragraphs: if include_pages {
-                snapshot.paragraphs.iter().map(paragraph_view).collect()
+                snapshot
+                    .paragraphs
+                    .iter()
+                    .map(ParagraphLayoutView::from)
+                    .collect()
             } else {
                 Vec::new()
             },
@@ -258,17 +262,21 @@ impl DocumentLayoutDeltaView {
             margins_pt: margins_view(snapshot),
             page_start_index,
             pages: page_views(snapshot, page_start_index),
-            paragraphs: vec![paragraph_view(paragraph)],
+            paragraphs: vec![ParagraphLayoutView::from(paragraph)],
             environment_ranges: environment_ranges(snapshot, page_start_index),
         })
     }
 
-    /// 找出段落重排后需要替换的最早分页；保留更早且未变化的页面。
+    /// 找出段落重排后需要替换的最早页。打开前缀需要重新发布完整投影，
+    /// 因为新增的页面可能引用此前未传输的段落。
     pub fn first_affected_page_index(
         previous: &DocumentLayoutSnapshot,
         current: &DocumentLayoutSnapshot,
         paragraph_id: &caret_doc::NodeId,
     ) -> Option<usize> {
+        if previous.is_open_prefix() || current.is_open_prefix() {
+            return None;
+        }
         let paragraph_page = current.pages.iter().position(|page| {
             page.layout
                 .fragments
@@ -345,7 +353,13 @@ fn page_views(snapshot: &DocumentLayoutSnapshot, page_start_index: usize) -> Vec
         .pages
         .iter()
         .skip(page_start_index)
-        .map(|page| PageLayoutView {
+        .map(PageLayoutView::from)
+        .collect()
+}
+
+impl From<&PageLayoutSnapshot> for PageLayoutView {
+    fn from(page: &PageLayoutSnapshot) -> Self {
+        Self {
             width_pt: page.width_pt,
             height_pt: page.height_pt,
             fragments: page
@@ -371,32 +385,34 @@ fn page_views(snapshot: &DocumentLayoutSnapshot, page_start_index: usize) -> Vec
                     height_pt: f64::from(fragment.height_pt),
                 })
                 .collect(),
-        })
-        .collect()
+        }
+    }
 }
 
-fn paragraph_view(paragraph: &crate::LaidOutParagraph) -> ParagraphLayoutView {
-    ParagraphLayoutView {
-        paragraph_id: paragraph.id.to_string(),
-        text: paragraph.text.to_string(),
-        lines: paragraph
-            .layout
-            .paragraph
-            .lines
-            .iter()
-            .zip(&paragraph.layout.line_box_tops_pt)
-            .map(|(line, &top_pt)| LayoutLineView {
-                source_start: line.source_bytes.start,
-                source_end: line.source_bytes.end,
-                consumed_start: line.consumed_bytes.start,
-                consumed_end: line.consumed_bytes.end,
-                top_pt: f64::from(top_pt),
-                baseline_pt: f64::from(top_pt + line.metrics.baseline_pt),
-                height_pt: f64::from(line.metrics.height_pt),
-                advance_pt: f64::from(line.advance_pt),
-                overflows_width: line.overflows_width,
-            })
-            .collect(),
+impl From<&crate::LaidOutParagraph> for ParagraphLayoutView {
+    fn from(paragraph: &crate::LaidOutParagraph) -> Self {
+        Self {
+            paragraph_id: paragraph.id.to_string(),
+            text: paragraph.text.to_string(),
+            lines: paragraph
+                .layout
+                .paragraph
+                .lines
+                .iter()
+                .zip(&paragraph.layout.line_box_tops_pt)
+                .map(|(line, &top_pt)| LayoutLineView {
+                    source_start: line.source_bytes.start,
+                    source_end: line.source_bytes.end,
+                    consumed_start: line.consumed_bytes.start,
+                    consumed_end: line.consumed_bytes.end,
+                    top_pt: f64::from(top_pt),
+                    baseline_pt: f64::from(top_pt + line.metrics.baseline_pt),
+                    height_pt: f64::from(line.metrics.height_pt),
+                    advance_pt: f64::from(line.advance_pt),
+                    overflows_width: line.overflows_width,
+                })
+                .collect(),
+        }
     }
 }
 

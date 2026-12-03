@@ -12,9 +12,10 @@ use caret_doc::{
     Block, Document, DocumentUnits, FlowContent, MathContent, MathFlow, MathPathStep, NodeId,
     Paragraph, ParagraphContent,
 };
+pub use caret_layout::FontCatalog;
 use caret_layout::{
-    FontCatalog, FontCatalogError, FontLineMetrics, HitAffinity, InlineObjectLayout, LineMetrics,
-    LineSpacing, PageLayout, PaginationItem, ParagraphLayoutOptions, ParagraphLayouter,
+    FontCatalogError, FontLineMetrics, HitAffinity, InlineObjectLayout, LineMetrics, LineSpacing,
+    PageLayout, PaginationItem, ParagraphLayoutOptions, ParagraphLayouter,
     ParagraphPaginationInput, ParleyParagraphLayout, PositionedGlyphLayoutItem,
     ResolvedDocumentTextSettings, ResolvedParagraphStyle, ShapingStyle, TextIslandLayout,
     VisualAffinity, calculate_content_line_metrics_with_grid, calculate_line_metrics_with_grid,
@@ -55,6 +56,7 @@ pub enum DocumentLayoutError {
     UnknownBreakKind(String),
     UnsupportedContent,
     UnsupportedParagraphMarkStyle,
+    Cancelled,
     Math(String),
 }
 
@@ -74,6 +76,7 @@ impl std::fmt::Display for DocumentLayoutError {
             Self::UnsupportedParagraphMarkStyle => {
                 formatter.write_str("layout.unsupported_paragraph_mark_style")
             }
+            Self::Cancelled => formatter.write_str("layout.cancelled"),
             Self::Math(error) => write!(formatter, "layout.math: {error}"),
         }
     }
@@ -263,6 +266,7 @@ pub(crate) struct PageGeometries {
 pub struct DocumentLayoutSnapshot {
     pub session_id: Option<NodeId>,
     source_document: Option<Arc<caret_doc::Document>>,
+    open_prefix: bool,
     pub document_generation: u64,
     pub font_generation: u64,
     /// 文档显式请求的数学字体不可用时，保留请求并回退到内置 STIX Two Math。

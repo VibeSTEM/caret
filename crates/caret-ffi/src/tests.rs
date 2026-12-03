@@ -89,7 +89,7 @@ fn ffi_settings_runtime_round_trips_preferences_and_reports_constraints() -> std
     let mut runtime = new_settings_runtime(path.to_string_lossy().into_owned());
 
     let defaults = settings_snapshot(&mut runtime);
-    assert!(defaults.error.is_empty());
+    assert!(defaults.status.code.is_empty());
     assert!(defaults.warning.is_empty());
     assert!(settings_load_warning(&mut runtime).is_empty());
     let constraints = settings_constraints();
@@ -102,7 +102,7 @@ fn ffi_settings_runtime_round_trips_preferences_and_reports_constraints() -> std
     assert!(themes.json.contains("\"light\""));
 
     let updated = set_caret_blink_enabled(&mut runtime, false);
-    assert!(updated.error.is_empty());
+    assert!(updated.status.code.is_empty());
     assert!(!updated.caret_blink_enabled);
     assert!(path.is_file());
 
@@ -124,15 +124,20 @@ fn ffi_settings_runtime_surfaces_unreadable_configuration_and_rejected_write() -
     let mut runtime = new_settings_runtime(root.to_string_lossy().into_owned());
 
     let snapshot = settings_snapshot(&mut runtime);
-    assert!(snapshot.error.is_empty());
+    assert!(snapshot.status.code.is_empty());
     assert!(snapshot.warning.is_empty());
     assert!(!settings_load_warning(&mut runtime).is_empty());
 
     let rejected = set_caret_blink_enabled(&mut runtime, false);
-    assert!(!rejected.error.is_empty());
+    assert!(!rejected.status.code.is_empty());
     assert!(rejected.caret_blink_enabled);
     let rejected_auto_save = set_auto_save_enabled(&mut runtime, true);
-    assert!(rejected_auto_save.error.starts_with("settings.read_only"));
+    assert!(
+        rejected_auto_save
+            .status
+            .code
+            .starts_with("settings.read_only")
+    );
     assert!(!rejected_auto_save.auto_save_enabled);
     assert!(root.is_dir());
     let _ = std::fs::remove_dir_all(root);
@@ -154,16 +159,16 @@ fn ffi_settings_selection_commits_a_supported_locale_and_rejects_an_unknown_them
         .into_owned();
     let mut settings = new_settings_runtime(path.clone());
     let languages: Vec<serde_json::Value> =
-        serde_json::from_str(&settings_language_catalog(&mut settings))?;
+        serde_json::from_str(&settings_language_catalog(&mut settings).json)?;
     assert!(languages.iter().any(|language| language["locale"] == "ja"));
 
     let applied = set_ui_selection(&mut settings, "dark".into(), "ja".into(), false, false);
-    assert!(applied.error.is_empty());
+    assert!(applied.status.code.is_empty());
     assert_eq!(applied.theme_id, "dark");
     assert_eq!(applied.language, "ja");
 
     let rejected = set_ui_selection(&mut settings, "unsupported".into(), "en".into(), true, true);
-    assert!(!rejected.error.is_empty());
+    assert!(!rejected.status.code.is_empty());
     assert_eq!(rejected.theme_id, "dark");
     assert_eq!(rejected.language, "ja");
     assert!(!rejected.caret_blink_enabled);
@@ -189,7 +194,7 @@ fn ffi_autosave_path_cancel_preserves_the_selection_until_the_current_attempt_co
         .into_owned();
     let mut settings = new_settings_runtime(path.clone());
     let enabled = set_auto_save_enabled(&mut settings, true);
-    assert!(enabled.error.is_empty());
+    assert!(enabled.status.code.is_empty());
     assert!(enabled.auto_save_enabled);
 
     let mut document = new_blank_document_runtime();
@@ -198,7 +203,7 @@ fn ffi_autosave_path_cancel_preserves_the_selection_until_the_current_attempt_co
         &mut settings,
         AutoSavePreferenceIntent::Startup,
     );
-    assert!(startup.error.is_empty());
+    assert!(startup.status.code.is_empty());
     assert!(startup.needs_path);
     assert!(!startup.changed);
     assert!(!auto_save_can_flush(&document));
@@ -207,12 +212,12 @@ fn ffi_autosave_path_cancel_preserves_the_selection_until_the_current_attempt_co
     assert_ne!(attempt, 0);
     assert_eq!(begin_auto_save_path(&mut document), 0);
     let stale = finish_auto_save_path(&mut document, &mut settings, 0, "");
-    assert!(stale.error.is_empty());
+    assert!(stale.status.code.is_empty());
     assert!(!stale.changed);
     assert!(settings_snapshot(&mut settings).auto_save_enabled);
 
     let cancelled = finish_auto_save_path(&mut document, &mut settings, attempt, "");
-    assert!(cancelled.error.is_empty());
+    assert!(cancelled.status.code.is_empty());
     assert!(cancelled.changed);
     assert!(!cancelled.needs_path);
     assert!(!settings_snapshot(&mut new_settings_runtime(path)).auto_save_enabled);
@@ -223,11 +228,11 @@ fn ffi_autosave_path_cancel_preserves_the_selection_until_the_current_attempt_co
 fn ffi_layout_snapshot_contains_rust_page_and_paragraph_layout() {
     let mut runtime = new_blank_document_runtime();
     let snapshot = layout_snapshot_json(&mut runtime);
-    assert!(!snapshot.starts_with("error:"));
-    assert!(snapshot.contains("\"widthPt\":595."));
-    assert!(snapshot.contains("\"heightPt\":841."));
-    assert!(snapshot.contains("\"paragraphs\":["));
-    let font_generation = serde_json::from_str::<serde_json::Value>(&snapshot)
+    assert!(snapshot.status.code.is_empty());
+    assert!(snapshot.json.contains("\"widthPt\":595."));
+    assert!(snapshot.json.contains("\"heightPt\":841."));
+    assert!(snapshot.json.contains("\"paragraphs\":["));
+    let font_generation = serde_json::from_str::<serde_json::Value>(&snapshot.json)
         .ok()
         .and_then(|snapshot| {
             snapshot
@@ -237,7 +242,7 @@ fn ffi_layout_snapshot_contains_rust_page_and_paragraph_layout() {
                 .ok()
         });
     assert!(font_generation.is_some_and(|generation| generation > 0));
-    assert_eq!(layout_snapshot_json(&mut runtime), snapshot);
+    assert_eq!(layout_snapshot_json(&mut runtime).json, snapshot.json);
     let hit = document_hit_test_json(&mut runtime, 0, 73.0, 73.0);
     assert!(hit.contains("\"offsetUtf8\":\"0\""));
     assert_eq!(document_hit_test_json(&mut runtime, -1, 73.0, 73.0), "null");
@@ -408,7 +413,7 @@ fn ffi_auto_save_captures_and_marks_only_the_written_revision() {
     runtime.monotonic_origin = Instant::now() - Duration::from_secs(2);
     let snapshot = auto_save_deadline_fired(&mut runtime, session_generation, generation);
     assert!(!snapshot.stale_deadline);
-    assert!(snapshot.error.is_empty());
+    assert!(snapshot.status.code.is_empty());
     assert_eq!(snapshot.document_generation, 1);
     assert!(String::from_utf8_lossy(&snapshot.bytes).contains("初稿"));
 
@@ -426,7 +431,7 @@ fn ffi_auto_save_captures_and_marks_only_the_written_revision() {
         snapshot.content_digest.clone(),
         false,
     );
-    assert_eq!(stale_failed, "error:document.stale_save_completion");
+    assert_eq!(stale_failed.status.code, "document.stale_save_completion");
     let follow_up = auto_save_write_finished(
         &mut runtime,
         snapshot.session_generation,
@@ -436,9 +441,9 @@ fn ffi_auto_save_captures_and_marks_only_the_written_revision() {
         snapshot.content_digest,
         true,
     );
-    assert!(follow_up.contains("\"delayMs\":"));
+    assert!(follow_up.json.contains("\"delayMs\":"));
     let status_result: Result<serde_json::Value, _> =
-        serde_json::from_str(&document_status_json(&mut runtime));
+        serde_json::from_str(&document_status_json(&mut runtime).json);
     assert!(status_result.is_ok(), "document status should be JSON");
     let status = status_result.unwrap_or_default();
     assert_eq!(status["dirty"], true);
@@ -461,7 +466,7 @@ fn ffi_auto_save_captures_and_marks_only_the_written_revision() {
     failed_runtime.monotonic_origin = Instant::now() - Duration::from_secs(2);
     let failed_snapshot =
         auto_save_deadline_fired(&mut failed_runtime, session_generation, generation);
-    assert!(failed_snapshot.error.is_empty());
+    assert!(failed_snapshot.status.code.is_empty());
     assert!(
         !insert_text_json(&mut failed_runtime, "newer revision".to_owned()).starts_with("error:")
     );
@@ -474,9 +479,9 @@ fn ffi_auto_save_captures_and_marks_only_the_written_revision() {
         failed_snapshot.content_digest,
         false,
     );
-    assert!(failed_late_result.is_empty());
+    assert!(failed_late_result.status.code.is_empty());
     let failed_status: serde_json::Value =
-        serde_json::from_str(&document_status_json(&mut failed_runtime)).unwrap_or_default();
+        serde_json::from_str(&document_status_json(&mut failed_runtime).json).unwrap_or_default();
     assert_eq!(failed_status["dirty"], true);
 }
 
@@ -499,7 +504,11 @@ fn ffi_late_auto_save_keeps_recovery_until_the_current_revision_is_saved() -> st
     let _configuration = RECOVERY_TEST_CONFIGURATION
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
-    assert!(configure_document_recovery(root.to_string_lossy().into_owned()).is_empty());
+    assert!(
+        configure_document_recovery(root.to_string_lossy().into_owned())
+            .code
+            .is_empty()
+    );
     let storage = DocumentRecoveryStorage::new(root.join("recovery"));
     let path = root.join("document.cdoc");
     let path_text = path.to_string_lossy().into_owned();
@@ -507,10 +516,14 @@ fn ffi_late_auto_save_keeps_recovery_until_the_current_revision_is_saved() -> st
     let batch = new_document_write_batch();
 
     let initial = document_save_snapshot(&mut runtime);
-    assert!(initial.error.is_empty(), "{}", initial.error);
-    assert!(write_document_file_in_batch(&batch, path_text.clone(), initial.bytes).is_empty());
+    assert!(initial.status.code.is_empty(), "{}", initial.status.code);
     assert!(
-        !mark_document_saved_json(
+        write_document_file_in_batch(&batch, path_text.clone(), initial.bytes)
+            .code
+            .is_empty()
+    );
+    assert!(
+        mark_document_saved_json(
             &mut runtime,
             initial.session_generation,
             initial.document_generation,
@@ -518,12 +531,14 @@ fn ffi_late_auto_save_keeps_recovery_until_the_current_revision_is_saved() -> st
             path_text.clone(),
             initial.content_digest,
         )
-        .starts_with("error:")
+        .status
+        .code
+        .is_empty()
     );
 
     assert!(!insert_text_json(&mut runtime, "revision one".to_owned()).starts_with("error:"));
     let first = document_save_snapshot(&mut runtime);
-    assert!(first.error.is_empty(), "{}", first.error);
+    assert!(first.status.code.is_empty(), "{}", first.status.code);
     let id = storage
         .store(
             RecoveryKind::LocalDocument,
@@ -542,6 +557,7 @@ fn ffi_late_auto_save_keeps_recovery_until_the_current_revision_is_saved() -> st
             path_text.clone(),
             first.baseline_digest,
         )
+        .code
         .is_empty()
     );
 
@@ -554,11 +570,13 @@ fn ffi_late_auto_save_keeps_recovery_until_the_current_revision_is_saved() -> st
         .unwrap_or_default();
     runtime.monotonic_origin = Instant::now() - Duration::from_secs(3);
     let captured = auto_save_deadline_fired(&mut runtime, first.session_generation, generation);
-    assert!(captured.error.is_empty(), "{}", captured.error);
+    assert!(captured.status.code.is_empty(), "{}", captured.status.code);
     assert!(!captured.stale_deadline);
     assert_eq!(captured.recovery_id, id);
     assert!(
-        write_document_file_in_batch(&batch, path_text.clone(), captured.bytes.clone()).is_empty()
+        write_document_file_in_batch(&batch, path_text.clone(), captured.bytes.clone())
+            .code
+            .is_empty()
     );
 
     assert!(!insert_text_json(&mut runtime, " revision two".to_owned()).starts_with("error:"));
@@ -571,9 +589,13 @@ fn ffi_late_auto_save_keeps_recovery_until_the_current_revision_is_saved() -> st
         captured.content_digest,
         true,
     );
-    assert!(stale_result.contains("delayMs"), "{stale_result}");
-    let status: serde_json::Value =
-        serde_json::from_str(&document_status_json(&mut runtime)).map_err(std::io::Error::other)?;
+    assert!(
+        stale_result.json.contains("delayMs"),
+        "{}",
+        stale_result.json
+    );
+    let status: serde_json::Value = serde_json::from_str(&document_status_json(&mut runtime).json)
+        .map_err(std::io::Error::other)?;
     assert!(status["dirty"].as_bool().unwrap_or(false));
     assert_eq!(status["recoveryId"], id);
     assert_eq!(std::fs::read(&path)?, captured.bytes);
@@ -590,14 +612,16 @@ fn ffi_late_auto_save_keeps_recovery_until_the_current_revision_is_saved() -> st
         deadline.session_generation(),
         deadline.generation(),
     );
-    assert!(current.error.is_empty(), "{}", current.error);
+    assert!(current.status.code.is_empty(), "{}", current.status.code);
     assert!(!current.stale_deadline);
     assert_eq!(
         current.document_generation,
         captured.document_generation + 1
     );
     assert!(
-        write_document_file_in_batch(&batch, path_text.clone(), current.bytes.clone()).is_empty()
+        write_document_file_in_batch(&batch, path_text.clone(), current.bytes.clone())
+            .code
+            .is_empty()
     );
     let saved = auto_save_write_finished(
         &mut runtime,
@@ -608,7 +632,8 @@ fn ffi_late_auto_save_keeps_recovery_until_the_current_revision_is_saved() -> st
         current.content_digest,
         true,
     );
-    let status: serde_json::Value = serde_json::from_str(&saved).map_err(std::io::Error::other)?;
+    let status: serde_json::Value =
+        serde_json::from_str(&saved.json).map_err(std::io::Error::other)?;
     assert_eq!(status["dirty"], false);
     assert_eq!(status["recoveryId"], "");
     assert_eq!(std::fs::read(&path)?, current.bytes);
@@ -631,7 +656,7 @@ fn ffi_glyph_frame_uses_binary_pixels_and_reports_invalid_geometry() {
         foreground_alpha: 255,
     };
     let frame = rasterize_page_glyphs(&mut runtime, &request);
-    assert!(frame.error.is_empty());
+    assert!(frame.status.code.is_empty());
     assert_eq!(frame.page_index, 0);
     assert_eq!(frame.document_generation, 1);
     assert!(frame.font_generation > 0);
@@ -650,7 +675,7 @@ fn ffi_glyph_frame_uses_binary_pixels_and_reports_invalid_geometry() {
 
     request.px_per_pt = f64::NAN;
     let invalid = rasterize_page_glyphs(&mut runtime, &request);
-    assert_eq!(invalid.error, "layout.glyphs.invalid_raster_geometry");
+    assert_eq!(invalid.status.code, "layout.glyphs.invalid_raster_geometry");
     assert!(invalid.images.is_empty());
     assert!(invalid.placements.is_empty());
 }
@@ -666,38 +691,52 @@ fn ffi_document_file_round_trip_preserves_edits_and_only_marks_written_revisions
     let batch = new_document_write_batch();
 
     let mut first_runtime = new_blank_document_runtime();
-    assert!(!layout_snapshot_json(&mut first_runtime).starts_with("error:"));
+    assert!(
+        layout_snapshot_json(&mut first_runtime)
+            .status
+            .code
+            .is_empty()
+    );
     assert!(!insert_text_json(&mut first_runtime, "Hello 世界".to_owned()).starts_with("error:"));
     let captured = document_save_snapshot(&mut first_runtime);
-    assert!(captured.error.is_empty());
+    assert!(captured.status.code.is_empty());
     assert_eq!(captured.document_generation, 1);
     assert!(!insert_text_json(&mut first_runtime, " later".to_owned()).starts_with("error:"));
-    assert!(write_document_file_in_batch(&batch, path.clone(), captured.bytes.clone()).is_empty());
+    assert!(
+        write_document_file_in_batch(&batch, path.clone(), captured.bytes.clone())
+            .code
+            .is_empty()
+    );
     assert!(
         write_document_file_in_batch(&batch, path.clone(), b"invalid".to_vec())
-            .starts_with("cdoc.invalid_json:")
+            .code
+            .starts_with("cdoc.invalid_json")
     );
 
     let mut reopened_runtime = new_blank_document_runtime();
     let opened = prepare_document_file(path.clone(), 1, 0);
-    assert!(opened.error.is_empty());
+    assert!(opened.status.code.is_empty());
     assert!(opened.snapshot_json.contains("Hello 世界"));
-    assert!(install_prepared_document(&mut reopened_runtime, opened.ticket).is_empty());
-    assert_eq!(
-        install_prepared_document(&mut reopened_runtime, opened.ticket),
-        "error:document.open_ticket_expired"
+    assert!(
+        install_prepared_document(&mut reopened_runtime, opened.ticket)
+            .code
+            .is_empty()
     );
-    let status = document_status_json(&mut reopened_runtime);
+    assert_eq!(
+        install_prepared_document(&mut reopened_runtime, opened.ticket).code,
+        "document.open_ticket_expired"
+    );
+    let status = document_status_json(&mut reopened_runtime).json;
     assert!(status.contains("\"fileName\":\"edited.cdoc\""));
     assert!(status.contains("\"dirty\":false"));
 
     let mut stale_runtime = new_blank_document_runtime();
     let stale_open = prepare_document_file(path.clone(), 1, 0);
-    assert!(stale_open.error.is_empty());
+    assert!(stale_open.status.code.is_empty());
     assert!(!insert_text_json(&mut stale_runtime, "new edit".to_owned()).starts_with("error:"));
     assert_eq!(
-        install_prepared_document(&mut stale_runtime, stale_open.ticket),
-        "error:document.open_stale_session"
+        install_prepared_document(&mut stale_runtime, stale_open.ticket).code,
+        "document.open_stale_session"
     );
 
     let saved_status = mark_document_saved_json(
@@ -708,8 +747,8 @@ fn ffi_document_file_round_trip_preserves_edits_and_only_marks_written_revisions
         path.clone(),
         captured.content_digest.clone(),
     );
-    assert!(!saved_status.starts_with("error:"));
-    assert!(saved_status.contains("\"dirty\":true"));
+    assert!(saved_status.status.code.is_empty());
+    assert!(saved_status.json.contains("\"dirty\":true"));
     assert_eq!(
         mark_document_saved_json(
             &mut reopened_runtime,
@@ -718,11 +757,16 @@ fn ffi_document_file_round_trip_preserves_edits_and_only_marks_written_revisions
             captured.history_state_id,
             path.clone(),
             captured.content_digest.clone(),
-        ),
-        "error:document.stale_save_completion"
+        )
+        .status
+        .code,
+        "document.stale_save_completion"
     );
     let exhausted = prepare_document_file(path.clone(), u64::MAX, 0);
-    assert_eq!(exhausted.error, "document.session_generation_exhausted");
+    assert_eq!(
+        exhausted.status.code,
+        "document.session_generation_exhausted"
+    );
     assert_eq!(exhausted.ticket, 0);
 
     let _ = std::fs::remove_dir_all(root);
@@ -760,26 +804,33 @@ fn ffi_binary_open_preserves_the_ticket_and_publishes_ordered_pages()
     let path = path.to_string_lossy().into_owned();
 
     let missing = prepare_document_file_frames(format!("{path}.missing"), 1, 0);
-    assert!(!missing.error.is_empty());
+    assert!(!missing.status.code.is_empty());
     assert_eq!(missing.ticket, 0);
     assert!(missing.pages.is_empty());
     let exhausted = prepare_document_file_frames(path.clone(), u64::MAX, 0);
-    assert_eq!(exhausted.error, "document.session_generation_exhausted");
+    assert_eq!(
+        exhausted.status.code,
+        "document.session_generation_exhausted"
+    );
 
     let mut runtime = new_blank_document_runtime();
     let first = prepare_document_file_frames(path, 1, 0);
-    assert!(first.error.is_empty(), "{}", first.error);
+    assert!(first.status.code.is_empty(), "{}", first.status.code);
     assert!(first.layout_pending);
     assert!(!first.metadata.is_empty());
     assert!(!first.pages.is_empty() && !first.paragraphs.is_empty());
     assert_eq!(document_session_generation(&runtime), 1);
-    assert!(install_prepared_document(&mut runtime, first.ticket).is_empty());
+    assert!(
+        install_prepared_document(&mut runtime, first.ticket)
+            .code
+            .is_empty()
+    );
     assert_eq!(document_session_generation(&runtime), 2);
 
     let deadline = Instant::now() + Duration::from_secs(20);
     let complete = loop {
         let frames = poll_document_layout_frames(&mut runtime);
-        assert!(frames.error.is_empty(), "{}", frames.error);
+        assert!(frames.status.code.is_empty(), "{}", frames.status.code);
         if !frames.metadata.is_empty() {
             break frames;
         }
@@ -792,14 +843,14 @@ fn ffi_binary_open_preserves_the_ticket_and_publishes_ordered_pages()
     for (prefix, page) in first.pages.iter().zip(&complete.pages) {
         assert_eq!(prefix.data, page.data);
     }
-    let full: serde_json::Value = serde_json::from_str(&layout_snapshot_json(&mut runtime))?;
+    let full: serde_json::Value = serde_json::from_str(&layout_snapshot_json(&mut runtime).json)?;
     assert_eq!(
         full["paragraphs"].as_array().map(Vec::len),
         Some(PARAGRAPH_COUNT)
     );
 
     let idle = poll_document_layout_frames(&mut runtime);
-    assert!(idle.error.is_empty());
+    assert!(idle.status.code.is_empty());
     assert!(!idle.layout_pending);
     assert!(idle.metadata.is_empty());
     Ok(())
@@ -820,7 +871,11 @@ fn ffi_recovery_ticket_cancel_stale_and_install_preserve_source_and_session_life
     let _cleanup = core::mem::DropGuard::new(root.clone(), |path| {
         let _ = std::fs::remove_dir_all(path);
     });
-    assert!(configure_document_recovery(root.to_string_lossy().into_owned()).is_empty());
+    assert!(
+        configure_document_recovery(root.to_string_lossy().into_owned())
+            .code
+            .is_empty()
+    );
     let storage = caret_app::document_recovery::DocumentRecoveryStorage::new(root.join("recovery"));
 
     let mut source_runtime = new_blank_document_runtime();
@@ -828,7 +883,7 @@ fn ffi_recovery_ticket_cancel_stale_and_install_preserve_source_and_session_life
         !insert_text_json(&mut source_runtime, "recovered body".to_owned()).starts_with("error:")
     );
     let source_snapshot = document_save_snapshot(&mut source_runtime);
-    assert!(source_snapshot.error.is_empty());
+    assert!(source_snapshot.status.code.is_empty());
     let source_id = storage.store(
         caret_app::document_recovery::RecoveryKind::LocalDocument,
         &root.join("original.cdoc"),
@@ -839,7 +894,7 @@ fn ffi_recovery_ticket_cancel_stale_and_install_preserve_source_and_session_life
     let mut runtime = new_blank_document_runtime();
     assert!(!insert_text_json(&mut runtime, "active draft".to_owned()).starts_with("error:"));
     let initial_status =
-        serde_json::from_str::<serde_json::Value>(&document_status_json(&mut runtime))?;
+        serde_json::from_str::<serde_json::Value>(&document_status_json(&mut runtime).json)?;
     assert_eq!(initial_status["dirty"], true);
     assert_eq!(initial_status["fileName"], "Untitled");
     let session_generation = document_session_generation(&runtime);
@@ -848,10 +903,14 @@ fn ffi_recovery_ticket_cancel_stale_and_install_preserve_source_and_session_life
     // 准备只产生 ticket 和候选 fork，不替换当前的 dirty 会话。
     let cancelled =
         prepare_recovery_document(source_id.clone(), session_generation, document_generation);
-    assert!(cancelled.error.is_empty(), "{}", cancelled.error);
+    assert!(
+        cancelled.status.code.is_empty(),
+        "{}",
+        cancelled.status.code
+    );
     assert_eq!(document_session_generation(&runtime), session_generation);
     assert_eq!(
-        serde_json::from_str::<serde_json::Value>(&document_status_json(&mut runtime))?,
+        serde_json::from_str::<serde_json::Value>(&document_status_json(&mut runtime).json)?,
         initial_status
     );
     assert!(matches!(
@@ -859,9 +918,17 @@ fn ffi_recovery_ticket_cancel_stale_and_install_preserve_source_and_session_life
         Err(caret_app::document_recovery::RecoveryError::Busy)
     ));
     let alternate_root = root.join("alternate-local-data");
-    assert!(configure_document_recovery(alternate_root.to_string_lossy().into_owned()).is_empty());
+    assert!(
+        configure_document_recovery(alternate_root.to_string_lossy().into_owned())
+            .code
+            .is_empty()
+    );
     cancel_prepared_document(cancelled.ticket);
-    assert!(configure_document_recovery(root.to_string_lossy().into_owned()).is_empty());
+    assert!(
+        configure_document_recovery(root.to_string_lossy().into_owned())
+            .code
+            .is_empty()
+    );
     assert_eq!(storage.list_entries()?.len(), 1);
     assert_eq!(storage.load(&source_id)?.1, source_snapshot.bytes);
     assert_eq!(
@@ -872,12 +939,12 @@ fn ffi_recovery_ticket_cancel_stale_and_install_preserve_source_and_session_life
     // 准备后编辑会话使票据过期。失败只回滚候选条目，来源仍可再次恢复。
     let stale =
         prepare_recovery_document(source_id.clone(), session_generation, document_generation);
-    assert!(stale.error.is_empty(), "{}", stale.error);
+    assert!(stale.status.code.is_empty(), "{}", stale.status.code);
     assert!(!insert_text_json(&mut runtime, " after prepare".to_owned()).starts_with("error:"));
     let edited = document_save_snapshot(&mut runtime);
     assert_eq!(
-        install_prepared_document(&mut runtime, stale.ticket),
-        "error:document.open_stale_session"
+        install_prepared_document(&mut runtime, stale.ticket).code,
+        "document.open_stale_session"
     );
     assert_eq!(storage.list_entries()?.len(), 1);
     assert_eq!(storage.load(&source_id)?.1, source_snapshot.bytes);
@@ -891,9 +958,13 @@ fn ffi_recovery_ticket_cancel_stale_and_install_preserve_source_and_session_life
     let document_generation = document_save_snapshot(&mut runtime).document_generation;
     let prepared =
         prepare_recovery_document(source_id.clone(), session_generation, document_generation);
-    assert!(prepared.error.is_empty(), "{}", prepared.error);
+    assert!(prepared.status.code.is_empty(), "{}", prepared.status.code);
     assert!(!prepared.snapshot_json.is_empty());
-    assert!(install_prepared_document(&mut runtime, prepared.ticket).is_empty());
+    assert!(
+        install_prepared_document(&mut runtime, prepared.ticket)
+            .code
+            .is_empty()
+    );
     assert!(
         !storage
             .list_entries()?
@@ -906,7 +977,8 @@ fn ffi_recovery_ticket_cancel_stale_and_install_preserve_source_and_session_life
             if error.kind() == std::io::ErrorKind::NotFound
     ));
 
-    let status = serde_json::from_str::<serde_json::Value>(&document_status_json(&mut runtime))?;
+    let status =
+        serde_json::from_str::<serde_json::Value>(&document_status_json(&mut runtime).json)?;
     assert_eq!(
         status["sessionGeneration"],
         (session_generation + 1).to_string()
@@ -923,7 +995,7 @@ fn ffi_recovery_ticket_cancel_stale_and_install_preserve_source_and_session_life
         Err(caret_app::document_recovery::RecoveryError::Busy)
     ));
     let layout = layout_snapshot_json(&mut runtime);
-    assert!(layout.contains("recovered body"));
-    assert!(!layout.contains("active draft"));
+    assert!(layout.json.contains("recovered body"));
+    assert!(!layout.json.contains("active draft"));
     Ok(())
 }

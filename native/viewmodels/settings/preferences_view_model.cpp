@@ -42,9 +42,8 @@ PreferencesViewModel::PreferencesViewModel(QObject* parent) : QObject(parent) {
         return;
     }
     const ffi::SettingsSnapshot snapshot = ffi::settings_snapshot(*settings_runtime());
-    if (!snapshot.error.empty()) {
-        setError(QString::fromUtf8(snapshot.error.data(),
-                                   static_cast<qsizetype>(snapshot.error.size())));
+    if (!snapshot.status.code.empty()) {
+        setError(settings_status_message(snapshot.status));
         return;
     }
     log_persistence_warning(snapshot);
@@ -70,9 +69,8 @@ bool PreferencesViewModel::setCaretBlinkEnabled(bool enabled) {
     }
     const ffi::SettingsSnapshot snapshot =
         ffi::set_caret_blink_enabled(*settings_runtime(), enabled);
-    if (!snapshot.error.empty()) {
-        setError(QString::fromUtf8(snapshot.error.data(),
-                                   static_cast<qsizetype>(snapshot.error.size())));
+    if (!snapshot.status.code.empty()) {
+        setError(settings_status_message(snapshot.status));
         return false;
     }
     log_persistence_warning(snapshot);
@@ -97,9 +95,8 @@ bool PreferencesViewModel::refresh() {
         return false;
     }
     const ffi::SettingsSnapshot snapshot = ffi::settings_snapshot(*settings_runtime());
-    if (!snapshot.error.empty()) {
-        setError(QString::fromUtf8(snapshot.error.data(),
-                                   static_cast<qsizetype>(snapshot.error.size())));
+    if (!snapshot.status.code.empty()) {
+        setError(settings_status_message(snapshot.status));
         return false;
     }
     installSnapshot(
@@ -122,9 +119,8 @@ bool PreferencesViewModel::setAutoSaveEnabled(bool enabled) {
         return false;
     }
     const ffi::SettingsSnapshot snapshot = ffi::set_auto_save_enabled(*settings_runtime(), enabled);
-    if (!snapshot.error.empty()) {
-        setError(QString::fromUtf8(snapshot.error.data(),
-                                   static_cast<qsizetype>(snapshot.error.size())));
+    if (!snapshot.status.code.empty()) {
+        setError(settings_status_message(snapshot.status));
         return false;
     }
     log_persistence_warning(snapshot);

@@ -60,11 +60,10 @@ QVariantMap LayoutViewModel::installEditResponse(const QJsonDocument& snapshot_d
             refreshAutoSaveDeadline();
             return {{QStringLiteral("valid"), false}, {QStringLiteral("error"), m_error}};
         }
-        const rust::String full_snapshot = ffi::layout_snapshot_json(*runtime);
-        const QByteArray full_snapshot_bytes(full_snapshot.data(),
-                                             static_cast<qsizetype>(full_snapshot.size()));
-        if (const auto error =
-                layout_view_model_support::response_error(full_snapshot_bytes, true)) {
+        const ffi::JsonResult full_snapshot = ffi::layout_snapshot_json(*runtime);
+        const QByteArray full_snapshot_bytes =
+            layout_view_model_support::response_bytes(full_snapshot);
+        if (const auto error = layout_view_model_support::status_error(full_snapshot.status)) {
             refreshDocumentFileStatus();
             refreshAutoSaveDeadline();
             return {{QStringLiteral("valid"), false}, {QStringLiteral("error"), *error}};

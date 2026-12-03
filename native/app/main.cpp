@@ -155,20 +155,23 @@ int main(int argc, char* argv[]) try {
         qWarning() << "恢复存储不可用；本次启动仍可编辑文档。" << local_data_directory;
     } else {
         const QByteArray local_data_path = local_data_directory.toUtf8();
-        const rust::String recovery_configuration =
+        const caret::ffi::FfiStatus recovery_configuration =
             caret::ffi::configure_document_recovery(rust::String(
                 local_data_path.constData(), static_cast<std::size_t>(local_data_path.size())));
-        if (!recovery_configuration.empty()) {
-            qWarning() << "恢复存储配置失败；本次启动仍可编辑文档。"
-                       << QString::fromUtf8(recovery_configuration.data(),
-                                            static_cast<qsizetype>(recovery_configuration.size()));
+        if (!recovery_configuration.code.empty()) {
+            qWarning()
+                << "恢复存储配置失败；本次启动仍可编辑文档。"
+                << QString::fromUtf8(recovery_configuration.code.data(),
+                                     static_cast<qsizetype>(recovery_configuration.code.size()))
+                << QString::fromUtf8(recovery_configuration.detail.data(),
+                                     static_cast<qsizetype>(recovery_configuration.detail.size()));
         }
     }
     auto settings_runtime = caret::ffi::new_settings_runtime(
         rust::String(settings_path.constData(), static_cast<std::size_t>(settings_path.size())));
     const caret::ffi::SettingsSnapshot settings_snapshot =
         caret::ffi::settings_snapshot(*settings_runtime);
-    if (!settings_snapshot.error.empty() ||
+    if (!settings_snapshot.status.code.empty() ||
         !caret::install_theme_catalog(caret::ffi::settings_theme_catalog(*settings_runtime))) {
         return kExitUnavailable;
     }
@@ -180,11 +183,11 @@ int main(int argc, char* argv[]) try {
         return kExitUnavailable;
     }
     auto layout_runtime = caret::ffi::new_blank_document_runtime();
-    const rust::String layout_snapshot = caret::ffi::layout_snapshot_json(*layout_runtime);
-    const std::string_view layout_snapshot_text(layout_snapshot.data(), layout_snapshot.size());
-    if (layout_snapshot_text.starts_with("error:") ||
+    const caret::ffi::JsonResult layout_snapshot =
+        caret::ffi::layout_snapshot_json(*layout_runtime);
+    if (!layout_snapshot.status.code.empty() ||
         !caret::install_layout_snapshot(QString::fromUtf8(
-            layout_snapshot.data(), static_cast<qsizetype>(layout_snapshot.size())))) {
+            layout_snapshot.json.data(), static_cast<qsizetype>(layout_snapshot.json.size())))) {
         return kExitUnavailable;
     }
     if (!caret::install_document_runtime(std::move(layout_runtime))) {

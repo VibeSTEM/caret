@@ -5,6 +5,7 @@
 
 use fontique::{Blob, Collection, CollectionOptions, SourceCache};
 use std::collections::HashSet;
+use std::path::Path;
 use std::sync::{
     Arc,
     atomic::{AtomicU64, Ordering},
@@ -36,6 +37,8 @@ pub enum FontCatalogError {
     Empty,
     /// 进程内字体目录代际编号耗尽。
     GenerationExhausted,
+    /// 显式字体路径不存在或无法读取为文件/目录。
+    InvalidPath(String),
 }
 
 impl std::fmt::Display for FontCatalogError {
@@ -44,6 +47,9 @@ impl std::fmt::Display for FontCatalogError {
             Self::Empty => formatter.write_str("layout.font_catalog_empty"),
             Self::GenerationExhausted => {
                 formatter.write_str("layout.font_catalog_generation_exhausted")
+            }
+            Self::InvalidPath(path) => {
+                write!(formatter, "layout.font_catalog_invalid_path: {path}")
             }
         }
     }
@@ -59,6 +65,7 @@ pub struct FontCatalog {
     #[cfg(not(miri))]
     cached_default_fallbacks: HashSet<fontique::Script>,
     families: Vec<FontFamily>,
+    font_paths: Option<Vec<std::path::PathBuf>>,
     pub(crate) family_names_lowercase: Arc<HashSet<String>>,
 }
 
@@ -68,9 +75,75 @@ impl FontCatalog {
         Self::build()
     }
 
+    /// 从调用方指定的字体文件或目录构造非系统字体目录。
+    ///
+    /// 输入路径必须指向存在的字体文件或目录，否则返回 `InvalidPath`；没有可读字体面时返回 `Empty`。
+    /// 不扫描系统字体，只加载这些路径可发现的字体，并注册应用内置的代码与数学字体。
+    pub fn from_paths(
+        paths: impl IntoIterator<Item = impl AsRef<Path>>,
+    ) -> Result<Self, FontCatalogError> {
+        let paths = paths
+            .into_iter()
+            .map(|path| path.as_ref().to_path_buf())
+            .collect::<Vec<_>>();
+        if paths.is_empty() {
+            return Err(FontCatalogError::Empty);
+        }
+        Self::build_from_paths(paths)
+    }
+
+    fn build_from_paths(paths: Vec<std::path::PathBuf>) -> Result<Self, FontCatalogError> {
+        for path in &paths {
+            let path = path.as_path();
+            let metadata = std::fs::metadata(path)
+                .map_err(|_| FontCatalogError::InvalidPath(path.display().to_string()))?;
+            if !metadata.is_file() && !metadata.is_dir() {
+                return Err(FontCatalogError::InvalidPath(path.display().to_string()));
+            }
+        }
+        let mut collection = Collection::new(CollectionOptions {
+            shared: false,
+            system_fonts: false,
+        });
+        collection.load_fonts_from_paths(&paths);
+        if collection.family_names().next().is_none() {
+            return Err(FontCatalogError::Empty);
+        }
+        register_embedded_fonts(&mut collection);
+        let mut family_ids = collection.family_ids().collect::<Vec<_>>();
+        family_ids.sort_by_cached_key(|id| {
+            collection
+                .family_name(*id)
+                .unwrap_or_default()
+                .to_lowercase()
+        });
+        for generic in [
+            parley::GenericFamily::SystemUi,
+            parley::GenericFamily::SansSerif,
+            parley::GenericFamily::Serif,
+            parley::GenericFamily::Monospace,
+        ] {
+            collection.set_generic_families(generic, family_ids.iter().copied());
+        }
+        if let Some(math_family) = collection.family_id(caret_font_roles::DEFAULT_MATH_FONT_FAMILY)
+        {
+            collection.set_generic_families(parley::GenericFamily::Math, [math_family].into_iter());
+        }
+        Self::from_collection(collection, Some(paths))
+    }
+
+    /// 当前目录中的唯一 Fontique 字体面数，按 source 和 face index 去重。
+    pub fn face_count(&mut self) -> usize {
+        unique_face_count(&mut self.font_context.collection)
+    }
+
     /// 原子重建目录与字体数据缓存；旧目录在新目录构建完成前仍保持有效。
     pub fn refresh(&mut self) -> Result<u64, FontCatalogError> {
-        let replacement = Self::build()?;
+        let replacement = if let Some(paths) = &self.font_paths {
+            Self::build_from_paths(paths.clone())?
+        } else {
+            Self::build()?
+        };
         *self = replacement;
         Ok(self.generation)
     }
@@ -117,13 +190,19 @@ impl FontCatalog {
     }
 
     fn build() -> Result<Self, FontCatalogError> {
+        Self::from_collection(build_font_collection()?, None)
+    }
+
+    fn from_collection(
+        collection: Collection,
+        font_paths: Option<Vec<std::path::PathBuf>>,
+    ) -> Result<Self, FontCatalogError> {
         let generation = NEXT_FONT_CATALOG_GENERATION
             .try_update(Ordering::Relaxed, Ordering::Relaxed, |current| {
                 current.checked_add(1)
             })
             .map_err(|_| FontCatalogError::GenerationExhausted)?
             + 1;
-        let collection = build_font_collection()?;
         let mut font_context = parley::FontContext {
             collection,
             source_cache: SourceCache::new(Default::default()),
@@ -150,9 +229,26 @@ impl FontCatalog {
             #[cfg(not(miri))]
             cached_default_fallbacks: HashSet::new(),
             families,
+            font_paths,
             family_names_lowercase: Arc::new(family_names_lowercase),
         })
     }
+}
+
+fn unique_face_count(collection: &mut Collection) -> usize {
+    let family_ids = collection.family_ids().collect::<Vec<_>>();
+    let mut faces = HashSet::new();
+    for family_id in family_ids {
+        if let Some(family) = collection.family(family_id) {
+            faces.extend(
+                family
+                    .fonts()
+                    .iter()
+                    .map(|font| (font.source().id(), font.index())),
+            );
+        }
+    }
+    faces.len()
 }
 
 #[cfg(not(miri))]
@@ -255,6 +351,53 @@ fn installed_font_paths() -> Vec<PathBuf> {
 #[cfg(all(test, not(miri)))]
 mod tests {
     use super::FontCatalog;
+    use std::path::PathBuf;
+
+    #[test]
+    fn explicit_font_catalog_refresh_keeps_its_non_system_paths()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let font_dir = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("../../resources/fonts/code/jetbrains-mono");
+        let mut catalog = FontCatalog::from_paths([font_dir])?;
+        let generation = catalog.generation();
+        let family_names = catalog
+            .families()
+            .iter()
+            .map(|family| family.name.clone())
+            .collect::<Vec<_>>();
+        assert!(catalog.face_count() >= 6);
+        assert!(catalog.families().iter().any(|family| {
+            family
+                .name
+                .eq_ignore_ascii_case(caret_font_roles::DEFAULT_CODE_FONT_FAMILY)
+        }));
+        assert!(catalog.families().iter().any(|family| {
+            family
+                .name
+                .eq_ignore_ascii_case(caret_font_roles::DEFAULT_MATH_FONT_FAMILY)
+        }));
+
+        assert!(catalog.refresh()? > generation);
+        assert_eq!(
+            catalog
+                .families()
+                .iter()
+                .map(|family| family.name.clone())
+                .collect::<Vec<_>>(),
+            family_names
+        );
+        assert!(catalog.face_count() >= 6);
+        Ok(())
+    }
+
+    #[test]
+    fn explicit_font_catalog_rejects_missing_paths() {
+        let missing = std::env::temp_dir().join("caret-font-catalog-missing-path");
+        assert!(matches!(
+            FontCatalog::from_paths([missing]),
+            Err(super::FontCatalogError::InvalidPath(_))
+        ));
+    }
 
     #[test]
     fn cache_does_not_preempt_a_script_with_a_localized_default()

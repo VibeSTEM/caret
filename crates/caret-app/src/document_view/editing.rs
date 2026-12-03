@@ -186,7 +186,7 @@ impl DocumentViewRuntime {
         self.insert_text_with_response(text, false)
     }
 
-    /// 为 Qt 普通单段输入返回完整分页和当前段落布局的增量快照。
+    /// 在 Qt 可复用现有段落映射时发布单段增量，否则发布当前快照的完整投影。
     pub fn insert_text_delta_json(&mut self, text: String) -> Result<String, String> {
         self.insert_text_with_response(text, true)
     }
@@ -238,25 +238,23 @@ impl DocumentViewRuntime {
             return self.layout_snapshot_json();
         }
         self.preferred_visual_x_pt = None;
-        let mut page_start_index = None;
-        let mut base_generation = None;
+        let mut delta = None;
         if let Some(paragraph_id) = reusable_paragraph_id.as_ref() {
             let previous = self
                 .last_snapshot
                 .as_ref()
                 .ok_or_else(|| "layout.snapshot_unavailable".to_owned())?;
-            base_generation = Some(previous.document_generation);
             let updated = self
                 .layout
                 .layout_session_reusing(&self.session, previous, paragraph_id)
                 .map_err(|error| error.to_string())?;
-            page_start_index = DocumentLayoutDeltaView::first_affected_page_index(
-                previous,
-                &updated,
-                paragraph_id,
-            );
-            if page_start_index.is_none() {
-                return Err("layout.changed_paragraph_page_unavailable".to_owned());
+            if allow_delta && !math_edit_active {
+                delta = DocumentLayoutDeltaView::first_affected_page_index(
+                    previous,
+                    &updated,
+                    paragraph_id,
+                )
+                .map(|start| (paragraph_id, start, previous.document_generation));
             }
             self.last_snapshot = Some(Arc::new(updated));
         } else if reuse_all_paragraphs {
@@ -272,18 +270,7 @@ impl DocumentViewRuntime {
         } else {
             self.last_snapshot = None;
         }
-        match reusable_paragraph_id
-            .as_ref()
-            .filter(|_| allow_delta && !math_edit_active)
-        {
-            Some(paragraph_id) => self.layout_snapshot_json_with_delta(Some((
-                paragraph_id,
-                page_start_index.ok_or_else(|| "layout.changed_page_unavailable".to_owned())?,
-                base_generation
-                    .ok_or_else(|| "layout.delta_base_generation_unavailable".to_owned())?,
-            ))),
-            None => self.layout_snapshot_json(),
-        }
+        self.layout_snapshot_json_with_delta(delta)
     }
 
     /// 将纯文本剪贴板内容作为一次原子事务插入，换行会拆为段落。
@@ -380,13 +367,12 @@ impl DocumentViewRuntime {
                 .layout_session_reusing(&self.session, previous, paragraph_id)
                 .map_err(|error| error.to_string())?;
             if delete_is_paragraph_local {
-                let page_start_index = DocumentLayoutDeltaView::first_affected_page_index(
+                delete_delta = DocumentLayoutDeltaView::first_affected_page_index(
                     previous,
                     &updated,
                     paragraph_id,
                 )
-                .ok_or_else(|| "layout.changed_paragraph_page_unavailable".to_owned())?;
-                delete_delta = Some((paragraph_id, page_start_index, base_generation));
+                .map(|start| (paragraph_id, start, base_generation));
             }
             self.last_snapshot = Some(Arc::new(updated));
         }
@@ -408,4 +394,122 @@ fn font_target_choices(
             )
         })
         .collect()
+}
+
+#[cfg(test)]
+mod history_layout_tests {
+    use super::super::DocumentViewRuntime;
+    use caret_doc::{Block, Document, Equation, MathFlow, MathTree, NodeId, Paragraph};
+    use caret_engine::{Direction, DocumentRangeEndpoint, StructureSelection, VisualAffinity};
+    use std::sync::Arc;
+
+    #[test]
+    fn undo_redo_block_range_reuses_unchanged_paragraph_shapes() {
+        let mut document = Document::blank();
+        let mut blocks: Vec<_> = (0..64)
+            .map(|index| {
+                let mut paragraph = Paragraph::empty(NodeId::generate());
+                paragraph.inlines = vec![caret_doc::ParagraphContent::Text(caret_doc::TextFlow {
+                    runs: vec![caret_doc::Run {
+                        text: format!("paragraph {index} with enough text to shape"),
+                        language: None,
+                        props: Default::default(),
+                    }],
+                })];
+                Block::Paragraph(paragraph)
+            })
+            .collect();
+        let retained_id = match &blocks[5] {
+            Block::Paragraph(paragraph) => paragraph.id.clone(),
+            _ => unreachable!(),
+        };
+        let equation_id = NodeId::generate();
+        blocks.insert(
+            32,
+            Block::Equation(Equation {
+                id: equation_id.clone(),
+                math_tree: MathTree {
+                    schema_version: caret_doc::MATH_TREE_SCHEMA_VERSION,
+                    root: MathFlow {
+                        id: NodeId::generate(),
+                        content: Vec::new(),
+                    },
+                },
+            }),
+        );
+        document.body = blocks.into_iter().map(Arc::new).collect();
+        let mut runtime = DocumentViewRuntime::new(document)
+            .unwrap_or_else(|error| panic!("valid document runtime should open: {error}"));
+        runtime
+            .layout_snapshot_json()
+            .unwrap_or_else(|error| panic!("initial layout should succeed: {error}"));
+        let initial_layout = Arc::clone(
+            &runtime
+                .last_snapshot
+                .as_ref()
+                .and_then(|snapshot| snapshot.paragraph_by_id(&retained_id))
+                .unwrap_or_else(|| panic!("retained paragraph should be laid out"))
+                .layout,
+        );
+
+        runtime
+            .session_mut_for_test()
+            .set_pointer_structure_selection(
+                StructureSelection {
+                    anchor: DocumentRangeEndpoint::BlockEdge {
+                        block_id: equation_id.clone(),
+                        side: Direction::Backward,
+                    },
+                    focus: DocumentRangeEndpoint::BlockEdge {
+                        block_id: equation_id.clone(),
+                        side: Direction::Forward,
+                    },
+                },
+                VisualAffinity::Downstream,
+                VisualAffinity::Downstream,
+            )
+            .unwrap_or_else(|error| panic!("equation selection should succeed: {error}"));
+        runtime
+            .handle_editor_key_json("backspace")
+            .unwrap_or_else(|error| panic!("equation deletion should succeed: {error}"));
+        assert!(
+            runtime
+                .last_snapshot
+                .as_ref()
+                .is_some_and(|snapshot| !snapshot.math_blocks.contains_key(&equation_id))
+        );
+
+        runtime
+            .undo_json()
+            .unwrap_or_else(|error| panic!("structural undo should succeed: {error}"));
+        let restored = runtime
+            .last_snapshot
+            .as_ref()
+            .and_then(|snapshot| snapshot.paragraph_by_id(&retained_id))
+            .unwrap_or_else(|| panic!("retained paragraph should remain laid out"));
+        assert!(Arc::ptr_eq(&initial_layout, &restored.layout));
+        assert!(
+            runtime
+                .last_snapshot
+                .as_ref()
+                .is_some_and(|snapshot| snapshot.math_blocks.contains_key(&equation_id))
+        );
+
+        let after_undo_layout = Arc::clone(&restored.layout);
+        runtime
+            .redo_json()
+            .unwrap_or_else(|error| panic!("structural redo should succeed: {error}"));
+        let redone = runtime
+            .last_snapshot
+            .as_ref()
+            .and_then(|snapshot| snapshot.paragraph_by_id(&retained_id))
+            .unwrap_or_else(|| panic!("retained paragraph should remain laid out"));
+        assert!(Arc::ptr_eq(&after_undo_layout, &redone.layout));
+        assert!(
+            runtime
+                .last_snapshot
+                .as_ref()
+                .is_some_and(|snapshot| !snapshot.math_blocks.contains_key(&equation_id))
+        );
+    }
 }

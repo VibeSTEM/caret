@@ -401,7 +401,7 @@ struct BundledDefaultTextStyle {
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct ThemeSnapshot {
     pub format_version: u32,
     #[serde(default)]
@@ -413,9 +413,6 @@ pub struct ThemeSnapshot {
     /// 按行内格式 kind 选择该主题默认模板；值引用 `environment_templates` 的键。
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub default_inline_environment_templates: BTreeMap<String, Value>,
-    /// 文档按主题版本校验字段，未知版本的字段随安全预览保留。
-    #[serde(flatten)]
-    pub extra: BTreeMap<String, Value>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]

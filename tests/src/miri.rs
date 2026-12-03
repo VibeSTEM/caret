@@ -1,5 +1,6 @@
 //! 固定 nightly 的纯 Rust UB 检查；与 native sanitizer 分开编排。
 
+use std::collections::HashMap;
 use std::error::Error;
 use std::process::Command;
 
@@ -22,20 +23,77 @@ fn miri_command(args: &[&str]) -> Result<Command, Box<dyn Error>> {
 }
 
 const APP_TEST_ARGS: &[&str] = &["-p", "caret-app", "--lib"];
+const SMOKE_TESTS: &[&str] = &[
+    "autosave::tests::revision_epoch_rollover_accepts_zero_and_rejects_old_session_callbacks",
+    "document_recovery::tests::recovery_operation_lock_rejects_concurrent_load_update_and_remove",
+    "document_session::tests::save_completion_from_a_future_revision_epoch_is_rejected",
+    "document_storage::tests::open_failures_distinguish_file_access_from_invalid_document_contents",
+    "document_view::open_layout::tests::binary_layout_frame_uses_the_expected_cbor_data_types",
+    "settings::tests::settings_default_composes_theme_language_and_preferences",
+];
 
-fn app_shard(listing: &str, index: usize, count: usize) -> Vec<&str> {
-    let mut names: Vec<_> = listing
+enum AppSelection {
+    All,
+    Smoke,
+    Shard { index: usize, count: usize },
+}
+
+fn measured_weights() -> Result<HashMap<&'static str, u32>, Box<dyn Error>> {
+    include_str!("miri_test_weights.tsv")
+        .lines()
+        .skip(1)
+        .map(|line| {
+            let (seconds, test) = line.split_once('\t').ok_or("Miri 耗时表缺列")?;
+            Ok((test, seconds.parse()?))
+        })
+        .collect()
+}
+
+fn app_shard(listing: &str, index: usize, count: usize) -> Result<Vec<&str>, Box<dyn Error>> {
+    // 基线中的其余测试平均耗时 26 秒；新测试先使用相同估值。
+    const DEFAULT_SECONDS: u32 = 26;
+    let weights = measured_weights()?;
+    let mut tests: Vec<_> = listing
+        .lines()
+        .filter_map(|line| line.strip_suffix(": test"))
+        .map(|name| (name, weights.get(name).copied().unwrap_or(DEFAULT_SECONDS)))
+        .collect();
+    tests.sort_unstable_by_key(|&(name, seconds)| (std::cmp::Reverse(seconds), name));
+    let mut durations = vec![0; count.min(tests.len())];
+    let mut selected = Vec::new();
+    for (name, seconds) in tests {
+        let Some((shard, elapsed)) = durations
+            .iter_mut()
+            .enumerate()
+            .min_by_key(|(_, elapsed)| **elapsed)
+        else {
+            return Err("Miri 分片数必须大于零".into());
+        };
+        *elapsed += seconds;
+        if shard + 1 == index {
+            selected.push(name);
+        }
+    }
+    Ok(selected)
+}
+
+fn smoke_tests(listing: &str) -> Result<Vec<&'static str>, Box<dyn Error>> {
+    let listed: std::collections::HashSet<_> = listing
         .lines()
         .filter_map(|line| line.strip_suffix(": test"))
         .collect();
-    names.sort_unstable();
-    names.into_iter().skip(index - 1).step_by(count).collect()
+    for &name in SMOKE_TESTS {
+        if !listed.contains(name) {
+            return Err(format!("Miri 快速检查缺少测试：{name}").into());
+        }
+    }
+    Ok(SMOKE_TESTS.to_vec())
 }
 
-fn test_app(shard: Option<(usize, usize)>) -> Result<(), Box<dyn Error>> {
-    let Some((index, count)) = shard else {
+fn test_app(selection: &AppSelection) -> Result<(), Box<dyn Error>> {
+    if matches!(selection, AppSelection::All) {
         return run("Miri caret-app", miri_command(APP_TEST_ARGS)?);
-    };
+    }
     let mut list_args = APP_TEST_ARGS.to_vec();
     list_args.extend(["--", "--list"]);
     let output = miri_command(&list_args)?.output()?;
@@ -47,19 +105,24 @@ fn test_app(shard: Option<(usize, usize)>) -> Result<(), Box<dyn Error>> {
         .into());
     }
     let listing = String::from_utf8(output.stdout)?;
-    let names = app_shard(&listing, index, count);
+    let names = match *selection {
+        AppSelection::Smoke => smoke_tests(&listing)?,
+        AppSelection::Shard { index, count } => app_shard(&listing, index, count)?,
+        AppSelection::All => unreachable!("全量测试已直接运行"),
+    };
     if names.is_empty() {
-        return Err(format!("Miri 分片 {index}/{count} 没有测试").into());
+        return Err("Miri 选择范围内没有测试".into());
     }
     let mut arguments = APP_TEST_ARGS.to_vec();
     arguments.extend(["--", "--exact"]);
     arguments.extend(names);
-    run("Miri caret-app 分片", miri_command(&arguments)?)
+    run("Miri caret-app 选定测试", miri_command(&arguments)?)
 }
 
-fn parse_shard(arguments: &[String]) -> Result<Option<(usize, usize)>, Box<dyn Error>> {
+fn parse_selection(arguments: &[String]) -> Result<AppSelection, Box<dyn Error>> {
     match arguments {
-        [] => Ok(None),
+        [] => Ok(AppSelection::All),
+        [flag] if flag == "--smoke" => Ok(AppSelection::Smoke),
         [flag, selection] if flag == "--shard" => {
             let (index, count) = selection
                 .split_once('/')
@@ -68,16 +131,16 @@ fn parse_shard(arguments: &[String]) -> Result<Option<(usize, usize)>, Box<dyn E
             if index == 0 || index > count {
                 return Err("Miri 分片序号必须在 1 到总数之间".into());
             }
-            Ok(Some((index, count)))
+            Ok(AppSelection::Shard { index, count })
         }
-        _ => Err("ub-check 仅接受 --shard 序号/总数".into()),
+        _ => Err("ub-check 仅接受 --smoke 或 --shard 序号/总数".into()),
     }
 }
 
 /// 只解释执行纯 Rust 的应用服务和 DSL 测试，不构建 Qt、CXX 或启动进程。
 /// 路径和设置测试需要真实临时目录，因此关闭宿主文件操作隔离。
 pub(super) fn miri(arguments: Vec<String>) -> Result<(), Box<dyn Error>> {
-    let shard = parse_shard(&arguments)?;
+    let selection = parse_selection(&arguments)?;
     let already_installed = Command::new("rustup")
         .args(["run", MIRI_NIGHTLY, "cargo", "miri", "--version"])
         .output()
@@ -93,8 +156,8 @@ pub(super) fn miri(arguments: Vec<String>) -> Result<(), Box<dyn Error>> {
         ]);
         run("安装 Miri 工具链", install)?;
     }
-    test_app(shard)?;
-    if shard.is_some_and(|(index, _)| index != 1) {
+    test_app(&selection)?;
+    if matches!(selection, AppSelection::Shard { index, .. } if index != 1) {
         return Ok(());
     }
     run(
@@ -131,12 +194,41 @@ mod tests {
     const MAX_CARET_APP_MIRI_IGNORES: usize = 7;
 
     #[test]
-    fn miri_shards_cover_each_test_once_and_reject_invalid_selection() {
-        let listing = "z: test\nb: test\na: test\nd: benchmark\n3 tests, 1 benchmark";
-        assert_eq!(super::app_shard(listing, 1, 2), ["a", "z"]);
-        assert_eq!(super::app_shard(listing, 2, 2), ["b"]);
-        assert!(super::parse_shard(&["--shard".to_owned(), "0/2".to_owned()]).is_err());
-        assert!(super::parse_shard(&["--shard".to_owned(), "3/2".to_owned()]).is_err());
+    fn miri_shards_cover_each_test_once_and_reject_invalid_selection() -> Result<(), Box<dyn Error>>
+    {
+        let weights = super::measured_weights()?;
+        let (&heaviest, _) = weights
+            .iter()
+            .max_by_key(|(_, seconds)| *seconds)
+            .ok_or("Miri 耗时表为空")?;
+        let listing = format!("z: test\n{heaviest}: test\nb: test\na: test\nd: benchmark");
+        assert_eq!(super::app_shard(&listing, 1, 2)?, [heaviest]);
+        assert_eq!(super::app_shard(&listing, 2, 2)?, ["a", "b", "z"]);
+        let mut expected: Vec<_> = [heaviest, "a", "b", "z"].into();
+        expected.sort_unstable();
+        for count in 1..=5 {
+            let mut names = Vec::new();
+            for index in 1..=count {
+                names.extend(super::app_shard(&listing, index, count)?);
+            }
+            names.sort_unstable();
+            assert_eq!(names, expected);
+        }
+        assert!(super::parse_selection(&["--shard".to_owned(), "0/2".to_owned()]).is_err());
+        assert!(super::parse_selection(&["--shard".to_owned(), "3/2".to_owned()]).is_err());
+        Ok(())
+    }
+
+    #[test]
+    fn miri_smoke_requires_every_named_test() -> Result<(), Box<dyn Error>> {
+        let mut listing = String::new();
+        for &test in super::SMOKE_TESTS {
+            assert!(super::smoke_tests(&listing).is_err());
+            listing.push_str(test);
+            listing.push_str(": test\n");
+        }
+        assert_eq!(super::smoke_tests(&listing)?, super::SMOKE_TESTS);
+        Ok(())
     }
 
     /// 跳过 Rust 注释与字符串字面量，统计真实 `#[cfg_attr(miri, ignore ...)]` 属性数量，

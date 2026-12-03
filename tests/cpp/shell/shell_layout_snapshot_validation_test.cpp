@@ -96,8 +96,9 @@ void ShellLayoutSnapshotValidationTest::commandLineProtocolDescriptionMatchesCod
 void ShellLayoutSnapshotValidationTest::
     invalidLayoutSnapshotsAreRejectedWithoutReplacingPublishedPages() {
     auto runtime = caret::ffi::new_blank_document_runtime();
-    const rust::String empty_snapshot = caret::ffi::layout_snapshot_json(*runtime);
-    QVERIFY(!std::string_view(empty_snapshot.data(), empty_snapshot.size()).starts_with("error:"));
+    const caret::ffi::JsonResult empty_result = caret::ffi::layout_snapshot_json(*runtime);
+    QVERIFY(empty_result.status.code.empty());
+    const rust::String& empty_snapshot = empty_result.json;
     QVERIFY(caret::install_layout_snapshot(
         QString::fromUtf8(empty_snapshot.data(), static_cast<qsizetype>(empty_snapshot.size()))));
     QVERIFY(caret::install_document_runtime(std::move(runtime)));
@@ -109,8 +110,10 @@ void ShellLayoutSnapshotValidationTest::
     const QVariantMap multibyte_text = view_model.insertText(QStringLiteral("中"));
     QVERIFY2(multibyte_text.value(QStringLiteral("valid")).toBool(),
              qPrintable(multibyte_text.value(QStringLiteral("error")).toString()));
-    const rust::String current_snapshot =
+    const caret::ffi::JsonResult current_result =
         caret::ffi::layout_snapshot_json(*caret::document_runtime());
+    QVERIFY(current_result.status.code.empty());
+    const rust::String& current_snapshot = current_result.json;
     const QJsonObject root =
         QJsonDocument::fromJson(
             QByteArray(current_snapshot.data(), static_cast<qsizetype>(current_snapshot.size())))

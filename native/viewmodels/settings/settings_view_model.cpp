@@ -56,8 +56,8 @@ SettingsViewModel::SettingsViewModel(QObject* parent) : QObject(parent) {
         return;
     }
     const ffi::SettingsSnapshot snapshot = ffi::settings_snapshot(*settings_runtime());
-    if (!snapshot.error.empty()) {
-        setError(rust_string(snapshot.error));
+    if (!snapshot.status.code.empty()) {
+        setError(settings_status_message(snapshot.status));
         return;
     }
     m_active_theme = rust_string(snapshot.theme_id);
@@ -75,9 +75,13 @@ SettingsViewModel::SettingsViewModel(QObject* parent) : QObject(parent) {
     }
     m_available_themes.sort();
 
-    const rust::String language_json = ffi::settings_language_catalog(*settings_runtime());
-    const QByteArray language_bytes(language_json.data(),
-                                    static_cast<qsizetype>(language_json.size()));
+    const ffi::JsonResult language_result = ffi::settings_language_catalog(*settings_runtime());
+    if (!language_result.status.code.empty()) {
+        setError(settings_status_message(language_result.status));
+        return;
+    }
+    const QByteArray language_bytes(language_result.json.data(),
+                                    static_cast<qsizetype>(language_result.json.size()));
     QJsonParseError language_error;
     const QJsonDocument language_document =
         QJsonDocument::fromJson(language_bytes, &language_error);
@@ -129,8 +133,8 @@ bool SettingsViewModel::applySettings(const QString& theme_id, const QString& la
         rust::String(theme_id_utf8.constData(), static_cast<std::size_t>(theme_id_utf8.size())),
         rust::String(language_utf8.constData(), static_cast<std::size_t>(language_utf8.size())),
         caret_blink_enabled, command_suggestions_enabled);
-    if (!snapshot.error.empty()) {
-        setError(rust_string(snapshot.error));
+    if (!snapshot.status.code.empty()) {
+        setError(settings_status_message(snapshot.status));
         return false;
     }
 

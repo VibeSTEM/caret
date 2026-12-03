@@ -5,6 +5,7 @@
 
 use crate::document_view::DocumentViewRuntime;
 use caret_doc::{CdocFile, CdocFileMetadata, Document, OpenedDocument, open};
+use caret_engine::DocumentLayoutRuntime;
 use serde_json::json;
 use sha2::{Digest, Sha256};
 use std::path::{Path, PathBuf};
@@ -180,8 +181,28 @@ impl DocumentSessionService {
     ) -> Result<(Self, PreparedLayoutFrames), String> {
         let mut candidate = Self::prepare_open_session(bytes, path, next_session_generation)?;
         let pending = candidate.view.prepare_open_prefix()?;
-        let layout = candidate.view.layout_snapshot_value(None)?;
-        let mut frames = PreparedLayoutFrames::from_layout(layout)?;
+        let mut frames = candidate.view.open_layout_frames()?;
+        frames.has_more_pages = pending;
+        Ok((candidate, frames))
+    }
+
+    /// 解码 `bytes` 中的可编辑 `.cdoc`，绑定 `path` 与会话代际，并生成首批布局帧。
+    ///
+    /// 返回的会话持有传入的运行时；格式、模型或布局失败时返回诊断且不创建会话。
+    pub fn prepare_open_frames_with_layout(
+        bytes: &[u8],
+        path: &Path,
+        next_session_generation: u64,
+        layout: DocumentLayoutRuntime,
+    ) -> Result<(Self, PreparedLayoutFrames), String> {
+        let mut candidate = Self::prepare_open_session_with_layout(
+            bytes,
+            path,
+            next_session_generation,
+            Some(layout),
+        )?;
+        let pending = candidate.view.prepare_open_prefix()?;
+        let mut frames = candidate.view.open_layout_frames()?;
         frames.has_more_pages = pending;
         Ok((candidate, frames))
     }
@@ -191,13 +212,26 @@ impl DocumentSessionService {
         path: &Path,
         next_session_generation: u64,
     ) -> Result<Self, String> {
+        Self::prepare_open_session_with_layout(bytes, path, next_session_generation, None)
+    }
+
+    fn prepare_open_session_with_layout(
+        bytes: &[u8],
+        path: &Path,
+        next_session_generation: u64,
+        layout: Option<DocumentLayoutRuntime>,
+    ) -> Result<Self, String> {
         let opened = open(bytes).map_err(|error| error.to_string())?;
         let OpenedDocument::Editable(file) = opened else {
             return Err("cdoc.safe_preview_read_only".to_owned());
         };
         let (file, document) = file.into_parts();
+        let view = match layout {
+            Some(layout) => DocumentViewRuntime::from_document_with_layout(document, layout)?,
+            None => DocumentViewRuntime::from_document(document)?,
+        };
         Ok(Self {
-            view: DocumentViewRuntime::from_document(document)?,
+            view,
             file,
             path: Some(path.to_path_buf()),
             session_generation: next_session_generation,

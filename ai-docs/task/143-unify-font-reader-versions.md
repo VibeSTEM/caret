@@ -39,7 +39,7 @@
 
 ## 风险与回退
 
-发现回归后回退该 issue 的独立提交，并重跑相应验证。
+通过新 PR 按该任务范围还原 #219 的相关改动，并重跑相应验证。只有整批回退时才撤销合并提交 `ff591cad`。
 
 ## 决策与工作记录
 
@@ -47,6 +47,14 @@
 - Parley 0.13 要求每个行内盒对应 U+FFFC。文档的公式对象保留原有逻辑坐标，额外对齐盒只进入塑形输入，行、caret 和选区用按占位稀疏记录的映射恢复源字节位置。
 - 断行按 Parley 的两次回调顺序消费，重复对象和强制换行有回归用例。普通字形的合成粗体走 Vello；应用合成斜体前按倾角扩展栅格边界。
 - 嵌入位图直接解码所选 strike。当 COLR 或 PNG 数据损坏时，依次尝试剩余资源，保留可用的字形。
+
+## 栅格化依赖维护
+
+`caret-layout` 使用 `vello_cpu` 绘制彩色图层与合成粗体，使用 `glifo` 将字体字形数据交给 Vello，并使用 `zeno` 生成轮廓遮罩。三个版本在 workspace `Cargo.toml` 中精确固定，使 `skrifa` 和 `read-fonts` 的兼容组合可复现。
+
+遇到相关安全公告、上游兼容性变化或 1.0 版本时，从根 `Cargo.toml` 和 `crates/caret-layout/src/glyph_raster.rs` 检查兼容组合。更新锁文件后运行 `cargo tree --workspace --target all -d` 和 `cargo deny check`，核对生产依赖仍共用一套字体读取器且没有引回 Swash。按公告影响决定升级时限。
+
+`glyph_raster::tests` 仍属于 `caret-layout` 的普通 CI 测试，涵盖 COLRv1、嵌入位图、合成和裁切；检查更新前后的 `cargo bench --locked -p caret-layout --bench layout_criterion -- 'rust/glyph_raster'`，同时复测本任务表中的正文排版场景，记录相同机器、字体集和构建配置下的数字。
 
 ## 完成摘要
 

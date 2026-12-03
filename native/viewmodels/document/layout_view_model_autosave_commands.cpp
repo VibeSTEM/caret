@@ -113,7 +113,7 @@ bool LayoutViewModel::runAutoSavePreference(ffi::AutoSavePreferenceIntent intent
     }
     const ffi::AutoSavePreferenceResult result =
         ffi::auto_save_preference(*runtime, *settings, intent);
-    if (intent == ffi::AutoSavePreferenceIntent::Sync && !result.error.empty()) {
+    if (intent == ffi::AutoSavePreferenceIntent::Sync && !result.status.code.empty()) {
         refreshAutoSaveDeadline();
         return false;
     }
@@ -130,9 +130,8 @@ bool LayoutViewModel::applyAutoSavePreference(const ffi::AutoSavePreferenceResul
     if (result.changed) {
         emit autoSavePreferenceChanged();
     }
-    if (!result.error.empty()) {
-        emit autoSavePreferenceFailed(
-            QString::fromUtf8(result.error.data(), static_cast<qsizetype>(result.error.size())));
+    if (!result.status.code.empty()) {
+        emit autoSavePreferenceFailed(layout_view_model_support::status_message(result.status));
     }
     return result.needs_path;
 }
@@ -217,9 +216,8 @@ void LayoutViewModel::runAutoSaveDeadline() {
         refreshAutoSaveDeadline();
         return;
     }
-    if (!snapshot.error.empty()) {
-        const QString error =
-            QString::fromUtf8(snapshot.error.data(), static_cast<qsizetype>(snapshot.error.size()));
+    if (!snapshot.status.code.empty()) {
+        const QString error = layout_view_model_support::status_message(snapshot.status);
         qWarning().noquote() << QStringLiteral("autosave.deadline_failed:") << error;
         reportFileOperation(m_recovery_update_deadline ? RecoveryUpdate : FileAutoSave, false,
                             error);
@@ -265,8 +263,8 @@ void LayoutViewModel::runAutoSaveDeadline() {
             [this, watcher, session_generation, document_generation, recovery_id,
              recovery_binding_generation] {
                 const ffi::RecoveryUpdateResult worker_result = watcher->result();
-                const QString error = QString::fromUtf8(
-                    worker_result.error.data(), static_cast<qsizetype>(worker_result.error.size()));
+                const QString error =
+                    layout_view_model_support::status_message(worker_result.status);
                 watcher->deleteLater();
                 --m_pending_file_operations;
                 setDocumentFileBusy(m_pending_file_operations != 0);
@@ -277,17 +275,13 @@ void LayoutViewModel::runAutoSaveDeadline() {
                     emit documentFileActivityFinished(RecoveryUpdate);
                     return;
                 }
-                const rust::String completion = ffi::recovery_update_write_finished_with_binding(
+                const ffi::JsonResult completion = ffi::recovery_update_write_finished_with_binding(
                     *active_runtime, session_generation, document_generation,
                     layout_view_model_support::to_rust_string(recovery_id),
                     recovery_binding_generation, worker_result.binding_generation, error.isEmpty());
-                const QByteArray completion_bytes =
-                    layout_view_model_support::response_bytes(completion);
                 refreshAutoSaveDeadline();
                 if (worker_result.superseded ||
-                    layout_view_model_support::response_error_code_starts_with(
-                        completion_bytes,
-                        QByteArrayLiteral("document.stale_recovery_completion"))) {
+                    completion.status.code == "document.stale_recovery_completion") {
                     emit documentFileActivityFinished(RecoveryUpdate);
                     return;
                 }
@@ -354,12 +348,11 @@ void LayoutViewModel::runAutoSaveDeadline() {
                     emit documentFileChanged();
                     const auto& recovery = result->recovery_binding;
                     if (!recovery.id.empty()) {
-                        const rust::String binding = ffi::set_document_recovery_id(
+                        const ffi::FfiStatus binding = ffi::set_document_recovery_id(
                             *active_runtime, session_generation, document_generation,
                             recovery.generation, recovery.id, recovery.original_path,
                             recovery.baseline_digest);
-                        binding_error = QString::fromUtf8(binding.data(),
-                                                          static_cast<qsizetype>(binding.size()));
+                        binding_error = layout_view_model_support::status_message(binding);
                     }
                 }
                 (void)ffi::auto_save_write_finished(

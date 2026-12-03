@@ -13,6 +13,7 @@ class ShellLoadTest final : public ShellTestBase {
     void autoScrollTextMovesOnlyWhenActiveAndOverflowing();
     void autoScrollTextRepeatsWithTheDocumentedPauseCycle();
     void settingsDialogDraftCancelAndFailure();
+    void settingsDialogDuplicateFailedApplyCanBeCancelled();
     void settingsDialogDuplicateActionsPreserveStateNotifications();
     void settingsDialogOpenReadsDependenciesAtTransitionTime();
     void unknownIconRefusesColoring();
@@ -22,6 +23,7 @@ class ShellLoadTest final : public ShellTestBase {
 #ifdef CARET_ENABLE_APP
     void preferencesWithoutRuntimeRejectChangesAndKeepDefaults();
     void settingsDialogCommitsPreferencesThroughRust();
+    void settingsDialogRetriesAfterPersistenceFailure();
     void preferencesPersistAndRefreshUserFacingSwitches();
     void preferencesKeepTheLastSnapshotWhenPersistenceIsUnavailable();
     void settingsSelectionUpdatesThemeLanguageAndPersistsAtomically();

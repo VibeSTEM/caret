@@ -131,8 +131,9 @@ struct LayoutViewModelTestProbe final {
 
 void ShellDocumentInteractionTest::mathFontFallbackDiagnosticProjectsToViewModel() {
     auto runtime = caret::ffi::new_blank_document_runtime();
-    const rust::String snapshot_json = caret::ffi::layout_snapshot_json(*runtime);
-    QVERIFY(!std::string_view(snapshot_json.data(), snapshot_json.size()).starts_with("error:"));
+    const caret::ffi::JsonResult snapshot_json_result = caret::ffi::layout_snapshot_json(*runtime);
+    const rust::String& snapshot_json = snapshot_json_result.json;
+    QVERIFY(snapshot_json_result.status.code.empty());
     QJsonObject snapshot =
         QJsonDocument::fromJson(
             QByteArray(snapshot_json.data(), static_cast<qsizetype>(snapshot_json.size())))
@@ -212,8 +213,9 @@ void ShellDocumentInteractionTest::textFontWarningStatusBarTracksLayoutDiagnosti
     caret::install_theme_snapshots(std::move(themes), QStringLiteral("light"));
 
     auto runtime = caret::ffi::new_blank_document_runtime();
-    const rust::String snapshot_json = caret::ffi::layout_snapshot_json(*runtime);
-    QVERIFY(!std::string_view(snapshot_json.data(), snapshot_json.size()).starts_with("error:"));
+    const caret::ffi::JsonResult snapshot_json_result = caret::ffi::layout_snapshot_json(*runtime);
+    const rust::String& snapshot_json = snapshot_json_result.json;
+    QVERIFY(snapshot_json_result.status.code.empty());
     QJsonObject snapshot =
         QJsonDocument::fromJson(
             QByteArray(snapshot_json.data(), static_cast<qsizetype>(snapshot_json.size())))
@@ -261,8 +263,9 @@ Item { WindowStatusBar { objectName: "statusBar" } }
 
 void ShellDocumentInteractionTest::environmentHighlightSnapshotSelectsAndClearsActiveRects() {
     auto runtime = caret::ffi::new_blank_document_runtime();
-    const rust::String snapshot = caret::ffi::layout_snapshot_json(*runtime);
-    QVERIFY(!std::string_view(snapshot.data(), snapshot.size()).starts_with("error:"));
+    const caret::ffi::JsonResult snapshot_result = caret::ffi::layout_snapshot_json(*runtime);
+    const rust::String& snapshot = snapshot_result.json;
+    QVERIFY(snapshot_result.status.code.empty());
     QJsonObject root = QJsonDocument::fromJson(
                            QByteArray(snapshot.data(), static_cast<qsizetype>(snapshot.size())))
                            .object();
@@ -456,8 +459,9 @@ void ShellDocumentInteractionTest::environmentHighlightSnapshotSelectsAndClearsA
 void ShellDocumentInteractionTest::
     commandLineQueryProjectsRustCandidatesWithoutEditingTheDocument() {
     auto runtime = caret::ffi::new_blank_document_runtime();
-    const rust::String snapshot = caret::ffi::layout_snapshot_json(*runtime);
-    QVERIFY(!std::string_view(snapshot.data(), snapshot.size()).starts_with("error:"));
+    const caret::ffi::JsonResult snapshot_result = caret::ffi::layout_snapshot_json(*runtime);
+    const rust::String& snapshot = snapshot_result.json;
+    QVERIFY(snapshot_result.status.code.empty());
     QVERIFY(caret::install_layout_snapshot(
         QString::fromUtf8(snapshot.data(), static_cast<qsizetype>(snapshot.size()))));
     QVERIFY(caret::install_document_runtime(std::move(runtime)));
@@ -595,8 +599,9 @@ void ShellDocumentInteractionTest::
 
 void ShellDocumentInteractionTest::inputMethodContextFlowsFromViewModelToCanvas() {
     auto runtime = caret::ffi::new_blank_document_runtime();
-    const rust::String snapshot = caret::ffi::layout_snapshot_json(*runtime);
-    QVERIFY(!std::string_view(snapshot.data(), snapshot.size()).starts_with("error:"));
+    const caret::ffi::JsonResult snapshot_result = caret::ffi::layout_snapshot_json(*runtime);
+    const rust::String& snapshot = snapshot_result.json;
+    QVERIFY(snapshot_result.status.code.empty());
     QVERIFY(caret::install_layout_snapshot(
         QString::fromUtf8(snapshot.data(), static_cast<qsizetype>(snapshot.size()))));
     QVERIFY(caret::install_document_runtime(std::move(runtime)));
@@ -965,8 +970,9 @@ void installDocumentInteractionTheme(const QString& active_theme = QStringLitera
 
 bool installBlankInteractionRuntime(QString* error) {
     auto runtime = caret::ffi::new_blank_document_runtime();
-    const rust::String snapshot = caret::ffi::layout_snapshot_json(*runtime);
-    if (std::string_view(snapshot.data(), snapshot.size()).starts_with("error:")) {
+    const caret::ffi::JsonResult snapshot_result = caret::ffi::layout_snapshot_json(*runtime);
+    const rust::String& snapshot = snapshot_result.json;
+    if (!snapshot_result.status.code.empty()) {
         *error = QStringLiteral("空白文档快照返回错误");
         return false;
     }
@@ -1527,20 +1533,23 @@ bool installClipboardDocumentRuntime(const QByteArray& document_json, QString* e
     auto runtime = caret::ffi::new_blank_document_runtime();
     const auto prepared =
         caret::ffi::prepare_document_file(rust_string_from_bytes(path.toUtf8()), 1, 0);
-    if (!prepared.error.empty()) {
+    if (!prepared.status.code.empty()) {
+        const auto& status = prepared.status;
+        *error = QString::fromUtf8(status.code.data(), static_cast<qsizetype>(status.code.size()));
+        return false;
+    }
+    const caret::ffi::FfiStatus installed =
+        caret::ffi::install_prepared_document(*runtime, prepared.ticket);
+    if (!installed.code.empty()) {
         *error =
-            QString::fromUtf8(prepared.error.data(), static_cast<qsizetype>(prepared.error.size()));
+            QString::fromUtf8(installed.code.data(), static_cast<qsizetype>(installed.code.size()));
         return false;
     }
-    const rust::String installed = caret::ffi::install_prepared_document(*runtime, prepared.ticket);
-    if (!installed.empty()) {
-        *error = QString::fromUtf8(installed.data(), static_cast<qsizetype>(installed.size()));
-        return false;
-    }
-    const rust::String snapshot = caret::ffi::layout_snapshot_json(*runtime);
-    const std::string_view snapshot_view(snapshot.data(), snapshot.size());
-    if (snapshot_view.starts_with("error:")) {
-        *error = QString::fromUtf8(snapshot.data(), static_cast<qsizetype>(snapshot.size()));
+    const caret::ffi::JsonResult snapshot_result = caret::ffi::layout_snapshot_json(*runtime);
+    const rust::String& snapshot = snapshot_result.json;
+    if (!snapshot_result.status.code.empty()) {
+        *error = QString::fromUtf8(snapshot_result.status.code.data(),
+                                   static_cast<qsizetype>(snapshot_result.status.code.size()));
         return false;
     }
     if (!caret::install_layout_snapshot(
@@ -3746,8 +3755,9 @@ void ShellDocumentInteractionTest::documentInputDeltaKeepsUntouchedPagesAndParag
         *runtime, rust::String(std::string(source_utf8.constData(),
                                            static_cast<size_t>(source_utf8.size()))));
     QVERIFY(!std::string_view(prepared.data(), prepared.size()).starts_with("error:"));
-    const rust::String snapshot = caret::ffi::layout_snapshot_json(*runtime);
-    QVERIFY(!std::string_view(snapshot.data(), snapshot.size()).starts_with("error:"));
+    const caret::ffi::JsonResult snapshot_result = caret::ffi::layout_snapshot_json(*runtime);
+    const rust::String& snapshot = snapshot_result.json;
+    QVERIFY(snapshot_result.status.code.empty());
     QVERIFY(caret::install_layout_snapshot(
         QString::fromUtf8(snapshot.data(), static_cast<qsizetype>(snapshot.size()))));
     QVERIFY(caret::install_document_runtime(std::move(runtime)));

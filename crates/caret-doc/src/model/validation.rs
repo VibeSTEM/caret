@@ -30,11 +30,6 @@ impl Document {
         validate_template_semantics: bool,
         scan_decoded_opaque_math_ids: bool,
     ) -> Result<(), ModelError> {
-        if let Some(theme) = &self.global_settings.theme
-            && theme.format_version == crate::CURRENT_THEME_FORMAT_VERSION
-        {
-            reject_unknown_extra("ThemeSnapshot", &theme.extra)?;
-        }
         if self.page_sections.len() != 1 {
             return Err(ModelError::InvalidDocument(format!(
                 "M0 requires exactly one PageSection, got {}",
@@ -1037,19 +1032,6 @@ fn validate_math_node<'a>(
         validate_math_flow(child, depth, Some(node.kind), ids, node_count, budget)?;
     }
     Ok(())
-}
-
-fn reject_unknown_extra(
-    node: &str,
-    extra: &std::collections::BTreeMap<String, Value>,
-) -> Result<(), ModelError> {
-    if extra.is_empty() {
-        Ok(())
-    } else {
-        Err(ModelError::InvalidDocument(format!(
-            "unknown fields are not permitted on {node}"
-        )))
-    }
 }
 
 fn count_math_node(budget: &mut MathValidationBudget) -> Result<(), ModelError> {

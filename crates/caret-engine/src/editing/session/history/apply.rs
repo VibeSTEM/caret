@@ -214,10 +214,17 @@ impl DocumentPatch {
     }
 
     fn reuse_shaped_paragraphs(&self) -> bool {
-        matches!(
-            self,
-            Self::Paragraphs { .. } | Self::Alignment { .. } | Self::TableAlignmentRanges { .. }
-        )
+        // 结构补丁可能改变段落集合；布局按稳定 ID 与源段落内容逐项校验，
+        // 因此同 ID 内容变化会重塑，未变化的段落仍可复用。
+        match self {
+            Self::Compound(patches) => patches.iter().any(Self::reuse_shaped_paragraphs),
+            Self::Paragraphs { .. }
+            | Self::ParagraphInsertion { .. }
+            | Self::BlockRange { .. }
+            | Self::Alignment { .. }
+            | Self::TableAlignmentRanges { .. } => true,
+            _ => false,
+        }
     }
 
     pub(in crate::editing::session) fn undo(&self, document: &mut Document) -> bool {

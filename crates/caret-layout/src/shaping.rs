@@ -343,7 +343,6 @@ mod tests {
                     "font".to_owned(),
                     serde_json::json!("body-font"),
                 )]),
-                extra: BTreeMap::new(),
             }),
             ..DocumentSettings::default()
         })

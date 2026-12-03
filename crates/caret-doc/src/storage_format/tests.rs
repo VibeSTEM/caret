@@ -271,8 +271,11 @@ fn unsupported_theme_or_feature_keeps_unknown_template_schema_in_safe_preview()
             "defaultInlineEnvironmentTemplates": future_mapping
         });
         if theme_version != 1 {
-            envelope["document"]["globalSettings"]["theme"]["futureMetadata"] =
-                json!({"palette": ["contrast"]});
+            envelope["document"]["body"] = json!([{
+                "type": "futureBlock",
+                "id": "opaque-future-block",
+                "payload": {"preserve": ["all", "fields"]}
+            }]);
         }
         if let Some(feature) = extra_feature {
             envelope["requiredFeatures"]
@@ -300,8 +303,8 @@ fn unsupported_theme_or_feature_keeps_unknown_template_schema_in_safe_preview()
                     .contains(&PreviewReason::UnsupportedThemeVersion(theme_version))
             );
             assert_eq!(
-                preview.to_json_value()?["document"]["globalSettings"]["theme"]["futureMetadata"],
-                json!({"palette": ["contrast"]})
+                preview.to_json_value()?["document"]["body"][0]["payload"],
+                json!({"preserve": ["all", "fields"]})
             );
             assert!(!preview.can_save());
         } else {
@@ -313,6 +316,25 @@ fn unsupported_theme_or_feature_keeps_unknown_template_schema_in_safe_preview()
                     ))
             );
         }
+    }
+    Ok(())
+}
+
+#[test]
+fn known_theme_snapshot_rejects_undeclared_fields_at_any_version()
+-> Result<(), Box<dyn std::error::Error>> {
+    for format_version in [1, 2] {
+        let mut envelope = blank_envelope()?;
+        envelope["document"]["globalSettings"]["theme"] = json!({
+            "formatVersion": format_version,
+            "namedStyles": {},
+            "environmentTemplates": {},
+            "vendorMetadata": {"future": true}
+        });
+        assert!(matches!(
+            open(envelope.to_string().as_bytes()),
+            Err(DocumentError::InvalidDocument(_))
+        ));
     }
     Ok(())
 }

@@ -9,6 +9,7 @@
 #ifdef CARET_ENABLE_APP
 #include "caret_ffi.h"
 #include "document_runtime_bridge.hpp"
+#include "layout_view_model_support.hpp"
 #endif
 
 #include <QByteArray>
@@ -50,11 +51,9 @@ QVariantMap glyph_frame_adapter::to_variant_map(const ffi::PageGlyphFrame& frame
         return {{QStringLiteral("valid"), false},
                 {QStringLiteral("error"), QStringLiteral("layout.glyphs_invalid_request")}};
     }
-    if (!frame.error.empty()) {
-        return {
-            {QStringLiteral("valid"), false},
-            {QStringLiteral("error"),
-             QString::fromUtf8(frame.error.data(), static_cast<qsizetype>(frame.error.size()))}};
+    if (!frame.status.code.empty()) {
+        return {{QStringLiteral("valid"), false},
+                {QStringLiteral("error"), layout_view_model_support::status_message(frame.status)}};
     }
 
     QVariantList images;

@@ -54,14 +54,22 @@ struct DocumentWriteResult final {
     }
 };
 
+/// 将失败状态转换为界面诊断文本；成功状态的 code 为空。
+inline QString status_message(const ffi::FfiStatus& status) {
+    const QString code =
+        QString::fromUtf8(status.code.data(), static_cast<qsizetype>(status.code.size()));
+    const QString detail =
+        QString::fromUtf8(status.detail.data(), static_cast<qsizetype>(status.detail.size()));
+    return detail.isEmpty() ? code : code + QStringLiteral(": ") + detail;
+}
+
 inline std::shared_ptr<DocumentWriteResult> from_write_result(ffi::DocumentWriteResult&& result) {
     auto value = std::make_shared<DocumentWriteResult>();
     value->conflict = result.conflict;
     value->replace_allowed = result.replace_allowed;
     value->recovery_created = result.recovery_created;
     value->recovery_binding = std::move(result.recovery_binding);
-    value->error =
-        QString::fromUtf8(result.error.data(), static_cast<qsizetype>(result.error.size()));
+    value->error = status_message(result.status);
     return value;
 }
 
@@ -91,6 +99,19 @@ inline std::optional<QVariantMap> runtime_error(ffi::DocumentRuntime*& runtime,
 
 inline QByteArray response_bytes(const rust::String& response) {
     return QByteArray(response.data(), static_cast<qsizetype>(response.size()));
+}
+
+/// 只解码原有 JSON 载荷，错误状态由调用方单独检查。
+inline QByteArray response_bytes(const ffi::JsonResult& response) {
+    return QByteArray(response.json.data(), static_cast<qsizetype>(response.json.size()));
+}
+
+/// 返回失败诊断；调用方不通过错误文本前缀判断状态。
+inline std::optional<QString> status_error(const ffi::FfiStatus& status) {
+    if (status.code.empty()) {
+        return std::nullopt;
+    }
+    return status_message(status);
 }
 
 inline bool is_error_response(QByteArrayView response) {
