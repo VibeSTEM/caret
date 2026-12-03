@@ -1,16 +1,21 @@
 //! 固定 nightly 的纯 Rust UB 检查；与 native sanitizer 分开编排。
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::error::Error;
 use std::process::Command;
 
 use crate::command::run;
 use crate::paths::{repository_root, target_root};
 
+mod report;
+use report::ShardReport;
+
 /// Miri 只随 nightly 发布；固定日期，本次升级记录见任务 104。
 /// 2026-09-22 是 1.100 开发周期内、已验证 `str::trim_prefix` 稳定且 `miri`
 /// 组件可用的 nightly；相比旧日期只升级到满足 API 边界的最近版本。
 const MIRI_NIGHTLY: &str = "nightly-2026-09-22";
+// 新测试缺少完整成功样本时暂按既有其余用例的 26 秒均值分配。
+const DEFAULT_MIRI_SECONDS: u32 = 26;
 fn miri_command(args: &[&str]) -> Result<Command, Box<dyn Error>> {
     let mut test = Command::new("cargo");
     test.arg(format!("+{MIRI_NIGHTLY}"))
@@ -35,7 +40,12 @@ const SMOKE_TESTS: &[&str] = &[
 enum AppSelection {
     All,
     Smoke,
-    Shard { index: usize, count: usize },
+    Shard {
+        index: usize,
+        count: usize,
+        report: Option<ShardReport>,
+    },
+    UpdateWeights(String),
 }
 
 fn measured_weights() -> Result<HashMap<&'static str, u32>, Box<dyn Error>> {
@@ -49,14 +59,16 @@ fn measured_weights() -> Result<HashMap<&'static str, u32>, Box<dyn Error>> {
         .collect()
 }
 
+fn app_test_weight(name: &str, weights: &HashMap<&'static str, u32>) -> u32 {
+    weights.get(name).copied().unwrap_or(DEFAULT_MIRI_SECONDS)
+}
+
 fn app_shard(listing: &str, index: usize, count: usize) -> Result<Vec<&str>, Box<dyn Error>> {
-    // 基线中的其余测试平均耗时 26 秒；新测试先使用相同估值。
-    const DEFAULT_SECONDS: u32 = 26;
     let weights = measured_weights()?;
     let mut tests: Vec<_> = listing
         .lines()
         .filter_map(|line| line.strip_suffix(": test"))
-        .map(|name| (name, weights.get(name).copied().unwrap_or(DEFAULT_SECONDS)))
+        .map(|name| (name, app_test_weight(name, &weights)))
         .collect();
     tests.sort_unstable_by_key(|&(name, seconds)| (std::cmp::Reverse(seconds), name));
     let mut durations = vec![0; count.min(tests.len())];
@@ -90,13 +102,73 @@ fn smoke_tests(listing: &str) -> Result<Vec<&'static str>, Box<dyn Error>> {
     Ok(SMOKE_TESTS.to_vec())
 }
 
-fn test_app(selection: &AppSelection) -> Result<(), Box<dyn Error>> {
+fn test_app(selection: &AppSelection) -> Result<Option<String>, Box<dyn Error>> {
     if matches!(selection, AppSelection::All) {
-        return run("Miri caret-app", miri_command(APP_TEST_ARGS)?);
+        run("Miri caret-app", miri_command(APP_TEST_ARGS)?)?;
+        return Ok(None);
     }
-    let mut list_args = APP_TEST_ARGS.to_vec();
-    list_args.extend(["--", "--list"]);
-    let output = miri_command(&list_args)?.output()?;
+    let listing = app_test_listing()?;
+    let names = match selection {
+        AppSelection::Smoke => smoke_tests(&listing)?,
+        AppSelection::Shard { index, count, .. } => app_shard(&listing, *index, *count)?,
+        AppSelection::All | AppSelection::UpdateWeights(_) => unreachable!("非应用测试选择"),
+    };
+    if names.is_empty() {
+        return Err("Miri 选择范围内没有测试".into());
+    }
+    if matches!(selection, AppSelection::Shard { .. }) {
+        let weights = measured_weights()?;
+        let unmeasured: Vec<_> = names
+            .iter()
+            .filter(|name| !weights.contains_key(**name))
+            .copied()
+            .collect();
+        if !unmeasured.is_empty() {
+            eprintln!(
+                "Miri shard uses explicit {DEFAULT_MIRI_SECONDS}s fallback for unmeasured tests: {}",
+                unmeasured.join(", ")
+            );
+        }
+    }
+    let ignored_names = if matches!(
+        selection,
+        AppSelection::Shard {
+            report: Some(_),
+            ..
+        }
+    ) {
+        report::app_ignored_test_names()?
+    } else {
+        HashSet::new()
+    };
+    let mut arguments = APP_TEST_ARGS.to_vec();
+    arguments.extend(["--", "--exact"]);
+    arguments.extend(names.iter().copied());
+    if let AppSelection::Shard {
+        index,
+        count,
+        report: Some(report),
+    } = selection
+    {
+        report::run_shard_with_report(
+            miri_command(&arguments)?,
+            report,
+            *index,
+            *count,
+            &names,
+            &ignored_names,
+        )
+        .map(Some)
+    } else {
+        run("Miri caret-app 选定测试", miri_command(&arguments)?)?;
+        Ok(None)
+    }
+}
+
+pub(super) fn app_test_listing() -> Result<String, Box<dyn Error>> {
+    let mut args = APP_TEST_ARGS.to_vec();
+    args.extend(["--", "--list"]);
+    let output = miri_command(&args)?.output()?;
     if !output.status.success() {
         return Err(format!(
             "Miri 测试列表读取失败：{}",
@@ -104,25 +176,16 @@ fn test_app(selection: &AppSelection) -> Result<(), Box<dyn Error>> {
         )
         .into());
     }
-    let listing = String::from_utf8(output.stdout)?;
-    let names = match *selection {
-        AppSelection::Smoke => smoke_tests(&listing)?,
-        AppSelection::Shard { index, count } => app_shard(&listing, index, count)?,
-        AppSelection::All => unreachable!("全量测试已直接运行"),
-    };
-    if names.is_empty() {
-        return Err("Miri 选择范围内没有测试".into());
-    }
-    let mut arguments = APP_TEST_ARGS.to_vec();
-    arguments.extend(["--", "--exact"]);
-    arguments.extend(names);
-    run("Miri caret-app 选定测试", miri_command(&arguments)?)
+    Ok(String::from_utf8(output.stdout)?)
 }
 
 fn parse_selection(arguments: &[String]) -> Result<AppSelection, Box<dyn Error>> {
     match arguments {
         [] => Ok(AppSelection::All),
         [flag] if flag == "--smoke" => Ok(AppSelection::Smoke),
+        [flag, directory] if flag == "--update-weights" && !directory.is_empty() => {
+            Ok(AppSelection::UpdateWeights(directory.clone()))
+        }
         [flag, selection] if flag == "--shard" => {
             let (index, count) = selection
                 .split_once('/')
@@ -131,9 +194,38 @@ fn parse_selection(arguments: &[String]) -> Result<AppSelection, Box<dyn Error>>
             if index == 0 || index > count {
                 return Err("Miri 分片序号必须在 1 到总数之间".into());
             }
-            Ok(AppSelection::Shard { index, count })
+            Ok(AppSelection::Shard {
+                index,
+                count,
+                report: None,
+            })
         }
-        _ => Err("ub-check 仅接受 --smoke 或 --shard 序号/总数".into()),
+        [flag, selection, report_flag, path, set_flag, run_id]
+            if flag == "--shard" && report_flag == "--report" && set_flag == "--report-set" =>
+        {
+            let (index, count) = selection
+                .split_once('/')
+                .ok_or("Miri 分片格式应为 --shard 序号/总数")?;
+            let (index, count): (usize, usize) = (index.parse()?, count.parse()?);
+            if index == 0 || index > count || count == 0 {
+                return Err("Miri 分片序号必须在 1 到总数之间".into());
+            }
+            if path.is_empty()
+                || run_id.is_empty()
+                || run_id.chars().any(|ch| ch == '\n' || ch == '\t')
+            {
+                return Err("Miri report 路径和 report-set 必须非空且 report-set 为单行".into());
+            }
+            Ok(AppSelection::Shard {
+                index,
+                count,
+                report: Some(ShardReport {
+                    path: path.clone(),
+                    run_id: run_id.clone(),
+                }),
+            })
+        }
+        _ => Err("ub-check 仅接受 --smoke、--shard 序号/总数 或 --update-weights 目录".into()),
     }
 }
 
@@ -141,6 +233,7 @@ fn parse_selection(arguments: &[String]) -> Result<AppSelection, Box<dyn Error>>
 /// 路径和设置测试需要真实临时目录，因此关闭宿主文件操作隔离。
 pub(super) fn miri(arguments: Vec<String>) -> Result<(), Box<dyn Error>> {
     let selection = parse_selection(&arguments)?;
+    report::remove_stale_report(&selection)?;
     let already_installed = Command::new("rustup")
         .args(["run", MIRI_NIGHTLY, "cargo", "miri", "--version"])
         .output()
@@ -156,8 +249,21 @@ pub(super) fn miri(arguments: Vec<String>) -> Result<(), Box<dyn Error>> {
         ]);
         run("安装 Miri 工具链", install)?;
     }
-    test_app(&selection)?;
+    if let AppSelection::UpdateWeights(directory) = &selection {
+        return report::update_weights(directory);
+    }
+    let report_contents = test_app(&selection)?;
     if matches!(selection, AppSelection::Shard { index, .. } if index != 1) {
+        if let (
+            AppSelection::Shard {
+                report: Some(report),
+                ..
+            },
+            Some(contents),
+        ) = (&selection, report_contents.as_deref())
+        {
+            report::publish_shard_report(&report.path, contents)?;
+        }
         return Ok(());
     }
     run(
@@ -182,16 +288,35 @@ pub(super) fn miri(arguments: Vec<String>) -> Result<(), Box<dyn Error>> {
             miri_command(&["-p", "caret-dsl-core", "--lib", "--", test])?,
         )?;
     }
+    if let (
+        AppSelection::Shard {
+            report: Some(report),
+            ..
+        },
+        Some(contents),
+    ) = (&selection, report_contents.as_deref())
+    {
+        report::publish_shard_report(&report.path, contents)?;
+    }
     Ok(())
 }
 
 #[cfg(test)]
 mod tests {
     use crate::paths::repository_root;
+    use std::collections::HashMap;
     use std::error::Error;
     use std::path::Path;
 
     const MAX_CARET_APP_MIRI_IGNORES: usize = 7;
+
+    #[test]
+    fn unmeasured_tests_use_the_documented_fallback() {
+        assert_eq!(
+            super::app_test_weight("new_test", &HashMap::new()),
+            super::DEFAULT_MIRI_SECONDS
+        );
+    }
 
     #[test]
     fn miri_shards_cover_each_test_once_and_reject_invalid_selection() -> Result<(), Box<dyn Error>>
@@ -216,6 +341,26 @@ mod tests {
         }
         assert!(super::parse_selection(&["--shard".to_owned(), "0/2".to_owned()]).is_err());
         assert!(super::parse_selection(&["--shard".to_owned(), "3/2".to_owned()]).is_err());
+        assert!(
+            super::parse_selection(&[
+                "--shard".to_owned(),
+                "1/12".to_owned(),
+                "--report".to_owned(),
+                "target/miri-reports/shard-1.tsv".to_owned(),
+                "--report-set".to_owned(),
+                "run-1".to_owned(),
+            ])
+            .is_ok()
+        );
+        assert!(
+            super::parse_selection(&[
+                "--shard".to_owned(),
+                "1/12".to_owned(),
+                "--report".to_owned(),
+                "target/miri-reports/shard-1.tsv".to_owned(),
+            ])
+            .is_err()
+        );
         Ok(())
     }
 

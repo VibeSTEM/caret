@@ -70,6 +70,16 @@ cargo quality
 
 `cargo ub-check` 解释执行 `caret-app` 库测试及选定的纯 Rust DSL 测试。影响相关路径的 PR 和 main push 以 `cargo ub-check --smoke` 运行代表性应用用例、内置字体与选定 DSL 检查。Nightly 运行完整的 12 个并行分片，按 `tests/src/miri_test_weights.tsv` 中的实测耗时将较重用例优先分配给预计耗时最少的分片，保留各用例的显式忽略属性。`ThemeService` 在所有构建中都使用构建期从内置 `.pa` 解析并生成的主题目录，再通过同一校验管线创建快照；Miri 与普通运行时共享这一路径。主题 parser 只用于构建与测试，parser 对生成目录的一致性测试在 Miri 下忽略。Miri 下 `FontCatalog` 不枚举宿主系统字体，只装载内置 JetBrains Mono 与 STIX Two Math；普通构建仍加载系统字体目录。其余确实必须调用 Miri 不支持的直接 `pest/stacker` 解析、启动子进程或依赖系统字体内容的 `caret-app` 用例使用 `#[cfg_attr(miri, ignore = "具体原因")]` 标记并保留普通测试执行，且受 `caret-app` Miri ignore 数量只降不升防线约束。
 
+更新 Miri 权重时，选择同一次 Nightly 尝试中的 12 个成功 Miri 作业，确认该运行的提交和尝试号。在该提交的检出目录中运行下列命令。`run_id` 和 `attempt` 取自该次运行，`report_dir` 使用新目录。
+
+```bash
+gh run download "$run_id" --pattern "miri-timing-$attempt-*" --dir "$report_dir"
+cargo ub-check --update-weights "$report_dir"
+cargo test --locked -p caret-tests --bin caret-tests miri::
+```
+
+导入检查 12 片来自同一次尝试和同一提交，当前测试清单的每一项恰好出现一次，再替换权重表。测试新增后，在完整实测覆盖该测试前暂用 26 秒。超时、取消或失败时保留现有权重。Nightly 日志在每项开始时打印名称，可用最后一条未完成的记录定位卡住的测试。
+
 `cargo lint` 包含 Clippy、未使用依赖、CMake 格式与 lint、Rust/CMake 分层、qmllint、clang-tidy、include-cleaner 和 cppcheck。Objective-C++ 仅在 macOS 检查。`clang-tidy` 与 `include-cleaner` 对增量改动按反向 include 依赖和生成头消费者收窄翻译单元，启用预处理与配置哈希结果缓存（`CARET_CLANG_TIDY_CACHE_DIR`，PR 只读、`main` 保存），并按 `available_parallelism()` 并发执行。`cargo sanitize --profile asan-ubsan|asan|tsan` 支持 PR 按 native 影响路径定向执行 Linux ASan+UBSan（无参数时保留 Nightly 完整矩阵）。`cargo test --locked -p caret-tests --test native` 是单独的 native 聚合；CI 可通过 `CARET_TEST_CTEST_LABELS` 选择 CTest 标签，空匹配会失败。`CARET_TEST_QML_LINT=false` 仅供同 job 内先跑独立 qmllint 步骤后再调 `native` 测试时跳过重复扫描，本地默认仍检查。
 
 `l1` 是直接受影响的 Rust package，`l2` 是它们的消费者以及相关 native / QML 测试。这两个名字不是[分层](layering.md)里的层号。未知路径和公共构建边界扩大到完整范围。

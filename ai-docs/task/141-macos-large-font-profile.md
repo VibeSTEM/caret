@@ -40,6 +40,10 @@
 | 2026-12-03 | `cargo clippy --offline --locked -p caret-layout --all-targets -- -D warnings` | 验证所有布局目标 | 通过。 |
 | 2026-12-03 | `CARET_PERF_OPEN_ONCE=complete CARET_PERF_FONT_COMPARE=1 CARET_PERF_FONT_DIR=/System/Library/Fonts CARET_PERF_FONT_SMALL_LIMIT=16`，release Rust runner，正反顺序各一轮 | 同一 `.cdoc`、显式非系统字体目录，比较目录规模并核对覆盖诊断 | 全量 369 文件 / 791 面 / 378 族。16 文件子集有 53 面 / 31 族。Full→small 的 first/total 为 249/4,847→102/4,046 ms，small→full 为 118/4,914→141/4,323 ms。小目录产生 1,429 项 `text.glyph.missing`，页数从 full 的 429 变为 556。 |
 | 2026-12-03 | 同目录、`CARET_PERF_FONT_SMALL_LIMIT=64`，同一 Rust runner，正反顺序各一轮 | 再观察较大子集 | 64 文件 / 135 面 / 87 族，无缺字诊断。Full→small 的 first/total 为 551/8,478→198/5,282 ms，small→full 为 88/4,903→320/8,625 ms。全量布局有 429 页，64 文件子集有 643 页。 |
+| 2026-12-03 | Apple M4 / macOS 27.2.1，Rust 1.100 release，同一 3.9 MiB、1M 字 `.cdoc`，`CARET_PERF_OPEN_ONCE=complete`，显式 `/System/Library/Fonts`，50 文件 / 105 面 / 79 族 vs 369 文件 / 791 面 / 378 族，两个配置各 10 次并交替执行，本批开始前未预热 | 对照同机字体目录规模的首屏和完整打开 | `ab76628d`：小目录 first 中位数 74.569 ms（44.997–174.679），total 1,638.935 ms（914.698–2,056.705）。全目录 86.055 ms（48.687–101.241），total 2,127.030 ms（1,222.823–2,738.519）。当前分支：小目录 102.413 ms（52.061–145.949），total 2,304.651 ms（1,175.823–3,366.452）。全目录 89.549 ms（62.991–135.564），total 2,266.503 ms（1,443.405–3,219.694）。两个版本的耗时范围较宽且有重叠，当前分支同时含 #240 排版改动。两种目录均无缺字诊断。小目录为 613 页，全目录为 429 页。分页差异限制了对字体数量和回退路径各自影响的判断。 |
+| 2026-12-03 | 上述同一 `.cdoc` 与显式目录，`CARET_PERF_OPEN_ONCE=edit`，各 10 次交替 | 检查小字体集下首屏后的单字符编辑 | `ab76628d`：小目录编辑中位数 0.726 ms（0.713–0.774），全目录 0.695 ms（0.682–1.229）。当前分支分别为 0.734 ms（0.728–0.772）与 0.723 ms（0.687–0.859）。范围重叠，无小字体编辑回归信号。 |
+| 2026-12-03 | `undo_equation_from_256_paragraphs`，ab76628d 完全相同源码及输入，唯一差异为 Criterion `iter_batched` 或 `iter_batched_ref`。Rust 1.100 release，macOS 27.2.1，10 样本、1 秒 warm-up / measurement。显式 `/System/Library/Fonts` 全目录 369 文件 / 791 面 / 378 族，小子集 50 文件 / 105 面 / 79 族 | 比较结构撤销工作与夹具析构成本 | 原按值基准全目录 407.25 μs（388.77–427.48）、小目录 338.86 μs（332.25–348.35），比值 1.20×。按引用基准分别为 289.48 μs（282.83–295.31）与 306.94 μs（287.87–321.98），比值 0.94×。按引用基准将夹具和输出快照析构移出计时，两种目录的测量区间重叠。本次验证的显式目录上限为 791 面，Issue #238 的 3.8× 差异出现在 3,692 面目录。 |
+| 2026-12-03 | 同机 macOS `sample`，系统 FontCatalog 的结构撤销基准，3 ms 采样间隔、5 秒 | 定位基准中的剩余热点 | FontCatalog 报告 1,082 面 / 734 族。1,404 个主线程栈样本中，只有 3 个进入 `SystemFonts::fallback`，都在夹具准备 `prepare_structural_undo` 中。38 个样本落在计时的 `layout_session_reusing_all_paragraphs`。这些数字为采样栈计数。本次采样的计时撤销路径中没有系统回退栈。 |
 | 2026-12-03 | 当前 macOS 主机上的 Linux Fontconfig 对照 | 验证 Linux 系统字体后端结论 | 本机使用 CoreText。Linux Fontconfig 系统回退实测待 Linux 主机复测。 |
 
 ## 风险与回退
@@ -53,9 +57,11 @@
 - 2026-12-03：在当前字体目录缓存 Latin、Cyrillic、Greek 和 Hiragana 的未跟踪语言归一化所得默认回退。选择这四种脚本是因为后端采样确认存在重复查询，且其默认键没有 Fontique 跟踪的显式语言。保留 Arabic 等含显式语言默认键脚本的查询顺序。字体目录刷新会清掉这些缓存。Linux 大字体集原始数据暂未同机复验。
 - 2026-12-03：用 `system_profiler SPFontsDataType` 记录 macOS 字体集，再运行 `cargo bench --offline --locked -p caret-app --bench document_open_delete_criterion -- open_read_validate_layout_and_snapshot --noplot --sample-size 10` 可复测。
 - 2026-12-03 为 #224 增加 Rust 字体目录对照。基准从同一目录按固定规则选择全量和小子集，通过 Fontique 显式目录运行同一打开入口，并在已有 CBOR 元数据中统计缺字诊断。两种顺序的结果波动明显，字体度量差异也改变了页数。系统回退缓存继续沿用已有采样支持的脚本，Han 和 Arabic 涉及带语言的回退规则，缺少等价性和性能证据。
+- 2026-12-03：为 #224 将字体目录对照改为每种配置先预热、再交替重复并报告最小值/中位数/最大值。同一固定 `.cdoc` 的首屏、完整打开和单字符编辑结果见表。首批 10 次记录未包含预热，范围很宽，且字体目录改变分页度量，故仅作场景观测。
+- 2026-12-03：为 #238 让 `undo_equation_from_256_paragraphs` 使用 `iter_batched_ref` 并返回快照，把结构布局夹具和结果快照的析构移出计时。相同 ab76628 源码下，显式 791 面与 105 面字体目录的撤销耗时区间有重叠。系统 `sample` 中的回退栈来自夹具准备，计时分支的样本主要落在 `layout_session_reusing_all_paragraphs`。本机系统字体规模和采样结果见表。
 
 - 2026-12-03：Terra/medium 检查语言归一化和字体目录代际。Sol/medium 指出部分脚本的显式语言与无语言共用默认槽，修正为只缓存已验证的四种脚本，并补充 Han 和刷新回归用例。
 
 ## 完成摘要
 
-字体目录将未跟踪语言的脚本回退缓存在当前代际中。同机百万字打开样本的系统回退次数从 53,559 降至 7，墙钟结果和复现方式见上表。macOS 显式字体目录对照已补充字体规模和缺字诊断。Linux Fontconfig 系统实测仍待复验。
+字体目录将未跟踪语言的脚本回退缓存在当前代际中。同机百万字打开样本的系统回退次数从 53,559 降至 7，墙钟结果和复现方式见上表。macOS 显式字体目录对照已补充字体规模、页数、缺字诊断和可重复测量方式。结构撤销基准已排除夹具及输出析构，并报告了对照结果。Linux Fontconfig 系统实测仍待复验。

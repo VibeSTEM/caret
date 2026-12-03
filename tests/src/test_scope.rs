@@ -1030,10 +1030,11 @@ fn derive_ci_flags(
         || packages_union.contains("caret-app")
         || packages_union.contains("caret-dsl-core")
         || paths.iter().any(|path| {
-            matches!(
-                path.as_str(),
-                "tests/src/miri.rs" | "tests/src/miri_test_weights.tsv"
-            )
+            path.starts_with("tests/src/miri/")
+                || matches!(
+                    path.as_str(),
+                    "tests/src/miri.rs" | "tests/src/miri_test_weights.tsv"
+                )
         });
     plan.sanitize_asan = plan.full
         || plan.native

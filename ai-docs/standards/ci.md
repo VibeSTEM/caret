@@ -22,11 +22,12 @@
 - 纯文档变更不创建运行。`crates/`、`tests/`、`native/`、`qml/`、`resources/` 里的 Markdown 夹具仍要触发。
 - 默认 `contents` 权限只读；只有显式启用 SDK 发布的独立 job 使用 `contents: write`。同一 ref 的 CI 运行可以取消；夜间和打包任务不取消已开始的运行。PR 只恢复缓存，可信 `main` 事件才保存（含 Cargo/Rust 依赖缓存、`ccache` 与 clang-tidy 结果缓存）。
 - 检查按路径分成依赖审计、Rust lint、合并后的 native/QML/分层 lint（`lint-native`）、格式、受影响测试、条件 Miri 与条件 Linux ASan+UBSan。未知路径扩大到完整范围。缺失或无法读取 diff 时，CI 选择器发布空路径数组，由 `full_scope` 给增量格式与 lint 入口传递全量检查意图。
-- 日常 push/PR 的构建、受影响测试、格式、lint 与条件 Miri / Linux ASan+UBSan 只在 Ubuntu 运行，减少每次提交的 runner 成本；`main` push 在 Ubuntu 额外运行全量 `cargo nextest run --workspace`。`check` job 先按影响范围执行 `cargo check --benches`，再以单次 `cargo nextest run` 覆盖选中的 L1/L2（包含命中时的 `caret-tests` 单测与 `document` 目标，始终排除 `native` 集成目标，留给 CTest），再按需编译 Rust 产物；native lint（clang-tidy、include-cleaner、cppcheck、qmllint 与分层检查）合并在同一 `lint-native` job 共享一次 launcher 构建，各子项通过 `!cancelled()` 独立报错（其中 C++ 与 QML 检查前置依赖 `prepare` 成功），clang-tidy / include-cleaner 按反向 include 依赖与生成头范围收窄扫描并使用结果缓存；macOS 的手写 Objective-C++ 检查放在 nightly。
+- 日常 push/PR 在 Ubuntu 运行受影响测试、格式、lint、Miri 烟测和条件 Linux ASan+UBSan。`main` push 在 Ubuntu 额外运行全量 `cargo nextest run --workspace`。`check` job 先按影响范围执行 `cargo check --benches`，再以单次 `cargo nextest run` 覆盖选中的 L1/L2（包含命中时的 `caret-tests` 单测与 `document` 目标，始终排除 `native` 集成目标，留给 CTest），再按需编译 Rust 产物。native lint（clang-tidy、include-cleaner、cppcheck、qmllint 与分层检查）合并在同一 `lint-native` job 共享一次 launcher 构建，各子项通过 `!cancelled()` 独立报错（其中 C++ 与 QML 检查前置依赖 `prepare` 成功），clang-tidy / include-cleaner 按反向 include 依赖与生成头范围收窄扫描并使用结果缓存。macOS 的手写 Objective-C++ 检查放在 nightly。
 - 格式检查覆盖 Rust、C++ / CXX、CMake、QML 和 `.pa`。只更改 Qt 性能基准的 C++ 源码或头文件时，增量 CI 执行格式检查，性能基准继续由 Nightly 运行。
 - `caret-tests` 的调度自测通过 Qt 基准单文件输入核对 `format=true`，并检查从 `changed-paths` action、`changes` 任务输出到 `format` 任务条件和实际执行步骤的转发。仅修改 CI 路由时也会运行这条自测。
 - 夜间任务（错峰 cron `23 17 * * *`）在 macOS、Ubuntu 和 Windows 上运行 `cargo test --locked --workspace`，TSan 等完整 sanitizer 矩阵仍在夜间运行。Rust（全局 85% 及逐 crate 基线门槛，已纳入 `caret-build`）和 native C++ 覆盖率都在夜间按门槛阻断，具体范围和门槛见[测试规范](testing.md)。Rust CPU 性能基准分为 3 个分片并行执行并收集 `new/*.json` artifact，不设失败阈值。
-- Windows 和 macOS 的常规跨平台构建与测试由 nightly 负责；手动桌面打包、SDK 生产发布仍是三平台矩阵，不能只凭 Ubuntu 成功发布其他平台制品。
+- 代码变更在 Windows 2022 运行 `cargo build --locked --package caret-launcher`，验证 Windows SDK、Qt 与 Rust FFI 能链接成 `caret.exe`。Windows 和 macOS 的完整构建与测试由 Nightly 负责。手动桌面打包和 SDK 生产发布仍是三平台矩阵。
+- Miri 烟测作业在 CI 摘要中显示 `main` 最新 Nightly 的状态和运行链接。最新运行失败、取消、尚未完成或无法查询时，作业发出 warning。完整检查以 Nightly 中各分片的结论为准。
 - Linux job 安装 QML 运行所需的系统库。工具、Qt 和 GoogleTest 仍经 Cargo 供给到 `.toolchain/`，不装成系统包，也不写入 `target/`。
 
 ## 桌面包与独立 SDK

@@ -25,7 +25,7 @@ target_link_libraries(
           caret_canvasplugin
           caret::viewmodels
           caret_viewmodelsplugin
-          "${CARET_FFI_STATIC_LIB}"
+          caret_ffi
           Qt6::Gui
           Qt6::Qml
           Qt6::Quick
@@ -33,15 +33,6 @@ target_link_libraries(
 target_include_directories(caret_native_app PRIVATE "${CARET_FFI_INCLUDE_DIR}")
 if(TARGET caret_i18n)
   target_link_libraries(caret_native_app PRIVATE caret_i18n)
-endif()
-if(UNIX)
-  find_package(Threads REQUIRED)
-  target_link_libraries(caret_native_app PRIVATE Threads::Threads ${CMAKE_DL_LIBS})
-  if(TARGET PkgConfig::Fontconfig)
-    target_link_libraries(caret_native_app PRIVATE PkgConfig::Fontconfig)
-  endif()
-elseif(WIN32)
-  target_link_libraries(caret_native_app PRIVATE ws2_32 userenv ntdll)
 endif()
 # QML 实际位于静态 shell 模块，而不是本目录；显式提供扫描根和文件依赖。
 # 否则安装脚本得到空 imports 清单，开发机可运行而可搬迁包缺少 QtQuick 模块。

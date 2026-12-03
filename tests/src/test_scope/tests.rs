@@ -1178,10 +1178,13 @@ fn tool_configs_expand_only_their_own_lint_scope() -> Result<(), Box<dyn Error>>
 fn conditional_miri_and_sanitize_asan_follow_affected_domains() -> Result<(), Box<dyn Error>> {
     let root = repository_root()?;
 
-    // 1. 纯 caret-app 或传递依赖（caret-doc）触发 Miri，不触发 ASan。
+    // 1. 应用、传递依赖和 Miri 调度改动触发烟测，native 检查留给其受影响路径。
     for path in [
         "crates/caret-app/src/document_storage.rs",
         "crates/caret-doc/src/lib.rs",
+        "tests/src/miri.rs",
+        "tests/src/miri/report.rs",
+        "tests/src/miri_test_weights.tsv",
     ] {
         let plan = make_plan(&[path.into()], &root)?;
         assert!(plan.miri, "{path}: 应触发条件 Miri: {plan:?}");

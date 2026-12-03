@@ -1,4 +1,10 @@
 //! 将布局帧中的 Serde 数据直接写入 CBOR。
+//!
+//! Qt 与 Rust 的布局帧约定使用定长数组和映射、binary64 浮点数，以及表示非有限值的 null。
+//! `ciborium` 0.2.2 始终选用能无损表示数值的最短编码，无法锁定 binary64；它还会先尝试
+//! binary16 转换，而 `half` 在 AArch64 的这条转换路径使用 Miri 不支持的内联汇编。
+//! `layout_float_wire_format_differs_from_ciborium` 锁定编码差异，应用层的
+//! `binary_open_frames_round_trip_the_complete_layout_in_document_order` 用独立解码器校验完整帧。
 //
 // SPDX-License-Identifier: Apache-2.0
 // 署名：Yuki Lu
@@ -241,6 +247,22 @@ impl ser::SerializeStruct for Encoder<'_> {
     }
 
     fn end(self) -> Result<(), FrameError> {
+        Ok(())
+    }
+}
+
+#[cfg(all(test, not(miri)))]
+mod tests {
+    #[test]
+    fn layout_float_wire_format_differs_from_ciborium() -> Result<(), Box<dyn std::error::Error>> {
+        let mut compact = Vec::new();
+        ciborium::into_writer(&1.0_f64, &mut compact)?;
+        assert_eq!(compact, [0xf9, 0x3c, 0x00]);
+
+        let encoded = super::encode(&1.0_f64)?;
+        assert_eq!(encoded[0], 0xfb);
+        assert_eq!(&encoded[1..], &1.0_f64.to_be_bytes());
+        assert_eq!(super::encode(&f64::INFINITY)?, [0xf6]);
         Ok(())
     }
 }

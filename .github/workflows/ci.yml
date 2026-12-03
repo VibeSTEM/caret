@@ -5,7 +5,7 @@
 # - changes：按变更路径拆分触发，未知路径一律保守触发全量检查并输出测试闭包；
 # - check：Ubuntu 执行 check/build/工具核验和受影响测试；
 # - lint：Ubuntu 合并 native/QML/layering 检查进 lint-native（共享单次构建且独立报错），另含 lint-machete；
-# - macOS / Windows 构建测试与 Objective-C++ 检查在 nightly 执行；
+# - 代码变更触发 Windows 桌面链接检查。跨平台完整测试与 Objective-C++ 检查由 Nightly 执行。
 # - math-backend：Rust 变更时单独运行公式后端测试（cargo math-backend，不构建原生端）；
 # - format：Ubuntu 上通过 cargo format --check 检查 Rust、C++/CXX、CMake、QML 和 `.pa`；
 # - dependency-audit：仅在依赖清单/审计配置变更时运行；
@@ -511,13 +511,69 @@ jobs:
         with:
           cargo_home: "false"
 
+  windows-desktop-link:
+    name: Windows desktop link (windows-2022)
+    needs: [changes]
+    if: needs.changes.outputs.code == 'true'
+    runs-on: windows-2022
+    timeout-minutes: 30
+    env:
+      CMAKE_GENERATOR: Ninja
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: ./.github/actions/caret-toolchain
+
+      - uses: ./.github/actions/caret-cache-restore
+        with:
+          cargo_home: "false"
+
+      - uses: ./.github/actions/caret-rust-cache
+        with:
+          profile: ci-windows-desktop-link
+
+      - uses: ./.github/actions/caret-ccache
+        with:
+          profile: ci-windows-desktop-link
+
+      - name: Build and link caret.exe
+        shell: bash
+        run: cargo build --locked --package caret-launcher
+
+      - uses: ./.github/actions/caret-cache-save
+        with:
+          cargo_home: "false"
+
   miri:
     name: cargo ub-check (miri, ubuntu)
     needs: [changes]
     if: needs.changes.outputs.miri == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 30
+    permissions:
+      actions: read
+      contents: read
     steps:
+      - name: Report latest Nightly diagnostics on main
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if ! latest=$(gh run list --repo "$GITHUB_REPOSITORY" --workflow nightly.yml --branch main --limit 1 \
+            --json conclusion,status,url --jq '.[] | [(.conclusion | select(length > 0)) // .status, .url] | @tsv'); then
+            echo '::warning title=Nightly diagnostics::Could not look up the latest main run.'
+            echo 'Latest main Nightly status is unavailable. This CI job runs Miri smoke tests.' >> "$GITHUB_STEP_SUMMARY"
+          elif [[ -z "$latest" ]]; then
+            echo '::warning title=Nightly diagnostics::No Nightly run found on main.'
+            echo 'No Nightly run found on main. This CI job runs Miri smoke tests.' >> "$GITHUB_STEP_SUMMARY"
+          else
+            IFS=$'\t' read -r result run_url <<< "$latest"
+            printf 'Latest main Nightly is [%s](%s). This CI job runs Miri smoke tests.\n' "$result" "$run_url" >> "$GITHUB_STEP_SUMMARY"
+            if [[ "$result" != success ]]; then
+              printf '::warning title=Nightly diagnostics::Latest main Nightly is %s. See %s\n' "$result" "$run_url"
+            fi
+          fi
+
       - uses: actions/checkout@v7
 
       - uses: ./.github/actions/caret-toolchain
