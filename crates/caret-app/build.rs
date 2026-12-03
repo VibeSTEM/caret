@@ -1,4 +1,4 @@
-//! 编译期预求值内置主题 .pa 资源，供 Miri 替身与一致性测试消费。
+//! 构建时解析内置主题 .pa 资源并生成运行时主题目录。
 //
 // SPDX-License-Identifier: Apache-2.0
 // 署名：Yuki Lu
