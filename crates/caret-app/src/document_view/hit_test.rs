@@ -215,7 +215,7 @@ mod tests {
     fn body_hit_keeps_following_text_after_atomic_inline_math_and_combining_mark()
     -> Result<(), String> {
         let mut document = caret_doc::Document::blank();
-        let paragraph_id = match &mut document.body[0] {
+        let paragraph_id = match std::sync::Arc::make_mut(&mut document.body[0]) {
             caret_doc::Block::Paragraph(paragraph) => {
                 let paragraph_id = paragraph.id.clone();
                 paragraph.inlines = vec![

@@ -36,7 +36,7 @@ fn inline_math_text(runtime: &DocumentViewRuntime) -> Result<String, String> {
         .document()
         .body
         .iter()
-        .filter_map(|block| match block {
+        .filter_map(|block| match &**block {
             Block::Paragraph(paragraph) => Some(&paragraph.inlines),
             _ => None,
         })
@@ -151,7 +151,7 @@ fn section_with_body(title: &str, body: &str) -> (Block, NodeId) {
             definition_id: None,
             props: BTreeMap::new(),
             title: Some(paragraph_with_text(title)),
-            children: vec![Block::Paragraph(paragraph)],
+            children: vec![Block::Paragraph(paragraph).into()],
             alignment: None,
         }),
         id,
@@ -164,7 +164,13 @@ fn inline_math_text_edit_reuses_unrelated_paragraph_layouts() -> Result<(), Stri
     runtime.insert_text_json("unchanged".to_owned())?;
     runtime.split_paragraph_json()?;
     runtime.insert_text_json("host".to_owned())?;
-    let unchanged_id = match runtime.session.document().body.first() {
+    let unchanged_id = match runtime
+        .session
+        .document()
+        .body
+        .first()
+        .map(std::sync::Arc::as_ref)
+    {
         Some(Block::Paragraph(paragraph)) => paragraph.id.clone(),
         _ => return Err("expected first paragraph".to_owned()),
     };
@@ -216,12 +222,13 @@ fn block_math_text_edit_reuses_all_paragraph_layouts() -> Result<(), String> {
     let equation_id = NodeId::generate();
     let mut document = Document::blank();
     document.body = vec![
-        Block::Paragraph(paragraph_before),
+        Block::Paragraph(paragraph_before).into(),
         Block::Equation(caret_doc::Equation {
             id: equation_id.clone(),
             math_tree,
-        }),
-        Block::Paragraph(paragraph_after),
+        })
+        .into(),
+        Block::Paragraph(paragraph_after).into(),
     ];
     let mut runtime = DocumentViewRuntime::new(document).map_err(|error| error.to_string())?;
     runtime.layout_snapshot_json()?;
@@ -570,7 +577,13 @@ fn math_textflow_ime_preedit_commit_and_cancel_use_tree_text_context() -> Result
     runtime.split_paragraph_json()?;
     enter_math_text(&mut runtime, source)?;
     runtime.layout_snapshot_json()?;
-    let unchanged_id = match runtime.session.document().body.first() {
+    let unchanged_id = match runtime
+        .session
+        .document()
+        .body
+        .first()
+        .map(std::sync::Arc::as_ref)
+    {
         Some(Block::Paragraph(paragraph)) => paragraph.id.clone(),
         _ => return Err("expected unchanged paragraph".to_owned()),
     };
@@ -984,7 +997,7 @@ fn ime_preedit_updates_only_the_composition_paragraph() -> Result<(), Box<dyn st
 fn ime_preedit_inline_highlight_uses_the_preview_session_geometry()
 -> Result<(), Box<dyn std::error::Error>> {
     let mut document = Document::blank();
-    let Block::Paragraph(paragraph) = &mut document.body[0] else {
+    let Block::Paragraph(paragraph) = std::sync::Arc::make_mut(&mut document.body[0]) else {
         return Err("blank document should start with a paragraph".into());
     };
     let paragraph_id = paragraph.id.clone();
@@ -1099,7 +1112,10 @@ fn ime_deltas_include_pages_changed_by_an_earlier_preview() -> Result<(), Box<dy
     let target = make_paragraph(&text);
     let prefix_id = prefix.id.clone();
     let target_id = target.id.clone();
-    document.body = vec![Block::Paragraph(prefix), Block::Paragraph(target)];
+    document.body = vec![
+        Block::Paragraph(prefix).into(),
+        Block::Paragraph(target).into(),
+    ];
 
     // 根据当前平台的实际换行确定页面高度，让短预编辑能回到前页，完整段落不能。
     let mut probe = DocumentViewRuntime::new(document.clone())?;
@@ -1407,7 +1423,7 @@ fn ime_replacement_after_selected_preedit_uses_the_selection_start()
 -> Result<(), Box<dyn std::error::Error>> {
     let mut runtime = DocumentViewRuntime::new_blank()?;
     runtime.insert_text_json("ABCD".to_owned())?;
-    let paragraph_id = match &runtime.session.document().body[0] {
+    let paragraph_id = match &*runtime.session.document().body[0] {
         Block::Paragraph(paragraph) => paragraph.id.to_string(),
         _ => return Err(std::io::Error::other("body block is not a paragraph").into()),
     };
@@ -1447,11 +1463,11 @@ fn ime_reverse_cross_paragraph_selection_previews_from_the_retained_start()
 -> Result<(), Box<dyn std::error::Error>> {
     let mut runtime = DocumentViewRuntime::new_blank()?;
     runtime.paste_text_json("first\nsecond".to_owned())?;
-    let first_id = match &runtime.session.document().body[0] {
+    let first_id = match &*runtime.session.document().body[0] {
         Block::Paragraph(paragraph) => paragraph.id.to_string(),
         _ => return Err(std::io::Error::other("first body block is not a paragraph").into()),
     };
-    let second_id = match &runtime.session.document().body[1] {
+    let second_id = match &*runtime.session.document().body[1] {
         Block::Paragraph(paragraph) => paragraph.id.to_string(),
         _ => return Err(std::io::Error::other("second body block is not a paragraph").into()),
     };
@@ -1656,9 +1672,9 @@ fn ime_commit_at_environment_exit_inserts_after_the_environment()
     let (section, body_id) = section_with_body("Heading", "inside");
     let mut document = Document::blank();
     document.body = vec![
-        Block::Paragraph(paragraph_with_text("before")),
-        section,
-        Block::Paragraph(paragraph_with_text("after")),
+        Block::Paragraph(paragraph_with_text("before")).into(),
+        section.into(),
+        Block::Paragraph(paragraph_with_text("after")).into(),
     ];
     let mut runtime = DocumentViewRuntime::new(document)?;
     let end = serde_json::json!({
@@ -1687,8 +1703,8 @@ fn ime_commit_at_environment_exit_inserts_after_the_environment()
     let committed = runtime.input_method_event_json(String::new(), "你好".to_owned(), -1, 1, 0)?;
     let committed: Value = serde_json::from_str(&committed)?;
     assert_eq!(runtime.document().body.len(), 4);
-    assert!(matches!(runtime.document().body[1], Block::Environment(_)));
-    let Block::Paragraph(inserted) = &runtime.document().body[2] else {
+    assert!(matches!(*runtime.document().body[1], Block::Environment(_)));
+    let Block::Paragraph(inserted) = &*runtime.document().body[2] else {
         return Err("IME input after Section should be in a sibling paragraph".into());
     };
     let inserted_text = inserted
@@ -1722,9 +1738,9 @@ fn multiline_paste_at_environment_exit_inserts_sibling_paragraphs_as_one_edit()
     let (section, body_id) = section_with_body("Heading", "inside");
     let mut document = Document::blank();
     document.body = vec![
-        Block::Paragraph(paragraph_with_text("before")),
-        section,
-        Block::Paragraph(paragraph_with_text("after")),
+        Block::Paragraph(paragraph_with_text("before")).into(),
+        section.into(),
+        Block::Paragraph(paragraph_with_text("after")).into(),
     ];
     let mut runtime = DocumentViewRuntime::new(document)?;
     let end = serde_json::json!({
@@ -1741,9 +1757,9 @@ fn multiline_paste_at_environment_exit_inserts_sibling_paragraphs_as_one_edit()
     runtime.paste_text_json("first\nsecond".to_owned())?;
 
     assert_eq!(runtime.document().body.len(), 5);
-    assert!(matches!(runtime.document().body[1], Block::Environment(_)));
+    assert!(matches!(*runtime.document().body[1], Block::Environment(_)));
     for (index, expected) in [(2, "first"), (3, "second")] {
-        let Block::Paragraph(paragraph) = &runtime.document().body[index] else {
+        let Block::Paragraph(paragraph) = &*runtime.document().body[index] else {
             return Err("multiline paste should create sibling paragraphs".into());
         };
         let text = paragraph
@@ -1758,6 +1774,6 @@ fn multiline_paste_at_environment_exit_inserts_sibling_paragraphs_as_one_edit()
     }
     runtime.undo_json()?;
     assert_eq!(runtime.document().body.len(), 3);
-    assert!(matches!(runtime.document().body[1], Block::Environment(_)));
+    assert!(matches!(*runtime.document().body[1], Block::Environment(_)));
     Ok(())
 }

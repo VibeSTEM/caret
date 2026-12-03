@@ -117,8 +117,8 @@ pub(super) fn math_text_flow_boundary_is_shared(
 struct DisplayMathInsertPlan {
     container: BlockContainerPath,
     sibling_index: usize,
-    before: Block,
-    after: Vec<Block>,
+    before: Arc<Block>,
+    after: Vec<Arc<Block>>,
     next_position: Pos,
     target: MathEditTarget,
     cursor: usize,
@@ -1034,11 +1034,11 @@ pub(super) fn history_position(edit: &MathEdit) -> MathEditPosition {
 }
 
 fn find_inline_math_in_blocks<'a>(
-    blocks: &'a [Block],
+    blocks: &'a [Arc<Block>],
     paragraph_id: &NodeId,
     math_id: &NodeId,
 ) -> Option<&'a InlineMath> {
-    blocks.iter().find_map(|block| match block {
+    blocks.iter().find_map(|block| match block.as_ref() {
         Block::Paragraph(paragraph) if &paragraph.id == paragraph_id => {
             find_inline_math(&paragraph.inlines, math_id)
         }

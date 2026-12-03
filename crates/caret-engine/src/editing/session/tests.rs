@@ -13,7 +13,9 @@ use std::collections::BTreeMap;
 use unicode_segmentation::UnicodeSegmentation;
 
 fn paragraph_text(session: &Session, block_index: usize) -> String {
-    let Some(Block::Paragraph(paragraph)) = session.document.body.get(block_index) else {
+    let Some(Block::Paragraph(paragraph)) =
+        session.document.body.get(block_index).map(AsRef::as_ref)
+    else {
         panic!("expected paragraph at block index {block_index}");
     };
     TextMap::new(paragraph)
@@ -32,7 +34,10 @@ fn paragraph_locator_rejects_a_stale_path_that_points_to_another_paragraph() {
     let second = Paragraph::empty(NodeId::generate());
     let second_id = second.id.clone();
     let mut session = Session::new(Document {
-        body: vec![Block::Paragraph(first), Block::Paragraph(second)],
+        body: vec![
+            Block::Paragraph(first).into(),
+            Block::Paragraph(second).into(),
+        ],
         ..Document::blank()
     })
     .unwrap_or_else(|error| panic!("session creation failed: {error}"));
@@ -80,7 +85,7 @@ fn paragraph_locator_rejects_same_id_and_slot_after_parent_environment_changes()
         definition_id: None,
         props: Default::default(),
         title: None,
-        children: vec![Block::Paragraph(paragraph)],
+        children: vec![Block::Paragraph(paragraph).into()],
         alignment: None,
     });
     let second_environment = Block::Environment(BlockEnvironment {
@@ -93,7 +98,7 @@ fn paragraph_locator_rejects_same_id_and_slot_after_parent_environment_changes()
         alignment: None,
     });
     let mut session = Session::new(Document {
-        body: vec![first_environment, second_environment],
+        body: vec![first_environment.into(), second_environment.into()],
         ..Document::blank()
     })
     .unwrap_or_else(|error| panic!("session creation failed: {error}"));
@@ -101,10 +106,10 @@ fn paragraph_locator_rejects_same_id_and_slot_after_parent_environment_changes()
     let (first_block, rest) = std::sync::Arc::make_mut(&mut session.document)
         .body
         .split_at_mut(1);
-    let Block::Environment(first) = &mut first_block[0] else {
+    let Block::Environment(first) = std::sync::Arc::make_mut(&mut first_block[0]) else {
         panic!("first block should be an environment");
     };
-    let Block::Environment(second) = &mut rest[0] else {
+    let Block::Environment(second) = std::sync::Arc::make_mut(&mut rest[0]) else {
         panic!("second block should be an environment");
     };
     let Some(moved_paragraph) = first.children.pop() else {
@@ -139,7 +144,7 @@ fn dollar_text_enters_inline_math_but_remains_query_text_in_command_line() {
         .unwrap_or_else(|error| panic!("dollar input failed: {error}"));
     assert!(session.math_edit().is_some());
     assert!(matches!(
-        session.document().body[0],
+        *session.document().body[0],
         Block::Paragraph(ref paragraph)
             if paragraph.inlines.iter().any(|inline| matches!(inline, ParagraphContent::Math(_)))
     ));
@@ -165,7 +170,7 @@ fn current_inline_environment_respects_nested_scope_and_boundary_affinity() {
     let mut document = Document::blank();
     let outer_id = NodeId::generate();
     let inner_id = NodeId::generate();
-    let Block::Paragraph(paragraph) = &mut document.body[0] else {
+    let Block::Paragraph(paragraph) = std::sync::Arc::make_mut(&mut document.body[0]) else {
         panic!("blank document should start with a paragraph");
     };
     paragraph.inlines = vec![ParagraphContent::Environment(InlineEnvironment {
@@ -225,10 +230,10 @@ fn text_map_cache_keeps_both_paragraphs_of_a_cross_paragraph_selection() {
     session
         .run(Command::InsertParagraphBreak)
         .unwrap_or_else(|error| panic!("paragraph split failed: {error}"));
-    let Block::Paragraph(first) = &session.document.body[0] else {
+    let Block::Paragraph(first) = &*session.document.body[0] else {
         panic!("first block should be a paragraph");
     };
-    let Block::Paragraph(second) = &session.document.body[1] else {
+    let Block::Paragraph(second) = &*session.document.body[1] else {
         panic!("second block should be a paragraph");
     };
     let first_id = first.id.clone();
@@ -960,7 +965,8 @@ fn math_insertion_candidates_are_disabled_for_selection_and_math_mode() {
 #[test]
 fn inline_math_candidate_is_disabled_in_a_paragraph_with_opaque_content() -> Result<(), EditError> {
     let mut document = Document::blank();
-    let Some(Block::Paragraph(paragraph)) = document.body.first_mut() else {
+    let Some(Block::Paragraph(paragraph)) = document.body.first_mut().map(std::sync::Arc::make_mut)
+    else {
         panic!("blank document should start with a paragraph");
     };
     paragraph
@@ -998,15 +1004,18 @@ fn inline_math_candidate_remains_available_in_section_titles() {
     let mut document = Document::blank();
     let environment_id = NodeId::generate();
     let title_id = NodeId::generate();
-    document.body = vec![Block::Environment(BlockEnvironment {
-        id: environment_id.clone(),
-        kind: BlockEnvironmentKind::Section,
-        definition_id: None,
-        props: BTreeMap::new(),
-        title: Some(Paragraph::empty(title_id.clone())),
-        children: vec![Block::Paragraph(Paragraph::empty(NodeId::generate()))],
-        alignment: None,
-    })];
+    document.body = vec![
+        Block::Environment(BlockEnvironment {
+            id: environment_id.clone(),
+            kind: BlockEnvironmentKind::Section,
+            definition_id: None,
+            props: BTreeMap::new(),
+            title: Some(Paragraph::empty(title_id.clone())),
+            children: vec![Block::Paragraph(Paragraph::empty(NodeId::generate())).into()],
+            alignment: None,
+        })
+        .into(),
+    ];
     let mut session = Session::new(document)
         .unwrap_or_else(|error| panic!("section title document rejected: {error}"));
     let position = Pos {
@@ -1055,15 +1064,18 @@ fn display_math_candidates_are_disabled_in_section_titles() -> Result<(), EditEr
     for (query, command_id) in [("equation", "insert.equation"), ("align", "insert.align")] {
         let mut document = Document::blank();
         let environment_id = NodeId::generate();
-        document.body = vec![Block::Environment(BlockEnvironment {
-            id: environment_id.clone(),
-            kind: BlockEnvironmentKind::Section,
-            definition_id: None,
-            props: BTreeMap::new(),
-            alignment: None,
-            title: Some(paragraph_with("Heading")),
-            children: vec![],
-        })];
+        document.body = vec![
+            Block::Environment(BlockEnvironment {
+                id: environment_id.clone(),
+                kind: BlockEnvironmentKind::Section,
+                definition_id: None,
+                props: BTreeMap::new(),
+                alignment: None,
+                title: Some(paragraph_with("Heading")),
+                children: vec![],
+            })
+            .into(),
+        ];
         let mut session = Session::new(document.clone())?;
         let selection = session.selection().clone();
         assert_eq!(
@@ -1125,10 +1137,10 @@ fn environment_creation_candidates_are_disabled_in_section_titles() {
         definition_id: None,
         props: BTreeMap::new(),
         title: Some(title),
-        children: vec![Block::Paragraph(Paragraph::empty(NodeId::generate()))],
+        children: vec![Block::Paragraph(Paragraph::empty(NodeId::generate())).into()],
         alignment: None,
     };
-    document.body = vec![Block::Environment(section)];
+    document.body = vec![Block::Environment(section).into()];
     let mut session = Session::new(document)
         .unwrap_or_else(|error| panic!("valid section document rejected: {error}"));
     assert_eq!(session.selection().focus.paragraph_id, title_id);
@@ -1254,7 +1266,7 @@ fn first_line_indent_command_is_available_anywhere_and_is_undoable() {
 
     assert!(applied.document_changed);
     assert_eq!(paragraph_text(&session, 0), text_before);
-    let Block::Paragraph(paragraph) = &session.document.body[0] else {
+    let Block::Paragraph(paragraph) = &*session.document.body[0] else {
         panic!("expected paragraph");
     };
     assert_eq!(
@@ -1268,14 +1280,14 @@ fn first_line_indent_command_is_available_anywhere_and_is_undoable() {
     session
         .run(Command::Undo)
         .unwrap_or_else(|error| panic!("undo failed: {error}"));
-    let Block::Paragraph(paragraph) = &session.document.body[0] else {
+    let Block::Paragraph(paragraph) = &*session.document.body[0] else {
         panic!("expected paragraph");
     };
     assert_eq!(paragraph.layout, None);
     session
         .run(Command::Redo)
         .unwrap_or_else(|error| panic!("redo failed: {error}"));
-    let Block::Paragraph(paragraph) = &session.document.body[0] else {
+    let Block::Paragraph(paragraph) = &*session.document.body[0] else {
         panic!("expected paragraph");
     };
     assert_eq!(
@@ -1343,10 +1355,10 @@ fn multiline_paste_rebuilds_structure_navigation_for_created_paragraphs() {
         .run(Command::PasteText("first\nsecond".to_owned()))
         .unwrap_or_else(|error| panic!("multiline paste failed: {error}"));
 
-    let Block::Paragraph(first) = &session.document.body[0] else {
+    let Block::Paragraph(first) = &*session.document.body[0] else {
         panic!("first pasted block should be a paragraph");
     };
-    let Block::Paragraph(second) = &session.document.body[1] else {
+    let Block::Paragraph(second) = &*session.document.body[1] else {
         panic!("second pasted block should be a paragraph");
     };
     let first_id = first.id.clone();
@@ -1372,7 +1384,7 @@ fn structure_navigation_ends_the_current_deletion_undo_group() {
     session
         .run(Command::InsertText("ab".to_owned()))
         .unwrap_or_else(|error| panic!("text insertion failed: {error}"));
-    let Block::Paragraph(second) = &session.document.body[1] else {
+    let Block::Paragraph(second) = &*session.document.body[1] else {
         panic!("second block should be a paragraph");
     };
     session
@@ -1648,11 +1660,11 @@ fn undo_restores_a_cross_paragraph_deletion_and_original_paragraph_ids() {
     session
         .run(Command::InsertText("gamma".to_owned()))
         .unwrap_or_else(|error| panic!("second insertion failed: {error}"));
-    let first_id = match &session.document.body[0] {
+    let first_id = match &*session.document.body[0] {
         Block::Paragraph(paragraph) => paragraph.id.clone(),
         _ => panic!("first block should be a paragraph"),
     };
-    let second_id = match &session.document.body[1] {
+    let second_id = match &*session.document.body[1] {
         Block::Paragraph(paragraph) => paragraph.id.clone(),
         _ => panic!("second block should be a paragraph"),
     };
@@ -1680,8 +1692,8 @@ fn undo_restores_a_cross_paragraph_deletion_and_original_paragraph_ids() {
     assert_eq!(session.document.body.len(), 2);
     assert_eq!(paragraph_text(&session, 0), "alpha");
     assert_eq!(paragraph_text(&session, 1), "gamma");
-    assert!(matches!(&session.document.body[0], Block::Paragraph(p) if p.id == first_id));
-    assert!(matches!(&session.document.body[1], Block::Paragraph(p) if p.id == second_id));
+    assert!(matches!(&*session.document.body[0], Block::Paragraph(p) if p.id == first_id));
+    assert!(matches!(&*session.document.body[1], Block::Paragraph(p) if p.id == second_id));
 }
 
 #[test]
@@ -1708,7 +1720,7 @@ fn run_ok(session: &mut Session, command: Command) {
 }
 
 fn first_paragraph_math_count(session: &Session) -> usize {
-    let Some(Block::Paragraph(paragraph)) = session.document.body.first() else {
+    let Some(Block::Paragraph(paragraph)) = session.document.body.first().map(AsRef::as_ref) else {
         panic!("first block should be a paragraph");
     };
     paragraph
@@ -1736,7 +1748,7 @@ fn paragraph_position_order_crosses_inline_math_object_span() {
     run_ok(&mut session, Command::EditorKey(EditorKey::Escape));
     run_ok(&mut session, Command::InsertText("b".to_owned()));
 
-    let Some(Block::Paragraph(paragraph)) = session.document.body.first() else {
+    let Some(Block::Paragraph(paragraph)) = session.document.body.first().map(AsRef::as_ref) else {
         panic!("first block should be a paragraph");
     };
     let map = TextMap::new(paragraph)
@@ -1785,15 +1797,18 @@ fn paragraph_position_order_places_environment_title_before_nested_children() {
     }));
     let child_id = child.id.clone();
     let mut document = Document::blank();
-    document.body = vec![Block::Environment(BlockEnvironment {
-        id: environment_id.clone(),
-        kind: BlockEnvironmentKind::Section,
-        definition_id: None,
-        props: Default::default(),
-        title: Some(title),
-        children: vec![Block::Paragraph(child)],
-        alignment: None,
-    })];
+    document.body = vec![
+        Block::Environment(BlockEnvironment {
+            id: environment_id.clone(),
+            kind: BlockEnvironmentKind::Section,
+            definition_id: None,
+            props: Default::default(),
+            title: Some(title),
+            children: vec![Block::Paragraph(child).into()],
+            alignment: None,
+        })
+        .into(),
+    ];
     let session =
         Session::new(document).unwrap_or_else(|error| panic!("session creation failed: {error}"));
     let title_position = Pos {
@@ -1846,7 +1861,7 @@ fn lazy_editor_key_adapter_keeps_stale_math_escape_transaction_semantics() {
 }
 
 fn first_inline_math_source(session: &Session) -> String {
-    let Some(Block::Paragraph(paragraph)) = session.document.body.first() else {
+    let Some(Block::Paragraph(paragraph)) = session.document.body.first().map(AsRef::as_ref) else {
         panic!("first block should be a paragraph");
     };
     let Some(ParagraphContent::Math(math)) = paragraph
@@ -2154,7 +2169,7 @@ fn environment_stack_reports_math_and_mod_backspace_downgrades_it() {
     assert!(session.math_edit().is_none());
     assert_eq!(first_paragraph_math_count(&session), 0);
     assert_eq!(paragraph_text(&session, 0), "ay");
-    let Some(Block::Paragraph(paragraph)) = session.document.body.first() else {
+    let Some(Block::Paragraph(paragraph)) = session.document.body.first().map(AsRef::as_ref) else {
         panic!("first block should be a paragraph");
     };
     assert!(matches!(
@@ -2172,7 +2187,7 @@ fn environment_stack_reports_math_and_mod_backspace_downgrades_it() {
     assert_eq!(paragraph_text(&session, 0), "ay");
     run_ok(&mut session, Command::InsertText("!".to_owned()));
     assert_eq!(paragraph_text(&session, 0), "ay!");
-    let Some(Block::Paragraph(paragraph)) = session.document.body.first() else {
+    let Some(Block::Paragraph(paragraph)) = session.document.body.first().map(AsRef::as_ref) else {
         panic!("first block should be a paragraph");
     };
     assert!(matches!(
@@ -2188,7 +2203,7 @@ fn current_inline_environment_is_the_view_projection_for_innermost_inline_enviro
     let mut document = Document::blank();
     let outer_id = NodeId::generate();
     let inner_id = NodeId::generate();
-    let Block::Paragraph(paragraph) = &mut document.body[0] else {
+    let Block::Paragraph(paragraph) = std::sync::Arc::make_mut(&mut document.body[0]) else {
         panic!("blank document should start with a paragraph");
     };
     paragraph.inlines = vec![ParagraphContent::Environment(InlineEnvironment {
@@ -2211,15 +2226,18 @@ fn current_inline_environment_is_the_view_projection_for_innermost_inline_enviro
     // 空覆盖范围不再是结构选区（install_structure_selection 拒绝）；用一个真实的
     // 块环境覆盖范围制造“结构选区期间无行内候选”的状态。
     let selected_environment_id = NodeId::generate();
-    document.body.push(Block::Environment(BlockEnvironment {
-        id: selected_environment_id.clone(),
-        kind: BlockEnvironmentKind::Section,
-        definition_id: None,
-        props: BTreeMap::new(),
-        title: None,
-        children: Vec::new(),
-        alignment: None,
-    }));
+    document.body.push(
+        Block::Environment(BlockEnvironment {
+            id: selected_environment_id.clone(),
+            kind: BlockEnvironmentKind::Section,
+            definition_id: None,
+            props: BTreeMap::new(),
+            title: None,
+            children: Vec::new(),
+            alignment: None,
+        })
+        .into(),
+    );
     let mut session =
         Session::new(document).unwrap_or_else(|error| panic!("session creation failed: {error}"));
 
@@ -2271,14 +2289,13 @@ fn install_structure_selection_rejects_empty_coverage_without_side_effects() {
     let mut session = Session::new(Document::blank())
         .unwrap_or_else(|error| panic!("session creation failed: {error}"));
     run_ok(&mut session, Command::InsertText("abcd".to_owned()));
-    let Some(Block::Paragraph(paragraph)) = session.document.body.first() else {
+    let Some(Block::Paragraph(paragraph)) = session.document.body.first().map(AsRef::as_ref) else {
         panic!("first block should be a paragraph");
     };
     let paragraph_id = paragraph.id.clone();
     let environment_id = NodeId::generate();
-    std::sync::Arc::make_mut(&mut session.document)
-        .body
-        .push(Block::Environment(BlockEnvironment {
+    std::sync::Arc::make_mut(&mut session.document).body.push(
+        Block::Environment(BlockEnvironment {
             id: environment_id.clone(),
             kind: BlockEnvironmentKind::Custom,
             definition_id: None,
@@ -2286,7 +2303,9 @@ fn install_structure_selection_rejects_empty_coverage_without_side_effects() {
             title: None,
             children: Vec::new(),
             alignment: None,
-        }));
+        })
+        .into(),
+    );
     // 先安装一个合法结构选区，确保“拒绝空覆盖”不会清空已有范围。
     session
         .install_structure_selection(StructureSelection {
@@ -2365,7 +2384,7 @@ fn table_document_for_session() -> (Document, NodeId, NodeId, NodeId, NodeId) {
     let table: Block = serde_json::from_value(value)
         .unwrap_or_else(|error| panic!("table fixture must parse: {error}"));
     let mut document = Document::blank();
-    document.body.push(table);
+    document.body.push(table.into());
     (
         document,
         NodeId::parse("table-1").unwrap_or_else(|error| panic!("table id: {error}")),
@@ -2378,6 +2397,7 @@ fn table_document_for_session() -> (Document, NodeId, NodeId, NodeId, NodeId) {
 #[test]
 fn table_cell_text_editing_uses_the_shared_history_and_document_validation() {
     let (document, table_id, row_id, cell_id, paragraph_id) = table_document_for_session();
+    let untouched = Arc::clone(&document.body[0]);
     let mut session =
         Session::new(document).unwrap_or_else(|error| panic!("table document must open: {error}"));
     let story = StoryId::TableCell {
@@ -2402,6 +2422,7 @@ fn table_cell_text_editing_uses_the_shared_history_and_document_validation() {
     session
         .run(Command::InsertText("X".to_owned()))
         .unwrap_or_else(|error| panic!("cell replacement must succeed: {error}"));
+    assert!(Arc::ptr_eq(&untouched, &session.document().body[0]));
     let location = session
         .paragraph_index
         .get(&paragraph_id)
@@ -2428,6 +2449,11 @@ fn table_cell_text_editing_uses_the_shared_history_and_document_validation() {
             .text,
         "one"
     );
+    assert!(Arc::ptr_eq(&untouched, &session.document().body[0]));
+    session
+        .run(Command::Redo)
+        .unwrap_or_else(|error| panic!("cell redo must succeed: {error}"));
+    assert!(Arc::ptr_eq(&untouched, &session.document().body[0]));
 }
 
 #[test]
@@ -2508,7 +2534,7 @@ fn two_by_two_table_session() -> (Session, NodeId, NodeId, NodeId, NodeId) {
     let table: Block = serde_json::from_value(value)
         .unwrap_or_else(|error| panic!("2x2 table fixture must parse: {error}"));
     let mut document = Document::blank();
-    document.body.push(table);
+    document.body.push(table.into());
     let mut session =
         Session::new(document).unwrap_or_else(|error| panic!("table document must open: {error}"));
     let table_id = NodeId::parse("table-2x2").unwrap_or_else(|error| panic!("table id: {error}"));
@@ -2565,7 +2591,7 @@ fn table_arrows_enter_multi_paragraph_cell_at_first_or_last_paragraph() {
     let table: Block = serde_json::from_value(value)
         .unwrap_or_else(|error| panic!("multi paragraph table must parse: {error}"));
     let mut document = Document::blank();
-    document.body.push(table);
+    document.body.push(table.into());
     let mut session =
         Session::new(document).unwrap_or_else(|error| panic!("table document must open: {error}"));
     let table_id = NodeId::parse("table-multi").unwrap_or_else(|error| panic!("{error}"));
@@ -2739,7 +2765,11 @@ fn table_block_enter_and_exit_follow_adjacent_paragraph_navigation() {
     }))
     .unwrap_or_else(|error| panic!("table fixture: {error}"));
     let mut document = Document::blank();
-    document.body = vec![Block::Paragraph(before), table, Block::Paragraph(after)];
+    document.body = vec![
+        Block::Paragraph(before).into(),
+        table.into(),
+        Block::Paragraph(after).into(),
+    ];
     let mut session =
         Session::new(document).unwrap_or_else(|error| panic!("session must open: {error}"));
     let before_pos = Pos {
@@ -2866,13 +2896,13 @@ fn cell_display_math_backspace_deletes_only_the_cell_object() {
     assert!(
         !cell_blocks
             .iter()
-            .any(|block| matches!(block, Block::Equation(_))),
+            .any(|block| matches!(&**block, Block::Equation(_))),
         "cell equation must be removed"
     );
     assert!(
         cell_blocks
             .iter()
-            .any(|block| matches!(block, Block::Paragraph(_))),
+            .any(|block| matches!(&**block, Block::Paragraph(_))),
         "empty cell must keep a fallback paragraph"
     );
     session
@@ -2889,7 +2919,7 @@ fn cell_display_math_backspace_deletes_only_the_cell_object() {
     assert!(
         cell_blocks
             .iter()
-            .any(|block| matches!(block, Block::Equation(_)))
+            .any(|block| matches!(&**block, Block::Equation(_)))
     );
     session
         .run(Command::Redo)
@@ -2940,7 +2970,7 @@ fn cell_align_enter_inserts_a_row_inside_the_cell() {
     .unwrap_or_else(|| panic!("cell blocks must resolve"));
     let align = cell_blocks
         .iter()
-        .find_map(|block| match block {
+        .find_map(|block| match &**block {
             Block::Align(align) => Some(align),
             _ => None,
         })
@@ -3005,7 +3035,7 @@ fn table_cell_display_math_insertion_uses_the_cell_container() {
     assert!(
         cell_blocks
             .iter()
-            .any(|block| matches!(block, Block::Equation(_))),
+            .any(|block| matches!(&**block, Block::Equation(_))),
         "display equation must live inside the cell"
     );
     session
@@ -3042,7 +3072,7 @@ fn table_cell_display_math_insertion_uses_the_cell_container() {
         )
         .unwrap_or_default()
         .iter()
-        .any(|block| matches!(block, Block::Equation(_)))
+        .any(|block| matches!(&**block, Block::Equation(_)))
         {
             break;
         }
@@ -3060,7 +3090,7 @@ fn table_cell_display_math_insertion_uses_the_cell_container() {
         )
         .unwrap_or_default()
         .iter()
-        .any(|block| matches!(block, Block::Equation(_)))
+        .any(|block| matches!(&**block, Block::Equation(_)))
     );
 }
 
@@ -3069,7 +3099,7 @@ fn table_from_session(session: &Session) -> &Table {
         .document
         .body
         .iter()
-        .find_map(|block| match block {
+        .find_map(|block| match &**block {
             Block::Table(table) => Some(table),
             _ => None,
         })
@@ -3079,7 +3109,7 @@ fn table_from_session(session: &Session) -> &Table {
 #[test]
 fn insert_table_command_creates_default_grid_and_undoes_once() {
     let mut document = Document::blank();
-    let paragraph_id = match &mut document.body[0] {
+    let paragraph_id = match std::sync::Arc::make_mut(&mut document.body[0]) {
         Block::Paragraph(paragraph) => {
             paragraph.inlines = vec![text_flow(Run {
                 text: "x".to_owned(),
@@ -3129,7 +3159,7 @@ fn insert_table_command_creates_default_grid_and_undoes_once() {
             .document
             .body
             .iter()
-            .any(|block| matches!(block, Block::Table(_)))
+            .any(|block| matches!(&**block, Block::Table(_)))
     );
 }
 
@@ -3139,14 +3169,14 @@ fn backspace_in_the_first_cell_of_an_empty_table_deletes_it_and_restores_focus_o
     for table_only in [false, true] {
         let mut document = Document::blank();
         let previous = Block::Paragraph(paragraph_with("before"));
-        document.body = vec![previous.clone()];
+        document.body = vec![previous.clone().into()];
         let mut session = Session::new(document)?;
         session.run(Command::InsertTable)?;
         if table_only {
             let mut document = session.document().clone();
             document
                 .body
-                .retain(|block| matches!(block, Block::Table(_)));
+                .retain(|block| matches!(&**block, Block::Table(_)));
             session = Session::new(document)?;
         }
         let original = session.document().clone();
@@ -3158,11 +3188,11 @@ fn backspace_in_the_first_cell_of_an_empty_table_deletes_it_and_restores_focus_o
                 .document()
                 .body
                 .iter()
-                .all(|block| !matches!(block, Block::Table(_)))
+                .all(|block| !matches!(&**block, Block::Table(_)))
         );
         assert_eq!(session.selection().focus.story, StoryId::Body);
         if !table_only {
-            assert_eq!(session.document().body, [previous]);
+            assert_eq!(session.document().body, [Arc::new(previous)]);
             assert_eq!(session.selection().focus.offset, "before".len());
         }
         let after = session.document().clone();
@@ -3237,7 +3267,7 @@ fn backspace_in_the_first_cell_checks_content_in_other_cells() -> Result<(), Edi
             .document()
             .body
             .iter()
-            .all(|block| !matches!(block, Block::Table(_)))
+            .all(|block| !matches!(&**block, Block::Table(_)))
     );
     Ok(())
 }
@@ -3263,7 +3293,7 @@ fn backspace_preserves_a_table_with_persisted_nontext_content() -> Result<(), Ed
     ] {
         let (mut document, ..) =
             table_only_document(vec![Block::Paragraph(Paragraph::empty(NodeId::generate()))]);
-        let Block::Table(table) = &mut document.body[0] else {
+        let Block::Table(table) = std::sync::Arc::make_mut(&mut document.body[0]) else {
             return Err(EditError::InvalidPosition);
         };
         table.rows[0].cells.push(protected_cell);
@@ -3283,7 +3313,7 @@ fn backspace_keeps_its_position_when_the_previous_cell_has_no_caret() -> Result<
         table_only_document(vec![Block::ExplicitBreak(caret_doc::ExplicitBreak {
             kind: "page".to_owned(),
         })]);
-    let Block::Table(table) = &mut document.body[0] else {
+    let Block::Table(table) = std::sync::Arc::make_mut(&mut document.body[0]) else {
         return Err(EditError::InvalidPosition);
     };
     let second = cell_with(vec![Block::Paragraph(paragraph_with("cell"))]);
@@ -3367,7 +3397,7 @@ fn table_tab_and_backspace_use_the_block_boundary_owner_cell_without_editing()
         definition_id: None,
         props: Default::default(),
         title: Some(title),
-        children: vec![Block::Paragraph(paragraph_with("body"))],
+        children: vec![Block::Paragraph(paragraph_with("body")).into()],
         alignment: None,
     })]);
     let table = Table {
@@ -3381,8 +3411,8 @@ fn table_tab_and_backspace_use_the_block_boundary_owner_cell_without_editing()
     let table_id = table.id.clone();
     let mut document = Document::blank();
     document.body = vec![
-        Block::Table(table),
-        Block::Paragraph(paragraph_with("outside")),
+        Block::Table(table).into(),
+        Block::Paragraph(paragraph_with("outside")).into(),
     ];
     let mut session =
         Session::new(document).unwrap_or_else(|error| panic!("table document must open: {error}"));
@@ -3481,7 +3511,7 @@ fn equivalent_text_flow_shapes_keep_grapheme_navigation_and_edit_semantics_after
         let mut paragraph = Paragraph::empty(NodeId::generate());
         paragraph.inlines = inlines;
         Document {
-            body: vec![Block::Paragraph(paragraph)],
+            body: vec![Block::Paragraph(paragraph).into()],
             ..Document::blank()
         }
     }
@@ -3586,7 +3616,7 @@ fn equivalent_text_flow_shapes_keep_grapheme_navigation_and_edit_semantics_after
             decoded_document, input_document,
             "{shape}: opening rewrote the tree"
         );
-        let paragraph_id = match &decoded_document.body[0] {
+        let paragraph_id = match &*decoded_document.body[0] {
             Block::Paragraph(paragraph) => paragraph.id.clone(),
             _ => panic!("{shape}: expected a paragraph"),
         };
@@ -3774,7 +3804,7 @@ fn equivalent_text_flow_shapes_keep_grapheme_navigation_and_edit_semantics_after
         run(""),
         underlined_right,
     ])]);
-    let paragraph_id = match &document.body[0] {
+    let paragraph_id = match &*document.body[0] {
         Block::Paragraph(paragraph) => paragraph.id.clone(),
         _ => panic!("underline boundary case requires a paragraph"),
     };
@@ -3801,7 +3831,7 @@ fn equivalent_text_flow_shapes_keep_grapheme_navigation_and_edit_semantics_after
         .run(Command::InsertText("X".to_owned()))
         .unwrap_or_else(|error| panic!("typing into continuous underline failed: {error}"));
     assert_eq!(paragraph_text(&session, 0), "aXb");
-    let Block::Paragraph(inserted_paragraph) = &session.document().body[0] else {
+    let Block::Paragraph(inserted_paragraph) = &*session.document().body[0] else {
         panic!("underline edit must keep a paragraph");
     };
     let inserted_run = inserted_paragraph
@@ -3934,16 +3964,17 @@ fn section_body_into_title_merge_keeps_environment_view_resolvable() {
     })];
     let mut document = Document::blank();
     document.body = vec![
-        Block::Paragraph(Paragraph::empty(NodeId::generate())),
+        Block::Paragraph(Paragraph::empty(NodeId::generate())).into(),
         Block::Environment(BlockEnvironment {
             id: environment_id,
             kind: BlockEnvironmentKind::Section,
             definition_id: None,
             props: Default::default(),
             title: Some(title),
-            children: vec![Block::Paragraph(body)],
+            children: vec![Block::Paragraph(body).into()],
             alignment: None,
-        }),
+        })
+        .into(),
     ];
     let mut session = Session::new(document)
         .unwrap_or_else(|error| panic!("section document must open: {error}"));
@@ -4037,7 +4068,7 @@ fn table_cell_math_insertion_edits_inside_the_cell() {
     )
     .unwrap_or_else(|| panic!("cell blocks must resolve"));
     assert!(cell_blocks.iter().any(|block| {
-        match block {
+        match &**block {
             Block::Paragraph(paragraph) => paragraph
                 .inlines
                 .iter()
@@ -4063,7 +4094,7 @@ fn table_cell_math_insertion_edits_inside_the_cell() {
     assert!(
         cell_blocks
             .iter()
-            .any(|block| matches!(block, Block::Align(_))),
+            .any(|block| matches!(&**block, Block::Align(_))),
         "align block must live inside the cell"
     );
 }
@@ -4074,7 +4105,7 @@ fn table_column_limit_failure_keeps_document_and_generation_unchanged() {
         .map(|_| TableCell {
             id: NodeId::generate(),
             alignment: None,
-            blocks: vec![Block::Paragraph(Paragraph::empty(NodeId::generate()))],
+            blocks: vec![Block::Paragraph(Paragraph::empty(NodeId::generate())).into()],
         })
         .collect::<Vec<_>>();
     let row = TableRow {
@@ -4089,12 +4120,12 @@ fn table_column_limit_failure_keeps_document_and_generation_unchanged() {
     let table_id = table.id.clone();
     let row_id = table.rows[0].id.clone();
     let cell_id = table.rows[0].cells[0].id.clone();
-    let paragraph_id = match &table.rows[0].cells[0].blocks[0] {
+    let paragraph_id = match &*table.rows[0].cells[0].blocks[0] {
         Block::Paragraph(paragraph) => paragraph.id.clone(),
         _ => panic!("cell fixture must hold a paragraph"),
     };
     let mut document = Document::blank();
-    document.body.push(Block::Table(table));
+    document.body.push(Block::Table(table).into());
     let mut session =
         Session::new(document).unwrap_or_else(|error| panic!("table document must open: {error}"));
     let position = Pos {
@@ -4126,6 +4157,10 @@ fn table_column_limit_failure_keeps_document_and_generation_unchanged() {
     assert!(!session.can_undo());
 }
 
+fn block_refs(blocks: &[std::sync::Arc<Block>]) -> Vec<&Block> {
+    blocks.iter().map(std::sync::Arc::as_ref).collect()
+}
+
 fn paragraph_with(text: &str) -> Paragraph {
     let mut paragraph = Paragraph::empty(NodeId::generate());
     paragraph.inlines = vec![text_flow(Run {
@@ -4136,11 +4171,15 @@ fn paragraph_with(text: &str) -> Paragraph {
     paragraph
 }
 
-fn cell_with(blocks: Vec<Block>) -> TableCell {
+fn cell_with<I, B>(blocks: I) -> TableCell
+where
+    I: IntoIterator<Item = B>,
+    B: Into<std::sync::Arc<Block>>,
+{
     TableCell {
         alignment: None,
         id: NodeId::generate(),
-        blocks,
+        blocks: blocks.into_iter().map(Into::into).collect(),
     }
 }
 
@@ -4159,7 +4198,7 @@ fn table_only_document(cell_blocks: Vec<Block>) -> (Document, NodeId, NodeId, No
     let row_id = row.id.clone();
     let cell_id = cell.id.clone();
     let mut document = Document::blank();
-    document.body = vec![Block::Table(table)];
+    document.body = vec![Block::Table(table).into()];
     (document, table_id, row_id, cell_id)
 }
 
@@ -4210,7 +4249,7 @@ fn table_structure_navigation_does_not_touch_history_or_generation() {
             .document
             .body
             .iter()
-            .any(|block| matches!(block, Block::Table(_)))
+            .any(|block| matches!(&**block, Block::Table(_)))
     );
 }
 
@@ -4218,11 +4257,12 @@ fn table_structure_navigation_does_not_touch_history_or_generation() {
 fn table_vertical_boundary_parks_before_a_noneditable_neighbour() {
     let (mut document, table_id, ..) =
         table_only_document(vec![Block::Paragraph(paragraph_with("cell"))]);
-    document
-        .body
-        .push(Block::ExplicitBreak(caret_doc::ExplicitBreak {
+    document.body.push(
+        Block::ExplicitBreak(caret_doc::ExplicitBreak {
             kind: "page".to_owned(),
-        }));
+        })
+        .into(),
+    );
     let mut session =
         Session::new(document).unwrap_or_else(|error| panic!("table document must open: {error}"));
     let generation = session.document_generation();
@@ -4252,14 +4292,15 @@ fn copy_preserves_a_table_covered_by_surrounding_paragraph_endpoints() {
     let trailing_id = trailing.id.clone();
     let after_opaque_id = after_opaque.id.clone();
     document.body = vec![
-        Block::Paragraph(first),
-        Block::Paragraph(second),
+        Block::Paragraph(first).into(),
+        Block::Paragraph(second).into(),
         document.body[0].clone(),
-        Block::Paragraph(trailing),
+        Block::Paragraph(trailing).into(),
         Block::Opaque(caret_doc::OpaqueNode {
             raw: serde_json::json!({"type":"foreignBlock"}),
-        }),
-        Block::Paragraph(after_opaque),
+        })
+        .into(),
+        Block::Paragraph(after_opaque).into(),
     ];
     let mut session =
         Session::new(document).unwrap_or_else(|error| panic!("table document must open: {error}"));
@@ -4329,7 +4370,7 @@ fn table_cell_environment_title_split_keeps_cell_story() {
         definition_id: None,
         props: Default::default(),
         title: Some(title),
-        children: vec![Block::Paragraph(paragraph_with("body"))],
+        children: vec![Block::Paragraph(paragraph_with("body")).into()],
         alignment: None,
     };
     let (document, ..) = table_only_document(vec![Block::Environment(environment)]);
@@ -4469,7 +4510,7 @@ fn table_block_edges_share_selection_deletion_and_undo() {
             .document()
             .body
             .iter()
-            .any(|block| matches!(block, Block::Table(_)))
+            .any(|block| matches!(&**block, Block::Table(_)))
     );
     run_ok(&mut session, Command::Undo);
     assert_eq!(session.document(), &document);
@@ -4494,16 +4535,18 @@ fn selecting_a_formula_in_a_cell_deletes_only_that_block() -> Result<(), EditErr
             blocks.push(Block::Paragraph(paragraph_with("cell")));
         }
         let (mut document, table_id, ..) = table_only_document(blocks);
-        let Block::Table(table) = &mut document.body[0] else {
+        let Block::Table(table) = std::sync::Arc::make_mut(&mut document.body[0]) else {
             return Err(EditError::InvalidPosition);
         };
         table.rows[0]
             .cells
             .push(cell_with(vec![Block::Paragraph(paragraph_with("next"))]));
-        document.body.insert(0, equation(outside_id.clone())?);
         document
             .body
-            .insert(1, Block::Paragraph(paragraph_with("outside")));
+            .insert(0, equation(outside_id.clone())?.into());
+        document
+            .body
+            .insert(1, Block::Paragraph(paragraph_with("outside")).into());
         let mut session = Session::new(document.clone())?;
         session.park_at_block_edge(inside_id.clone(), Direction::Backward)?;
         let right = |extend| {
@@ -4554,10 +4597,11 @@ fn selecting_a_formula_in_a_cell_deletes_only_that_block() -> Result<(), EditErr
         );
         run_ok(&mut session, Command::EditorKey(EditorKey::Backspace));
         assert_eq!(session.document.body[0], document.body[0]);
-        let Block::Table(table) = &session.document.body[2] else {
+        let Block::Table(table) = &*session.document.body[2] else {
             return Err(EditError::InvalidPosition);
         };
-        let [Block::Paragraph(paragraph)] = table.rows[0].cells[0].blocks.as_slice() else {
+        let cell_blocks = block_refs(&table.rows[0].cells[0].blocks);
+        let [Block::Paragraph(paragraph)] = cell_blocks.as_slice() else {
             return Err(EditError::InvalidPosition);
         };
         assert_eq!(
@@ -4574,10 +4618,11 @@ fn selecting_a_formula_in_a_cell_deletes_only_that_block() -> Result<(), EditErr
         run_ok(&mut session, right(true));
         run_ok(&mut session, Command::InsertText("replacement".into()));
         assert_eq!(session.document.body[1], document.body[1]);
-        let Block::Table(table) = &session.document.body[2] else {
+        let Block::Table(table) = &*session.document.body[2] else {
             return Err(EditError::InvalidPosition);
         };
-        let [Block::Paragraph(paragraph)] = table.rows[0].cells[0].blocks.as_slice() else {
+        let cell_blocks = block_refs(&table.rows[0].cells[0].blocks);
+        let [Block::Paragraph(paragraph)] = cell_blocks.as_slice() else {
             return Err(EditError::InvalidPosition);
         };
         let expected = if formula_only {
@@ -4655,15 +4700,18 @@ fn vertical_navigation_exits_a_nested_formula_through_its_cell_boundaries() -> R
             definition_id: None,
             props: Default::default(),
             title: Some(title),
-            children: vec![Block::Equation(caret_doc::Equation {
-                id: math_id.clone(),
-                math_tree,
-            })],
+            children: vec![
+                Block::Equation(caret_doc::Equation {
+                    id: math_id.clone(),
+                    math_tree,
+                })
+                .into(),
+            ],
             alignment: None,
         })]);
     document
         .body
-        .push(Block::Paragraph(paragraph_with("after")));
+        .push(Block::Paragraph(paragraph_with("after")).into());
     let mut session = Session::new(document)?;
     session.park_at_block_edge(math_id.clone(), Direction::Backward)?;
     assert!(!session.block_boundary_uses_vertical_step(Direction::Backward, false));

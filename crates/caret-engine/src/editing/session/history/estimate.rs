@@ -155,6 +155,7 @@ impl DocumentPatch {
                     + before
                         .iter()
                         .chain(after)
+                        .map(Arc::as_ref)
                         .map(block_estimated_bytes)
                         .sum::<usize>()
             }
@@ -273,6 +274,7 @@ pub(in crate::editing::session) fn environment_estimated_bytes(
         + environment
             .children
             .iter()
+            .map(Arc::as_ref)
             .map(block_estimated_bytes)
             .sum::<usize>()
 }
@@ -303,7 +305,12 @@ fn table_estimated_bytes(table: &caret_doc::Table) -> usize {
                         .iter()
                         .map(|cell| {
                             size_of_val(cell)
-                                + cell.blocks.iter().map(block_estimated_bytes).sum::<usize>()
+                                + cell
+                                    .blocks
+                                    .iter()
+                                    .map(Arc::as_ref)
+                                    .map(block_estimated_bytes)
+                                    .sum::<usize>()
                         })
                         .sum::<usize>()
             })

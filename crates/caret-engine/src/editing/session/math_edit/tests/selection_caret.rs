@@ -8,7 +8,7 @@ fn caret_snapshot_rejects_a_rebuilt_source_projection_in_the_same_generation()
     let block_id = NodeId::generate();
     let (block, projection) = display_math_block_with_projection(false, "x", block_id.clone())?;
     let mut document = Document::blank();
-    document.body.push(block);
+    document.body.push(block.into());
     let mut session = Session::new(document)?;
     session.math_edit = Some(MathEdit::editing_source(
         MathEditTarget::Block {
@@ -57,7 +57,7 @@ fn editing_inline_math_source_promotes_new_root_text_and_moves_focus_to_it() -> 
 {
     let mut session = session_with_text("").map_err(test_error)?;
     session.run(Command::InsertInlineMath("ab".to_owned()))?;
-    let original_math_id = match session.document().body.first() {
+    let original_math_id = match session.document().body.first().map(AsRef::as_ref) {
         Some(Block::Paragraph(paragraph)) => match paragraph.inlines.first() {
             Some(ParagraphContent::Math(math)) => math.id.clone(),
             _ => return Err(EditError::InvalidPosition),
@@ -68,7 +68,8 @@ fn editing_inline_math_source_promotes_new_root_text_and_moves_focus_to_it() -> 
     session.run(Command::MoveCaret(Direction::Backward))?;
     session.run(Command::InsertText(r"\text{x}".to_owned()))?;
 
-    let Some(Block::Paragraph(paragraph)) = session.document().body.first() else {
+    let Some(Block::Paragraph(paragraph)) = session.document().body.first().map(AsRef::as_ref)
+    else {
         return Err(EditError::InvalidPosition);
     };
     assert!(matches!(
@@ -256,10 +257,13 @@ fn mod_backspace_is_a_noop_for_oversized_equation_text_focus() -> Result<(), Edi
         return Err(EditError::InvalidPosition);
     };
     let block_id = block_id.clone();
-    let Some(Block::Equation(equation)) = std::sync::Arc::make_mut(&mut session.document)
+    let document = std::sync::Arc::make_mut(&mut session.document);
+    let block_index = document
         .body
-        .iter_mut()
-        .find(|block| matches!(block, Block::Equation(value) if value.id == block_id))
+        .iter()
+        .position(|block| matches!(block.as_ref(), Block::Equation(value) if value.id == block_id))
+        .ok_or(EditError::InvalidPosition)?;
+    let Block::Equation(equation) = std::sync::Arc::make_mut(&mut document.body[block_index])
     else {
         return Err(EditError::InvalidPosition);
     };
@@ -338,7 +342,8 @@ fn mod_backspace_keeps_text_caret_when_canonical_projection_merges_text_flows()
         .unwrap_or_else(|error| panic!("setting the text cursor failed: {error:?}"));
 
     let canonical = {
-        let Some(Block::Paragraph(paragraph)) = session.document().body.first() else {
+        let Some(Block::Paragraph(paragraph)) = session.document().body.first().map(AsRef::as_ref)
+        else {
             return Err(EditError::InvalidPosition);
         };
         let [ParagraphContent::Math(math)] = paragraph.inlines.as_slice() else {
@@ -421,15 +426,18 @@ fn deleting_a_section_title_text_seam_merges_math_and_restores_tree_focus() -> R
         }),
     ];
     let mut document = Document::blank();
-    document.body = vec![Block::Environment(caret_doc::BlockEnvironment {
-        id: environment_id.clone(),
-        kind: caret_doc::BlockEnvironmentKind::Section,
-        definition_id: None,
-        props: BTreeMap::new(),
-        title: Some(title),
-        children: vec![Block::Paragraph(Paragraph::empty(NodeId::generate()))],
-        alignment: None,
-    })];
+    document.body = vec![
+        Block::Environment(caret_doc::BlockEnvironment {
+            id: environment_id.clone(),
+            kind: caret_doc::BlockEnvironmentKind::Section,
+            definition_id: None,
+            props: BTreeMap::new(),
+            title: Some(title),
+            children: vec![Block::Paragraph(Paragraph::empty(NodeId::generate())).into()],
+            alignment: None,
+        })
+        .into(),
+    ];
     let mut session = Session::new(document).map_err(test_error)?;
     let start = Pos {
         story: StoryId::EnvironmentTitle(environment_id.clone()),
@@ -446,7 +454,7 @@ fn deleting_a_section_title_text_seam_merges_math_and_restores_tree_focus() -> R
 
     let effect = session.run(Command::Delete(Direction::Backward))?;
 
-    let Block::Environment(environment) = &session.document().body[0] else {
+    let Block::Environment(environment) = &*session.document().body[0] else {
         return Err(EditError::InvalidPosition);
     };
     let title = environment
@@ -472,7 +480,7 @@ fn deleting_a_section_title_text_seam_merges_math_and_restores_tree_focus() -> R
     assert_eq!(mapped_tail.offset, 5);
 
     session.run(Command::Undo)?;
-    let Block::Environment(environment) = &session.document().body[0] else {
+    let Block::Environment(environment) = &*session.document().body[0] else {
         return Err(EditError::InvalidPosition);
     };
     assert!(matches!(
@@ -516,11 +524,15 @@ fn math_text_insertion_at_run_boundary_uses_the_focused_affinity() -> Result<(),
         else {
             return Err(EditError::InvalidPosition);
         };
-        let Block::Equation(equation) = std::sync::Arc::make_mut(&mut session.document)
+        let document = std::sync::Arc::make_mut(&mut session.document);
+        let block_index = document
             .body
-            .iter_mut()
-            .find(|block| matches!(block, Block::Equation(value) if value.id == block_id))
-            .ok_or(EditError::InvalidPosition)?
+            .iter()
+            .position(
+                |block| matches!(block.as_ref(), Block::Equation(value) if value.id == block_id),
+            )
+            .ok_or(EditError::InvalidPosition)?;
+        let Block::Equation(equation) = std::sync::Arc::make_mut(&mut document.body[block_index])
         else {
             return Err(EditError::InvalidPosition);
         };
@@ -1325,7 +1337,7 @@ fn tree_native_align_text_navigation_crosses_cells_in_both_directions() -> Resul
     let text_path = path::path_at_source_boundary(source_map, range.start, true, Some((0, 0)))
         .ok_or(EditError::InvalidPosition)?;
     let mut document = Document::blank();
-    document.body.push(Block::Align(align_block));
+    document.body.push(Block::Align(align_block).into());
     let mut session = Session::new(document)?;
     session.math_edit = Some(math_edit_for_test(
         MathEditTarget::Block {
@@ -1388,9 +1400,9 @@ fn tree_native_align_navigation_crosses_cells_and_exits_the_last_boundary() -> R
 {
     let mut document = Document::blank();
     document.body = vec![
-        Block::Paragraph(Paragraph::empty(NodeId::generate())),
-        display_math_block(true, r"\frac{a}{b}&x")?,
-        Block::Paragraph(Paragraph::empty(NodeId::generate())),
+        Block::Paragraph(Paragraph::empty(NodeId::generate())).into(),
+        display_math_block(true, r"\frac{a}{b}&x")?.into(),
+        Block::Paragraph(Paragraph::empty(NodeId::generate())).into(),
     ];
     let mut session = Session::new(document)?;
     session.run(Command::EnterMath(Direction::Forward))?;
@@ -1898,6 +1910,7 @@ fn math_text_format_shifts_later_flows_after_a_preserved_leading_empty_run() -> 
     let Some(Block::Paragraph(paragraph)) = std::sync::Arc::make_mut(&mut session.document)
         .body
         .first_mut()
+        .map(std::sync::Arc::make_mut)
     else {
         return Err(EditError::InvalidPosition);
     };
@@ -2486,7 +2499,7 @@ fn math_text_selection_rejects_cross_align_cell_range_atomically()
         .ok_or(EditError::InvalidPosition)?;
     let block_id = align.id.clone();
     let mut document = Document::blank();
-    document.body.push(align_block);
+    document.body.push(align_block.into());
     let mut session = Session::new(document)?;
     session.math_edit = Some(math_edit_for_test(
         MathEditTarget::Block {
@@ -2567,7 +2580,7 @@ fn align_projection_is_regenerated_and_keeps_focus_through_edit_undo_and_redo()
     let canonical_source = caret_math::serialize_align(&align);
 
     let mut document = Document::blank();
-    document.body.push(Block::Align(align));
+    document.body.push(Block::Align(align).into());
     let mut session = Session::new(document)?;
     session.run(Command::EnterMath(Direction::Forward))?;
     enter_source_edit(&mut session, Direction::Forward)?;
@@ -2580,7 +2593,7 @@ fn align_projection_is_regenerated_and_keeps_focus_through_edit_undo_and_redo()
         .map(source_text)
         .ok_or(EditError::InvalidPosition)?
         .to_owned();
-    let Block::Align(edited_align) = session
+    let Block::Align(edited_align) = &**session
         .document()
         .body
         .get(1)
@@ -2696,8 +2709,8 @@ fn caret_comparison_uses_align_edit_source_and_valid_utf8_boundaries()
     let align_id = align.id.clone();
     let mut session = Session::new(caret_doc::Document {
         body: vec![
-            Block::Align(align),
-            Block::Paragraph(Paragraph::empty(NodeId::generate())),
+            Block::Align(align).into(),
+            Block::Paragraph(Paragraph::empty(NodeId::generate())).into(),
         ],
         ..caret_doc::Document::blank()
     })?;
@@ -2751,17 +2764,20 @@ fn caret_comparison_rejects_source_delimiter_positions_but_accepts_body_edges()
     let paragraph_id = NodeId::generate();
     let math_id = NodeId::generate();
     let mut session = Session::new(caret_doc::Document {
-        body: vec![Block::Paragraph(Paragraph {
-            id: paragraph_id.clone(),
-            inlines: vec![ParagraphContent::Math(caret_doc::InlineMath {
-                id: math_id.clone(),
-                math_tree: tree,
-            })],
-            language: None,
-            layout: None,
-            mark_style: Default::default(),
-            props: Default::default(),
-        })],
+        body: vec![
+            Block::Paragraph(Paragraph {
+                id: paragraph_id.clone(),
+                inlines: vec![ParagraphContent::Math(caret_doc::InlineMath {
+                    id: math_id.clone(),
+                    math_tree: tree,
+                })],
+                language: None,
+                layout: None,
+                mark_style: Default::default(),
+                props: Default::default(),
+            })
+            .into(),
+        ],
         ..caret_doc::Document::blank()
     })?;
     session.math_edit = Some(MathEdit::editing_source(
@@ -2850,17 +2866,18 @@ fn stale_math_edit_rejects_public_block_selection_without_losing_projection()
         }));
     let environment_id = NodeId::generate();
     let mut document = caret_doc::Document::blank();
-    document
-        .body
-        .push(Block::Environment(caret_doc::BlockEnvironment {
+    document.body.push(
+        Block::Environment(caret_doc::BlockEnvironment {
             id: environment_id.clone(),
             kind: caret_doc::BlockEnvironmentKind::Section,
             definition_id: None,
             props: Default::default(),
             title: Some(caret_doc::Paragraph::empty(NodeId::generate())),
-            children: vec![Block::Paragraph(paragraph)],
+            children: vec![Block::Paragraph(paragraph).into()],
             alignment: None,
-        }));
+        })
+        .into(),
+    );
     let mut session = Session::new(document)?;
     session.run(Command::InsertInlineMath("x".to_owned()))?;
     session.run(Command::EnterMath(Direction::Backward))?;
@@ -3032,7 +3049,7 @@ fn inline_math_navigation_preserves_run_language_metadata() -> Result<(), Box<dy
     ];
     let paragraph_id = paragraph.id.clone();
     let mut document = caret_doc::Document::blank();
-    document.body = vec![Block::Paragraph(paragraph)];
+    document.body = vec![Block::Paragraph(paragraph).into()];
     let mut session = Session::new(document)?;
     let before_math = Pos {
         story: StoryId::Body,
@@ -3070,7 +3087,7 @@ fn undo_and_redo_restore_focus_when_deleting_an_empty_display_formula()
             .document()
             .body
             .iter()
-            .any(|block| matches!(block, Block::Equation(_)))
+            .any(|block| matches!(&**block, Block::Equation(_)))
     );
 
     session.run(Command::Undo)?;
@@ -3081,7 +3098,7 @@ fn undo_and_redo_restore_focus_when_deleting_an_empty_display_formula()
             .document()
             .body
             .iter()
-            .any(|block| matches!(block, Block::Equation(_)))
+            .any(|block| matches!(&**block, Block::Equation(_)))
     );
     session.run(Command::Redo)?;
     assert!(session.math_edit().is_none());
@@ -3091,7 +3108,7 @@ fn undo_and_redo_restore_focus_when_deleting_an_empty_display_formula()
             .document()
             .body
             .iter()
-            .any(|block| matches!(block, Block::Equation(_)))
+            .any(|block| matches!(&**block, Block::Equation(_)))
     );
     Ok(())
 }
@@ -3207,7 +3224,7 @@ fn empty_display_math_hosts_enter_and_edit_with_their_existing_root_identity()
                 })
             };
             let mut document = caret_doc::Document::blank();
-            document.body.push(block);
+            document.body.push(block.into());
             let mut session = Session::new(document.clone())?;
             session.run(Command::EnterMath(Direction::Forward))?;
             assert!(matches!(session.math_edit().map(|edit| &edit.target),
@@ -3215,7 +3232,7 @@ fn empty_display_math_hosts_enter_and_edit_with_their_existing_root_identity()
                     if *id == block_id && *target_align == align));
             session.run(Command::InsertText("x".to_owned()))?;
             let inserted = session.document().clone();
-            let root = match &inserted.body[1] {
+            let root = match &*inserted.body[1] {
                 Block::Equation(equation) => &equation.math_tree.root,
                 Block::Align(align) => &align.rows[0].cells[0].root,
                 _ => return Err(EditError::InvalidPosition),
@@ -3236,10 +3253,10 @@ fn empty_display_math_hosts_enter_and_edit_with_their_existing_root_identity()
 fn caret_moves_between_adjacent_display_math_blocks() -> Result<(), Box<dyn std::error::Error>> {
     let mut document = caret_doc::Document::blank();
     document.body = vec![
-        Block::Paragraph(caret_doc::Paragraph::empty(NodeId::generate())),
-        display_math_block(false, "a")?,
-        display_math_block(true, "b&c")?,
-        Block::Paragraph(caret_doc::Paragraph::empty(NodeId::generate())),
+        Block::Paragraph(caret_doc::Paragraph::empty(NodeId::generate())).into(),
+        display_math_block(false, "a")?.into(),
+        display_math_block(true, "b&c")?.into(),
+        Block::Paragraph(caret_doc::Paragraph::empty(NodeId::generate())).into(),
     ];
     let mut session = Session::new(document)?;
     session.run(Command::EnterMath(Direction::Forward))?;
@@ -3296,7 +3313,10 @@ fn leaving_empty_inline_at_formula_boundary_stops_before_adjacent_block() -> Res
     };
     let equation_id = equation.id.clone();
     let mut document = Document::blank();
-    document.body = vec![Block::Paragraph(paragraph), Block::Equation(equation)];
+    document.body = vec![
+        Block::Paragraph(paragraph).into(),
+        Block::Equation(equation).into(),
+    ];
     let mut session = Session::new(document)?;
 
     session.run(Command::EditorKey(EditorKey::LeftArrow {
@@ -3401,7 +3421,7 @@ fn empty_inline_boundary_can_enter_adjacent_inline_math() -> Result<(), EditErro
         }),
     ];
     let mut document = Document::blank();
-    document.body = vec![Block::Paragraph(paragraph)];
+    document.body = vec![Block::Paragraph(paragraph).into()];
     let mut session = Session::new(document)?;
 
     session.run(Command::EditorKey(EditorKey::LeftArrow {
@@ -3436,8 +3456,8 @@ fn leaving_last_display_math_without_a_paragraph_keeps_an_outer_boundary_stop()
 -> Result<(), Box<dyn std::error::Error>> {
     let mut document = caret_doc::Document::blank();
     document.body = vec![
-        Block::Paragraph(caret_doc::Paragraph::empty(NodeId::generate())),
-        display_math_block(false, "a")?,
+        Block::Paragraph(caret_doc::Paragraph::empty(NodeId::generate())).into(),
+        display_math_block(false, "a")?.into(),
     ];
     let mut session = Session::new(document)?;
     session.run(Command::EnterMath(Direction::Forward))?;
@@ -3461,8 +3481,8 @@ fn escape_leaves_the_current_display_math_at_its_outer_after_boundary()
             _ => unreachable!("display_math_block creates a math block"),
         };
         document.body = vec![
-            Block::Paragraph(caret_doc::Paragraph::empty(NodeId::generate())),
-            current_math,
+            Block::Paragraph(caret_doc::Paragraph::empty(NodeId::generate())).into(),
+            current_math.into(),
         ];
         let mut session = Session::new(document)?;
         session.run(Command::EnterMath(Direction::Forward))?;
@@ -3493,10 +3513,10 @@ fn repeated_escape_stays_on_the_current_block_and_arrows_continue_to_adjacent_ma
         _ => unreachable!("expected an Align"),
     };
     document.body = vec![
-        Block::Paragraph(caret_doc::Paragraph::empty(NodeId::generate())),
-        current_math,
-        adjacent_math,
-        Block::Paragraph(caret_doc::Paragraph::empty(NodeId::generate())),
+        Block::Paragraph(caret_doc::Paragraph::empty(NodeId::generate())).into(),
+        current_math.into(),
+        adjacent_math.into(),
+        Block::Paragraph(caret_doc::Paragraph::empty(NodeId::generate())).into(),
     ];
     let mut session = Session::new(document)?;
     session.run(Command::EnterMath(Direction::Forward))?;
@@ -3548,7 +3568,8 @@ fn invalid_structure_selection_keeps_the_active_math_edit_target()
 fn structure_selection_blocks_entering_adjacent_inline_math()
 -> Result<(), Box<dyn std::error::Error>> {
     let mut document = caret_doc::Document::blank();
-    let Some(Block::Paragraph(paragraph)) = document.body.first_mut() else {
+    let Some(Block::Paragraph(paragraph)) = document.body.first_mut().map(std::sync::Arc::make_mut)
+    else {
         panic!("blank document should start with a paragraph");
     };
     let tree = match caret_math::parse("x", caret_math::MathInputKind::Inline)? {
@@ -3560,19 +3581,20 @@ fn structure_selection_blocks_entering_adjacent_inline_math()
         math_tree: tree,
     })];
     let selected_environment_id = NodeId::generate();
-    document
-        .body
-        .push(Block::Environment(caret_doc::BlockEnvironment {
+    document.body.push(
+        Block::Environment(caret_doc::BlockEnvironment {
             id: selected_environment_id.clone(),
             kind: caret_doc::BlockEnvironmentKind::Section,
             definition_id: None,
             props: Default::default(),
             title: None,
-            children: vec![Block::Paragraph(caret_doc::Paragraph::empty(
-                NodeId::generate(),
-            ))],
+            children: vec![
+                Block::Paragraph(caret_doc::Paragraph::empty(NodeId::generate())).into(),
+            ],
             alignment: None,
-        }));
+        })
+        .into(),
+    );
     let mut session = Session::new(document)?;
     session.select_block_environment(selected_environment_id.clone())?;
     let structure_selection_before = session
@@ -3602,7 +3624,10 @@ fn math_tree_shift_right_extension_steps_over_nested_structures_atomically() -> 
 {
     let (equation, equation_id) = equation_with_inline_math_tree(r"a\frac{b}{c}d");
     let mut document = Document::blank();
-    document.body = vec![Block::Paragraph(paragraph_with_run_text("p")), equation];
+    document.body = vec![
+        Block::Paragraph(paragraph_with_run_text("p")).into(),
+        equation.into(),
+    ];
     let mut session = Session::new(document)?;
     session.run(Command::MoveCaret(Direction::Forward))?;
     session.run(Command::EnterMath(Direction::Forward))?;
@@ -3634,7 +3659,7 @@ fn math_tree_shift_left_extension_steps_over_nested_structures_atomically() -> R
     let after = paragraph_with_run_text("q");
     let paragraph_id = after.id.clone();
     let mut document = Document::blank();
-    document.body = vec![equation, Block::Paragraph(after)];
+    document.body = vec![equation.into(), Block::Paragraph(after).into()];
     let mut session = Session::new(document)?;
     let position = Pos {
         story: StoryId::Body,
@@ -3666,7 +3691,10 @@ fn math_tree_selection_context_exposes_anchor_and_focus_only_while_current() -> 
 {
     let (equation, _) = equation_with_inline_math_tree(r"a\frac{b}{c}d");
     let mut document = Document::blank();
-    document.body = vec![Block::Paragraph(paragraph_with_run_text("p")), equation];
+    document.body = vec![
+        Block::Paragraph(paragraph_with_run_text("p")).into(),
+        equation.into(),
+    ];
     let mut session = Session::new(document)?;
     session.run(Command::MoveCaret(Direction::Forward))?;
     session.run(Command::EnterMath(Direction::Forward))?;
@@ -3721,7 +3749,10 @@ fn math_tree_shift_extension_from_inside_nested_sequence_converts_the_host_range
 -> Result<(), EditError> {
     let (equation, equation_id) = equation_with_inline_math_tree(r"a\frac{b}{c}d");
     let mut document = Document::blank();
-    document.body = vec![Block::Paragraph(paragraph_with_run_text("p")), equation];
+    document.body = vec![
+        Block::Paragraph(paragraph_with_run_text("p")).into(),
+        equation.into(),
+    ];
     let mut session = Session::new(document)?;
     session.run(Command::MoveCaret(Direction::Forward))?;
     session.run(Command::EnterMath(Direction::Forward))?;
@@ -3755,7 +3786,10 @@ fn math_tree_shift_extension_from_inside_nested_sequence_converts_the_host_range
 fn math_tree_non_extending_arrows_still_descend_into_nested_structures() -> Result<(), EditError> {
     let (equation, _) = equation_with_inline_math_tree(r"a\frac{b}{c}d");
     let mut document = Document::blank();
-    document.body = vec![Block::Paragraph(paragraph_with_run_text("p")), equation];
+    document.body = vec![
+        Block::Paragraph(paragraph_with_run_text("p")).into(),
+        equation.into(),
+    ];
     let mut session = Session::new(document)?;
     session.run(Command::MoveCaret(Direction::Forward))?;
     session.run(Command::EnterMath(Direction::Forward))?;
@@ -3922,7 +3956,10 @@ fn shift_right_at_the_last_equation_text_island_converts_to_the_whole_equation()
 -> Result<(), EditError> {
     let (equation, equation_id) = equation_with_inline_math_tree(r"x\text{ab}y");
     let mut document = Document::blank();
-    document.body = vec![Block::Paragraph(paragraph_with_run_text("p")), equation];
+    document.body = vec![
+        Block::Paragraph(paragraph_with_run_text("p")).into(),
+        equation.into(),
+    ];
     let mut session = Session::new(document)?;
     session.run(Command::MoveCaret(Direction::Forward))?;
     session.run(Command::EnterMath(Direction::Forward))?;
@@ -3973,9 +4010,9 @@ fn align_first_cell_text_edge_shift_converts_the_whole_block()
     };
     let mut document = caret_doc::Document::blank();
     document.body = vec![
-        caret_doc::Block::Paragraph(caret_doc::Paragraph::empty(NodeId::generate())),
-        align,
-        caret_doc::Block::Paragraph(caret_doc::Paragraph::empty(NodeId::generate())),
+        caret_doc::Block::Paragraph(caret_doc::Paragraph::empty(NodeId::generate())).into(),
+        align.into(),
+        caret_doc::Block::Paragraph(caret_doc::Paragraph::empty(NodeId::generate())).into(),
     ];
     let mut session = Session::new(document)?;
     enter_text_branch_at_align_cell(&mut session, 0, 0)?;
@@ -4010,9 +4047,9 @@ fn align_last_cell_text_edge_shift_left_converts_the_whole_block()
     };
     let mut document = caret_doc::Document::blank();
     document.body = vec![
-        caret_doc::Block::Paragraph(caret_doc::Paragraph::empty(NodeId::generate())),
-        align,
-        caret_doc::Block::Paragraph(caret_doc::Paragraph::empty(NodeId::generate())),
+        caret_doc::Block::Paragraph(caret_doc::Paragraph::empty(NodeId::generate())).into(),
+        align.into(),
+        caret_doc::Block::Paragraph(caret_doc::Paragraph::empty(NodeId::generate())).into(),
     ];
     let mut session = Session::new(document)?;
     enter_text_branch_at_align_cell(&mut session, 0, 1)?;
@@ -4045,9 +4082,9 @@ fn middle_text_island_shift_right_converts_the_whole_equation()
     };
     let mut document = caret_doc::Document::blank();
     document.body = vec![
-        caret_doc::Block::Paragraph(caret_doc::Paragraph::empty(NodeId::generate())),
-        equation,
-        caret_doc::Block::Paragraph(caret_doc::Paragraph::empty(NodeId::generate())),
+        caret_doc::Block::Paragraph(caret_doc::Paragraph::empty(NodeId::generate())).into(),
+        equation.into(),
+        caret_doc::Block::Paragraph(caret_doc::Paragraph::empty(NodeId::generate())).into(),
     ];
     let mut session = Session::new(document)?;
     session.run(Command::EnterMath(Direction::Forward))?;

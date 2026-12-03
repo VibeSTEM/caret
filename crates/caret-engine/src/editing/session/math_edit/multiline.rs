@@ -281,7 +281,7 @@ pub(super) fn commit_align_tree_edit(
     let slot = blocks
         .get_mut(sibling_index)
         .ok_or(EditError::InvalidPosition)?;
-    *slot = after.clone();
+    *slot = after.clone().into();
     if let Err(error) = session.document.validate() {
         session.document = document_before;
         return Err(EditError::InvalidDocument(error.to_string()));
@@ -297,8 +297,8 @@ pub(super) fn commit_align_tree_edit(
         DocumentPatch::BlockRange {
             container,
             sibling_index,
-            before: vec![before],
-            after: vec![after],
+            before: vec![Arc::new(before)],
+            after: vec![Arc::new(after)],
         },
         before_selection.clone(),
         before_selection,

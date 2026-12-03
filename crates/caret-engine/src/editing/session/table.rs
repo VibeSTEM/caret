@@ -101,9 +101,9 @@ impl Session {
         let cell = container.innermost_cell()?.clone();
         let table_container = container.container_before_innermost_cell()?;
         let blocks = block_list_in_container(&self.document.body, &table_container)?;
-        let table_sibling_index = blocks
-            .iter()
-            .position(|block| matches!(block, Block::Table(table) if table.id == cell.table_id))?;
+        let table_sibling_index = blocks.iter().position(
+            |block| matches!(&**block, Block::Table(table) if table.id == cell.table_id),
+        )?;
         Some(TableContext {
             table_container,
             table_sibling_index,
@@ -180,7 +180,7 @@ impl Session {
             container,
             sibling_index + 1,
             Vec::new(),
-            vec![Block::Table(table)],
+            vec![Block::Table(table).into()],
             target,
         )
     }
@@ -356,7 +356,12 @@ impl Session {
         }
         let empty = table.alignment_ranges.is_empty()
             && table.rows.iter().flat_map(|row| &row.cells).all(|cell| {
-                cell.alignment.is_none() && cell.blocks.iter().all(is_empty_table_block)
+                cell.alignment.is_none()
+                    && cell
+                        .blocks
+                        .iter()
+                        .map(Arc::as_ref)
+                        .all(is_empty_table_block)
             });
         if empty {
             return self.delete_atomic_block(context.cell.table_id).map(Some);
@@ -479,7 +484,8 @@ impl Session {
         let Some(cell) = row.cells.get(context.cell.cell_index) else {
             return Ok(None);
         };
-        let Some(Block::Paragraph(paragraph)) = cell.blocks.get(block_index) else {
+        let Some(Block::Paragraph(paragraph)) = cell.blocks.get(block_index).map(Arc::as_ref)
+        else {
             return Ok(None);
         };
         if paragraph.id != self.selection.focus.paragraph_id {
@@ -603,7 +609,7 @@ impl Session {
             .ok_or(EditError::InvalidPosition)?;
         blocks
             .get(context.table_sibling_index)
-            .and_then(|block| match block {
+            .and_then(|block| match &**block {
                 Block::Table(table) if table.id == context.cell.table_id => Some(table),
                 _ => None,
             })
@@ -621,8 +627,8 @@ impl Session {
         self.apply_block_range(
             context.table_container,
             context.table_sibling_index,
-            vec![Block::Table(before)],
-            vec![Block::Table(after)],
+            vec![Block::Table(before).into()],
+            vec![Block::Table(after).into()],
             target,
         )
     }
@@ -631,8 +637,8 @@ impl Session {
         &mut self,
         container: BlockContainerPath,
         sibling_index: usize,
-        before: Vec<Block>,
-        after: Vec<Block>,
+        before: Vec<Arc<Block>>,
+        after: Vec<Arc<Block>>,
         target_position: Option<Pos>,
     ) -> Result<Effect, EditError> {
         let Some(target_position) = target_position else {
@@ -732,7 +738,7 @@ fn empty_cell() -> TableCell {
     TableCell {
         id: NodeId::generate(),
         alignment: None,
-        blocks: vec![Block::Paragraph(Paragraph::empty(NodeId::generate()))],
+        blocks: vec![Block::Paragraph(Paragraph::empty(NodeId::generate())).into()],
     }
 }
 
@@ -741,12 +747,12 @@ fn table_target(table: &Table, row_index: usize, cell_index: usize, forward: boo
     let row = table.rows.get(row_index)?;
     let cell = row.cells.get(cell_index)?;
     let paragraph = if forward {
-        cell.blocks.iter().find_map(|block| match block {
+        cell.blocks.iter().find_map(|block| match &**block {
             Block::Paragraph(paragraph) => Some(paragraph),
             _ => None,
         })
     } else {
-        cell.blocks.iter().rev().find_map(|block| match block {
+        cell.blocks.iter().rev().find_map(|block| match &**block {
             Block::Paragraph(paragraph) => Some(paragraph),
             _ => None,
         })

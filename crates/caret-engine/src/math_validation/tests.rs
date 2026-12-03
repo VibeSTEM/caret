@@ -5,7 +5,7 @@
 
 use super::*;
 use caret_doc::{InlineMath, NodeId, OpenedDocument};
-use std::collections::BTreeMap;
+use std::{collections::BTreeMap, sync::Arc};
 
 fn parse_inline(source: &str) -> MathTree {
     match caret_math::parse_projection(source, MathInputKind::Inline) {
@@ -37,7 +37,12 @@ fn projection_for_tree(tree: &MathTree, source: &str) -> caret_math::MathSourceM
 #[test]
 fn source_projection_is_not_stored_in_the_persistent_tree() {
     let tree = parse_inline("x");
-    let paragraph = match Document::blank().body.into_iter().next() {
+    let paragraph = match Document::blank()
+        .body
+        .into_iter()
+        .next()
+        .map(Arc::unwrap_or_clone)
+    {
         Some(Block::Paragraph(mut paragraph)) => {
             paragraph.inlines = vec![ParagraphContent::Math(InlineMath {
                 id: NodeId::generate(),
@@ -48,7 +53,7 @@ fn source_projection_is_not_stored_in_the_persistent_tree() {
         _ => panic!("blank document should contain a paragraph"),
     };
     let mut document = Document::blank();
-    document.body = vec![Block::Paragraph(paragraph)];
+    document.body = vec![Block::Paragraph(paragraph).into()];
 
     assert!(document.validate().is_ok());
     assert!(crate::Session::new(document).is_ok());
@@ -58,7 +63,7 @@ fn source_projection_is_not_stored_in_the_persistent_tree() {
 fn parsed_formula_source_and_tree_are_accepted() {
     let tree = parse_inline("\\frac{a}{b}");
     let mut document = Document::blank();
-    if let Some(Block::Paragraph(paragraph)) = document.body.first_mut() {
+    if let Some(Block::Paragraph(paragraph)) = document.body.first_mut().map(Arc::make_mut) {
         paragraph.inlines = vec![ParagraphContent::Math(InlineMath {
             id: NodeId::generate(),
             math_tree: tree,
@@ -562,7 +567,7 @@ fn formula_text_environment_semantics_match_source() {
     assert_eq!(validate_tree(&tree, MathInputKind::Inline, "text"), Ok(()));
 
     let mut document = Document::blank();
-    let Some(Block::Paragraph(paragraph)) = document.body.first_mut() else {
+    let Some(Block::Paragraph(paragraph)) = document.body.first_mut().map(Arc::make_mut) else {
         panic!("blank document should have a paragraph");
     };
     paragraph.inlines = vec![ParagraphContent::Math(InlineMath {
@@ -613,7 +618,7 @@ fn edited_text_style_is_the_source_projection_authority() {
     assert_eq!(validate_tree(&tree, MathInputKind::Inline, "text"), Ok(()));
 
     let mut document = Document::blank();
-    let Some(Block::Paragraph(paragraph)) = document.body.first_mut() else {
+    let Some(Block::Paragraph(paragraph)) = document.body.first_mut().map(Arc::make_mut) else {
         panic!("blank document should have a paragraph");
     };
     paragraph.inlines = vec![ParagraphContent::Math(InlineMath {
@@ -628,7 +633,7 @@ fn matrix_flows_with_rows_and_markers_round_trip_through_cdoc() {
     let source = r"\begin{matrix}a \\ \hline \intertext{middle} b\end{matrix}";
     let tree = parse_inline(source);
     let mut document = Document::blank();
-    let Some(Block::Paragraph(paragraph)) = document.body.first_mut() else {
+    let Some(Block::Paragraph(paragraph)) = document.body.first_mut().map(Arc::make_mut) else {
         panic!("blank document should have a paragraph");
     };
     paragraph.inlines = vec![ParagraphContent::Math(InlineMath {
@@ -649,7 +654,7 @@ fn matrix_flows_with_rows_and_markers_round_trip_through_cdoc() {
     let OpenedDocument::Editable(file) = opened else {
         panic!("supported matrix math should reopen as editable");
     };
-    assert!(matches!(file.document().body[0], Block::Paragraph(_)));
+    assert!(matches!(*file.document().body[0], Block::Paragraph(_)));
     assert_eq!(file.document(), &document);
 }
 

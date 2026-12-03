@@ -45,7 +45,8 @@ fn surrounding_text(session: &Session) -> String {
 }
 
 fn inline_math_source(session: &Session) -> String {
-    let Some(Block::Paragraph(paragraph)) = session.document().body.first() else {
+    let Some(Block::Paragraph(paragraph)) = session.document().body.first().map(AsRef::as_ref)
+    else {
         panic!("first block should be a paragraph");
     };
     let Some(ParagraphContent::Math(InlineMath { math_tree, .. })) = paragraph
@@ -290,7 +291,8 @@ fn math_replacement_advances_generation_once_across_overflow() -> Result<(), Edi
 }
 
 fn paragraph_text(session: &Session) -> String {
-    let Some(Block::Paragraph(paragraph)) = session.document().body.first() else {
+    let Some(Block::Paragraph(paragraph)) = session.document().body.first().map(AsRef::as_ref)
+    else {
         panic!("first block should be a paragraph");
     };
     paragraph
@@ -345,8 +347,13 @@ fn paragraph_ime_replacement_orders_a_cross_paragraph_selection() -> Result<(), 
     session.run(Command::InsertText("abc".to_owned()))?;
     session.run(Command::EditorKey(EditorKey::Enter))?;
     session.run(Command::InsertText("def".to_owned()))?;
-    let [Block::Paragraph(first), Block::Paragraph(second)] = session.document().body.as_slice()
-    else {
+    let body_blocks = session
+        .document()
+        .body
+        .iter()
+        .map(Arc::as_ref)
+        .collect::<Vec<_>>();
+    let [Block::Paragraph(first), Block::Paragraph(second)] = body_blocks.as_slice() else {
         return Err(EditError::InvalidPosition);
     };
     session.run(Command::SetSelection(Some(Selection {

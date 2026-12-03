@@ -13,6 +13,8 @@ use caret_doc::{
     NodeId, PageGeometry, Paragraph, TableAlignmentRange,
 };
 
+use std::sync::Arc;
+
 #[derive(Debug, Clone, PartialEq)]
 pub(in crate::editing::session) enum DocumentPatch {
     PendingStyle,
@@ -79,8 +81,8 @@ pub(in crate::editing::session) enum DocumentPatch {
     BlockRange {
         container: BlockContainerPath,
         sibling_index: usize,
-        before: Vec<Block>,
-        after: Vec<Block>,
+        before: Vec<Arc<Block>>,
+        after: Vec<Arc<Block>>,
     },
     /// 仅记录对齐值与稳定目标路径，避免格式历史复制整个段落或表格子树。
     Alignment {

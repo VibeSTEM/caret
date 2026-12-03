@@ -30,9 +30,21 @@ fn paragraph_with(id: NodeId, text: &str) -> Block {
     Block::Paragraph(paragraph)
 }
 
-fn session_with_body(body: Vec<Block>) -> Session {
+fn block_refs(blocks: &[std::sync::Arc<Block>]) -> Vec<&Block> {
+    blocks.iter().map(std::sync::Arc::as_ref).collect()
+}
+
+fn cloned_blocks(blocks: &[std::sync::Arc<Block>]) -> Vec<Block> {
+    blocks.iter().map(|block| block.as_ref().clone()).collect()
+}
+
+fn session_with_body<I, B>(body: I) -> Session
+where
+    I: IntoIterator<Item = B>,
+    B: Into<std::sync::Arc<Block>>,
+{
     let mut document = Document::blank();
-    document.body = body;
+    document.body = body.into_iter().map(Into::into).collect();
     Session::new(document).unwrap_or_else(|error| panic!("invalid test document: {error}"))
 }
 
@@ -64,9 +76,9 @@ fn body_paragraph_texts(session: &Session) -> Vec<String> {
     texts
 }
 
-fn collect_paragraph_texts(blocks: &[Block], texts: &mut Vec<String>) {
+fn collect_paragraph_texts(blocks: &[std::sync::Arc<Block>], texts: &mut Vec<String>) {
     for block in blocks {
-        match block {
+        match block.as_ref() {
             Block::Paragraph(paragraph) => texts.push(paragraph_text_of(paragraph)),
             Block::Table(_) => {}
             Block::Environment(environment) => {
@@ -103,11 +115,15 @@ fn inline_math(source: &str) -> ParagraphContent {
     })
 }
 
-fn table_cell(blocks: Vec<Block>) -> TableCell {
+fn table_cell<I, B>(blocks: I) -> TableCell
+where
+    I: IntoIterator<Item = B>,
+    B: Into<std::sync::Arc<Block>>,
+{
     TableCell {
         alignment: None,
         id: NodeId::generate(),
-        blocks,
+        blocks: blocks.into_iter().map(Into::into).collect(),
     }
 }
 
@@ -165,7 +181,7 @@ fn cell_position(table: &Table, paragraph: &Paragraph, offset: usize) -> Pos {
             row.cells.iter().any(|cell| {
                 cell.blocks
                     .iter()
-                    .any(|block| matches!(block, Block::Paragraph(p) if p.id == paragraph.id))
+                    .any(|block| matches!(&**block, Block::Paragraph(p) if p.id == paragraph.id))
             })
         })
         .unwrap_or_else(|| panic!("paragraph should be inside a table cell"));
@@ -175,7 +191,7 @@ fn cell_position(table: &Table, paragraph: &Paragraph, offset: usize) -> Pos {
         .find(|cell| {
             cell.blocks
                 .iter()
-                .any(|block| matches!(block, Block::Paragraph(p) if p.id == paragraph.id))
+                .any(|block| matches!(&**block, Block::Paragraph(p) if p.id == paragraph.id))
         })
         .unwrap_or_else(|| panic!("paragraph should be inside a table cell"));
     Pos {
@@ -265,10 +281,10 @@ fn table_blocks_copy_to_tsv_and_paste_with_fresh_ids_and_one_undo() {
         .unwrap_or_else(|error| panic!("table block paste should succeed: {error}"));
     let pasted = target.document().clone();
     assert!(matches!(
-        target.document().body.as_slice(),
+        block_refs(&target.document().body).as_slice(),
         [Block::Paragraph(_), Block::Table(_), Block::Paragraph(_)]
     ));
-    let pasted_table = match &target.document().body[1] {
+    let pasted_table = match &*target.document().body[1] {
         Block::Table(table) => table,
         _ => unreachable!(),
     };
@@ -288,7 +304,7 @@ fn table_blocks_copy_to_tsv_and_paste_with_fresh_ids_and_one_undo() {
     ] {
         assert_ne!(pasted_table.id, id);
         assert!(!caret_doc::clipboard_fragment_contains_id(
-            &target.document().body,
+            &cloned_blocks(&target.document().body),
             &id
         ));
     }
@@ -350,7 +366,7 @@ fn same_cell_range_copies_paragraph_cuts_and_display_formula_then_pastes_in_cell
             .unwrap_or_else(|error| panic!("same-cell text projection should succeed: {error}")),
         "pha\n\u{fffc}\nome"
     );
-    let Block::Table(source_table) = &source.document().body[0] else {
+    let Block::Table(source_table) = &*source.document().body[0] else {
         unreachable!();
     };
     let source_cell = &source_table.rows[0].cells[0];
@@ -372,19 +388,19 @@ fn same_cell_range_copies_paragraph_cuts_and_display_formula_then_pastes_in_cell
     target
         .paste_clipboard_fragment(copy.fragment)
         .unwrap_or_else(|error| panic!("ordinary block fragment should paste in a cell: {error}"));
-    let Block::Table(pasted_table) = &target.document().body[0] else {
+    let Block::Table(pasted_table) = &*target.document().body[0] else {
         unreachable!();
     };
     let pasted_cell = &pasted_table.rows[0].cells[0];
     assert_eq!(pasted_cell.blocks.len(), 3);
     assert!(
-        matches!(&pasted_cell.blocks[0], Block::Paragraph(paragraph) if paragraph_text_of(paragraph) == "Xpha")
+        matches!(&*pasted_cell.blocks[0], Block::Paragraph(paragraph) if paragraph_text_of(paragraph) == "Xpha")
     );
     assert!(
-        matches!(&pasted_cell.blocks[1], Block::Equation(equation) if equation.id != equation_id)
+        matches!(&*pasted_cell.blocks[1], Block::Equation(equation) if equation.id != equation_id)
     );
     assert!(
-        matches!(&pasted_cell.blocks[2], Block::Paragraph(paragraph) if paragraph_text_of(paragraph) == "omeY")
+        matches!(&*pasted_cell.blocks[2], Block::Paragraph(paragraph) if paragraph_text_of(paragraph) == "omeY")
     );
     assert_eq!(source_cell.blocks.len(), 3);
     let pasted = target.document().clone();
@@ -429,10 +445,10 @@ fn inline_fragment_pastes_into_same_cell_and_round_trips_history() {
         .unwrap_or_else(|error| panic!("inline fragment should paste in its cell: {error}"));
 
     let pasted = session.document().clone();
-    let Block::Table(table) = &pasted.body[0] else {
+    let Block::Table(table) = &*pasted.body[0] else {
         unreachable!();
     };
-    let Block::Paragraph(paragraph) = &table.rows[0].cells[0].blocks[0] else {
+    let Block::Paragraph(paragraph) = &*table.rows[0].cells[0].blocks[0] else {
         unreachable!();
     };
     assert_eq!(paragraph_text_of(paragraph), "aba");
@@ -503,13 +519,13 @@ fn copying_only_a_cell_paragraph_break_pastes_one_shared_boundary()
                 select(&mut session, destination.clone(), destination);
                 let before = session.document().clone();
                 session.paste_clipboard_fragment(fragment.clone())?;
-                let Block::Table(table) = &session.document().body[0] else {
+                let Block::Table(table) = &*session.document().body[0] else {
                     return Err(EditError::InvalidPosition.into());
                 };
                 let text = table.rows[0].cells[0]
                     .blocks
                     .iter()
-                    .map(|block| match block {
+                    .map(|block| match &**block {
                         Block::Paragraph(paragraph) => Ok(paragraph_text_of(paragraph)),
                         _ => Err(EditError::InvalidPosition),
                     })
@@ -558,19 +574,19 @@ fn cross_table_structure_range_copies_and_pastes_tables_in_document_order() {
         .paste_clipboard_fragment(copy.fragment)
         .unwrap_or_else(|error| panic!("cross-table blocks should paste: {error}"));
     assert!(matches!(
-        target.document().body.as_slice(),
+        block_refs(&target.document().body).as_slice(),
         [Block::Table(_), Block::Paragraph(_), Block::Table(_)]
     ));
-    let Block::Table(first_pasted) = &target.document().body[0] else {
+    let Block::Table(first_pasted) = &*target.document().body[0] else {
         unreachable!();
     };
-    let Block::Table(second_pasted) = &target.document().body[2] else {
+    let Block::Table(second_pasted) = &*target.document().body[2] else {
         unreachable!();
     };
     assert_ne!(first_pasted.id, first_id);
     assert_ne!(second_pasted.id, second_id);
     assert_eq!(body_paragraph_texts(&target), vec!["middle".to_owned()]);
-    let table_text = |table: &Table| match &table.rows[0].cells[0].blocks[0] {
+    let table_text = |table: &Table| match &*table.rows[0].cells[0].blocks[0] {
         Block::Paragraph(paragraph) => paragraph_text_of(paragraph),
         _ => panic!("copied cell should preserve its paragraph block"),
     };
@@ -673,7 +689,7 @@ fn copy_blocks_preserve_text_format_math_and_environment_content() {
         definition_id: None,
         props: Default::default(),
         title: None,
-        children: vec![paragraph_with(NodeId::generate(), "env child")],
+        children: vec![paragraph_with(NodeId::generate(), "env child").into()],
         alignment: None,
     });
     let first = NodeId::generate();
@@ -682,7 +698,7 @@ fn copy_blocks_preserve_text_format_math_and_environment_content() {
     };
     let second = math_paragraph_inner.id.clone();
     let env_child_id = match &environment {
-        Block::Environment(environment) => match &environment.children[0] {
+        Block::Environment(environment) => match &*environment.children[0] {
             Block::Paragraph(paragraph) => paragraph.id.clone(),
             _ => unreachable!(),
         },
@@ -751,7 +767,7 @@ fn copy_whole_environment_keeps_environment_block() {
         definition_id: None,
         props: Default::default(),
         title: Some(Paragraph::empty(NodeId::generate())),
-        children: vec![paragraph_with(NodeId::generate(), "body")],
+        children: vec![paragraph_with(NodeId::generate(), "body").into()],
         alignment: None,
     });
     let mut session = session_with_body(vec![
@@ -825,7 +841,7 @@ fn paste_inline_fragment_merges_text_flows_and_undoes_as_one_generation() {
     assert_eq!(body_paragraph_texts(&session), vec!["abcdabef".to_owned()]);
     assert_eq!(session.document_generation(), baseline_generation + 1);
     assert_ne!(session.history_state_id(), baseline_history);
-    let Block::Paragraph(paragraph) = &session.document.body[0] else {
+    let Block::Paragraph(paragraph) = &*session.document.body[0] else {
         unreachable!();
     };
     assert_eq!(paragraph.inlines.len(), 1, "adjacent TextFlow should merge");
@@ -870,7 +886,7 @@ fn paste_blocks_replaces_selection_and_merges_clipped_boundaries() {
     assert_eq!(texts, vec!["AAne".to_owned(), "twB".to_owned()]);
     assert!(target_session.selection().anchor == target_session.selection().focus);
     assert!(matches!(
-        &target_session.document.body[0],
+        &*target_session.document.body[0],
         Block::Paragraph(paragraph) if paragraph.id == target
     ));
 }
@@ -904,7 +920,7 @@ fn paste_blocks_at_paragraph_boundaries_inserts_without_overlap() {
         vec!["one".to_owned(), "two".to_owned(), "tail".to_owned()]
     );
     assert!(matches!(
-        session.document().body.last(),
+        session.document().body.last().map(AsRef::as_ref),
         Some(Block::Paragraph(paragraph)) if paragraph.id == target
     ));
 
@@ -920,7 +936,7 @@ fn paste_blocks_at_paragraph_boundaries_inserts_without_overlap() {
         vec!["head".to_owned(), "one".to_owned(), "two".to_owned()]
     );
     assert!(matches!(
-        session.document().body.first(),
+        session.document().body.first().map(AsRef::as_ref),
         Some(Block::Paragraph(paragraph)) if paragraph.id == target
     ));
 }
@@ -938,7 +954,7 @@ fn paste_whole_environment_block_replaces_caret_paragraph_content() {
             title.inlines.push(text_flow("Title"));
             title
         }),
-        children: vec![paragraph_with(NodeId::generate(), "body")],
+        children: vec![paragraph_with(NodeId::generate(), "body").into()],
         alignment: None,
     });
     let mut source = session_with_body(vec![
@@ -968,7 +984,7 @@ fn paste_whole_environment_block_replaces_caret_paragraph_content() {
             .document()
             .body
             .iter()
-            .any(|block| matches!(block, Block::Environment(environment) if environment.kind == BlockEnvironmentKind::Section)),
+            .any(|block| matches!(&**block, Block::Environment(environment) if environment.kind == BlockEnvironmentKind::Section)),
         "pasted environment should be preserved as a block"
     );
     assert!(target_session.selection().anchor == target_session.selection().focus);
@@ -1015,7 +1031,7 @@ fn paste_into_title_is_rejected_without_state_change() {
         definition_id: None,
         props: Default::default(),
         title: Some(Paragraph::empty(title_id.clone())),
-        children: vec![paragraph_with(NodeId::generate(), "body")],
+        children: vec![paragraph_with(NodeId::generate(), "body").into()],
         alignment: None,
     });
     let mut session = session_with_body(vec![environment]);
@@ -1067,9 +1083,9 @@ fn external_whole_display_math_pastes_equation_and_align_as_single_transaction()
             .document()
             .body
             .iter()
-            .find(|block| matches!(block, Block::Equation(_) | Block::Align(_)))
+            .find(|block| matches!(block.as_ref(), Block::Equation(_) | Block::Align(_)))
             .unwrap_or_else(|| panic!("display formula block should be inserted for {source}"));
-        match (block, align_expected) {
+        match (block.as_ref(), align_expected) {
             (Block::Equation(equation), false) => {
                 assert_eq!(
                     caret_math::serialize_tree(&equation.math_tree),
@@ -1123,7 +1139,7 @@ fn external_inline_and_mixed_math_create_inline_math_at_selection() {
     session
         .paste_external_clipboard_text("a \\(x\\) b")
         .unwrap_or_else(|error| panic!("mixed paste should succeed: {error}"));
-    let Block::Paragraph(paragraph) = &session.document.body[0] else {
+    let Block::Paragraph(paragraph) = &*session.document.body[0] else {
         unreachable!();
     };
     assert!(
@@ -1150,7 +1166,7 @@ fn external_dollar_formula_only_recognized_as_whole_text() {
     session
         .paste_external_clipboard_text("$x$")
         .unwrap_or_else(|error| panic!("whole inline should succeed: {error}"));
-    let Block::Paragraph(paragraph) = &session.document.body[0] else {
+    let Block::Paragraph(paragraph) = &*session.document.body[0] else {
         unreachable!();
     };
     assert!(matches!(
@@ -1170,7 +1186,7 @@ fn external_paste_without_target_falls_back_to_plain_text() {
         definition_id: None,
         props: Default::default(),
         title: Some(Paragraph::empty(title_id.clone())),
-        children: vec![paragraph_with(NodeId::generate(), "body")],
+        children: vec![paragraph_with(NodeId::generate(), "body").into()],
         alignment: None,
     });
     let mut session = session_with_body(vec![environment]);
@@ -1186,7 +1202,7 @@ fn external_paste_without_target_falls_back_to_plain_text() {
         .unwrap_or_else(|error| panic!("title fallback should succeed: {error}"));
     assert!(body_paragraph_texts(&session)[0].contains(r"\[x^2\]"));
     assert!(!matches!(
-        session.document().body.first(),
+        session.document().body.first().map(AsRef::as_ref),
         Some(Block::Equation(_))
     ));
 }
@@ -1246,7 +1262,7 @@ fn command_paste_paths_share_the_single_transaction_behaviour() {
         .unwrap_or_else(|error| panic!("command external paste should succeed: {error}"));
     assert!(effect.document_changed && effect.selection_changed);
     assert_eq!(session.document_generation(), 1);
-    let Block::Paragraph(paragraph) = &session.document.body[0] else {
+    let Block::Paragraph(paragraph) = &*session.document.body[0] else {
         unreachable!();
     };
     assert!(
@@ -1266,7 +1282,7 @@ fn paste_blocks_undoes_and_redoes_the_full_body_snapshot() {
         definition_id: None,
         props: Default::default(),
         title: None,
-        children: vec![paragraph_with(NodeId::generate(), "env body")],
+        children: vec![paragraph_with(NodeId::generate(), "env body").into()],
         alignment: None,
     });
     let mut source = session_with_body(vec![
@@ -1334,20 +1350,20 @@ fn local_block_paste_keeps_history_with_a_large_unrelated_body_block() {
     let pasted = session.document().clone();
     assert_ne!(pasted, before_paste);
     assert_eq!(
-        paragraph_text_of(match &pasted.body[0] {
+        paragraph_text_of(match &*pasted.body[0] {
             Block::Paragraph(paragraph) => paragraph,
             _ => panic!("local paragraph should remain first"),
         }),
         "!left inserted"
     );
     assert_eq!(
-        paragraph_text_of(match &pasted.body[1] {
+        paragraph_text_of(match &*pasted.body[1] {
             Block::Paragraph(paragraph) => paragraph,
             _ => panic!("pasted tail should remain a paragraph"),
         }),
         "tailright"
     );
-    let Block::Paragraph(unrelated_paragraph) = &pasted.body[2] else {
+    let Block::Paragraph(unrelated_paragraph) = &*pasted.body[2] else {
         panic!("unrelated large paragraph should remain after local paste");
     };
     let ParagraphContent::Text(unrelated_flow) = &unrelated_paragraph.inlines[0] else {
@@ -1366,7 +1382,7 @@ fn local_block_paste_keeps_history_with_a_large_unrelated_body_block() {
         .run(Command::Undo)
         .unwrap_or_else(|error| panic!("undo prior edit should remain available: {error}"));
     assert_eq!(
-        paragraph_text_of(match &session.document().body[0] {
+        paragraph_text_of(match &*session.document().body[0] {
             Block::Paragraph(paragraph) => paragraph,
             _ => panic!("local paragraph should remain first"),
         }),
@@ -1400,7 +1416,7 @@ fn aligned_block_paste_undo_redo_uses_its_absolute_sibling_index() {
             definition_id: None,
             props: Default::default(),
             title: None,
-            children: vec![Block::Paragraph(aligned_paragraph)],
+            children: vec![Block::Paragraph(aligned_paragraph).into()],
             alignment: Some(BlockAlignment::Center),
         }),
         paragraph_with(NodeId::generate(), "following"),
@@ -1467,7 +1483,7 @@ fn paste_blocks_over_document_structure_selection_replaces_covered_blocks() {
         definition_id: None,
         props: Default::default(),
         title: None,
-        children: vec![paragraph_with(NodeId::generate(), "covered")],
+        children: vec![paragraph_with(NodeId::generate(), "covered").into()],
         alignment: None,
     });
     let mut target = session_with_body(vec![
@@ -1498,7 +1514,7 @@ fn paste_blocks_over_document_structure_selection_replaces_covered_blocks() {
             .document()
             .body
             .iter()
-            .any(|block| matches!(block, Block::Environment(_))),
+            .any(|block| matches!(&**block, Block::Environment(_))),
         "covered environment should be replaced by the fragment"
     );
     let texts = body_paragraph_texts(&target);
@@ -1564,7 +1580,7 @@ fn paste_blocks_inside_environment_stays_in_environment_children() {
         definition_id: None,
         props: Default::default(),
         title: None,
-        children: vec![paragraph_with(child_id.clone(), "hello world")],
+        children: vec![paragraph_with(child_id.clone(), "hello world").into()],
         alignment: None,
     });
     let mut target = session_with_body(vec![
@@ -1579,14 +1595,14 @@ fn paste_blocks_inside_environment_stays_in_environment_children() {
         .document()
         .validate()
         .unwrap_or_else(|error| panic!("pasted document must validate: {error}"));
-    let Block::Environment(environment) = &target.document().body[0] else {
+    let Block::Environment(environment) = &*target.document().body[0] else {
         panic!("paste target environment should survive");
     };
     assert_eq!(environment.id, environment_id);
     let child_texts = environment
         .children
         .iter()
-        .map(|block| match block {
+        .map(|block| match &**block {
             Block::Paragraph(paragraph) => paragraph_text_of(paragraph),
             _ => panic!("pasted content should stay inside environment children"),
         })
@@ -1690,7 +1706,7 @@ fn caret_paragraph_text(session: &Session) -> (String, usize) {
         .document
         .body
         .iter()
-        .find_map(|block| match block {
+        .find_map(|block| match &**block {
             Block::Paragraph(paragraph) if paragraph.id == focus.paragraph_id => Some(paragraph),
             Block::Paragraph(_) => None,
             Block::Environment(environment) => {
@@ -1706,9 +1722,9 @@ fn caret_paragraph_text(session: &Session) -> (String, usize) {
     (paragraph_text_of(paragraph), focus.offset)
 }
 
-fn find_paragraph<'a>(blocks: &'a [Block], id: &NodeId) -> Option<&'a Paragraph> {
+fn find_paragraph<'a>(blocks: &'a [std::sync::Arc<Block>], id: &NodeId) -> Option<&'a Paragraph> {
     for block in blocks {
-        match block {
+        match block.as_ref() {
             Block::Paragraph(paragraph) if &paragraph.id == id => return Some(paragraph),
             Block::Paragraph(_) => {}
             Block::Table(_) => {}
@@ -1742,10 +1758,10 @@ fn block_paste_into_body_without_paragraphs_adds_a_caret_home() {
         })
         .unwrap_or_else(|error| panic!("equation fragment paste should succeed: {error}"));
     assert!(matches!(
-        session.document.body.first(),
+        session.document.body.first().map(AsRef::as_ref),
         Some(Block::Equation(_))
     ));
-    let Block::Paragraph(paragraph) = session
+    let Block::Paragraph(paragraph) = &**session
         .document
         .body
         .last()
@@ -1808,7 +1824,7 @@ fn external_mixed_text_with_newlines_falls_back_to_plain_paste() {
         .unwrap_or_else(|error| panic!("mixed text with newlines should fall back: {error}"));
     assert_eq!(body_paragraph_texts(&session), vec!["line1", "\\(x\\)"]);
     for block in &session.document.body {
-        let Block::Paragraph(paragraph) = block else {
+        let Block::Paragraph(paragraph) = &**block else {
             continue;
         };
         for content in &paragraph.inlines {
@@ -1865,7 +1881,8 @@ fn block_paste_without_paragraphs_redo_restores_the_same_structure() {
     assert!(effect.document_changed && effect.selection_changed);
     assert_eq!(session.document_generation(), generation + 1);
     assert!(session.can_undo());
-    let [Block::Equation(_), Block::Paragraph(fallback)] = session.document().body.as_slice()
+    let [Block::Equation(_), Block::Paragraph(fallback)] =
+        block_refs(&session.document().body).as_slice()
     else {
         panic!("equation-only paste should add one empty caret paragraph");
     };
@@ -1925,7 +1942,7 @@ fn external_whole_display_equation_splits_non_empty_paragraph_and_supports_undo(
         .unwrap_or_else(|error| panic!("display math paste should split paragraph: {error}"));
     assert_eq!(body_paragraph_texts(&session), vec!["ab", "cd"]);
     assert!(matches!(
-        session.document.body.get(1),
+        session.document.body.get(1).map(AsRef::as_ref),
         Some(Block::Equation(_))
     ));
     assert_eq!(caret_paragraph_text(&session), ("cd".to_owned(), 0));
@@ -2042,7 +2059,7 @@ fn external_math_paste_falls_back_to_plain_text_when_inline_target_is_unavailabl
         .paste_external_clipboard_text(r"$a+b$")
         .unwrap_or_else(|error| panic!("inline math paste should replace selection: {error}"));
     assert!(matches!(
-        session.document.body.first(),
+        session.document.body.first().map(AsRef::as_ref),
         Some(Block::Paragraph(p)) if p.inlines.iter().any(|node| matches!(node, ParagraphContent::Math(_)))
     ));
 
@@ -2064,7 +2081,7 @@ fn external_math_paste_falls_back_to_plain_text_when_inline_target_is_unavailabl
         vec![r"x$\begin{align}a&=1\end{align}$y"]
     );
     assert!(matches!(
-        align_fallback.document.body.first(),
+        align_fallback.document.body.first().map(AsRef::as_ref),
         Some(Block::Paragraph(p)) if p.inlines.iter().all(|node| matches!(node, ParagraphContent::Text(_)))
     ));
     let range_para_id = NodeId::generate();
@@ -2101,7 +2118,7 @@ fn external_math_paste_falls_back_to_plain_text_when_inline_target_is_unavailabl
         });
     assert_eq!(body_paragraph_texts(&two), vec!["le$x+1$ght"]);
     assert!(matches!(
-        two.document.body.first(),
+        two.document.body.first().map(AsRef::as_ref),
         Some(Block::Paragraph(p)) if p.inlines.iter().all(|node| matches!(node, ParagraphContent::Text(_)))
     ));
     two.document
@@ -2123,7 +2140,10 @@ fn block_paste_rebuilds_enclosing_environment_prefixes_and_suffixes_with_single_
         definition_id: None,
         props: Default::default(),
         title: None,
-        children: vec![Block::Paragraph(inner_start), Block::Paragraph(inner_end)],
+        children: vec![
+            Block::Paragraph(inner_start).into(),
+            Block::Paragraph(inner_end).into(),
+        ],
         alignment: None,
     });
     let mut outer_before = Paragraph::empty(NodeId::generate());
@@ -2172,8 +2192,8 @@ fn block_paste_across_nested_containers_preserves_siblings_and_history_state() {
         props: Default::default(),
         title: None,
         children: vec![
-            paragraph_with(first_prefix_id.clone(), "inner-before"),
-            paragraph_with(first_start_id.clone(), "start rest"),
+            paragraph_with(first_prefix_id.clone(), "inner-before").into(),
+            paragraph_with(first_start_id.clone(), "start rest").into(),
         ],
         alignment: None,
     });
@@ -2187,8 +2207,8 @@ fn block_paste_across_nested_containers_preserves_siblings_and_history_state() {
         props: Default::default(),
         title: None,
         children: vec![
-            paragraph_with(second_end_id.clone(), "end text"),
-            paragraph_with(second_suffix_id.clone(), "inner-after"),
+            paragraph_with(second_end_id.clone(), "end text").into(),
+            paragraph_with(second_suffix_id.clone(), "inner-after").into(),
         ],
         alignment: None,
     });
@@ -2243,7 +2263,7 @@ fn block_paste_across_nested_containers_preserves_siblings_and_history_state() {
         !pasted
             .body
             .iter()
-            .any(|block| matches!(block, Block::Equation(_))),
+            .any(|block| matches!(&**block, Block::Equation(_))),
         "the display formula between nested endpoint containers is covered by the paste"
     );
     let pasted_selection = session.selection().clone();

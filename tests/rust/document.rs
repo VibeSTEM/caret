@@ -673,17 +673,20 @@ fn opaque_math_carriers_reject_known_ids_duplicated_across_document() {
     let mut document = Document::blank();
     document
         .body
-        .push(Block::Opaque(OpaqueNode { raw: json!(42) }));
+        .push(Block::Opaque(OpaqueNode { raw: json!(42) }).into());
     assert!(document.validate().is_ok());
 
     let mut future_schema_opaque = Document::blank();
-    future_schema_opaque.body.push(Block::Opaque(OpaqueNode {
-        raw: json!({
-            "type": "equation",
-            "id": "page-1",
-            "mathTree": {"schemaVersion": 999, "root": {"id": "page-1", "content": []}}
-        }),
-    }));
+    future_schema_opaque.body.push(
+        Block::Opaque(OpaqueNode {
+            raw: json!({
+                "type": "equation",
+                "id": "page-1",
+                "mathTree": {"schemaVersion": 999, "root": {"id": "page-1", "content": []}}
+            }),
+        })
+        .into(),
+    );
     assert!(future_schema_opaque.validate().is_ok());
 
     let mut misplaced_known_carrier = Document::blank();
@@ -697,7 +700,7 @@ fn opaque_math_carriers_reject_known_ids_duplicated_across_document() {
     }));
     misplaced_known_carrier
         .body
-        .push(Block::Paragraph(paragraph));
+        .push(Block::Paragraph(paragraph).into());
     assert!(misplaced_known_carrier.validate().is_ok());
 }
 
@@ -947,7 +950,7 @@ fn table_document_round_trips_through_cdoc_storage() {
     }))
     .unwrap_or_else(|error| panic!("table fixture must parse: {error}"));
     let mut document = Document::blank();
-    document.body.push(table);
+    document.body.push(table.into());
     let file = must(CdocFile::new(document));
     let bytes = must(file.to_bytes());
     let reopened = must(open(&bytes));
@@ -955,7 +958,8 @@ fn table_document_round_trips_through_cdoc_storage() {
         panic!("table document with declared capability must reopen editable");
     };
     assert_eq!(reopened.document(), file.document());
-    let Some(caret_doc::Block::Table(table)) = reopened.document().body.last() else {
+    let Some(caret_doc::Block::Table(table)) = reopened.document().body.last().map(AsRef::as_ref)
+    else {
         panic!("table block must survive the round trip");
     };
     assert_eq!(table.rows[0].cells.len(), 2);

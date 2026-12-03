@@ -65,8 +65,8 @@ fn formatting_commands_reshape_the_selection_and_reuse_other_paragraphs()
             affinity: caret_engine::Affinity::Downstream,
         };
         document.body = vec![
-            Block::Paragraph(selected),
-            Block::Paragraph(paragraph_with_text("An independent paragraph")),
+            Block::Paragraph(selected).into(),
+            Block::Paragraph(paragraph_with_text("An independent paragraph")).into(),
         ];
         let original = document.clone();
         let mut runtime = DocumentViewRuntime::new(document)?;
@@ -150,15 +150,18 @@ fn block_environment_highlight_geometry_tracks_the_active_block_environment()
 -> Result<(), Box<dyn std::error::Error>> {
     let mut document = Document::blank();
     let environment_id = NodeId::generate();
-    document.body = vec![Block::Environment(BlockEnvironment {
-        id: environment_id.clone(),
-        kind: BlockEnvironmentKind::Section,
-        definition_id: None,
-        props: BTreeMap::new(),
-        title: Some(Paragraph::empty(NodeId::generate())),
-        children: vec![Block::Paragraph(Paragraph::empty(NodeId::generate()))],
-        alignment: None,
-    })];
+    document.body = vec![
+        Block::Environment(BlockEnvironment {
+            id: environment_id.clone(),
+            kind: BlockEnvironmentKind::Section,
+            definition_id: None,
+            props: BTreeMap::new(),
+            title: Some(Paragraph::empty(NodeId::generate())),
+            children: vec![Block::Paragraph(Paragraph::empty(NodeId::generate())).into()],
+            alignment: None,
+        })
+        .into(),
+    ];
     let mut runtime = DocumentViewRuntime::new(document)?;
 
     let snapshot: Value = serde_json::from_str(&runtime.layout_snapshot_json()?)?;
@@ -190,7 +193,10 @@ fn explicit_paragraph_alignment_uses_block_highlight_and_clears_when_focus_leave
     let other = paragraph_with_text("ordinary paragraph");
     let other_id = other.id.clone();
     let mut document = Document::blank();
-    document.body = vec![Block::Paragraph(aligned), Block::Paragraph(other)];
+    document.body = vec![
+        Block::Paragraph(aligned).into(),
+        Block::Paragraph(other).into(),
+    ];
     let mut runtime = DocumentViewRuntime::new(document)?;
 
     let focus = caret_engine::Pos {
@@ -274,7 +280,8 @@ fn empty_inline_and_pending_format_carets_publish_visible_highlight_slots()
     );
 
     let mut formatted_document = Document::blank();
-    let Block::Paragraph(paragraph) = &mut formatted_document.body[0] else {
+    let Block::Paragraph(paragraph) = std::sync::Arc::make_mut(&mut formatted_document.body[0])
+    else {
         return Err(std::io::Error::other("blank document has no paragraph").into());
     };
     paragraph.inlines = vec![ParagraphContent::Environment(InlineEnvironment {
@@ -321,7 +328,7 @@ fn empty_inline_and_pending_format_carets_publish_visible_highlight_slots()
     );
 
     let mut document = Document::blank();
-    let Block::Paragraph(paragraph) = &mut document.body[0] else {
+    let Block::Paragraph(paragraph) = std::sync::Arc::make_mut(&mut document.body[0]) else {
         return Err(std::io::Error::other("blank document has no paragraph").into());
     };
     paragraph.inlines = vec![ParagraphContent::Environment(InlineEnvironment {
@@ -372,10 +379,13 @@ fn clicking_math_text_installs_tree_focus_and_publishes_its_caret()
         },
     };
     let mut document = Document::blank();
-    document.body.push(Block::Equation(caret_doc::Equation {
-        id: caret_doc::NodeId::generate(),
-        math_tree,
-    }));
+    document.body.push(
+        Block::Equation(caret_doc::Equation {
+            id: caret_doc::NodeId::generate(),
+            math_tree,
+        })
+        .into(),
+    );
     let mut runtime = DocumentViewRuntime::new(document)?;
     runtime.layout_snapshot_json()?;
 
@@ -585,15 +595,18 @@ fn equation_and_align_text_focus_publish_full_width_block_highlights()
             .map(|_| Block::Paragraph(Paragraph::empty(NodeId::generate())))
             .collect::<Vec<_>>();
         section_children.push(block);
-        document.body.push(Block::Environment(BlockEnvironment {
-            id: section_id.clone(),
-            kind: BlockEnvironmentKind::Section,
-            definition_id: None,
-            props: BTreeMap::new(),
-            title: Some(Paragraph::empty(NodeId::generate())),
-            children: section_children,
-            alignment: None,
-        }));
+        document.body.push(
+            Block::Environment(BlockEnvironment {
+                id: section_id.clone(),
+                kind: BlockEnvironmentKind::Section,
+                definition_id: None,
+                props: BTreeMap::new(),
+                title: Some(Paragraph::empty(NodeId::generate())),
+                children: section_children.into_iter().map(Into::into).collect(),
+                alignment: None,
+            })
+            .into(),
+        );
         let mut runtime = DocumentViewRuntime::new(document)?;
         runtime.layout_snapshot_json()?;
         let unfocused: Value = serde_json::from_str(&runtime.interaction_state_json()?)?;
@@ -683,22 +696,25 @@ fn equation_and_align_text_focus_publish_full_width_block_highlights()
 fn overwide_block_math_text_highlight_is_clipped_to_the_page()
 -> Result<(), Box<dyn std::error::Error>> {
     let mut document = Document::blank();
-    document.body.push(Block::Equation(Equation {
-        id: NodeId::generate(),
-        math_tree: MathTree {
-            schema_version: caret_doc::MATH_TREE_SCHEMA_VERSION,
-            root: MathFlow {
-                id: NodeId::generate(),
-                content: vec![MathContent::Text(TextFlow {
-                    runs: vec![Run {
-                        text: "x".repeat(300),
-                        language: None,
-                        props: BTreeMap::new(),
-                    }],
-                })],
+    document.body.push(
+        Block::Equation(Equation {
+            id: NodeId::generate(),
+            math_tree: MathTree {
+                schema_version: caret_doc::MATH_TREE_SCHEMA_VERSION,
+                root: MathFlow {
+                    id: NodeId::generate(),
+                    content: vec![MathContent::Text(TextFlow {
+                        runs: vec![Run {
+                            text: "x".repeat(300),
+                            language: None,
+                            props: BTreeMap::new(),
+                        }],
+                    })],
+                },
             },
-        },
-    }));
+        })
+        .into(),
+    );
     let mut runtime = DocumentViewRuntime::new(document)?;
     runtime.layout_snapshot_json()?;
     let (page_width, page_height, page_index, x_pt, y_pt) = {
@@ -803,13 +819,16 @@ fn empty_align_cell_focus_publishes_the_shared_parent_block_highlight()
         },
     };
     let mut document = Document::blank();
-    document.body.push(Block::Align(caret_doc::Align {
-        id: align_id.clone(),
-        rows: vec![caret_doc::MathAlignRow {
-            id: NodeId::generate(),
-            cells: vec![tree],
-        }],
-    }));
+    document.body.push(
+        Block::Align(caret_doc::Align {
+            id: align_id.clone(),
+            rows: vec![caret_doc::MathAlignRow {
+                id: NodeId::generate(),
+                cells: vec![tree],
+            }],
+        })
+        .into(),
+    );
     let mut runtime = DocumentViewRuntime::new(document)?;
     runtime.layout_snapshot_json()?;
     let (x_pt, y_pt) = {
@@ -875,7 +894,7 @@ fn vertical_math_navigation_moves_between_align_rows_and_edits_the_new_cell()
         ],
     };
     let mut document = Document::blank();
-    document.body.push(Block::Align(align));
+    document.body.push(Block::Align(align).into());
     let mut runtime = DocumentViewRuntime::new(document)?;
     runtime.layout_snapshot_json()?;
 
@@ -942,11 +961,12 @@ fn empty_equation_host_keeps_hit_caret_edit_and_history_without_placeholder_box(
     };
     let mut document = Document::blank();
     document.body = vec![
-        Block::Paragraph(Paragraph::empty(NodeId::generate())),
+        Block::Paragraph(Paragraph::empty(NodeId::generate())).into(),
         Block::Equation(caret_doc::Equation {
             id: equation_id.clone(),
             math_tree,
-        }),
+        })
+        .into(),
     ];
     let mut runtime = DocumentViewRuntime::new(document)?;
     runtime.layout_snapshot_json()?;
@@ -1002,18 +1022,18 @@ fn empty_equation_host_keeps_hit_caret_edit_and_history_without_placeholder_box(
         .insert_text_json("x".to_owned())
         .map_err(|e| format!("type: {e}"))?;
     assert!(matches!(
-        &runtime.document().body[1],
+        &*runtime.document().body[1],
         Block::Equation(equation) if !equation.math_tree.root.content.is_empty()
     ));
     runtime.undo_json()?;
     assert!(matches!(
-        &runtime.document().body[1],
+        &*runtime.document().body[1],
         Block::Equation(equation) if equation.math_tree.root.content.is_empty()
     ));
     assert!(runtime.session.math_tree_input_context().is_some());
     runtime.redo_json()?;
     assert!(matches!(
-        &runtime.document().body[1],
+        &*runtime.document().body[1],
         Block::Equation(equation) if !equation.math_tree.root.content.is_empty()
     ));
     Ok(())
@@ -1050,10 +1070,13 @@ fn clicking_empty_math_operand_installs_tree_focus_and_accepts_text()
         },
     };
     let mut document = Document::blank();
-    document.body.push(Block::Equation(caret_doc::Equation {
-        id: NodeId::generate(),
-        math_tree,
-    }));
+    document.body.push(
+        Block::Equation(caret_doc::Equation {
+            id: NodeId::generate(),
+            math_tree,
+        })
+        .into(),
+    );
     let mut runtime = DocumentViewRuntime::new(document)?;
     runtime.layout_snapshot_json()?;
 
@@ -1170,22 +1193,25 @@ fn math_split_inline_publishes_visible_structure_geometry_and_restores_it_in_his
 -> Result<(), Box<dyn std::error::Error>> {
     let equation_id = NodeId::generate();
     let mut document = caret_doc::Document::blank();
-    document.body.push(caret_doc::Block::Equation(Equation {
-        id: equation_id.clone(),
-        math_tree: MathTree {
-            schema_version: caret_doc::MATH_TREE_SCHEMA_VERSION,
-            root: MathFlow {
-                id: NodeId::generate(),
-                content: vec![MathContent::Text(TextFlow {
-                    runs: vec![Run {
-                        text: "ab".to_owned(),
-                        language: None,
-                        props: BTreeMap::new(),
-                    }],
-                })],
+    document.body.push(
+        caret_doc::Block::Equation(Equation {
+            id: equation_id.clone(),
+            math_tree: MathTree {
+                schema_version: caret_doc::MATH_TREE_SCHEMA_VERSION,
+                root: MathFlow {
+                    id: NodeId::generate(),
+                    content: vec![MathContent::Text(TextFlow {
+                        runs: vec![Run {
+                            text: "ab".to_owned(),
+                            language: None,
+                            props: BTreeMap::new(),
+                        }],
+                    })],
+                },
             },
-        },
-    }));
+        })
+        .into(),
+    );
     let mut runtime = DocumentViewRuntime::new(document)?;
     runtime.layout_snapshot_json()?;
 
@@ -1272,31 +1298,34 @@ fn leaving_math_text_inside_environment_publishes_tree_caret_geometry()
     };
     let mut document = Document::blank();
     let equation_id = NodeId::generate();
-    document.body.push(Block::Equation(caret_doc::Equation {
-        id: equation_id,
-        math_tree: caret_doc::MathTree {
-            schema_version: caret_doc::MATH_TREE_SCHEMA_VERSION,
-            root: caret_doc::MathFlow {
-                id: NodeId::generate(),
-                content: vec![caret_doc::MathContent::Environment(InlineEnvironment {
+    document.body.push(
+        Block::Equation(caret_doc::Equation {
+            id: equation_id,
+            math_tree: caret_doc::MathTree {
+                schema_version: caret_doc::MATH_TREE_SCHEMA_VERSION,
+                root: caret_doc::MathFlow {
                     id: NodeId::generate(),
-                    kind: InlineEnvironmentKind::Bold,
-                    definition_id: None,
-                    props: BTreeMap::new(),
-                    children: vec![
-                        caret_doc::MathContent::Text(text_flow),
-                        caret_doc::MathContent::Math(caret_doc::MathNode {
-                            id: NodeId::generate(),
-                            kind: caret_doc::MathNodeKind::Symbol,
-                            text: Some("x".to_owned()),
-                            attributes: BTreeMap::new(),
-                            children: Vec::new(),
-                        }),
-                    ],
-                })],
+                    content: vec![caret_doc::MathContent::Environment(InlineEnvironment {
+                        id: NodeId::generate(),
+                        kind: InlineEnvironmentKind::Bold,
+                        definition_id: None,
+                        props: BTreeMap::new(),
+                        children: vec![
+                            caret_doc::MathContent::Text(text_flow),
+                            caret_doc::MathContent::Math(caret_doc::MathNode {
+                                id: NodeId::generate(),
+                                kind: caret_doc::MathNodeKind::Symbol,
+                                text: Some("x".to_owned()),
+                                attributes: BTreeMap::new(),
+                                children: Vec::new(),
+                            }),
+                        ],
+                    })],
+                },
             },
-        },
-    }));
+        })
+        .into(),
+    );
     let mut runtime = DocumentViewRuntime::new(document)?;
     runtime.layout_snapshot_json()?;
 
@@ -1403,10 +1432,13 @@ fn inserting_mandatory_break_into_math_text_commits_and_publishes_both_lines()
     };
     let mut document = Document::blank();
     let equation_id = NodeId::generate();
-    document.body.push(Block::Equation(caret_doc::Equation {
-        id: equation_id.clone(),
-        math_tree,
-    }));
+    document.body.push(
+        Block::Equation(caret_doc::Equation {
+            id: equation_id.clone(),
+            math_tree,
+        })
+        .into(),
+    );
     let mut runtime = DocumentViewRuntime::new(document)?;
     runtime.layout_snapshot_json()?;
 
@@ -1496,7 +1528,7 @@ fn inserting_mandatory_break_into_math_text_commits_and_publishes_both_lines()
 fn inline_environment_highlight_uses_layout_geometry_and_replaces_block_highlight()
 -> Result<(), Box<dyn std::error::Error>> {
     let mut document = Document::blank();
-    let Block::Paragraph(paragraph) = &mut document.body[0] else {
+    let Block::Paragraph(paragraph) = std::sync::Arc::make_mut(&mut document.body[0]) else {
         return Err("blank document should start with a paragraph".into());
     };
     let prefix = "outside ";
@@ -1638,7 +1670,7 @@ fn inline_environment_highlight_uses_layout_geometry_and_replaces_block_highligh
 fn run_property_environment_highlight_uses_its_inline_range()
 -> Result<(), Box<dyn std::error::Error>> {
     let mut document = Document::blank();
-    let Block::Paragraph(paragraph) = &mut document.body[0] else {
+    let Block::Paragraph(paragraph) = std::sync::Arc::make_mut(&mut document.body[0]) else {
         return Err("blank document should start with a paragraph".into());
     };
     let paragraph_id = paragraph.id.clone();
@@ -1696,15 +1728,18 @@ fn empty_inline_environment_does_not_hide_visible_block_highlight()
         props: BTreeMap::new(),
         children: Vec::new(),
     })];
-    document.body = vec![Block::Environment(BlockEnvironment {
-        id: section_id,
-        kind: BlockEnvironmentKind::Section,
-        definition_id: None,
-        props: BTreeMap::new(),
-        title: Some(Paragraph::empty(NodeId::generate())),
-        children: vec![Block::Paragraph(paragraph)],
-        alignment: None,
-    })];
+    document.body = vec![
+        Block::Environment(BlockEnvironment {
+            id: section_id,
+            kind: BlockEnvironmentKind::Section,
+            definition_id: None,
+            props: BTreeMap::new(),
+            title: Some(Paragraph::empty(NodeId::generate())),
+            children: vec![Block::Paragraph(paragraph).into()],
+            alignment: None,
+        })
+        .into(),
+    ];
     let mut runtime = DocumentViewRuntime::new(document)?;
     let position = caret_engine::Pos {
         story: caret_engine::StoryId::Body,
@@ -1740,17 +1775,21 @@ fn block_environment_geometry_is_emitted_as_page_fragments()
     let environment_id = NodeId::generate();
     let children = (0..80)
         .map(|_| Block::Paragraph(Paragraph::empty(NodeId::generate())))
+        .map(Into::into)
         .collect();
     let mut document = Document::blank();
-    document.body = vec![Block::Environment(BlockEnvironment {
-        id: environment_id.clone(),
-        kind: BlockEnvironmentKind::Section,
-        definition_id: None,
-        props: BTreeMap::new(),
-        title: Some(Paragraph::empty(NodeId::generate())),
-        children,
-        alignment: None,
-    })];
+    document.body = vec![
+        Block::Environment(BlockEnvironment {
+            id: environment_id.clone(),
+            kind: BlockEnvironmentKind::Section,
+            definition_id: None,
+            props: BTreeMap::new(),
+            title: Some(Paragraph::empty(NodeId::generate())),
+            children,
+            alignment: None,
+        })
+        .into(),
+    ];
 
     let mut runtime = DocumentViewRuntime::new(document)?;
     let snapshot: Value = serde_json::from_str(&runtime.layout_snapshot_json()?)?;
@@ -1801,7 +1840,7 @@ fn block_environment_geometry_is_emitted_as_page_fragments()
 fn visible_page_rasterization_returns_binary_glyph_images() -> Result<(), Box<dyn std::error::Error>>
 {
     let mut document = Document::blank();
-    let Block::Paragraph(paragraph) = &mut document.body[0] else {
+    let Block::Paragraph(paragraph) = std::sync::Arc::make_mut(&mut document.body[0]) else {
         panic!("blank document should contain a paragraph");
     };
     paragraph.inlines = vec![text_flow(Run {
@@ -1942,9 +1981,12 @@ fn invalid_model_is_rejected_and_unknown_content_does_not_publish_a_partial_layo
     ));
 
     let mut future = Document::blank();
-    future.body.push(Block::Opaque(caret_doc::OpaqueNode {
-        raw: serde_json::json!({"type": "futureBlock", "payload": true}),
-    }));
+    future.body.push(
+        Block::Opaque(caret_doc::OpaqueNode {
+            raw: serde_json::json!({"type": "futureBlock", "payload": true}),
+        })
+        .into(),
+    );
     let mut runtime = DocumentViewRuntime::new(future)?;
     assert_eq!(
         runtime.layout_snapshot_json(),
@@ -2081,9 +2123,9 @@ fn structural_selection_geometry_covers_equation_hosts_across_host_boundaries()
     let math_id = NodeId::generate();
     let mut document = Document::blank();
     document.body = vec![
-        Block::Paragraph(paragraph_with_id(&before_id, "before")),
-        equation_block(&math_id, "x"),
-        Block::Paragraph(paragraph_with_id(&after_id, "after")),
+        Block::Paragraph(paragraph_with_id(&before_id, "before")).into(),
+        equation_block(&math_id, "x").into(),
+        Block::Paragraph(paragraph_with_id(&after_id, "after")).into(),
     ];
     let mut runtime = DocumentViewRuntime::new(document)?;
     runtime.layout_snapshot_json()?;
@@ -2170,9 +2212,9 @@ fn structural_selection_geometry_covers_align_hosts_across_host_boundaries()
     let math_id = NodeId::generate();
     let mut document = Document::blank();
     document.body = vec![
-        Block::Paragraph(paragraph_with_id(&before_id, "before")),
-        align_block(&math_id),
-        Block::Paragraph(paragraph_with_id(&after_id, "after")),
+        Block::Paragraph(paragraph_with_id(&before_id, "before")).into(),
+        align_block(&math_id).into(),
+        Block::Paragraph(paragraph_with_id(&after_id, "after")).into(),
     ];
     let mut runtime = DocumentViewRuntime::new(document)?;
     runtime.layout_snapshot_json()?;
@@ -2268,8 +2310,8 @@ fn block_edge_structural_selection_geometry_resolves_without_a_preceding_paragra
     let math_id = NodeId::generate();
     let mut document = Document::blank();
     document.body = vec![
-        equation_block(&math_id, "x"),
-        Block::Paragraph(paragraph_with_id(&after_id, "after")),
+        equation_block(&math_id, "x").into(),
+        Block::Paragraph(paragraph_with_id(&after_id, "after")).into(),
     ];
     let mut runtime = DocumentViewRuntime::new(document)?;
     runtime.layout_snapshot_json()?;
@@ -2331,8 +2373,8 @@ fn block_edge_forward_endpoint_projects_a_trailing_equation_selection()
     let math_id = NodeId::generate();
     let mut document = Document::blank();
     document.body = vec![
-        Block::Paragraph(paragraph_with_id(&before_id, "before")),
-        equation_block(&math_id, "x"),
+        Block::Paragraph(paragraph_with_id(&before_id, "before")).into(),
+        equation_block(&math_id, "x").into(),
     ];
     let mut runtime = DocumentViewRuntime::new(document)?;
     runtime.layout_snapshot_json()?;
@@ -2395,18 +2437,21 @@ fn equation_selection_inside_a_section_suppresses_block_and_inline_highlights()
     let p0_id = NodeId::generate();
     let math_id = NodeId::generate();
     let mut document = Document::blank();
-    document.body = vec![Block::Environment(BlockEnvironment {
-        id: section_id.clone(),
-        kind: BlockEnvironmentKind::Section,
-        definition_id: None,
-        props: BTreeMap::new(),
-        title: Some(paragraph_with_id(&title_id, "title")),
-        children: vec![
-            Block::Paragraph(paragraph_with_id(&p0_id, "p0")),
-            equation_block(&math_id, "x"),
-        ],
-        alignment: None,
-    })];
+    document.body = vec![
+        Block::Environment(BlockEnvironment {
+            id: section_id.clone(),
+            kind: BlockEnvironmentKind::Section,
+            definition_id: None,
+            props: BTreeMap::new(),
+            title: Some(paragraph_with_id(&title_id, "title")),
+            children: vec![
+                Block::Paragraph(paragraph_with_id(&p0_id, "p0")).into(),
+                equation_block(&math_id, "x").into(),
+            ],
+            alignment: None,
+        })
+        .into(),
+    ];
     let mut runtime = DocumentViewRuntime::new(document)?;
     runtime.layout_snapshot_json()?;
     let math_rectangle = runtime
@@ -2479,9 +2524,9 @@ fn replacing_an_equation_only_structural_range_publishes_a_full_snapshot()
     let math_id = NodeId::generate();
     let mut document = Document::blank();
     document.body = vec![
-        Block::Paragraph(paragraph_with_id(&before_id, "before")),
-        equation_block(&math_id, "x"),
-        Block::Paragraph(paragraph_with_id(&after_id, "after")),
+        Block::Paragraph(paragraph_with_id(&before_id, "before")).into(),
+        equation_block(&math_id, "x").into(),
+        Block::Paragraph(paragraph_with_id(&after_id, "after")).into(),
     ];
     let mut runtime = DocumentViewRuntime::new(document)?;
     runtime.layout_snapshot_json()?;
@@ -2523,7 +2568,7 @@ fn replacing_an_equation_only_structural_range_publishes_a_full_snapshot()
             .document()
             .body
             .iter()
-            .all(|block| { matches!(block, Block::Paragraph(_)) })
+            .all(|block| { matches!(&**block, Block::Paragraph(_)) })
     );
     assert!(!runtime.session.has_structure_selection());
     assert!(runtime.session.selected_atomic_blocks().is_empty());
@@ -2543,9 +2588,9 @@ fn incremental_and_full_snapshots_publish_equal_structural_selection_geometry()
     let math_id = NodeId::generate();
     let mut document = Document::blank();
     document.body = vec![
-        Block::Paragraph(paragraph_with_id(&before_id, "before")),
-        equation_block(&math_id, "x"),
-        Block::Paragraph(paragraph_with_id(&after_id, "after")),
+        Block::Paragraph(paragraph_with_id(&before_id, "before")).into(),
+        equation_block(&math_id, "x").into(),
+        Block::Paragraph(paragraph_with_id(&after_id, "after")).into(),
     ];
     let mut runtime = DocumentViewRuntime::new(document)?;
     runtime.layout_snapshot_json()?;
@@ -2593,9 +2638,9 @@ fn plain_arrow_collapses_a_structural_selection_instead_of_moving_from_its_focus
     let math_id = NodeId::generate();
     let mut document = Document::blank();
     document.body = vec![
-        Block::Paragraph(paragraph_with_id(&before_id, "before")),
-        equation_block(&math_id, "x"),
-        Block::Paragraph(paragraph_with_id(&after_id, "after")),
+        Block::Paragraph(paragraph_with_id(&before_id, "before")).into(),
+        equation_block(&math_id, "x").into(),
+        Block::Paragraph(paragraph_with_id(&after_id, "after")).into(),
     ];
     let mut runtime = DocumentViewRuntime::new(document)?;
     runtime.layout_snapshot_json()?;
@@ -2643,9 +2688,9 @@ fn plain_left_collapses_a_text_structural_selection_to_its_document_start()
     let math_id = NodeId::generate();
     let mut document = Document::blank();
     document.body = vec![
-        Block::Paragraph(paragraph_with_id(&before_id, "before")),
-        equation_block(&math_id, "x"),
-        Block::Paragraph(paragraph_with_id(&after_id, "after")),
+        Block::Paragraph(paragraph_with_id(&before_id, "before")).into(),
+        equation_block(&math_id, "x").into(),
+        Block::Paragraph(paragraph_with_id(&after_id, "after")).into(),
     ];
     let mut runtime = DocumentViewRuntime::new(document)?;
     runtime.layout_snapshot_json()?;
@@ -2708,7 +2753,7 @@ fn empty_inline_math_runtime(
     let paragraph_id = paragraph.id.clone();
     let mut document = Document::blank();
     document.global_settings.default_font_size_centipoints = font_size_centipoints;
-    document.body = vec![Block::Paragraph(paragraph)];
+    document.body = vec![Block::Paragraph(paragraph).into()];
     Ok((DocumentViewRuntime::new(document)?, paragraph_id))
 }
 
@@ -2838,7 +2883,8 @@ fn empty_inline_math_hit_tracks_the_highlight_shifted_at_the_page_edge()
         let (original, _) = empty_inline_math_runtime(font_size_centipoints)?;
         for with_placeholder in [false, true] {
             let mut document = original.session.document().clone();
-            let Block::Paragraph(paragraph) = &mut document.body[0] else {
+            let Block::Paragraph(paragraph) = std::sync::Arc::make_mut(&mut document.body[0])
+            else {
                 panic!("fixture should start with a paragraph");
             };
             paragraph
@@ -2904,7 +2950,7 @@ fn empty_inline_slots_stay_in_their_table_cell_when_the_page_is_narrow()
 -> Result<(), Box<dyn std::error::Error>> {
     let (original, formula_paragraph_id) = empty_inline_math_runtime(9600)?;
     let mut document = original.session.document().clone();
-    let Block::Paragraph(mut formula) = document.body.remove(0) else {
+    let Block::Paragraph(mut formula) = document.body.remove(0).as_ref().clone() else {
         panic!("fixture should start with a paragraph");
     };
     formula
@@ -2914,25 +2960,28 @@ fn empty_inline_slots_stay_in_their_table_cell_when_the_page_is_narrow()
     let row_id = NodeId::generate();
     let formula_cell_id = NodeId::generate();
     let text_id = NodeId::generate();
-    document.body = vec![Block::Table(caret_doc::Table {
-        id: table_id.clone(),
-        alignment_ranges: Vec::new(),
-        rows: vec![caret_doc::TableRow {
-            id: row_id.clone(),
-            cells: vec![
-                caret_doc::TableCell {
-                    id: formula_cell_id.clone(),
-                    alignment: None,
-                    blocks: vec![Block::Paragraph(formula)],
-                },
-                caret_doc::TableCell {
-                    id: NodeId::generate(),
-                    alignment: None,
-                    blocks: vec![Block::Paragraph(Paragraph::empty(text_id.clone()))],
-                },
-            ],
-        }],
-    })];
+    document.body = vec![
+        Block::Table(caret_doc::Table {
+            id: table_id.clone(),
+            alignment_ranges: Vec::new(),
+            rows: vec![caret_doc::TableRow {
+                id: row_id.clone(),
+                cells: vec![
+                    caret_doc::TableCell {
+                        id: formula_cell_id.clone(),
+                        alignment: None,
+                        blocks: vec![Block::Paragraph(formula).into()],
+                    },
+                    caret_doc::TableCell {
+                        id: NodeId::generate(),
+                        alignment: None,
+                        blocks: vec![Block::Paragraph(Paragraph::empty(text_id.clone())).into()],
+                    },
+                ],
+            }],
+        })
+        .into(),
+    ];
     let mut runtime = DocumentViewRuntime::new(document)?;
     let mut geometry = caret_doc::PageGeometry::default();
     geometry.margins.left = 0.0;
@@ -3006,25 +3055,28 @@ fn overflowing_display_formula_leaves_the_adjacent_cell_clickable()
     let formula_cell_id = NodeId::generate();
     let text_id = NodeId::generate();
     let mut document = Document::blank();
-    document.body = vec![Block::Table(caret_doc::Table {
-        id: NodeId::generate(),
-        alignment_ranges: Vec::new(),
-        rows: vec![caret_doc::TableRow {
+    document.body = vec![
+        Block::Table(caret_doc::Table {
             id: NodeId::generate(),
-            cells: vec![
-                caret_doc::TableCell {
-                    id: formula_cell_id.clone(),
-                    alignment: None,
-                    blocks: vec![equation_block(&formula_id, &"M".repeat(120))],
-                },
-                caret_doc::TableCell {
-                    id: NodeId::generate(),
-                    alignment: None,
-                    blocks: vec![Block::Paragraph(Paragraph::empty(text_id.clone()))],
-                },
-            ],
-        }],
-    })];
+            alignment_ranges: Vec::new(),
+            rows: vec![caret_doc::TableRow {
+                id: NodeId::generate(),
+                cells: vec![
+                    caret_doc::TableCell {
+                        id: formula_cell_id.clone(),
+                        alignment: None,
+                        blocks: vec![equation_block(&formula_id, &"M".repeat(120)).into()],
+                    },
+                    caret_doc::TableCell {
+                        id: NodeId::generate(),
+                        alignment: None,
+                        blocks: vec![Block::Paragraph(Paragraph::empty(text_id.clone())).into()],
+                    },
+                ],
+            }],
+        })
+        .into(),
+    ];
     let mut runtime = DocumentViewRuntime::new(document)?;
     let (inside_x, outside_x, y, clip) = {
         let snapshot = runtime.current_snapshot()?;
@@ -3072,25 +3124,28 @@ fn narrow_table_runtime(
 ) -> Result<DocumentViewRuntime, Box<dyn std::error::Error>> {
     let mut document = Document::blank();
     document.global_settings.default_font_size_centipoints = font_size_centipoints;
-    document.body = vec![Block::Table(caret_doc::Table {
-        id: NodeId::generate(),
-        alignment_ranges: Vec::new(),
-        rows: vec![caret_doc::TableRow {
+    document.body = vec![
+        Block::Table(caret_doc::Table {
             id: NodeId::generate(),
-            cells: vec![
-                caret_doc::TableCell {
-                    id: NodeId::generate(),
-                    alignment: None,
-                    blocks: vec![left],
-                },
-                caret_doc::TableCell {
-                    id: NodeId::generate(),
-                    alignment: None,
-                    blocks: vec![Block::Paragraph(Paragraph::empty(NodeId::generate()))],
-                },
-            ],
-        }],
-    })];
+            alignment_ranges: Vec::new(),
+            rows: vec![caret_doc::TableRow {
+                id: NodeId::generate(),
+                cells: vec![
+                    caret_doc::TableCell {
+                        id: NodeId::generate(),
+                        alignment: None,
+                        blocks: vec![left.into()],
+                    },
+                    caret_doc::TableCell {
+                        id: NodeId::generate(),
+                        alignment: None,
+                        blocks: vec![Block::Paragraph(Paragraph::empty(NodeId::generate())).into()],
+                    },
+                ],
+            }],
+        })
+        .into(),
+    ];
     let mut runtime = DocumentViewRuntime::new(document)?;
     let mut geometry = caret_doc::PageGeometry::default();
     geometry.margins.left = 0.0;
@@ -3172,7 +3227,9 @@ fn stale_math_text_preedit_stops_cannot_cancel_a_newer_composition()
 -> Result<(), Box<dyn std::error::Error>> {
     let mut document = Document::blank();
     let formula_id = NodeId::generate();
-    document.body.push(equation_block(&formula_id, "word"));
+    document
+        .body
+        .push(equation_block(&formula_id, "word").into());
     let mut runtime = DocumentViewRuntime::new(document.clone())?;
     let select_math_text = |map: Value| -> Result<Value, Box<dyn std::error::Error>> {
         let stops = map["stops"].as_array().ok_or("missing drag stops")?;
@@ -3350,7 +3407,7 @@ fn paragraph_plain_text(document: &Document) -> String {
         }
     }
     let mut text = String::new();
-    if let Some(Block::Paragraph(paragraph)) = document.body.first() {
+    if let Some(Block::Paragraph(paragraph)) = document.body.first().map(std::sync::Arc::as_ref) {
         collect(&paragraph.inlines, &mut text);
     }
     text
@@ -3386,9 +3443,9 @@ fn dragging_across_display_math_previews_the_math_block_rect_before_release()
     let math_id = NodeId::generate();
     let mut document = Document::blank();
     document.body = vec![
-        Block::Paragraph(before),
-        equation_block(&math_id, "x+y"),
-        Block::Paragraph(after),
+        Block::Paragraph(before).into(),
+        equation_block(&math_id, "x+y").into(),
+        Block::Paragraph(after).into(),
     ];
     let mut runtime = DocumentViewRuntime::new(document)?;
     runtime.layout_snapshot_json()?;
@@ -3479,7 +3536,7 @@ fn mixed_inline_math_selection_keeps_block_and_math_geometry_in_both_snapshots()
         ..Paragraph::empty(paragraph_id.clone())
     };
     let mut document = Document::blank();
-    document.body = vec![equation, Block::Paragraph(paragraph)];
+    document.body = vec![equation.into(), Block::Paragraph(paragraph).into()];
     let mut runtime = DocumentViewRuntime::new(document)?;
     runtime.layout_snapshot_json()?;
     let equation_rect = runtime
@@ -3559,7 +3616,10 @@ fn dragging_within_paragraph_before_display_math_does_not_preview_the_block()
     let before_id = before.id.clone();
     let math_id = NodeId::generate();
     let mut document = Document::blank();
-    document.body = vec![Block::Paragraph(before), equation_block(&math_id, "x+y")];
+    document.body = vec![
+        Block::Paragraph(before).into(),
+        equation_block(&math_id, "x+y").into(),
+    ];
     let mut runtime = DocumentViewRuntime::new(document)?;
     runtime.layout_snapshot_json()?;
     let math_rectangle = runtime
@@ -3600,17 +3660,18 @@ fn dragging_across_a_block_environment_previews_its_environment_rect()
     let after = paragraph_with_id(&NodeId::generate(), "after");
     let mut document = Document::blank();
     document.body = vec![
-        Block::Paragraph(before),
+        Block::Paragraph(before).into(),
         Block::Environment(BlockEnvironment {
             id: environment_id.clone(),
             kind: BlockEnvironmentKind::Section,
             definition_id: None,
             props: BTreeMap::new(),
             title: Some(paragraph_with_id(&title_id, "title")),
-            children: vec![Block::Paragraph(child)],
+            children: vec![Block::Paragraph(child).into()],
             alignment: None,
-        }),
-        Block::Paragraph(after),
+        })
+        .into(),
+        Block::Paragraph(after).into(),
     ];
     let mut runtime = DocumentViewRuntime::new(document)?;
     runtime.layout_snapshot_json()?;
@@ -3667,7 +3728,7 @@ fn dragging_across_inline_math_and_rtl_text_keeps_page_bounded_rects()
         .document()
         .body
         .first()
-        .and_then(|block| match block {
+        .and_then(|block| match &**block {
             Block::Paragraph(paragraph) => Some(paragraph.id.clone()),
             _ => None,
         })
@@ -3677,7 +3738,7 @@ fn dragging_across_inline_math_and_rtl_text_keeps_page_bounded_rects()
         .document()
         .body
         .first()
-        .and_then(|block| match block {
+        .and_then(|block| match &**block {
             Block::Paragraph(paragraph) => Some(paragraph_text_len(paragraph)),
             _ => None,
         });
@@ -3702,7 +3763,7 @@ fn dragging_across_inline_math_and_rtl_text_keeps_page_bounded_rects()
     let rtl = paragraph_with_id(&NodeId::generate(), "شكرا");
     let rtl_id = rtl.id.clone();
     let mut document = Document::blank();
-    document.body = vec![Block::Paragraph(rtl)];
+    document.body = vec![Block::Paragraph(rtl).into()];
     let mut runtime = DocumentViewRuntime::new(document)?;
     runtime.layout_snapshot_json()?;
     let selection: Value = serde_json::from_str(
@@ -3731,12 +3792,13 @@ fn dragging_across_pages_previews_page_clipped_rectangles() -> Result<(), Box<dy
                 &format!("line {index}"),
             ))
         })
+        .map(Into::into)
         .collect();
-    let first_id = match &document.body[0] {
+    let first_id = match &*document.body[0] {
         Block::Paragraph(paragraph) => paragraph.id.clone(),
         _ => unreachable!(),
     };
-    let last_id = match document.body.last() {
+    let last_id = match document.body.last().map(std::sync::Arc::as_ref) {
         Some(Block::Paragraph(paragraph)) => paragraph.id.clone(),
         _ => unreachable!(),
     };
@@ -3988,7 +4050,7 @@ fn table_after_display_equation_does_not_swallow_horizontal_edge()
 -> Result<(), Box<dyn std::error::Error>> {
     let mut base = Document::blank();
     base.body = vec![
-        Block::Paragraph(paragraph_with_id(&NodeId::generate(), "P")),
+        Block::Paragraph(paragraph_with_id(&NodeId::generate(), "P")).into(),
         Block::Equation(Equation {
             id: NodeId::generate(),
             math_tree: MathTree {
@@ -4004,7 +4066,8 @@ fn table_after_display_equation_does_not_swallow_horizontal_edge()
                     })],
                 },
             },
-        }),
+        })
+        .into(),
     ];
     let without_table = base.clone();
     base.body.push(serde_json::from_value(serde_json::json!({
@@ -4187,7 +4250,7 @@ fn table_wire_intents_reach_row_and_column_commands() -> Result<(), Box<dyn std:
             .document()
             .body
             .iter()
-            .find_map(|block| match block {
+            .find_map(|block| match &**block {
                 Block::Table(table) => Some((table.rows.len(), table.rows[0].cells.len())),
                 _ => None,
             })
@@ -4431,7 +4494,7 @@ fn backspace_at_new_empty_table_cell_paragraph_start_removes_the_extra_line()
             .document()
             .body
             .iter()
-            .find_map(|block| match block {
+            .find_map(|block| match &**block {
                 Block::Table(table) if table.id == table_id => table
                     .rows
                     .iter()
@@ -4448,7 +4511,7 @@ fn backspace_at_new_empty_table_cell_paragraph_start_removes_the_extra_line()
             .document()
             .body
             .iter()
-            .find_map(|block| match block {
+            .find_map(|block| match &**block {
                 Block::Table(table) if table.id == table_id => Some(table),
                 _ => None,
             })
@@ -4583,17 +4646,20 @@ fn dragging_across_table_cells_selects_each_page_fragment() -> Result<(), Box<dy
                 cells: vec![caret_doc::TableCell {
                     id: NodeId::generate(),
                     alignment: None,
-                    blocks: vec![Block::Paragraph(paragraph_with_id(&paragraph_id, "cell"))],
+                    blocks: vec![Block::Paragraph(paragraph_with_id(&paragraph_id, "cell")).into()],
                 }],
             }
         })
         .collect();
     let mut document = Document::blank();
-    document.body = vec![Block::Table(caret_doc::Table {
-        id: table_id.clone(),
-        alignment_ranges: Vec::new(),
-        rows,
-    })];
+    document.body = vec![
+        Block::Table(caret_doc::Table {
+            id: table_id.clone(),
+            alignment_ranges: Vec::new(),
+            rows,
+        })
+        .into(),
+    ];
     let mut runtime = DocumentViewRuntime::new(document)?;
     let layout = runtime.current_snapshot()?;
     let mut expected = Vec::new();
@@ -4696,17 +4762,20 @@ fn body_drag_hit_map_includes_display_formula_cells_and_selects_the_table()
                         caret_doc::TableCell {
                             id: NodeId::generate(),
                             alignment: None,
-                            blocks: vec![paragraph_with_math_text_island(&text_id, &inline_id)],
+                            blocks: vec![
+                                paragraph_with_math_text_island(&text_id, &inline_id).into(),
+                            ],
                         },
                         caret_doc::TableCell {
                             id: formula_cell_id.clone(),
                             alignment: None,
-                            blocks: vec![formula],
+                            blocks: vec![formula.into()],
                         },
                     ],
                 }],
-            }),
-            paragraph_with_math_text_island(&outside_id, &outside_math_id),
+            })
+            .into(),
+            paragraph_with_math_text_island(&outside_id, &outside_math_id).into(),
         ];
         let mut runtime = DocumentViewRuntime::new(document)?;
         let hit_map: Value = serde_json::from_str(&runtime.drag_hit_map_json(0)?)?;
@@ -4811,7 +4880,7 @@ fn mixed_math_drag_reprojects_its_anchor_after_preedit_repagination()
     let first_id = NodeId::generate();
     let mut document = Document::blank();
     document.body = vec![
-        Block::Paragraph(paragraph_with_id(&first_id, "first")),
+        Block::Paragraph(paragraph_with_id(&first_id, "first")).into(),
         Block::Table(caret_doc::Table {
             id: table_id.clone(),
             alignment_ranges: Vec::new(),
@@ -4820,11 +4889,12 @@ fn mixed_math_drag_reprojects_its_anchor_after_preedit_repagination()
                 cells: vec![caret_doc::TableCell {
                     id: NodeId::generate(),
                     alignment: None,
-                    blocks: vec![equation_block(&formula_id, "x")],
+                    blocks: vec![equation_block(&formula_id, "x").into()],
                 }],
             }],
-        }),
-        paragraph_with_math_text_island(&NodeId::generate(), &inline_id),
+        })
+        .into(),
+        paragraph_with_math_text_island(&NodeId::generate(), &inline_id).into(),
     ];
     let mut runtime = DocumentViewRuntime::new(document.clone())?;
     let endpoints = |map: &Value| {
@@ -4902,28 +4972,33 @@ fn drag_hit_uses_right_cell_on_blank_lines_beside_taller_neighbor()
     let right_id = NodeId::generate();
     let right_cell_id = NodeId::generate();
     let mut document = Document::blank();
-    document.body = vec![Block::Table(caret_doc::Table {
-        id: table_id.clone(),
-        alignment_ranges: Vec::new(),
-        rows: vec![caret_doc::TableRow {
-            id: NodeId::generate(),
-            cells: vec![
-                caret_doc::TableCell {
-                    id: NodeId::generate(),
-                    alignment: None,
-                    blocks: vec![Block::Paragraph(paragraph_with_id(
-                        &left_id,
-                        &"left text ".repeat(40),
-                    ))],
-                },
-                caret_doc::TableCell {
-                    id: right_cell_id.clone(),
-                    alignment: None,
-                    blocks: vec![Block::Paragraph(paragraph_with_id(&right_id, "short"))],
-                },
-            ],
-        }],
-    })];
+    document.body = vec![
+        Block::Table(caret_doc::Table {
+            id: table_id.clone(),
+            alignment_ranges: Vec::new(),
+            rows: vec![caret_doc::TableRow {
+                id: NodeId::generate(),
+                cells: vec![
+                    caret_doc::TableCell {
+                        id: NodeId::generate(),
+                        alignment: None,
+                        blocks: vec![
+                            Block::Paragraph(paragraph_with_id(&left_id, &"left text ".repeat(40)))
+                                .into(),
+                        ],
+                    },
+                    caret_doc::TableCell {
+                        id: right_cell_id.clone(),
+                        alignment: None,
+                        blocks: vec![
+                            Block::Paragraph(paragraph_with_id(&right_id, "short")).into(),
+                        ],
+                    },
+                ],
+            }],
+        })
+        .into(),
+    ];
     let mut runtime = DocumentViewRuntime::new(document)?;
     let hit_map: Value = serde_json::from_str(&runtime.drag_hit_map_json(0)?)?;
     let stops = hit_map["stops"].as_array().ok_or("drag stops")?;

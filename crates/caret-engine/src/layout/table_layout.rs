@@ -102,13 +102,14 @@ enum CellLayoutItem<'a> {
 }
 
 fn flatten_cell_layout_blocks<'a>(
-    blocks: &'a [Block],
+    blocks: &'a [std::sync::Arc<Block>],
     container: &BlockContainerPath,
     cell_story: &StoryId,
     inherited_alignment: Option<caret_doc::BlockAlignment>,
     output: &mut Vec<CellLayoutItem<'a>>,
 ) -> Result<(), DocumentLayoutError> {
-    for block in blocks {
+    for shared_block in blocks {
+        let block = shared_block.as_ref();
         match block {
             Block::Paragraph(paragraph) => output.push(CellLayoutItem::Paragraph {
                 paragraph,
@@ -608,7 +609,7 @@ mod tests {
             props: BTreeMap::new(),
             alignment: Some(BlockAlignment::Left),
             title: None,
-            children: vec![Block::Paragraph(nested)],
+            children: vec![Block::Paragraph(nested).into()],
         };
         let row_paragraph = paragraph("shared cell text");
         let row_id = row_paragraph.id.clone();
@@ -666,17 +667,17 @@ mod tests {
                 TableRow {
                     id: NodeId::generate(),
                     cells: vec![
-                        make_cell(Block::Environment(nested_environment)),
-                        make_cell(Block::Paragraph(row_paragraph)),
-                        make_cell(Block::Paragraph(paragraph("shared cell text"))),
+                        make_cell(Block::Environment(nested_environment).into()),
+                        make_cell(Block::Paragraph(row_paragraph).into()),
+                        make_cell(Block::Paragraph(paragraph("shared cell text")).into()),
                     ],
                 },
                 TableRow {
                     id: NodeId::generate(),
                     cells: vec![
-                        make_cell(Block::Paragraph(outer_paragraph)),
-                        make_cell(Block::Paragraph(column_paragraph)),
-                        make_cell(Block::Paragraph(explicit)),
+                        make_cell(Block::Paragraph(outer_paragraph).into()),
+                        make_cell(Block::Paragraph(column_paragraph).into()),
+                        make_cell(Block::Paragraph(explicit).into()),
                     ],
                 },
             ],
@@ -696,15 +697,18 @@ mod tests {
             ],
         };
         let mut document = Document::blank();
-        document.body = vec![Block::Environment(BlockEnvironment {
-            id: NodeId::generate(),
-            kind: BlockEnvironmentKind::Section,
-            definition_id: None,
-            props: BTreeMap::new(),
-            alignment: Some(BlockAlignment::Left),
-            title: None,
-            children: vec![Block::Table(table)],
-        })];
+        document.body = vec![
+            Block::Environment(BlockEnvironment {
+                id: NodeId::generate(),
+                kind: BlockEnvironmentKind::Section,
+                definition_id: None,
+                props: BTreeMap::new(),
+                alignment: Some(BlockAlignment::Left),
+                title: None,
+                children: vec![Block::Table(table).into()],
+            })
+            .into(),
+        ];
         let section_text = "section prefix Label!";
         let section_prefix = "section prefix ";
         let mut section_paragraph = paragraph(section_text);
@@ -745,15 +749,18 @@ mod tests {
             }),
         ];
         let section_paragraph_id = section_paragraph.id.clone();
-        document.body.push(Block::Environment(BlockEnvironment {
-            id: NodeId::generate(),
-            kind: BlockEnvironmentKind::Section,
-            definition_id: None,
-            props: BTreeMap::new(),
-            alignment: Some(BlockAlignment::Center),
-            title: None,
-            children: vec![Block::Paragraph(section_paragraph)],
-        }));
+        document.body.push(
+            Block::Environment(BlockEnvironment {
+                id: NodeId::generate(),
+                kind: BlockEnvironmentKind::Section,
+                definition_id: None,
+                props: BTreeMap::new(),
+                alignment: Some(BlockAlignment::Center),
+                title: None,
+                children: vec![Block::Paragraph(section_paragraph).into()],
+            })
+            .into(),
+        );
         let mut service = DocumentLayoutService::new();
         let mut catalog = FontCatalog::system()
             .unwrap_or_else(|error| panic!("system font catalog failed: {error}"));

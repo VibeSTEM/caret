@@ -27,7 +27,7 @@ fn paragraph(value: &str) -> Paragraph {
 
 fn session(paragraph: Paragraph) -> Session {
     let mut document = Document::blank();
-    document.body = vec![Block::Paragraph(paragraph)];
+    document.body = vec![Block::Paragraph(paragraph).into()];
     Session::new(document).unwrap_or_else(|error| panic!("session setup failed: {error}"))
 }
 

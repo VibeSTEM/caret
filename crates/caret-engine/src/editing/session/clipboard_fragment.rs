@@ -466,7 +466,8 @@ impl Session {
         if sibling_index >= blocks.len() {
             return Err(EditError::InvalidPosition);
         }
-        blocks.splice(sibling_index..=sibling_index, after.clone());
+        let after: Vec<_> = after.into_iter().map(std::sync::Arc::new).collect();
+        blocks.splice(sibling_index..=sibling_index, after.iter().cloned());
         candidate_document
             .validate()
             .map_err(|error| EditError::InvalidDocument(error.to_string()))?;
@@ -492,7 +493,7 @@ impl Session {
             DocumentPatch::BlockRange {
                 container: BlockContainerPath::from_environment_ids(&parent_environment_ids),
                 sibling_index,
-                before: vec![before_block],
+                before: vec![before_block.into()],
                 after,
             },
             before_selection,
@@ -539,8 +540,8 @@ fn merge_text_flows(inlines: &mut Vec<ParagraphContent>) {
     }
 }
 
-fn body_has_paragraph(blocks: &[Block]) -> bool {
-    blocks.iter().any(|block| match block {
+fn body_has_paragraph(blocks: &[std::sync::Arc<Block>]) -> bool {
+    blocks.iter().any(|block| match block.as_ref() {
         Block::Paragraph(_) => true,
         Block::Environment(environment) => {
             body_has_paragraph(&environment.children)

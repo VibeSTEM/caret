@@ -441,11 +441,11 @@ fn math_carriers_decode_and_open_as_typed_documents_preserving_ids_and_values()
 
     let original_body = envelope["document"]["body"].clone();
     let document: crate::Document = serde_json::from_value(envelope["document"].clone())?;
-    let [
-        Block::Paragraph(paragraph),
-        Block::Equation(equation),
-        Block::Align(align),
-    ] = document.body.as_slice()
+    let [paragraph, equation, align] = document.body.as_slice() else {
+        panic!("the three math carriers should decode as their typed document nodes");
+    };
+    let (Block::Paragraph(paragraph), Block::Equation(equation), Block::Align(align)) =
+        (paragraph.as_ref(), equation.as_ref(), align.as_ref())
     else {
         panic!("the three math carriers should decode as their typed document nodes");
     };
@@ -509,11 +509,19 @@ fn math_carriers_decode_and_open_as_typed_documents_preserving_ids_and_values()
     let OpenedDocument::Editable(opened) = open(&bytes)? else {
         panic!("supported math features should open as editable");
     };
-    let [
+    let [reopened_paragraph, reopened_equation, reopened_align] = opened.document().body.as_slice()
+    else {
+        panic!("reopened math carriers should remain typed document nodes");
+    };
+    let (
         Block::Paragraph(reopened_paragraph),
         Block::Equation(reopened_equation),
         Block::Align(reopened_align),
-    ] = opened.document().body.as_slice()
+    ) = (
+        reopened_paragraph.as_ref(),
+        reopened_equation.as_ref(),
+        reopened_align.as_ref(),
+    )
     else {
         panic!("reopened math carriers should remain typed document nodes");
     };
@@ -1635,21 +1643,27 @@ fn recursive_opaque_math_scan_covers_equation_and_align() -> Result<(), Box<dyn 
     let documents = [
         {
             let mut document = Document::blank();
-            document.body.push(Block::Equation(Equation {
-                id: NodeId::generate(),
-                math_tree: tree(),
-            }));
+            document.body.push(
+                Block::Equation(Equation {
+                    id: NodeId::generate(),
+                    math_tree: tree(),
+                })
+                .into(),
+            );
             document
         },
         {
             let mut document = Document::blank();
-            document.body.push(Block::Align(Align {
-                id: NodeId::generate(),
-                rows: vec![MathAlignRow {
+            document.body.push(
+                Block::Align(Align {
                     id: NodeId::generate(),
-                    cells: vec![tree()],
-                }],
-            }));
+                    rows: vec![MathAlignRow {
+                        id: NodeId::generate(),
+                        cells: vec![tree()],
+                    }],
+                })
+                .into(),
+            );
             document
         },
     ];
@@ -1979,7 +1993,8 @@ fn serialization_recalculates_features_for_an_edited_document_without_mutating_i
 fn serialization_adds_underline_feature_after_first_edit_and_rejects_unknown_values()
 -> Result<(), Box<dyn std::error::Error>> {
     let mut file = CdocFile::new(Document::blank())?;
-    let Block::Paragraph(paragraph) = &mut file.document_mut().body[0] else {
+    let Block::Paragraph(paragraph) = std::sync::Arc::make_mut(&mut file.document_mut().body[0])
+    else {
         return Err("blank document should start with a paragraph".into());
     };
     paragraph.inlines.push(ParagraphContent::Text(TextFlow {
@@ -2007,7 +2022,8 @@ fn serialization_adds_underline_feature_after_first_edit_and_rejects_unknown_val
     assert!(!open(&bytes)?.is_read_only());
 
     let mut invalid = file;
-    let Block::Paragraph(paragraph) = &mut invalid.document_mut().body[0] else {
+    let Block::Paragraph(paragraph) = std::sync::Arc::make_mut(&mut invalid.document_mut().body[0])
+    else {
         return Err("blank document should start with a paragraph".into());
     };
     let ParagraphContent::Text(flow) = &mut paragraph.inlines[0] else {
@@ -2394,9 +2410,9 @@ fn cdoc_preserves_distinct_empty_host_and_text_flow_shapes()
 fn table_capability_is_declared_and_round_trips_through_cdoc()
 -> Result<(), Box<dyn std::error::Error>> {
     let mut document = Document::blank();
-    let table: Block = serde_json::from_value(table_envelope_body())?;
+    let table: std::sync::Arc<Block> = serde_json::from_value(table_envelope_body())?;
     document.body = vec![
-        Block::Paragraph(crate::Paragraph::empty(NodeId::generate())),
+        Block::Paragraph(crate::Paragraph::empty(NodeId::generate())).into(),
         table,
     ];
     let file = CdocFile::new(document)?;
@@ -2413,7 +2429,7 @@ fn table_capability_is_declared_and_round_trips_through_cdoc()
     assert!(
         matches!(
             opened_file.document().body.as_slice(),
-            [Block::Paragraph(_), Block::Table(_)]
+            [paragraph, table] if matches!(paragraph.as_ref(), Block::Paragraph(_)) && matches!(table.as_ref(), Block::Table(_))
         ),
         "table must survive the save/open round trip"
     );

@@ -16,6 +16,7 @@ use super::{
     math_position_affinity_to_affinity, math_text_selection_range,
 };
 use caret_doc::Block;
+use std::sync::Arc;
 
 pub(super) mod format_tree_edit;
 mod split_tree_edit;
@@ -83,7 +84,7 @@ pub(in crate::editing::session) fn math_text_split_is_available(session: &Sessio
             else {
                 return false;
             };
-            let Some(block) = blocks.get_mut(sibling_index) else {
+            let Some(block) = blocks.get_mut(sibling_index).map(Arc::make_mut) else {
                 return false;
             };
             match (&mut *block, commit.align_cell) {
@@ -336,6 +337,7 @@ impl Session {
                 .ok_or(EditError::InvalidPosition)?;
                 let slot = blocks
                     .get_mut(sibling_index)
+                    .map(Arc::make_mut)
                     .ok_or(EditError::InvalidPosition)?;
                 let before = slot.clone();
                 let mut after = before.clone();
@@ -364,8 +366,8 @@ impl Session {
                     DocumentPatch::BlockRange {
                         container,
                         sibling_index,
-                        before: vec![before],
-                        after: vec![after],
+                        before: vec![before.into()],
+                        after: vec![after.into()],
                     },
                     before_selection.clone(),
                     before_selection,

@@ -142,7 +142,7 @@ impl Session {
             let Some(block) = siblings.get(index) else {
                 return Ok(None);
             };
-            match block {
+            match &**block {
                 Block::Paragraph(paragraph) => {
                     let offset = match direction {
                         Direction::Forward => 0,
@@ -584,7 +584,7 @@ impl Session {
             .and_then(|blocks| blocks.get(sibling_index))
             .ok_or(EditError::InvalidPosition)?;
         let (after, next_position) = if paragraph_empty {
-            (vec![block, current.clone()], focus.clone())
+            (vec![Arc::new(block), Arc::clone(current)], focus.clone())
         } else {
             let (left_inlines, right_inlines) =
                 split_inline_nodes(paragraph.inlines.clone(), focus.offset)?;
@@ -601,15 +601,15 @@ impl Session {
             };
             (
                 vec![
-                    if let Block::Environment(environment) = current {
+                    Arc::new(if let Block::Environment(environment) = current.as_ref() {
                         let mut environment = environment.clone();
-                        environment.children[0] = Block::Paragraph(left);
+                        environment.children[0] = Block::Paragraph(left).into();
                         Block::Environment(environment)
                     } else {
                         Block::Paragraph(left)
-                    },
-                    block,
-                    Block::Paragraph(next),
+                    }),
+                    Arc::new(block),
+                    Arc::new(Block::Paragraph(next)),
                 ],
                 position,
             )
@@ -691,7 +691,7 @@ impl Session {
             caret_structure::block_list_by_container(&self.document.body, &current_container)
                 .ok_or(EditError::InvalidPosition)?;
         if !matches!(
-            blocks.get(math_index),
+            blocks.get(math_index).map(Arc::as_ref),
             Some(Block::Equation(_) | Block::Align(_))
         ) {
             return Ok(None);
@@ -771,12 +771,12 @@ impl Session {
         let blocks = caret_structure::block_list_by_container(&self.document.body, &container)
             .ok_or(EditError::InvalidPosition)?;
         if !matches!(
-            blocks.get(neighbour),
+            blocks.get(neighbour).map(Arc::as_ref),
             Some(Block::Equation(_) | Block::Align(_))
         ) {
             return Ok(false);
         }
-        let target_id = match blocks.get(neighbour) {
+        let target_id = match blocks.get(neighbour).map(Arc::as_ref) {
             Some(Block::Equation(equation)) => equation.id.clone(),
             Some(Block::Align(align)) => align.id.clone(),
             _ => unreachable!("the adjacent math block was checked above"),

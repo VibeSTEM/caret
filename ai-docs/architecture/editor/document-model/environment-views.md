@@ -117,7 +117,7 @@ Section、Custom 等普通块环境通过块节点、结构索引和块环境编
 
 ### 数学块
 
-Equation、Align 是公式 Block，在文档结构中拥有稳定 ID；Section/Custom 的 `children: Vec<Block>` 可以包含 Equation/Align 节点，宿主块流将公式节点视为原子范围，公式编辑器仍可进入内部。MathTree 属于 Equation/Align 的领域内容，不能绕过公式 Block 节点直接伪装成 Section/Custom 的块子项。活动公式焦点关联到其宿主公式节点。块公式的高亮几何来自同代公式布局快照；不得将公式内部可编辑性误写成宿主结构可拆分。活动焦点的全宽块背景与 MathText inline 高亮统一由[画布高亮架构](../../interface/canvas-highlighting.md#活动公式焦点)定义。
+Equation、Align 是公式 Block，在文档结构中拥有稳定 ID；Section/Custom 的 `children: Vec<Arc<Block>>` 可以包含 Equation/Align 节点，宿主块流将公式节点视为原子范围，公式编辑器仍可进入内部。MathTree 属于 Equation/Align 的领域内容，不能绕过公式 Block 节点直接伪装成 Section/Custom 的块子项。活动公式焦点关联到其宿主公式节点。块公式的高亮几何来自同代公式布局快照；不得将公式内部可编辑性误写成宿主结构可拆分。活动焦点的全宽块背景与 MathText inline 高亮统一由[画布高亮架构](../../interface/canvas-highlighting.md#活动公式焦点)定义。
 
 ## 查询与几何组合
 

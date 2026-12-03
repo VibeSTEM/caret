@@ -11,6 +11,7 @@ use super::block_navigation::{find_block_container_path, find_navigable_sibling}
 use super::document_position::{visual_affinity_for, visual_affinity_for_block_edge};
 use caret_doc::{Block, NodeId};
 use caret_structure::{DocumentNodeKind, block_list_by_container, find_document_node};
+use std::sync::Arc;
 
 impl Session {
     /// 将结构选区焦点按一个文档单元向指定方向移动。
@@ -393,7 +394,7 @@ impl Session {
     /// 返回指定同级下标之后的第一个可导航块起点；到末尾时越过父环境后边界。
     fn unit_start_after(
         &self,
-        siblings: &[Block],
+        siblings: &[Arc<Block>],
         parent: Option<&NodeId>,
         sibling_index: usize,
     ) -> Result<Option<DocumentRangeEndpoint>, EditError> {
@@ -411,7 +412,7 @@ impl Session {
     /// 返回指定同级下标之前的第一个可导航块终点；到开头时越过父环境前边界。
     fn unit_end_before(
         &self,
-        siblings: &[Block],
+        siblings: &[Arc<Block>],
         parent: Option<&NodeId>,
         sibling_index: usize,
     ) -> Result<Option<DocumentRangeEndpoint>, EditError> {

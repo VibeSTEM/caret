@@ -36,7 +36,7 @@ fn block_path_lookup_rejects_inline_host_ids() -> Result<(), EditError> {
         id: inline_id.clone(),
         math_tree,
     }));
-    let blocks = vec![Block::Paragraph(paragraph)];
+    let blocks = vec![Block::Paragraph(paragraph).into()];
 
     assert_eq!(
         caret_structure::find_block_node(&blocks, &inline_id).map(|location| location.kind),
@@ -136,7 +136,8 @@ fn inline_math_root_text_is_promoted_to_the_paragraph_flow() -> Result<(), EditE
     let mut session = session_with_text("").map_err(test_error)?;
     session.run(Command::InsertInlineMath(r"a\text{x}b".to_owned()))?;
 
-    let Some(Block::Paragraph(paragraph)) = session.document().body.first() else {
+    let Some(Block::Paragraph(paragraph)) = session.document().body.first().map(AsRef::as_ref)
+    else {
         return Err(EditError::InvalidPosition);
     };
     assert!(matches!(
@@ -187,7 +188,8 @@ fn inline_math_root_empty_text_is_a_paragraph_text_flow() -> Result<(), EditErro
     let mut session = session_with_text("").map_err(test_error)?;
     session.run(Command::InsertInlineMath(r"\text{}".to_owned()))?;
 
-    let Some(Block::Paragraph(paragraph)) = session.document().body.first() else {
+    let Some(Block::Paragraph(paragraph)) = session.document().body.first().map(AsRef::as_ref)
+    else {
         return Err(EditError::InvalidPosition);
     };
     assert!(
@@ -205,7 +207,8 @@ fn inline_math_root_text_keeps_one_format_environment_wrapper() -> Result<(), Ed
     let mut session = session_with_text("").map_err(test_error)?;
     session.run(Command::InsertInlineMath(r"\text{\textbf{x}}".to_owned()))?;
 
-    let Some(Block::Paragraph(paragraph)) = session.document().body.first() else {
+    let Some(Block::Paragraph(paragraph)) = session.document().body.first().map(AsRef::as_ref)
+    else {
         return Err(EditError::InvalidPosition);
     };
     let [ParagraphContent::Environment(environment)] = paragraph.inlines.as_slice() else {
@@ -325,7 +328,7 @@ fn starting_math_inside_nested_text_style_keeps_the_wrapper() -> Result<(), Edit
         inline_source(&session).as_deref(),
         Some(r"\text{\textbf{ab$x$cd}}")
     );
-    let Some(Block::Equation(equation)) = session.document().body.first() else {
+    let Some(Block::Equation(equation)) = session.document().body.first().map(AsRef::as_ref) else {
         return Err(EditError::InvalidPosition);
     };
     let Some(MathContent::Environment(bold)) = equation.math_tree.root.content.first() else {
@@ -357,7 +360,7 @@ fn starting_math_normalizes_inline_fences_and_preserves_escaped_text() -> Result
         inline_source(&session).as_deref(),
         Some(r"\text{a\%bc}x\text{}")
     );
-    let Some(Block::Equation(equation)) = session.document().body.first() else {
+    let Some(Block::Equation(equation)) = session.document().body.first().map(AsRef::as_ref) else {
         return Err(EditError::InvalidPosition);
     };
     let display = first_math_text_flow(&equation.math_tree.root)
@@ -721,7 +724,7 @@ fn math_text_entry_splices_math_nodes_between_text_flows_and_round_trips_history
         session.math_edit().map(|edit| &edit.branch),
         Some(MathEditBranch::Tree { path, .. }) if path.steps().is_empty()
     ));
-    let Some(Block::Equation(equation)) = session.document().body.first() else {
+    let Some(Block::Equation(equation)) = session.document().body.first().map(AsRef::as_ref) else {
         return Err(EditError::InvalidPosition);
     };
     assert!(
@@ -771,7 +774,7 @@ fn math_text_entry_at_empty_flow_end_keeps_an_editable_text_anchor() -> Result<(
         inline_source(&session).as_deref(),
         Some(r"\text{abc}x\text{}")
     );
-    let Some(Block::Equation(equation)) = session.document().body.first() else {
+    let Some(Block::Equation(equation)) = session.document().body.first().map(AsRef::as_ref) else {
         return Err(EditError::InvalidPosition);
     };
     assert!(
@@ -924,7 +927,7 @@ fn math_text_control_word_template_keeps_following_letters_separate()
         session.math_edit().map(|edit| &edit.branch),
         Some(MathEditBranch::Tree { .. })
     ));
-    let Some(Block::Equation(equation)) = session.document().body.first() else {
+    let Some(Block::Equation(equation)) = session.document().body.first().map(AsRef::as_ref) else {
         return Err(EditError::InvalidPosition.into());
     };
     assert!(
@@ -936,7 +939,7 @@ fn math_text_control_word_template_keeps_following_letters_separate()
             .any(|content| { math_content_has_symbol_text(content, "alpha") })
     );
     session.run(Command::InsertText("x".to_owned()))?;
-    let Some(Block::Equation(equation)) = session.document().body.first() else {
+    let Some(Block::Equation(equation)) = session.document().body.first().map(AsRef::as_ref) else {
         return Err(EditError::InvalidPosition.into());
     };
     let root = &equation.math_tree.root.content;
@@ -959,7 +962,7 @@ fn math_text_control_word_template_keeps_following_letters_separate()
             .is_some_and(|edit| matches!(edit.branch, MathEditBranch::Tree { .. }))
     );
     session.run(Command::Redo)?;
-    let Some(Block::Equation(equation)) = session.document().body.first() else {
+    let Some(Block::Equation(equation)) = session.document().body.first().map(AsRef::as_ref) else {
         return Err(EditError::InvalidPosition.into());
     };
     assert!(
@@ -1195,8 +1198,8 @@ fn enter_in_align_textflow_rejects_without_using_source_offsets()
 -> Result<(), Box<dyn std::error::Error>> {
     let mut document = Document::blank();
     document.body = vec![
-        Block::Paragraph(Paragraph::empty(NodeId::generate())),
-        display_math_block(true, r"\text{abc}")?,
+        Block::Paragraph(Paragraph::empty(NodeId::generate())).into(),
+        display_math_block(true, r"\text{abc}")?.into(),
     ];
     let mut session = Session::new(document)?;
     session.run(Command::EnterMath(Direction::Forward))?;
@@ -1224,6 +1227,7 @@ fn text_island_edits_preserve_run_properties() -> Result<(), Box<dyn std::error:
     let paragraph = match std::sync::Arc::make_mut(&mut session.document)
         .body
         .first_mut()
+        .map(std::sync::Arc::make_mut)
     {
         Some(Block::Paragraph(paragraph)) => paragraph,
         _ => return Err(EditError::InvalidPosition.into()),
@@ -1240,7 +1244,7 @@ fn text_island_edits_preserve_run_properties() -> Result<(), Box<dyn std::error:
         .props
         .insert("underline".to_owned(), serde_json::Value::Bool(true));
     session.run(Command::InsertText("X".to_owned()))?;
-    let paragraph = match session.document.body.first() {
+    let paragraph = match session.document.body.first().map(AsRef::as_ref) {
         Some(Block::Paragraph(paragraph)) => paragraph,
         _ => return Err(EditError::InvalidPosition.into()),
     };
@@ -1260,7 +1264,7 @@ fn text_island_edits_preserve_run_properties() -> Result<(), Box<dyn std::error:
 
     session.run(Command::Delete(Direction::Backward))?;
     session.run(Command::InsertText("Y".to_owned()))?;
-    let paragraph = match session.document.body.first() {
+    let paragraph = match session.document.body.first().map(AsRef::as_ref) {
         Some(Block::Paragraph(paragraph)) => paragraph,
         _ => return Err(EditError::InvalidPosition.into()),
     };
@@ -1947,7 +1951,7 @@ fn deleting_the_last_align_cell_content_preserves_the_trailing_row_through_histo
         .ok_or(EditError::InvalidPosition)?;
     let cursor = source_base + r"\sqrt{".len();
     let mut document = Document::blank();
-    document.body.push(Block::Align(align));
+    document.body.push(Block::Align(align).into());
     let mut session = Session::new(document)?;
     session.math_edit = Some(math_edit_for_test(
         MathEditTarget::Block {
@@ -2008,6 +2012,7 @@ fn softbreak_is_content_not_an_empty_align_row() -> Result<(), Box<dyn std::erro
     let Block::Align(align) = std::sync::Arc::make_mut(&mut session.document)
         .body
         .first_mut()
+        .map(std::sync::Arc::make_mut)
         .ok_or(EditError::InvalidPosition)?
     else {
         return Err(EditError::InvalidPosition.into());
@@ -2067,7 +2072,10 @@ fn adjacent_block_after_stop_returns_to_the_following_paragraph() -> Result<(), 
         },
     )];
     let paragraph_id = paragraph.id.clone();
-    document.body = vec![Block::Equation(equation), Block::Paragraph(paragraph)];
+    document.body = vec![
+        Block::Equation(equation).into(),
+        Block::Paragraph(paragraph).into(),
+    ];
     let mut session = Session::new(document)?;
     let paragraph_start = Pos {
         story: StoryId::Body,

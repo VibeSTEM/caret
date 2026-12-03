@@ -19,13 +19,19 @@ fn run(text: &str) -> ParagraphContent {
 
 fn session_with_paragraphs(paragraphs: Vec<Paragraph>) -> Session {
     let mut document = Document::blank();
-    document.body = paragraphs.into_iter().map(Block::Paragraph).collect();
+    document.body = paragraphs
+        .into_iter()
+        .map(|paragraph| Block::Paragraph(paragraph).into())
+        .collect();
     Session::new(document).unwrap_or_else(|error| panic!("session creation failed: {error}"))
 }
 
 fn session_with_template_paragraphs(paragraphs: Vec<Paragraph>) -> Session {
     let mut document = Document::blank();
-    document.body = paragraphs.into_iter().map(Block::Paragraph).collect();
+    document.body = paragraphs
+        .into_iter()
+        .map(|paragraph| Block::Paragraph(paragraph).into())
+        .collect();
     document.global_settings.theme = Some(ThemeSnapshot {
         format_version: 1,
         source_id: None,
@@ -687,15 +693,18 @@ fn mod_backspace_clears_pending_alignment_before_unwrapping_an_outer_block() {
     let paragraph_id = paragraph.id.clone();
     let section_id = NodeId::generate();
     let mut document = Document::blank();
-    document.body = vec![Block::Environment(BlockEnvironment {
-        id: section_id.clone(),
-        kind: BlockEnvironmentKind::Section,
-        definition_id: None,
-        props: BTreeMap::new(),
-        title: None,
-        children: vec![Block::Paragraph(paragraph)],
-        alignment: None,
-    })];
+    document.body = vec![
+        Block::Environment(BlockEnvironment {
+            id: section_id.clone(),
+            kind: BlockEnvironmentKind::Section,
+            definition_id: None,
+            props: BTreeMap::new(),
+            title: None,
+            children: vec![Block::Paragraph(paragraph).into()],
+            alignment: None,
+        })
+        .into(),
+    ];
     let mut session = Session::new(document)
         .unwrap_or_else(|error| panic!("section session setup failed: {error}"));
     let original_document = session.document().clone();
@@ -717,7 +726,7 @@ fn mod_backspace_clears_pending_alignment_before_unwrapping_an_outer_block() {
         .unwrap_or_else(|error| panic!("pending alignment removal failed: {error}"));
     assert_eq!(session.pending_inline_style.alignment, None);
     assert_eq!(session.pending_inline_style.bold, Some(true));
-    let Block::Environment(section) = &session.document().body[0] else {
+    let Block::Environment(section) = &*session.document().body[0] else {
         panic!("pending alignment removal must not unwrap the section")
     };
     assert_eq!(section.id, section_id);
@@ -872,15 +881,18 @@ fn selection_format_applies_inside_a_block_environment() {
     let child = paragraph("inside section");
     let paragraph_id = child.id.clone();
     let mut document = Document::blank();
-    document.body = vec![Block::Environment(BlockEnvironment {
-        id: NodeId::generate(),
-        kind: BlockEnvironmentKind::Section,
-        definition_id: None,
-        props: BTreeMap::new(),
-        title: None,
-        children: vec![Block::Paragraph(child)],
-        alignment: None,
-    })];
+    document.body = vec![
+        Block::Environment(BlockEnvironment {
+            id: NodeId::generate(),
+            kind: BlockEnvironmentKind::Section,
+            definition_id: None,
+            props: BTreeMap::new(),
+            title: None,
+            children: vec![Block::Paragraph(child).into()],
+            alignment: None,
+        })
+        .into(),
+    ];
     let mut session =
         Session::new(document).unwrap_or_else(|error| panic!("session creation failed: {error}"));
     let start = session.selection.focus.clone();
@@ -1278,7 +1290,7 @@ fn selected_text_gets_a_local_font_environment_without_changing_other_text() {
             reopened
                 .body
                 .iter()
-                .find_map(|block| match block {
+                .find_map(|block| match &**block {
                     Block::Paragraph(paragraph) => Some(paragraph.inlines.as_slice()),
                     _ => None,
                 })
@@ -1387,7 +1399,7 @@ fn cross_paragraph_font_format_preserves_selection_and_is_one_undoable_change() 
         paragraph_id: before
             .body
             .iter()
-            .find_map(|block| match block {
+            .find_map(|block| match &**block {
                 Block::Paragraph(paragraph) => Some(paragraph.id.clone()),
                 _ => None,
             })
@@ -1411,7 +1423,7 @@ fn cross_paragraph_font_format_preserves_selection_and_is_one_undoable_change() 
         .document()
         .body
         .iter()
-        .filter_map(|block| match block {
+        .filter_map(|block| match &**block {
             Block::Paragraph(paragraph) => Some(paragraph.id.clone()),
             _ => None,
         })
@@ -1728,7 +1740,7 @@ fn font_environment_rejects_nesting_overflow_without_mutating_the_document() {
             definition_id: None,
             props: BTreeMap::new(),
             title: None,
-            children: vec![nested_custom_environment(remaining - 1, child)],
+            children: vec![nested_custom_environment(remaining - 1, child).into()],
             alignment: None,
         })
     }
@@ -1736,7 +1748,7 @@ fn font_environment_rejects_nesting_overflow_without_mutating_the_document() {
     let mut document = Document::blank();
     let paragraph = paragraph("x");
     let paragraph_id = paragraph.id.clone();
-    document.body = vec![nested_custom_environment(63, Block::Paragraph(paragraph))];
+    document.body = vec![nested_custom_environment(63, Block::Paragraph(paragraph)).into()];
     let mut session = Session::new(document)
         .unwrap_or_else(|error| panic!("valid deep document rejected: {error}"));
     let start = session.selection.focus.clone();
@@ -1770,7 +1782,7 @@ fn inline_format_rejects_nesting_overflow_without_mutating_the_document() {
             definition_id: None,
             props: BTreeMap::new(),
             title: None,
-            children: vec![nested_custom_environment(remaining - 1, child)],
+            children: vec![nested_custom_environment(remaining - 1, child).into()],
             alignment: None,
         })
     }
@@ -1778,7 +1790,7 @@ fn inline_format_rejects_nesting_overflow_without_mutating_the_document() {
     let mut document = Document::blank();
     let paragraph = paragraph("x");
     let paragraph_id = paragraph.id.clone();
-    document.body = vec![nested_custom_environment(63, Block::Paragraph(paragraph))];
+    document.body = vec![nested_custom_environment(63, Block::Paragraph(paragraph)).into()];
     let mut session = Session::new(document)
         .unwrap_or_else(|error| panic!("valid deep document rejected: {error}"));
     let start = session.selection.focus.clone();
@@ -1872,7 +1884,7 @@ fn cross_paragraph_inline_depth_failure_does_not_commit_earlier_paragraphs() {
             definition_id: None,
             props: BTreeMap::new(),
             title: None,
-            children: vec![nested_custom_environment(remaining - 1, child)],
+            children: vec![nested_custom_environment(remaining - 1, child).into()],
             alignment: None,
         })
     }
@@ -1882,8 +1894,8 @@ fn cross_paragraph_inline_depth_failure_does_not_commit_earlier_paragraphs() {
     let second = paragraph("second");
     let mut document = Document::blank();
     document.body = vec![
-        Block::Paragraph(first),
-        nested_custom_environment(63, Block::Paragraph(second)),
+        Block::Paragraph(first).into(),
+        nested_custom_environment(63, Block::Paragraph(second)).into(),
     ];
     let mut session = Session::new(document)
         .unwrap_or_else(|error| panic!("valid deep document rejected: {error}"));
@@ -1899,11 +1911,11 @@ fn cross_paragraph_inline_depth_failure_does_not_commit_earlier_paragraphs() {
     };
     let focus = Pos {
         story: StoryId::Body,
-        paragraph_id: match &session.document().body[1] {
+        paragraph_id: match &*session.document().body[1] {
             Block::Environment(environment) => {
                 let mut node = environment;
                 loop {
-                    match node.children.first() {
+                    match node.children.first().map(std::sync::Arc::as_ref) {
                         Some(Block::Environment(child)) => node = child,
                         Some(Block::Paragraph(paragraph)) => break paragraph.id.clone(),
                         _ => panic!("expected the nested paragraph"),
@@ -1931,7 +1943,7 @@ fn cross_paragraph_inline_depth_failure_does_not_commit_earlier_paragraphs() {
     session
         .run(Command::Undo)
         .unwrap_or_else(|error| panic!("undo after rejected format failed: {error}"));
-    let first_paragraph = match &session.document().body[0] {
+    let first_paragraph = match &*session.document().body[0] {
         Block::Paragraph(paragraph) => paragraph,
         _ => panic!("expected the first paragraph"),
     };
@@ -1950,7 +1962,7 @@ fn cross_paragraph_font_depth_failure_does_not_partially_change_earlier_paragrap
             definition_id: None,
             props: BTreeMap::new(),
             title: None,
-            children: vec![nested_custom_environment(remaining - 1, child)],
+            children: vec![nested_custom_environment(remaining - 1, child).into()],
             alignment: None,
         })
     }
@@ -1961,8 +1973,8 @@ fn cross_paragraph_font_depth_failure_does_not_partially_change_earlier_paragrap
     let second_id = second.id.clone();
     let mut document = Document::blank();
     document.body = vec![
-        Block::Paragraph(first),
-        nested_custom_environment(63, Block::Paragraph(second)),
+        Block::Paragraph(first).into(),
+        nested_custom_environment(63, Block::Paragraph(second)).into(),
     ];
     let mut session = Session::new(document)
         .unwrap_or_else(|error| panic!("valid deep document rejected: {error}"));
@@ -2292,7 +2304,7 @@ fn formatting_depth_boundary_succeeds_at_64_and_rejects_65_atomically_across_par
                 definition_id: None,
                 props: Default::default(),
                 title: None,
-                children: vec![child],
+                children: vec![child.into()],
                 alignment: None,
             });
         }
@@ -2319,8 +2331,8 @@ fn formatting_depth_boundary_succeeds_at_64_and_rejects_65_atomically_across_par
             let second_id = second.id.clone();
             let mut document = Document::blank();
             document.body = vec![
-                Block::Paragraph(first),
-                nested(Block::Paragraph(second), depth),
+                Block::Paragraph(first).into(),
+                nested(Block::Paragraph(second), depth).into(),
             ];
             let mut session = Session::new(document)?;
             let anchor = Pos {
@@ -2437,7 +2449,7 @@ fn theme_template_variant_controls_body_toggle_and_inserted_text() -> Result<(),
     environment.definition_id = Some("body-bold/quiet".to_owned());
     environment.props.clear();
     model.inlines = vec![bold];
-    document.body = vec![Block::Paragraph(model)];
+    document.body = vec![Block::Paragraph(model).into()];
     document.global_settings.theme = Some(ThemeSnapshot {
         format_version: 1,
         source_id: None,

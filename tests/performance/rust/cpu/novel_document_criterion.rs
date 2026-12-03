@@ -38,7 +38,7 @@ fn novel_document() -> Document {
         .into_iter()
         .enumerate()
         .map(|(index, text)| {
-            Block::Paragraph(Paragraph {
+            std::sync::Arc::new(Block::Paragraph(Paragraph {
                 id: NodeId::generate(),
                 language: Some(PARAGRAPH_LANGUAGES[index % PARAGRAPH_LANGUAGES.len()].to_owned()),
                 layout: None,
@@ -49,7 +49,7 @@ fn novel_document() -> Document {
                 })],
                 mark_style: BTreeMap::new(),
                 props: BTreeMap::new(),
-            })
+            }))
         })
         .collect();
     document
@@ -75,7 +75,7 @@ fn make_session(document: &Document, paragraph_id: &NodeId) -> Session {
 
 fn benchmark_novel_document_layout(criterion: &mut Criterion) {
     let document = novel_document();
-    let changed_paragraph_id = match &document.body[PARAGRAPH_COUNT / 2] {
+    let changed_paragraph_id = match &*document.body[PARAGRAPH_COUNT / 2] {
         Block::Paragraph(paragraph) => paragraph.id.clone(),
         _ => panic!("长篇基准必须由段落组成"),
     };
@@ -87,11 +87,11 @@ fn benchmark_novel_document_layout(criterion: &mut Criterion) {
     let baseline = service
         .layout_session(&initial_session, &mut catalog, &base_style)
         .unwrap_or_else(|error| panic!("百万字长篇首次排版失败：{error}"));
-    let first_selected_paragraph = match &document.body[PARAGRAPH_COUNT / 2] {
+    let first_selected_paragraph = match &*document.body[PARAGRAPH_COUNT / 2] {
         Block::Paragraph(paragraph) => paragraph,
         _ => panic!("长篇基准必须由段落组成"),
     };
-    let last_selected_paragraph = match &document.body[PARAGRAPH_COUNT / 2 + 9] {
+    let last_selected_paragraph = match &*document.body[PARAGRAPH_COUNT / 2 + 9] {
         Block::Paragraph(paragraph) => paragraph,
         _ => panic!("长篇基准必须由段落组成"),
     };

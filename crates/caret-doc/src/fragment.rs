@@ -195,7 +195,7 @@ fn validate_clipboard_fragment(fragment: &ClipboardFragment) -> Result<(), Model
 /// 语言标签、环境属性和嵌套深度等约束全部执行。
 fn validate_blocks_as_document(blocks: &[Block]) -> Result<(), ModelError> {
     let mut document = Document::blank();
-    document.body = blocks.to_vec();
+    document.body = blocks.iter().cloned().map(std::sync::Arc::new).collect();
     document.validate_for_safe_preview()
 }
 
@@ -216,12 +216,17 @@ fn validate_known_block(block: &Block) -> Result<(), ModelError> {
             if let Some(title) = &environment.title {
                 validate_known_paragraph(title)?;
             }
-            validate_known_blocks(&environment.children)
+            environment
+                .children
+                .iter()
+                .try_for_each(|child| validate_known_block(child))
         }
         Block::Table(table) => {
             for row in &table.rows {
                 for cell in &row.cells {
-                    validate_known_blocks(&cell.blocks)?;
+                    cell.blocks
+                        .iter()
+                        .try_for_each(|child| validate_known_block(child))?;
                 }
             }
             Ok(())
@@ -322,7 +327,7 @@ fn regenerate_block_ids(block: &mut Block) {
                 regenerate_paragraph_ids(title);
             }
             for child in &mut environment.children {
-                regenerate_block_ids(child);
+                regenerate_block_ids(std::sync::Arc::make_mut(child));
             }
         }
         Block::Table(table) => {
@@ -332,7 +337,7 @@ fn regenerate_block_ids(block: &mut Block) {
                 for cell in &mut row.cells {
                     cell.id = NodeId::generate();
                     for child in &mut cell.blocks {
-                        regenerate_block_ids(child);
+                        regenerate_block_ids(std::sync::Arc::make_mut(child));
                     }
                 }
             }
@@ -587,10 +592,13 @@ mod tests {
             definition_id: None,
             props: BTreeMap::new(),
             title: Some(title),
-            children: vec![paragraph(
-                &format!("{identifier}-child"),
-                vec![text(vec![run("inside")])],
-            )],
+            children: vec![
+                paragraph(
+                    &format!("{identifier}-child"),
+                    vec![text(vec![run("inside")])],
+                )
+                .into(),
+            ],
             alignment: None,
         })
     }
@@ -1204,10 +1212,9 @@ mod tests {
                     props: BTreeMap::new(),
                     alignment: Some(BlockAlignment::AlignmentPoints),
                     title: None,
-                    children: vec![paragraph(
-                        "alignment-block-text",
-                        vec![text(vec![run("label")])],
-                    )],
+                    children: vec![
+                        paragraph("alignment-block-text", vec![text(vec![run("label")])]).into(),
+                    ],
                 }),
                 Block::Table(Table {
                     id: NodeId::generate(),
@@ -1222,19 +1229,22 @@ mod tests {
                         cells: vec![TableCell {
                             id: NodeId::generate(),
                             alignment: None,
-                            blocks: vec![paragraph(
-                                "alignment-fragment-cell",
-                                vec![ParagraphContent::Environment(InlineEnvironment {
-                                    id: NodeId::generate(),
-                                    kind: InlineEnvironmentKind::Alignment,
-                                    definition_id: None,
-                                    props: BTreeMap::from([(
-                                        "alignment".to_owned(),
-                                        Value::String("right".to_owned()),
-                                    )]),
-                                    children: vec![text(vec![run("suffix")])],
-                                })],
-                            )],
+                            blocks: vec![
+                                paragraph(
+                                    "alignment-fragment-cell",
+                                    vec![ParagraphContent::Environment(InlineEnvironment {
+                                        id: NodeId::generate(),
+                                        kind: InlineEnvironmentKind::Alignment,
+                                        definition_id: None,
+                                        props: BTreeMap::from([(
+                                            "alignment".to_owned(),
+                                            Value::String("right".to_owned()),
+                                        )]),
+                                        children: vec![text(vec![run("suffix")])],
+                                    })],
+                                )
+                                .into(),
+                            ],
                         }],
                     }],
                 }),

@@ -151,7 +151,7 @@ impl Session {
                 offset: 0,
                 affinity: Affinity::Upstream,
             };
-            (position, vec![Block::Paragraph(paragraph)])
+            (position, vec![Arc::new(Block::Paragraph(paragraph))])
         } else {
             let target = match self.paragraph_beside_math_chain(&block_id, Direction::Backward)? {
                 Some(position) => position,
@@ -656,7 +656,8 @@ impl Session {
         )
         .ok_or(EditError::InvalidPosition)?;
         let slot = blocks.get_mut(index).ok_or(EditError::InvalidPosition)?;
-        let before = std::mem::replace(slot, block.clone());
+        let block = Arc::new(block);
+        let before = std::mem::replace(slot, Arc::clone(&block));
         self.text_map_cache.clear();
         self.advance_history_merge_epoch();
         self.record_math_history(
@@ -797,7 +798,7 @@ impl Session {
                     },
                 )?;
                 if *align {
-                    let Block::Align(align) = block else {
+                    let Block::Align(align) = &**block else {
                         return None;
                     };
                     let (row, cell, _) = edit.align_cell_at_cursor()?;
@@ -805,7 +806,7 @@ impl Session {
                     let source_map = projection.align()?.cell_tree(row, cell)?;
                     (tree, source_map)
                 } else {
-                    let Block::Equation(equation) = block else {
+                    let Block::Equation(equation) = &**block else {
                         return None;
                     };
                     (&equation.math_tree, projection.tree()?)

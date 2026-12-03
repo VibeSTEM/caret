@@ -16,6 +16,7 @@ use super::document_position::{visual_affinity_for, visual_affinity_for_block_ed
 use caret_doc::NodeId;
 use caret_layout::VisualAffinity;
 use std::ops::Range;
+use std::sync::Arc;
 
 /// 结构选区文本投影的段落切口边界：按文档顺序的段落下标与段内字节偏移。
 #[derive(Debug, Clone, Copy)]
@@ -210,14 +211,14 @@ impl Session {
     /// 按物理块顺序汇集结构选区文本；`whole` 表示当前位于被覆盖环境内部。
     fn collect_structure_selection_text(
         &self,
-        blocks: &[caret_doc::Block],
+        blocks: &[Arc<caret_doc::Block>],
         copy: StructureTextCopy<'_>,
         whole: bool,
         text: &mut String,
         first: &mut bool,
     ) -> Result<(), EditError> {
         for block in blocks {
-            match block {
+            match block.as_ref() {
                 caret_doc::Block::Paragraph(paragraph) => {
                     self.push_structure_paragraph(paragraph, copy, whole, text, first)?;
                 }

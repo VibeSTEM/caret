@@ -47,7 +47,8 @@ fn unsupported_host_commands_do_not_escape_formula_editing() -> Result<(), EditE
     session.run(Command::InsertInlineMath(r"\frac{p}{q}".to_owned()))?;
     session.run(Command::EnterMath(Direction::Backward))?;
 
-    let Some(Block::Paragraph(paragraph)) = session.document().body.first() else {
+    let Some(Block::Paragraph(paragraph)) = session.document().body.first().map(AsRef::as_ref)
+    else {
         return Err(EditError::InvalidPosition);
     };
     let [ParagraphContent::Environment(environment)] = paragraph.inlines.as_slice() else {
@@ -174,7 +175,7 @@ fn deleting_empty_math_snaps_caret_when_adjacent_text_joins_a_grapheme() -> Resu
         }),
     ];
     let mut document = Document::blank();
-    document.body = vec![Block::Paragraph(paragraph)];
+    document.body = vec![Block::Paragraph(paragraph).into()];
     let mut session = Session::new(document)?;
     let mut after_math = session.selection().focus.clone();
     after_math.offset = "a".len() + OBJECT_REPLACEMENT.len_utf8();
@@ -221,7 +222,7 @@ fn caret_can_stop_between_inline_math_and_following_combining_text() -> Result<(
     session.run(Command::InsertInlineMath("x".to_owned()))?;
     session.run(Command::InsertText("\u{301}".to_owned()))?;
 
-    let inline_count = match session.document().body.first() {
+    let inline_count = match session.document().body.first().map(AsRef::as_ref) {
         Some(Block::Paragraph(paragraph)) => paragraph.inlines.len(),
         _ => return Err(EditError::InvalidPosition),
     };
@@ -314,7 +315,7 @@ fn math_text_command_replaces_root_selection_and_undo_restores_its_tree_focus()
 
         accept(&mut session, "text")?;
         assert!(matches!(
-            session.document().body.first(),
+            session.document().body.first().map(AsRef::as_ref),
             Some(Block::Paragraph(Paragraph { inlines, .. }))
                 if matches!(inlines.as_slice(), [ParagraphContent::Text(text)]
                     if text.runs.iter().all(|run| run.text.is_empty()))
@@ -353,6 +354,7 @@ fn math_text_input_preserves_run_boundaries_and_language() -> Result<(), EditErr
     let Some(Block::Paragraph(paragraph)) = std::sync::Arc::make_mut(&mut session.document)
         .body
         .first_mut()
+        .map(std::sync::Arc::make_mut)
     else {
         return Err(EditError::InvalidPosition);
     };
@@ -1254,7 +1256,7 @@ fn tree_boundary_delete_removes_one_text_grapheme_and_preserves_text_metadata()
         .insert("underline".to_owned(), serde_json::json!(true));
     let equation_id = equation.id.clone();
     let mut document = Document::blank();
-    document.body.push(Block::Equation(equation));
+    document.body.push(Block::Equation(equation).into());
     let mut session = Session::new(document)?;
     let position = MathTreePosition {
         host: MathPositionHost::Equation {
@@ -1338,7 +1340,7 @@ fn text_island_escapes_literal_tex_characters_and_keeps_atomic_history()
     let MathEditBranch::Text { path, .. } = &edit.branch else {
         return Err(EditError::InvalidPosition.into());
     };
-    let Some(Block::Equation(equation)) = session.document().body.first() else {
+    let Some(Block::Equation(equation)) = session.document().body.first().map(AsRef::as_ref) else {
         return Err(EditError::InvalidPosition.into());
     };
     let text = path
@@ -1447,7 +1449,7 @@ fn math_text_command_line_can_split_out_inline_math() -> Result<(), Box<dyn std:
         session.math_edit().map(|edit| &edit.branch),
         Some(MathEditBranch::Tree { path, .. }) if path.steps().is_empty()
     ));
-    let Block::Equation(equation) = session
+    let Block::Equation(equation) = &**session
         .document()
         .body
         .first()
@@ -1502,7 +1504,7 @@ fn math_split_command_is_unavailable_for_cross_text_flow_selection()
     insert_equation_text(&mut session, r"\text{ab}+\text{cd}")?;
     move_into_math_text(&mut session)?;
 
-    let Block::Equation(equation) = session
+    let Block::Equation(equation) = &**session
         .document()
         .body
         .first()
@@ -1557,7 +1559,7 @@ fn math_text_math_commandline_templates_enter_the_nested_math_node()
         MathEditBranch::Tree { path, .. }
             if matches!(path.steps(), [MathSequenceStep::Operand { operand_index: 0, .. }])
     ));
-    let Some(Block::Equation(equation)) = session.document().body.first() else {
+    let Some(Block::Equation(equation)) = session.document().body.first().map(AsRef::as_ref) else {
         return Err(EditError::InvalidPosition.into());
     };
     assert_eq!(
@@ -1566,7 +1568,7 @@ fn math_text_math_commandline_templates_enter_the_nested_math_node()
     );
     assert_eq!(edit.cursor, 0);
     session.run(Command::InsertText("1".to_owned()))?;
-    let Some(Block::Equation(equation)) = session.document().body.first() else {
+    let Some(Block::Equation(equation)) = session.document().body.first().map(AsRef::as_ref) else {
         return Err(EditError::InvalidPosition.into());
     };
     assert_eq!(
@@ -1574,7 +1576,7 @@ fn math_text_math_commandline_templates_enter_the_nested_math_node()
         r"\text{a}\frac{1}{}\text{b}"
     );
     session.run(Command::Undo)?;
-    let Some(Block::Equation(equation)) = session.document().body.first() else {
+    let Some(Block::Equation(equation)) = session.document().body.first().map(AsRef::as_ref) else {
         return Err(EditError::InvalidPosition.into());
     };
     assert_eq!(
@@ -1586,7 +1588,7 @@ fn math_text_math_commandline_templates_enter_the_nested_math_node()
         matches!(edit.branch, MathEditBranch::Text { .. }) && edit.source_projection.is_none()
     }));
     assert!(matches!(
-        session.document().body.first(),
+        session.document().body.first().map(AsRef::as_ref),
         Some(Block::Equation(equation))
             if caret_math::serialize_tree(&equation.math_tree) == r"\text{ab}"
     ));
@@ -1842,7 +1844,7 @@ fn math_split_inline_accepts_text_island_regional_indicator_selection()
         session.math_edit().map(|edit| &edit.branch),
         Some(MathEditBranch::Tree { path, .. }) if path.steps().is_empty()
     ));
-    let Some(Block::Equation(equation)) = session.document().body.first() else {
+    let Some(Block::Equation(equation)) = session.document().body.first().map(AsRef::as_ref) else {
         return Err(EditError::InvalidPosition.into());
     };
     assert!(
@@ -2240,7 +2242,7 @@ fn equation_command_inserts_block_after_text_and_round_trips()
     );
     assert_eq!(session.document().body.len(), 3);
     session.run(Command::InsertText("a+b".to_owned()))?;
-    let Some(Block::Equation(equation)) = session.document().body.get(1) else {
+    let Some(Block::Equation(equation)) = session.document().body.get(1).map(AsRef::as_ref) else {
         panic!("expected equation block");
     };
     assert_eq!(caret_math::serialize_tree(&equation.math_tree), "a+b");
@@ -2283,13 +2285,13 @@ fn equation_command_splits_text_at_the_insertion_caret() -> Result<(), Box<dyn s
     accept(&mut session, "equation")?;
 
     assert_eq!(session.document().body.len(), 3);
-    let Some(Block::Paragraph(before)) = session.document().body.first() else {
+    let Some(Block::Paragraph(before)) = session.document().body.first().map(AsRef::as_ref) else {
         panic!("expected paragraph before equation");
     };
-    let Some(Block::Equation(_)) = session.document().body.get(1) else {
+    let Some(Block::Equation(_)) = session.document().body.get(1).map(AsRef::as_ref) else {
         panic!("expected equation at caret");
     };
-    let Some(Block::Paragraph(after)) = session.document().body.get(2) else {
+    let Some(Block::Paragraph(after)) = session.document().body.get(2).map(AsRef::as_ref) else {
         panic!("expected paragraph after equation");
     };
     assert_eq!(TextMap::new(before)?.text, "ab");
@@ -2297,7 +2299,8 @@ fn equation_command_splits_text_at_the_insertion_caret() -> Result<(), Box<dyn s
 
     session.run(Command::Undo)?;
     assert_eq!(session.document().body.len(), 1);
-    let Some(Block::Paragraph(restored)) = session.document().body.first() else {
+    let Some(Block::Paragraph(restored)) = session.document().body.first().map(AsRef::as_ref)
+    else {
         panic!("undo should restore the original paragraph");
     };
     assert_eq!(TextMap::new(restored)?.text, "abcd");

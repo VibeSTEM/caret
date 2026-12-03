@@ -46,7 +46,8 @@ fn prepare_structured_formula_session() -> Session {
         Block::Equation(Equation {
             id: NodeId::generate(),
             math_tree,
-        }),
+        })
+        .into(),
     );
     let mut session = Session::new(document)
         .unwrap_or_else(|error| panic!("无法创建结构化大公式基准会话：{error}"));
@@ -84,7 +85,8 @@ fn prepare_text_edit_session(text_size: usize) -> Session {
         Block::Equation(Equation {
             id: NodeId::generate(),
             math_tree,
-        }),
+        })
+        .into(),
     );
     let mut session =
         Session::new(document).unwrap_or_else(|error| panic!("无法创建数学编辑基准会话：{error}"));
@@ -174,12 +176,15 @@ fn mixed_long_document() -> Document {
             }));
         }
         paragraph.inlines.push(text_flow(suffix));
-        document.body.push(Block::Paragraph(paragraph));
+        document.body.push(Block::Paragraph(paragraph).into());
 
         if index % 100 == 99 {
-            document.body.push(Block::Equation(parsed_equation(
-                r"\frac{\text{published snapshot}}{\beta} + x^2",
-            )));
+            document.body.push(
+                Block::Equation(parsed_equation(
+                    r"\frac{\text{published snapshot}}{\beta} + x^2",
+                ))
+                .into(),
+            );
         }
         if index % 100 == 49 {
             let parsed = caret_math::parse(
@@ -190,7 +195,7 @@ fn mixed_long_document() -> Document {
             let caret_math::ParsedMath::Align(align) = parsed else {
                 panic!("Align 夹具必须解析为多行对齐公式");
             };
-            document.body.push(Block::Align(align));
+            document.body.push(Block::Align(align).into());
         }
     }
     document
@@ -497,7 +502,7 @@ fn benchmark_math_layout_and_document_edit(criterion: &mut Criterion) {
 
 fn benchmark_mixed_long_document(criterion: &mut Criterion) {
     let document = mixed_long_document();
-    let math_host_paragraph_id = match &document.body[0] {
+    let math_host_paragraph_id = match &*document.body[0] {
         Block::Paragraph(paragraph) => paragraph.id.clone(),
         _ => panic!("混合长文档首节点必须为段落"),
     };

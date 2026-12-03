@@ -4,7 +4,7 @@
 
 ## 持久化树
 
-文档树形 DTO 是 `Document { body: Vec<Block>, page_sections, global_settings }`；`Block` 包含 Paragraph、BlockEnvironment、Equation、Align、Table、ExplicitBreak 和 Opaque。`Paragraph.inlines` 是 `Vec<ParagraphContent>`，文本、行内公式、行内环境、软换行和不透明内容由不同分支承载。块环境与行内环境是不同的 Rust 类型，均没有统一的带 `scope` 字段的 `EnvironmentNode` DTO。Heading 由 Paragraph 的属性识别。Table、Figure 等领域节点由对应模型规范定义。
+文档树形 DTO 是 `Document { body: Vec<Arc<Block>>, page_sections, global_settings }`；`Block` 包含 Paragraph、BlockEnvironment、Equation、Align、Table、ExplicitBreak 和 Opaque。`Paragraph.inlines` 是 `Vec<ParagraphContent>`，文本、行内公式、行内环境、软换行和不透明内容由不同分支承载。块环境与行内环境是不同的 Rust 类型，均没有统一的带 `scope` 字段的 `EnvironmentNode` DTO。Heading 由 Paragraph 的属性识别。Table、Figure 等领域节点由对应模型规范定义。
 
 `ParagraphContent` 是段落和行内环境使用的有序内容项，包含 `Text(TextFlow)`、`Math(InlineMath)`、`Environment(InlineEnvironment<ParagraphContent>)`、`SoftBreak` 与 `Opaque`。正文与公式文本岛共用 `TextFlow`、Run、字素位置、IME 和行内格式语义；MathFlow 宿主负责固定槽位位置与公式事务。Code 分支由代码模型规范定义。`Paragraph` block 继续持有段落级语言、布局和直接属性；公式文本项的结构和编辑语义见[数学公式](../math.md#公式中的普通文本)。受支持的内容 schema 不为早期临时 inline/TextContent 格式提供转换器。Section 标题仍是 Paragraph block wrapper，Section 正文仍是 `Vec<Block>`。
 
@@ -70,7 +70,7 @@ crates/caret-structure/src/physical.rs  物理节点父链、slot 与文档顺�
 
 ## 页面层级与内容块形态
 
-页面组合高于内容块形态。概念上文档按顺序包含同一种 `PageContent`，由 `role` 区分 `BodyPage` 与 `TitlePage`；两者共用 `Vec<Block>` 子内容。`BodyPage` 是连续正文流，`TitlePage` 从新页开始且可继续流到后续物理页。分页器产生的物理页面/片段不是逐页持久化节点。`PageSection` 只保存页面尺寸、方向、边距等版式设置。
+页面组合高于内容块形态。概念上文档按顺序包含同一种 `PageContent`，由 `role` 区分 `BodyPage` 与 `TitlePage`；两者共用有序子块。`BodyPage` 是连续正文流，`TitlePage` 从新页开始且可继续流到后续物理页。分页器产生的物理页面/片段不是逐页持久化节点。`PageSection` 只保存页面尺寸、方向、边距等版式设置。
 
 页面组合内部使用以下通用内容块形态。它们描述结构，不代表当前视觉行数，也不替代领域节点 kind：
 
@@ -93,7 +93,7 @@ Heading、Section、Custom 等具体领域语义由结构索引保留，快照�
 ```text
 Document
 ├── 页面组合（有序语义序列）
-│   └── PageContent { role: BodyPage | TitlePage, children: Vec<Block> }
+│   └── PageContent { role: BodyPage | TitlePage, children: 有序子块 }
 │       ├── BodyPage：连续正文角色，可跨多个物理页
 │       └── TitlePage：从独立页开始的标题页角色，内容可延续到后续页
 │           ├── Title { paragraph: Paragraph }           # 可选的单行标题内容块
@@ -104,12 +104,12 @@ Document
 └── pageSections: Vec<PageSection>                      # 页面尺寸、方向和边距等版式设置
 ```
 
-持久化 DTO 是 `Document { global_settings, body: Vec<Block>, page_sections }`；`PageContent` / `BodyPage` / `TitlePage` 是页面组合概念，不作为文档节点持久化。是否为未来页面组合新增 DTO 字段或节点，需在实现任务里评估兼容和编辑成本，不由概念图预设。M0 的 `pageSections` 恰有一个元素，覆盖整份 `Document.body`；首版不支持在文档内部切换纸型、方向或边距，多节范围与显式分节节点以后另行设计。
+持久化 DTO 是 `Document { global_settings, body: Vec<Arc<Block>>, page_sections }`；`PageContent` / `BodyPage` / `TitlePage` 是页面组合概念，不作为文档节点持久化。是否为未来页面组合新增 DTO 字段或节点，需在实现任务里评估兼容和编辑成本，不由概念图预设。M0 的 `pageSections` 恰有一个元素，覆盖整份 `Document.body`；首版不支持在文档内部切换纸型、方向或边距，多节范围与显式分节节点以后另行设计。
 
 `PageContent` 是统一的页面组合类型；`BodyPage` 与 `TitlePage` 是不同 `role`，不是两套节点类型。`Title` 是可放在任一页面角色中的 `SingleLine` 内容块。标题页可以自然分页，不为塞进单个物理页而强行缩放或裁切。Author/Date 是否允许重复、是否绑定文档元数据，尚未决定。
 
 ```text
-Document { body: Vec<Block>, pageSections, globalSettings }
+Document { body: Vec<Arc<Block>>, pageSections, globalSettings }
 Block = Paragraph | Environment(BlockEnvironment) | Equation | Align | Table | ExplicitBreak | Opaque
 Paragraph { id, language?, layout?, inlines: Vec<ParagraphContent>, markStyle, props }
 ParagraphContent = Text(TextFlow) | Math(InlineMath) | Environment(InlineEnvironment<ParagraphContent>) | SoftBreak | Opaque
@@ -117,11 +117,11 @@ TextFlow { runs: Vec<Run> }
 Run { text, language?, props }  # text 保留原始 Unicode 码点序列
 InlineEnvironment<Child> { id, kind, definitionId?, props, children: Vec<Child> }
 
-BlockEnvironment { id, kind, definitionId?, props, alignment?, title?: Paragraph, children: Vec<Block> }
+BlockEnvironment { id, kind, definitionId?, props, alignment?, title?: Paragraph, children: Vec<Arc<Block>> }
 Table { id, rows: Vec<TableRow>, alignmentRanges?: Vec<TableAlignmentRange> }
 TableAlignmentRange { axis, start, end, alignment }
 TableRow { id, cells: Vec<TableCell> }
-TableCell { id, alignment?, blocks: Vec<Block> }
+TableCell { id, alignment?, blocks: Vec<Arc<Block>> }
 Equation { id, mathTree }
 Align { id, rows: Vec<MathAlignRow> }
 MathAlignRow { id, cells: Vec<MathTree> }
@@ -130,6 +130,8 @@ MathFlow { id, content: Vec<MathContent> }
 MathContent = Math(MathNode) | Text(TextFlow) | Environment(InlineEnvironment<MathContent>) | SoftBreak | Opaque
 MathNode { id, kind, text?, attributes, children: Vec<MathFlow> }
 ```
+
+Rust 的正文、块环境子项和单元格内容共享块引用，序列化依然是原有的有序块对象数组。Rust 构造调用方可对 `Block` 使用 `.into()`，读取可用 `as_ref()` 匹配变体，修改则先定位目标槽位再调用 `Arc::make_mut`。
 
 图中列的是目标 `caret-doc` DTO；已知 DTO 不保存未知字段载体，只有 `Opaque` 保存未知节点类型的原始数据。`CodeSpan`、`Title`、`Figure` 和页面组合仍为规划概念；`Table` 已持久化并进入文档树。每个 DTO 的可选字段默认值与 JSON 编解码细节以对应 Rust 结构定义为准。
 

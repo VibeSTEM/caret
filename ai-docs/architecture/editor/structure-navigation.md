@@ -191,7 +191,7 @@ Paragraph 与复杂 Block 共用同一个位置仲裁、选区端点和删除事
 
 Align 在 Enter 时创建公式结构行。在结构行首按 Backspace，空行会被删除，非空行保持原内容与焦点。共享行编辑策略区分空行删除、非空行首和格内编辑。表格在 Enter 时创建格内 Paragraph，段首退格在原单元格合并相接的段落。表格行列增删使用独立结构命令。
 
-Section 虽可跨多段正文并在结构索引中归类为 `MultiLine`，但它是标题加 `Vec<Block>` 子块的容器，没有内部行/cell 模型；其中 Paragraph 仍按段落编辑规则处理。尤其 Section 首个正文 Paragraph 行首 Backspace 有专门的标题合并语义，不能套用逻辑表格行的 no-op 规则。是否视觉上占多行或结构索引的 `MultiLine` 分类本身不足以决定退格行为。
+Section 虽可跨多段正文并在结构索引中归类为 `MultiLine`，但它是标题加有序子块的容器，没有内部行/cell 模型；其中 Paragraph 仍按段落编辑规则处理。尤其 Section 首个正文 Paragraph 行首 Backspace 有专门的标题合并语义，不能套用逻辑表格行的 no-op 规则。是否视觉上占多行或结构索引的 `MultiLine` 分类本身不足以决定退格行为。
 
 块类型只提供稳定 ID、父级路径、块边界几何和同级插入适配；外侧状态、键盘仲裁、段落物化、输入法预编辑和历史行为共用单一实现。Section 环境、Equation、Align 与后续块类型不得各自复制一套边界状态或插入逻辑。Rust Session 持有权威状态，Qt 传递导航意图并绘制新布局。
 

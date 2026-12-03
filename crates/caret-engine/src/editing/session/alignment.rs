@@ -11,6 +11,7 @@ use caret_structure::{
     BlockContainerPath, ContainerStep, DocumentNodeKind, TableCellPath, block_list_by_container,
     find_block_node,
 };
+use std::sync::Arc;
 
 /// 命令与历史记录使用同一稳定宿主地址。
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -248,7 +249,7 @@ impl Session {
 }
 
 fn unique_block_index_by_id(
-    blocks: &[Block],
+    blocks: &[Arc<Block>],
     id: &NodeId,
     matches_kind: impl Fn(&Block) -> bool,
 ) -> Option<usize> {
@@ -262,13 +263,15 @@ fn unique_block_index_by_id(
 }
 
 fn environment_target(
-    blocks: &[Block],
+    blocks: &[Arc<Block>],
     id: &NodeId,
     container: BlockContainerPath,
     sibling_index: usize,
     alignment: BlockAlignment,
 ) -> Option<AlignmentTarget> {
-    let environment = block_list_by_container(blocks, &container)?.get(sibling_index)?;
+    let environment = block_list_by_container(blocks, &container)?
+        .get(sibling_index)?
+        .as_ref();
     let Block::Environment(environment) = environment else {
         return None;
     };
@@ -286,7 +289,7 @@ fn environment_target(
 }
 
 fn table_target(
-    blocks: &[Block],
+    blocks: &[Arc<Block>],
     path: &TableCellPath,
     table_container: BlockContainerPath,
 ) -> Option<AlignmentTarget> {
@@ -294,7 +297,7 @@ fn table_target(
     let table_sibling_index = unique_block_index_by_id(table_blocks, &path.table_id, |block| {
         matches!(block, Block::Table(_))
     })?;
-    let Block::Table(table) = &table_blocks[table_sibling_index] else {
+    let Block::Table(table) = &*table_blocks[table_sibling_index] else {
         return None;
     };
     let row = table.rows.get(path.row_index)?;

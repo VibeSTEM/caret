@@ -28,7 +28,7 @@ Mod+Backspace 在键盘上下文允许且当前焦点位于块环境时，解除
 
 环境区分内置语义 kind 和可组合定义。内置 kind 固定 scope、合法子项和结构行为；Custom 是可跨 scope 选择的定义族，具体实例的 scope 必须与其 `definitionId` 指向的定义一致。主题快照提供内置 kind 默认模板、命名变体和自定义环境定义，实例 `props` 保存局部覆盖。`definitionId` 缺省表示使用 Custom 的通用默认模板；存在时必须能在当前文档嵌入的快照中解析到同 scope 定义。模板仅用声明式数据组合格式环境、命名样式和属性值，不能改写结构语义，也不执行脚本或通用宏。首版内置 kind 如下：
 
-自定义环境定义应允许用户选择三种 scope：`Page`、`Block`、`Inline`，并设置可编辑的显示名。`Page` 是主题定义应用到 PageContent 角色的模板 scope，不是第三种内容节点层。定义使用稳定 `definitionId`；改名不改变引用它的实例身份。实例可通过局部 `displayName` 覆盖定义名称。定义一旦被文档实例引用，其 scope 固定；若要换 scope，必须创建新的 `definitionId` 或执行显式文档结构转换，不能静默改定义使现存节点失效。三种 scope 共用声明式定义模型，但映射到各自合法的内容容器，不在 QML 为每个用户定义新增组件分支。页面层级为 PageContent → `Vec<Block>`；Paragraph 是 Block 的一种。Inline 是可嵌入 Paragraph 的 `ParagraphContent`，以及其他 Block 明确提供的 `ParagraphContent` 或 `MathContent` 流中的内层结构。Inline 不直接成为任意 `Vec<Block>` 的子项；Page、Block、Inline 的嵌套合法性由真实内容容器决定，而不是只按 scope 名称推导。Block 可拥有 Paragraph 与嵌套 Block；Inline 可嵌套其他 Inline，但不可包含 Block 或 Page。Table 已定义单元格块序列（单元格内段落承载 Inline），其画布与命中由 046 接入；Figure 等未来块宿主只有在定义其内部 inline-capable 内容流后，才可承载 Inline。定义和文档实例均由 Rust 校验这些约束。显式更新文档主题时，必须先对候选快照验证所有已引用的 `definitionId` 和 scope；若引用将丢失或变更，拒绝本次更新并保留旧快照，直到用户显式转换相关实例。不得静默回退到 Custom 通用样式或丢失定义。
+自定义环境定义应允许用户选择三种 scope：`Page`、`Block`、`Inline`，并设置可编辑的显示名。`Page` 是主题定义应用到 PageContent 角色的模板 scope，不是第三种内容节点层。定义使用稳定 `definitionId`；改名不改变引用它的实例身份。实例可通过局部 `displayName` 覆盖定义名称。定义一旦被文档实例引用，其 scope 固定；若要换 scope，必须创建新的 `definitionId` 或执行显式文档结构转换，不能静默改定义使现存节点失效。三种 scope 共用声明式定义模型，但映射到各自合法的内容容器，不在 QML 为每个用户定义新增组件分支。页面层级为 PageContent → 有序子块；Paragraph 是 Block 的一种。Inline 是可嵌入 Paragraph 的 `ParagraphContent`，以及其他 Block 明确提供的 `ParagraphContent` 或 `MathContent` 流中的内层结构。Inline 不直接成为任意块序列 的子项；Page、Block、Inline 的嵌套合法性由真实内容容器决定，而不是只按 scope 名称推导。Block 可拥有 Paragraph 与嵌套 Block；Inline 可嵌套其他 Inline，但不可包含 Block 或 Page。Table 已定义单元格块序列（单元格内段落承载 Inline），其画布与命中由 046 接入；Figure 等未来块宿主只有在定义其内部 inline-capable 内容流后，才可承载 Inline。定义和文档实例均由 Rust 校验这些约束。显式更新文档主题时，必须先对候选快照验证所有已引用的 `definitionId` 和 scope；若引用将丢失或变更，拒绝本次更新并保留旧快照，直到用户显式转换相关实例。不得静默回退到 Custom 通用样式或丢失定义。
 
 概念定义与实例关系如下；实际持久化字段以各 scope 的 Rust DTO 为准：
 
@@ -40,9 +40,9 @@ Document
 └── PageContent {
     ├── role: BodyPage | TitlePage
     ├── definitionId?: PageDefinitionId         # 可选 Page-scope 自定义定义
-    └── children: Vec<Block>
+    └── children: Vec<Arc<Block>>
         └── Custom(Block, definitionId)
-            └── children: Vec<Block>
+            └── children: Vec<Arc<Block>>
                 └── Paragraph
                     └── inlines: Vec<ParagraphContent>
                         └── Environment(InlineEnvironment<ParagraphContent>)
@@ -72,7 +72,7 @@ Page scope 定义基于 `BodyPage` 或 `TitlePage` 内置角色的 PageContent �
 Section(id, props, definitionId?)
 ├── heading: Paragraph                 # 独立标题段；模板将其作为 Heading 子结构排版
 │   └── inlines: [Run, InlineEnvironment, ...]
-└── children: Vec<Block>               # 有序正文块
+└── children: Vec<Arc<Block>>               # 有序正文块
     ├── Paragraph
     ├── Section                         # 子 Section，形成层级编号
     │   ├── heading: Paragraph
@@ -83,7 +83,7 @@ Section(id, props, definitionId?)
 
 这里 `heading` 是 Section 标题的语义角色，不是一个额外持久化 `EnvironmentNode`；DTO 用 `title: Option<Paragraph>` 保存它。Paragraph 是块级外壳，其行内序列由 `Vec<ParagraphContent>` 承载。编号是 Section 的派生标签，绘制在 heading 段落之前，不作为 Run 或标题文字存储。Heading 的默认视觉样式由 Section 模板提供；单个标题的局部覆盖由其 Paragraph 表达。普通 Paragraph 可带局部 `outlineLevel`，作为不拥有子树的独立大纲标题。
 
-`\section` 转换空段落时，Section title 接收原 Paragraph wrapper 的行内内容项及其他段落属性，原段的直接对齐成为 Section 的容器设置。Section 正文继续使用 `children: Vec<Block>`。独立对齐块使用 `kind: alignment` 和一个 Paragraph 子块，沿用环境的边界、焦点与解除。数学文本岛与行内公式的 split/merge 规则由[数学公式](../math.md#宿主边界与拆分)维护。
+`\section` 转换空段落时，Section title 接收原 Paragraph wrapper 的行内内容项及其他段落属性，原段的直接对齐成为 Section 的容器设置。Section 正文继续使用 `children: Vec<Arc<Block>>`。独立对齐块使用 `kind: alignment` 和一个 Paragraph 子块，沿用环境的边界、焦点与解除。数学文本岛与行内公式的 split/merge 规则由[数学公式](../math.md#宿主边界与拆分)维护。
 - 章节编号由 `Section` 持有的编号定义生成，并作为标题 Paragraph 前的虚拟标签绘制。启用编号的 Section 构成编号层级与计数流：顶层共用文档级计数流；子级按最近的已编号 Section 祖先和显示层级计数。关闭编号的 Section 和 `Custom` 对标签路径及计数流都透明，其已编号后代继续使用最近已编号祖先的计数流，因此不同未编号容器下同层后代按文档顺序接续序号。例如 Section `1` 下有未编号容器 A、B，A 内首个编号 Section 为 `1.1`，B 内首个编号 Section 为 `1.2`。关闭编号的节点本身不占序号。模板为编号提供默认显示开关与逐层格式，实例可覆盖；格式至少支持阿拉伯数字、小写/大写罗马数字和中文数字。模板可定制标签显示格式，但不能改变层级和计数关系。`title: None` 的 Section 不显示标签且不占自身序号，作为结构容器对后代编号透明；空标题 Paragraph 则可正常显示标签并占号。编号在视觉上类似行内文本，但不持久化为 Run、不进入标题文本或 UTF-8 偏移，因此插入、移动或删除同一计数流中的 Section 后可重新编号。解除 Section 时，先为整个操作范围快照当前显示标签，再原子提升子树并物化标签，结果不依赖遍历顺序。
 
 块级环境可折叠、可选中和通过结构命令整体删除，默认删除该节点、独立标题及子树；若要保留内容，提供明确的“解除环境”操作，按上述规则把标题和正文移回父级。行内格式环境按文字范围编辑和删除。两者都不能让普通文本删除隐式破坏外层结构。命令事务必须原子处理文档、位置映射和撤销状态。环境种类、scope、编号定义、嵌套约束、标题的位置映射及块移动后的 ID/位置映射遵循本文与关联架构契约。

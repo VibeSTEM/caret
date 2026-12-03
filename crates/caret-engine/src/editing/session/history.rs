@@ -384,7 +384,7 @@ pub(super) fn include_adjacent_paragraph_id(
     let siblings = block_list_for_location(&document.body, current, parent_path)?;
     if direction == super::super::Direction::Backward
         && let Some(previous_index) = index.checked_sub(1)
-        && let Some(Block::Environment(environment)) = siblings.get(previous_index)
+        && let Some(Block::Environment(environment)) = siblings.get(previous_index).map(Arc::as_ref)
         && environment.kind == BlockEnvironmentKind::Section
         && environment.children.is_empty()
         && let Some(title) = &environment.title
@@ -498,10 +498,14 @@ mod tests {
                     definition_id: None,
                     props: Default::default(),
                     title: Some(title),
-                    children: vec![Block::Paragraph(child), Block::Paragraph(nested_sibling)],
+                    children: vec![
+                        Block::Paragraph(child).into(),
+                        Block::Paragraph(nested_sibling).into(),
+                    ],
                     alignment: None,
-                }),
-                Block::Paragraph(trailing),
+                })
+                .into(),
+                Block::Paragraph(trailing).into(),
             ],
             ..Document::blank()
         };
@@ -537,7 +541,7 @@ mod tests {
         );
 
         {
-            let Block::Environment(environment) = &mut document.body[0] else {
+            let Block::Environment(environment) = Arc::make_mut(&mut document.body[0]) else {
                 panic!("first block should remain the Section");
             };
             environment.children.swap(0, 1);
@@ -545,17 +549,16 @@ mod tests {
         assert!(ParagraphState::capture(&document, &index, &child_id).is_none());
         assert!(validated_paragraph_location(&document.body, child_location).is_none());
         assert!(paragraph_parent_path(&document.body, child_location).is_none());
-        if let Block::Environment(environment) = &mut document.body[0] {
+        if let Block::Environment(environment) = Arc::make_mut(&mut document.body[0]) {
             environment.children.swap(0, 1);
         }
 
-        let Block::Environment(environment) = &mut document.body[0] else {
+        let Block::Environment(environment) = Arc::make_mut(&mut document.body[0]) else {
             panic!("first block should remain the Section");
         };
-        let Block::Paragraph(moved_child) = environment.children.remove(0) else {
-            panic!("Section child should be a paragraph");
-        };
-        document.body.push(Block::Paragraph(moved_child));
+        let moved_child = environment.children.remove(0);
+        assert!(matches!(moved_child.as_ref(), Block::Paragraph(_)));
+        document.body.push(moved_child);
         assert_eq!(
             validated_paragraph_location(&document.body, child_location),
             None
@@ -583,23 +586,29 @@ mod tests {
         let title_id = NodeId::generate();
         let expected_parent_ids = vec![outer_id.clone(), inner_id.clone()];
         let mut document = Document {
-            body: vec![Block::Environment(BlockEnvironment {
-                id: outer_id.clone(),
-                kind: BlockEnvironmentKind::Section,
-                definition_id: None,
-                props: Default::default(),
-                title: Some(Paragraph::empty(NodeId::generate())),
-                children: vec![Block::Environment(BlockEnvironment {
-                    id: inner_id.clone(),
+            body: vec![
+                Block::Environment(BlockEnvironment {
+                    id: outer_id.clone(),
                     kind: BlockEnvironmentKind::Section,
                     definition_id: None,
                     props: Default::default(),
-                    title: Some(title_with_text(title_id.clone(), "before")),
-                    children: Vec::new(),
+                    title: Some(Paragraph::empty(NodeId::generate())),
+                    children: vec![
+                        Block::Environment(BlockEnvironment {
+                            id: inner_id.clone(),
+                            kind: BlockEnvironmentKind::Section,
+                            definition_id: None,
+                            props: Default::default(),
+                            title: Some(title_with_text(title_id.clone(), "before")),
+                            children: Vec::new(),
+                            alignment: None,
+                        })
+                        .into(),
+                    ],
                     alignment: None,
-                })],
-                alignment: None,
-            })],
+                })
+                .into(),
+            ],
             ..Document::blank()
         };
         let before_index = build_paragraph_index(&document.body);
@@ -607,10 +616,10 @@ mod tests {
             .unwrap_or_else(|| panic!("nested title state should be captured"));
 
         {
-            let Block::Environment(outer) = &mut document.body[0] else {
+            let Block::Environment(outer) = Arc::make_mut(&mut document.body[0]) else {
                 panic!("first block should be the outer Section");
             };
-            let Block::Environment(inner) = &mut outer.children[0] else {
+            let Block::Environment(inner) = Arc::make_mut(&mut outer.children[0]) else {
                 panic!("outer Section child should be the inner Section");
             };
             inner.title = Some(title_with_text(title_id.clone(), "after"));
@@ -629,18 +638,18 @@ mod tests {
         };
         assert!(patch.undo(&mut document));
         assert!(matches!(
-            &document.body[0],
+            &*document.body[0],
             Block::Environment(outer)
-                if matches!(&outer.children[0], Block::Environment(inner)
+                if matches!(&*outer.children[0], Block::Environment(inner)
                     if matches!(inner.title.as_ref().and_then(|title| title.inlines.first()),
                         Some(ParagraphContent::Text(flow)) if flow.runs[0].text == "before"))
         ));
 
         assert!(patch.redo(&mut document));
         assert!(matches!(
-            &document.body[0],
+            &*document.body[0],
             Block::Environment(outer)
-                if matches!(&outer.children[0], Block::Environment(inner)
+                if matches!(&*outer.children[0], Block::Environment(inner)
                     if matches!(inner.title.as_ref().and_then(|title| title.inlines.first()),
                         Some(ParagraphContent::Text(flow)) if flow.runs[0].text == "after"))
         ));
@@ -665,7 +674,7 @@ mod tests {
         let current = paragraph_state(after_paragraph, 0);
         let target = paragraph_state(before_paragraph.clone(), 0);
         let mut document = Document {
-            body: vec![Block::Paragraph(current.paragraph.clone())],
+            body: vec![Block::Paragraph(current.paragraph.clone()).into()],
             ..Document::blank()
         };
 
@@ -675,7 +684,7 @@ mod tests {
             std::slice::from_ref(&target)
         ));
         assert!(matches!(
-            &document.body[0],
+            &*document.body[0],
             Block::Paragraph(paragraph)
                 if paragraph.id == target.id
                     && matches!(paragraph.inlines.first(), Some(ParagraphContent::Text(flow)) if flow.runs[0].text == "before")
@@ -709,11 +718,11 @@ mod tests {
         };
         flow.runs[0].text = "after".to_owned();
         let before_document = Document {
-            body: vec![Block::Paragraph(before.clone())],
+            body: vec![Block::Paragraph(before.clone()).into()],
             ..Document::blank()
         };
         let after_document = Document {
-            body: vec![Block::Paragraph(after.clone())],
+            body: vec![Block::Paragraph(after.clone()).into()],
             ..before_document.clone()
         };
         let edit = DocumentPatch::Paragraphs {
@@ -753,11 +762,11 @@ mod tests {
             paragraphs_estimated_bytes: paragraph_estimated_bytes(&paragraph),
         };
         let mut document = Document {
-            body: vec![Block::Paragraph(Paragraph::empty(NodeId::generate()))],
+            body: vec![Block::Paragraph(Paragraph::empty(NodeId::generate())).into()],
             ..Document::blank()
         };
         assert!(boundary_patch.redo(&mut document));
-        let Some(Block::Paragraph(changed)) = document.body.get_mut(1) else {
+        let Some(Block::Paragraph(changed)) = document.body.get_mut(1).map(Arc::make_mut) else {
             panic!("inserted boundary paragraph should exist");
         };
         changed.props.insert("changed".to_owned(), json!(true));
@@ -781,7 +790,7 @@ mod tests {
             .props
             .insert("changed".to_owned(), json!(true));
         let mut document = Document {
-            body: vec![Block::Paragraph(changed_paragraph)],
+            body: vec![Block::Paragraph(changed_paragraph).into()],
             ..Document::blank()
         };
         let unchanged = document.clone();
@@ -794,14 +803,14 @@ mod tests {
             definition_id: None,
             props: Default::default(),
             title: None,
-            children: vec![Block::Paragraph(source_paragraph)],
+            children: vec![Block::Paragraph(source_paragraph).into()],
             alignment: None,
         };
         changed_environment
             .props
             .insert("changed".to_owned(), json!(true));
         let mut document = Document {
-            body: vec![Block::Environment(changed_environment)],
+            body: vec![Block::Environment(changed_environment).into()],
             ..Document::blank()
         };
         let unchanged = document.clone();
@@ -814,7 +823,7 @@ mod tests {
             definition_id: None,
             props: Default::default(),
             title: None,
-            children: vec![Block::Paragraph(Paragraph::empty(NodeId::generate()))],
+            children: vec![Block::Paragraph(Paragraph::empty(NodeId::generate())).into()],
             alignment: None,
         };
         let mut changed_environment = environment.clone();
@@ -850,7 +859,7 @@ mod tests {
             ),
         ] {
             let mut document = Document {
-                body: vec![Block::Environment(changed_environment.clone())],
+                body: vec![Block::Environment(changed_environment.clone()).into()],
                 ..Document::blank()
             };
             let unchanged = document.clone();

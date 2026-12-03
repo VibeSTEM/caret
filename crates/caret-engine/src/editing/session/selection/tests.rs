@@ -71,9 +71,13 @@ fn equation(text: &str) -> Block {
     })
 }
 
-fn session_with_body(body: Vec<Block>, caret: Pos) -> Session {
+fn session_with_body<I, B>(body: I, caret: Pos) -> Session
+where
+    I: IntoIterator<Item = B>,
+    B: Into<std::sync::Arc<Block>>,
+{
     let mut session = Session::new(Document {
-        body,
+        body: body.into_iter().map(Into::into).collect(),
         ..Document::blank()
     })
     .unwrap_or_else(|error| panic!("session creation failed: {error}"));
@@ -167,15 +171,13 @@ fn pointer_range_across_equation_promotes_and_delete_removes_it_atomically() {
     assert!(deleted.document_changed);
     assert_eq!(session.document_generation(), generation_before + 1);
     assert!(
-        !session
-            .document()
-            .body
-            .iter()
-            .any(|block| matches!(block, Block::Equation(equation) if equation.id == equation_id))
+        !session.document().body.iter().any(
+            |block| matches!(&**block, Block::Equation(equation) if equation.id == equation_id)
+        )
     );
     // 两端都是文本端点时按纯文本跨段删除语义合并：公式块与终点段落一并移除。
     assert_eq!(session.document().body.len(), 1);
-    let Block::Paragraph(merged) = &session.document().body[0] else {
+    let Block::Paragraph(merged) = &*session.document().body[0] else {
         panic!("删除后应只剩合并段落");
     };
     let merged_text = merged
@@ -200,11 +202,9 @@ fn pointer_range_across_equation_promotes_and_delete_removes_it_atomically() {
         .run(Command::Undo)
         .unwrap_or_else(|error| panic!("undo failed: {error}"));
     assert!(
-        session
-            .document()
-            .body
-            .iter()
-            .any(|block| matches!(block, Block::Equation(equation) if equation.id == equation_id))
+        session.document().body.iter().any(
+            |block| matches!(&**block, Block::Equation(equation) if equation.id == equation_id)
+        )
     );
 }
 
@@ -228,7 +228,7 @@ fn pointer_range_promotes_the_table_at_the_first_diverging_cell()
                     .map(|blocks| TableCell {
                         alignment: None,
                         id: NodeId::generate(),
-                        blocks,
+                        blocks: blocks.into_iter().map(Into::into).collect(),
                     })
                     .collect(),
             }],
@@ -238,13 +238,16 @@ fn pointer_range_promotes_the_table_at_the_first_diverging_cell()
     let outer_id = NodeId::generate();
     let inner = table(&inner_id, vec![vec![Block::Paragraph(nested_text)]]);
     let mut document = Document::blank();
-    document.body = vec![table(
-        &outer_id,
-        vec![
-            vec![inner, Block::Paragraph(same_outer_cell)],
-            vec![Block::Paragraph(next_outer_cell)],
-        ],
-    )];
+    document.body = vec![
+        table(
+            &outer_id,
+            vec![
+                vec![inner, Block::Paragraph(same_outer_cell)],
+                vec![Block::Paragraph(next_outer_cell)],
+            ],
+        )
+        .into(),
+    ];
     let mut session = Session::new(document.clone())?;
     let position = |session: &Session, paragraph_id: &NodeId| -> Result<Pos, crate::EditError> {
         Ok(Pos {
@@ -342,12 +345,12 @@ fn pointer_text_to_inline_math_tree_across_table_cells_promotes_table_range() {
                 TableCell {
                     id: left_cell_id.clone(),
                     alignment: None,
-                    blocks: vec![Block::Paragraph(left)],
+                    blocks: vec![Block::Paragraph(left).into()],
                 },
                 TableCell {
                     id: right_cell_id,
                     alignment: None,
-                    blocks: vec![Block::Paragraph(right)],
+                    blocks: vec![Block::Paragraph(right).into()],
                 },
             ],
         }],
@@ -365,9 +368,9 @@ fn pointer_text_to_inline_math_tree_across_table_cells_promotes_table_range() {
     };
     let mut session = Session::new(Document {
         body: vec![
-            Block::Table(table),
-            Block::Paragraph(middle),
-            Block::Paragraph(outside),
+            Block::Table(table).into(),
+            Block::Paragraph(middle).into(),
+            Block::Paragraph(outside).into(),
         ],
         ..Document::blank()
     })
@@ -564,10 +567,10 @@ fn pointer_text_to_inline_math_tree_across_table_cells_promotes_table_range() {
             .document()
             .body
             .iter()
-            .any(|block| { matches!(block, Block::Table(table) if table.id == table_id) })
+            .any(|block| { matches!(&**block, Block::Table(table) if table.id == table_id) })
     );
     assert!(!session.document().body.iter().any(|block| {
-        matches!(block, Block::Paragraph(paragraph) if paragraph.id == middle_id
+        matches!(&**block, Block::Paragraph(paragraph) if paragraph.id == middle_id
             && paragraph.inlines.iter().any(|inline| matches!(inline, ParagraphContent::Text(flow)
                 if flow.runs.iter().any(|run| run.text.contains("middle")))))
     }));
@@ -579,10 +582,10 @@ fn pointer_text_to_inline_math_tree_across_table_cells_promotes_table_range() {
             .document()
             .body
             .iter()
-            .any(|block| { matches!(block, Block::Table(table) if table.id == table_id) })
+            .any(|block| { matches!(&**block, Block::Table(table) if table.id == table_id) })
     );
     assert!(session.document().body.iter().any(|block| {
-        matches!(block, Block::Paragraph(paragraph) if paragraph.id == middle_id
+        matches!(&**block, Block::Paragraph(paragraph) if paragraph.id == middle_id
             && paragraph.inlines.iter().any(|inline| matches!(inline, ParagraphContent::Text(flow)
                 if flow.runs.iter().any(|run| run.text.contains("middle")))))
     }));
@@ -726,7 +729,7 @@ fn mixed_inline_math_range_deletes_block_covered_only_by_structure_projection() 
         }));
     let paragraph_id = paragraph.id.clone();
     let mut session = Session::new(Document {
-        body: vec![equation_block, Block::Paragraph(paragraph)],
+        body: vec![equation_block.into(), Block::Paragraph(paragraph).into()],
         ..Document::blank()
     })
     .unwrap_or_else(|error| panic!("session creation failed: {error}"));
@@ -765,30 +768,32 @@ fn mixed_inline_math_range_deletes_block_covered_only_by_structure_projection() 
 
     assert!(effect.document_changed);
     assert!(session.document().body.iter().all(|block| {
-        !matches!(block, Block::Equation(equation) if equation.id == equation_id)
+        !matches!(&**block, Block::Equation(equation) if equation.id == equation_id)
     }));
     assert!(session.document().body.iter().any(|block| {
-        matches!(block, Block::Paragraph(paragraph) if paragraph.id == paragraph_id
+        matches!(&**block, Block::Paragraph(paragraph) if paragraph.id == paragraph_id
             && paragraph.inlines.iter().any(|inline| matches!(inline, ParagraphContent::Math(math) if math.id == math_id)))
     }));
     session
         .run(Command::Undo)
         .unwrap_or_else(|error| panic!("mixed delete undo failed: {error}"));
-    assert!(
-        session.document().body.iter().any(|block| {
-            matches!(block, Block::Equation(equation) if equation.id == equation_id)
-        })
-    );
+    assert!(session.document().body.iter().any(|block| {
+        matches!(&**block, Block::Equation(equation) if equation.id == equation_id)
+    }));
 }
 
-fn section(title: &str, children: Vec<Block>) -> Block {
+fn section<I, B>(title: &str, children: I) -> Block
+where
+    I: IntoIterator<Item = B>,
+    B: Into<std::sync::Arc<Block>>,
+{
     Block::Environment(BlockEnvironment {
         id: NodeId::generate(),
         kind: BlockEnvironmentKind::Section,
         definition_id: None,
         props: BTreeMap::new(),
         title: Some(paragraph_with_text(title)),
-        children,
+        children: children.into_iter().map(Into::into).collect(),
         alignment: None,
     })
 }
@@ -846,7 +851,7 @@ fn pointer_drag_out_of_section_promotes_and_normalizes_environment_range() {
         .unwrap_or_else(|error| panic!("delete failed: {error}"));
     assert_eq!(session.document_generation(), generation_before + 1);
     assert!(!session.document().body.iter().any(
-        |block| matches!(block, Block::Environment(environment) if environment.id == section_id)
+        |block| matches!(&**block, Block::Environment(environment) if environment.id == section_id)
     ));
     assert!(session.selected_block_environments().is_empty());
 }
@@ -1206,7 +1211,10 @@ fn block_at_document_start_keeps_covered_equation_when_anchor_has_no_paragraph()
     let after = paragraph_with_text("after");
     for vertical in [true, false] {
         let mut session = Session::new(Document {
-            body: vec![equation_block.clone(), Block::Paragraph(after.clone())],
+            body: vec![
+                equation_block.clone().into(),
+                Block::Paragraph(after.clone()).into(),
+            ],
             ..Document::blank()
         })?;
         session.install_structure_selection(block_edge_equation_selection(&equation_id))?;

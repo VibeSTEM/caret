@@ -7,6 +7,7 @@ use super::{Align, Equation, NodeId, OpaqueNode, Paragraph, Table};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::collections::BTreeMap;
+use std::sync::Arc;
 
 /// 文档或块环境正文中的块级节点。
 #[derive(Debug, Clone, PartialEq)]
@@ -49,7 +50,7 @@ pub struct BlockEnvironment {
     pub props: BTreeMap<String, Value>,
     pub alignment: Option<BlockAlignment>,
     pub title: Option<Paragraph>,
-    pub children: Vec<Block>,
+    pub children: Vec<Arc<Block>>,
 }
 
 /// 段落流中的显式分页节点。

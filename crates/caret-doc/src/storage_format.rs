@@ -907,8 +907,8 @@ fn validate_base64(data: &str) -> Result<(), DocumentError> {
     Ok(())
 }
 
-fn contains_opaque_block(blocks: &[Block]) -> bool {
-    blocks.iter().any(|block| match block {
+fn contains_opaque_block<B: std::borrow::Borrow<Block>>(blocks: &[B]) -> bool {
+    blocks.iter().any(|block| match block.borrow() {
         Block::Opaque(_) => true,
         Block::Paragraph(paragraph) => paragraph.inlines.iter().any(contains_opaque_inline),
         Block::Environment(environment) => {

@@ -144,7 +144,9 @@ impl Session {
         else {
             return Err(EditError::InvalidPosition);
         };
-        let Some(Block::Environment(environment)) = siblings.get(environment_index) else {
+        let Some(Block::Environment(environment)) =
+            siblings.get(environment_index).map(Arc::as_ref)
+        else {
             return Ok(None);
         };
         if environment_has_content(environment)? {
@@ -217,12 +219,12 @@ impl Session {
         let siblings = block_list_by_parent_ids(&self.document.body, &parent_ids)
             .ok_or(EditError::InvalidPosition)?;
         if !matches!(
-            siblings.get(math_index),
+            siblings.get(math_index).map(Arc::as_ref),
             Some(Block::Equation(_) | Block::Align(_))
         ) {
             return Ok(None);
         }
-        let math_id = match siblings.get(math_index) {
+        let math_id = match siblings.get(math_index).map(Arc::as_ref) {
             Some(Block::Equation(equation)) => equation.id.clone(),
             Some(Block::Align(align)) => align.id.clone(),
             _ => unreachable!("the preceding sibling was checked as a math block"),
@@ -233,14 +235,14 @@ impl Session {
         let anchor_paragraph = siblings[..paragraph_index]
             .iter()
             .rev()
-            .find_map(|block| match block {
+            .find_map(|block| match block.as_ref() {
                 Block::Paragraph(paragraph) => Some((paragraph, Direction::Backward)),
                 _ => None,
             })
             .or_else(|| {
                 siblings[paragraph_index + 1..]
                     .iter()
-                    .find_map(|block| match block {
+                    .find_map(|block| match block.as_ref() {
                         Block::Paragraph(paragraph) => Some((paragraph, Direction::Forward)),
                         _ => None,
                     })
@@ -304,7 +306,7 @@ impl Session {
             return Err(EditError::InvalidPosition);
         };
         let removed = siblings.remove(paragraph_index);
-        let Block::Paragraph(removed_paragraph) = removed else {
+        let Block::Paragraph(removed_paragraph) = Arc::unwrap_or_clone(removed) else {
             return Err(EditError::InvalidPosition);
         };
         if let Err(error) = self.document.validate() {
@@ -312,7 +314,7 @@ impl Session {
                 &mut std::sync::Arc::make_mut(&mut self.document).body,
                 &parent_ids,
             ) {
-                siblings.insert(paragraph_index, Block::Paragraph(removed_paragraph));
+                siblings.insert(paragraph_index, Block::Paragraph(removed_paragraph).into());
             }
             return Err(EditError::InvalidDocument(error.to_string()));
         }
@@ -338,7 +340,7 @@ impl Session {
             DocumentPatch::BlockRange {
                 container: BlockContainerPath::from_environment_ids(&parent_ids),
                 sibling_index: paragraph_index,
-                before: vec![Block::Paragraph(removed_paragraph)],
+                before: vec![Block::Paragraph(removed_paragraph).into()],
                 after: Vec::new(),
             },
             StructureEditBeforeState {
@@ -454,7 +456,11 @@ impl Session {
         }
         siblings.splice(
             sibling_index..sibling_index,
-            paragraphs.iter().cloned().map(Block::Paragraph),
+            paragraphs
+                .iter()
+                .cloned()
+                .map(Block::Paragraph)
+                .map(Arc::new),
         );
         if let Err(error) = self.document.validate() {
             if let Some(siblings) = caret_structure::block_list_by_container_mut(
@@ -801,7 +807,7 @@ impl Session {
             Direction::Forward => sibling_index.saturating_add(1).min(siblings.len()),
         };
         let paragraph = Paragraph::empty(NodeId::generate());
-        siblings.insert(insert_at, Block::Paragraph(paragraph.clone()));
+        siblings.insert(insert_at, Block::Paragraph(paragraph.clone()).into());
         if let Err(error) = self.document.validate() {
             if let Some(siblings) = block_list_by_parent_ids_mut(
                 &mut std::sync::Arc::make_mut(&mut self.document).body,
@@ -1046,9 +1052,9 @@ impl Session {
 }
 
 fn block_list_by_parent_ids<'a>(
-    blocks: &'a [Block],
+    blocks: &'a [Arc<Block>],
     environment_ids: &[NodeId],
-) -> Option<&'a [Block]> {
+) -> Option<&'a [Arc<Block>]> {
     caret_structure::block_list_by_environment_ids(blocks, environment_ids)
 }
 
@@ -1059,7 +1065,7 @@ fn environment_has_content(environment: &BlockEnvironment) -> Result<bool, EditE
         return Ok(true);
     }
     for child in &environment.children {
-        match child {
+        match &**child {
             Block::Paragraph(paragraph)
                 if !super::super::text_map::TextMap::new(paragraph)?
                     .text
@@ -1082,7 +1088,7 @@ fn environment_has_content(environment: &BlockEnvironment) -> Result<bool, EditE
 }
 
 pub(super) fn environment_has_content_at(
-    blocks: &[Block],
+    blocks: &[Arc<Block>],
     environment_id: &NodeId,
 ) -> Result<bool, EditError> {
     let block = super::block_navigation::find_block_by_id(blocks, environment_id)
@@ -1094,7 +1100,7 @@ pub(super) fn environment_has_content_at(
 }
 
 fn environment_parent_location(
-    blocks: &[Block],
+    blocks: &[Arc<Block>],
     target_id: &NodeId,
 ) -> Option<(Vec<NodeId>, usize)> {
     let location = caret_structure::find_block_node(blocks, target_id)?;
@@ -1103,9 +1109,9 @@ fn environment_parent_location(
 }
 
 fn block_list_by_parent_ids_mut<'a>(
-    blocks: &'a mut Vec<Block>,
+    blocks: &'a mut Vec<Arc<Block>>,
     environment_ids: &[NodeId],
-) -> Option<&'a mut Vec<Block>> {
+) -> Option<&'a mut Vec<Arc<Block>>> {
     caret_structure::block_list_by_environment_ids_mut(blocks, environment_ids)
 }
 

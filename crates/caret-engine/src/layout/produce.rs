@@ -1171,8 +1171,8 @@ fn math_inline_contains_text(nodes: &[FlowContent<caret_doc::MathNode>]) -> bool
     })
 }
 
-fn document_contains_math(blocks: &[Block]) -> bool {
-    blocks.iter().any(|block| match block {
+fn document_contains_math(blocks: &[Arc<Block>]) -> bool {
+    blocks.iter().any(|block| match block.as_ref() {
         Block::Paragraph(paragraph) => contains_inline_math(&paragraph.inlines),
         Block::Environment(environment) => {
             environment
@@ -1517,14 +1517,15 @@ fn reuse_math_block(
 }
 
 fn collect_blocks<'a>(
-    blocks: &'a [Block],
+    blocks: &'a [Arc<Block>],
     ordered: &mut Vec<LayoutInput<'a>>,
     container: &mut BlockContainerPath,
     inherited_alignment: Option<caret_doc::BlockAlignment>,
     context: &mut MathLayoutContext<'_>,
     previous: Option<&DocumentLayoutSnapshot>,
 ) -> Result<(), DocumentLayoutError> {
-    for block in blocks {
+    for shared_block in blocks {
+        let block = shared_block.as_ref();
         match block {
             Block::Paragraph(paragraph) => ordered.push(LayoutInput::Paragraph {
                 paragraph,

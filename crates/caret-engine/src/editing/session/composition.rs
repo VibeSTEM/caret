@@ -18,6 +18,7 @@ use super::history_state::HistoryIdentity;
 use super::math_edit::{MathEditBranch, MathEditTarget, MathPositionAffinity, MathTextPosition};
 use crate::editing::StructureSelection;
 use crate::editing::paragraph_ops::BlockContainerPath;
+use std::sync::Arc;
 
 /// 供布局验证后安装的公式外组字候选。
 #[derive(Debug, Clone)]
@@ -126,12 +127,12 @@ fn math_composition_document_patch(
 }
 
 fn find_composition_math_block(
-    blocks: &[caret_doc::Block],
+    blocks: &[Arc<caret_doc::Block>],
     target_id: &caret_doc::NodeId,
     parent_environment_ids: &[caret_doc::NodeId],
-) -> Option<(Vec<caret_doc::NodeId>, usize, caret_doc::Block)> {
+) -> Option<(Vec<caret_doc::NodeId>, usize, Arc<caret_doc::Block>)> {
     for (index, block) in blocks.iter().enumerate() {
-        let matches_target = match block {
+        let matches_target = match block.as_ref() {
             caret_doc::Block::Equation(equation) => &equation.id == target_id,
             caret_doc::Block::Align(align) => &align.id == target_id,
             _ => false,
@@ -139,7 +140,7 @@ fn find_composition_math_block(
         if matches_target {
             return Some((parent_environment_ids.to_vec(), index, block.clone()));
         }
-        if let caret_doc::Block::Environment(environment) = block {
+        if let caret_doc::Block::Environment(environment) = block.as_ref() {
             let mut child_parents = parent_environment_ids.to_vec();
             child_parents.push(environment.id.clone());
             if let Some(found) =

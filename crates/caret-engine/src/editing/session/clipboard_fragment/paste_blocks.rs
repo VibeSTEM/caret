@@ -17,6 +17,7 @@ use crate::editing::{
     HostCaretPosition, Pos, Selection,
 };
 use caret_doc::{Block, ClipboardFragment, NodeId, Paragraph};
+use std::sync::Arc;
 
 /// 粘贴目标的单侧边界；块序列在 `container` 的 `index` 处切开。
 #[derive(Debug, Clone)]
@@ -64,7 +65,7 @@ enum LocalBoundary {
 
 /// 粘贴规划结果：新正文与折叠选区提示。
 struct BodyPastePlan {
-    body: Vec<Block>,
+    body: Vec<Arc<Block>>,
     caret: PasteCaretHint,
     patch: DocumentPatch,
 }
@@ -88,6 +89,7 @@ impl Session {
         }
         let mut blocks = fragment.blocks;
         caret_doc::regenerate_clipboard_ids(&mut blocks);
+        let blocks: Vec<_> = blocks.into_iter().map(Arc::new).collect();
         let preserve_text_cuts = fragment.start_clipped || fragment.end_clipped;
         let (start, end) = self.paste_target_boundaries(preserve_text_cuts)?;
         if (start.container().innermost_cell().is_some()
@@ -127,12 +129,12 @@ impl Session {
             let sibling_index = candidate_document.body.len();
             candidate_document
                 .body
-                .push(Block::Paragraph(paragraph.clone()));
+                .push(Block::Paragraph(paragraph.clone()).into());
             let fallback_patch = DocumentPatch::BlockRange {
                 container: BlockContainerPath::default(),
                 sibling_index,
                 before: Vec::new(),
-                after: vec![Block::Paragraph(paragraph)],
+                after: vec![Arc::new(Block::Paragraph(paragraph))],
             };
             plan.patch = DocumentPatch::Compound(vec![plan.patch, fallback_patch]);
             candidate_document
@@ -285,7 +287,7 @@ impl Session {
 
     fn plan_block_paste(
         &self,
-        fragment: Vec<Block>,
+        fragment: Vec<Arc<Block>>,
         start: &PasteBoundary,
         end: &PasteBoundary,
         start_clipped: bool,
@@ -310,7 +312,8 @@ impl Session {
         }
         let mut body = self.document.body.clone();
         let patch;
-        if let [Block::Paragraph(original)] = children
+        if let [block] = children
+            && let Block::Paragraph(original) = block.as_ref()
             && let Some(location) = self.paragraph_index.get(&original.id)
             && let Some((parent, index)) =
                 crate::editing::paragraph_ops::alignment_block_slot(&self.document.body, location)
@@ -323,7 +326,7 @@ impl Session {
                 .ok_or(EditError::InvalidPosition)?;
             let siblings = caret_structure::block_list_by_container_mut(&mut body, &parent)
                 .ok_or(EditError::InvalidPosition)?;
-            let Some(Block::Environment(environment)) = siblings.get(index) else {
+            let Some(Block::Environment(environment)) = siblings.get(index).map(Arc::as_ref) else {
                 return Err(EditError::InvalidPosition);
             };
             let merged_suffix = end_clipped
@@ -334,8 +337,8 @@ impl Session {
                 // 其余粘贴块和拆出的后缀进入外层流。
                 let block = &mut planned.blocks[index];
                 let mut aligned = environment.clone();
-                aligned.children[0] = block.clone();
-                *block = Block::Environment(aligned);
+                aligned.children[0] = Arc::clone(block);
+                *block = Arc::new(Block::Environment(aligned));
             }
             patch = compact_block_range(
                 &parent,
@@ -359,11 +362,11 @@ impl Session {
 
     fn rebuild_at_level(
         &self,
-        children: &[Block],
+        children: &[Arc<Block>],
         level_container: &BlockContainerPath,
         start: &PasteBoundary,
         end: &PasteBoundary,
-        fragment: Vec<Block>,
+        fragment: Vec<Arc<Block>>,
         clipped: ClipFlags,
     ) -> Result<PlannedBlocks, EditError> {
         let ClipFlags {
@@ -399,7 +402,7 @@ impl Session {
             if keeps_prefix {
                 let mut prefix = start_paragraph.clone();
                 prefix.inlines = left;
-                prefix_blocks.push(Block::Paragraph(prefix));
+                prefix_blocks.push(Arc::new(Block::Paragraph(prefix)));
             }
             if !right.is_empty() || end_clipped {
                 let mut suffix = end_paragraph.clone();
@@ -409,7 +412,7 @@ impl Session {
                     suffix.id = NodeId::generate();
                 }
                 suffix.inlines = right;
-                suffix_blocks.push(Block::Paragraph(suffix));
+                suffix_blocks.push(Arc::new(Block::Paragraph(suffix)));
             }
             suffix_blocks.extend(children[*end_child + 1..].iter().cloned());
             return self.splice_fragment(
@@ -444,7 +447,7 @@ impl Session {
                 if !left.is_empty() || start_clipped {
                     let mut prefix = paragraph;
                     prefix.inlines = left;
-                    prefix_blocks.push(Block::Paragraph(prefix));
+                    prefix_blocks.push(Arc::new(Block::Paragraph(prefix)));
                     start_merge = true;
                 }
             }
@@ -482,7 +485,7 @@ impl Session {
                 if !right.is_empty() || end_clipped {
                     let mut suffix = paragraph;
                     suffix.inlines = right;
-                    suffix_blocks.push(Block::Paragraph(suffix));
+                    suffix_blocks.push(Arc::new(Block::Paragraph(suffix)));
                     end_merge = true;
                 }
             }
@@ -520,7 +523,7 @@ impl Session {
 
     fn resolve_local_boundary(
         &self,
-        children: &[Block],
+        children: &[Arc<Block>],
         level_container: &BlockContainerPath,
         boundary: &PasteBoundary,
     ) -> Result<LocalBoundary, EditError> {
@@ -539,7 +542,9 @@ impl Session {
                     offset,
                     ..
                 } => {
-                    let Some(Block::Paragraph(paragraph)) = children.get(*child_index) else {
+                    let Some(Block::Paragraph(paragraph)) =
+                        children.get(*child_index).map(Arc::as_ref)
+                    else {
                         return Err(EditError::InvalidPosition);
                     };
                     if paragraph.id != *paragraph_id {
@@ -568,7 +573,7 @@ impl Session {
         };
         let child_index = children
             .iter()
-            .position(|block| matches!(block, Block::Environment(environment) if environment.id == child_id))
+            .position(|block| matches!(block.as_ref(), Block::Environment(environment) if environment.id == child_id))
             .ok_or(EditError::InvalidPosition)?;
         Ok(LocalBoundary::Deeper {
             child_index,
@@ -581,7 +586,7 @@ impl Session {
         block: &Block,
         parent_container: &BlockContainerPath,
         boundary: &PasteBoundary,
-    ) -> Result<Vec<Block>, EditError> {
+    ) -> Result<Vec<Arc<Block>>, EditError> {
         let Block::Environment(environment) = block else {
             return Err(EditError::InvalidPosition);
         };
@@ -594,15 +599,15 @@ impl Session {
         }
         let mut updated = environment.clone();
         updated.children = children;
-        Ok(vec![Block::Environment(updated)])
+        Ok(vec![Arc::new(Block::Environment(updated))])
     }
 
     fn rebuild_prefix_children(
         &self,
-        children: &[Block],
+        children: &[Arc<Block>],
         level_container: &BlockContainerPath,
         boundary: &PasteBoundary,
-    ) -> Result<Vec<Block>, EditError> {
+    ) -> Result<Vec<Arc<Block>>, EditError> {
         match self.resolve_local_boundary(children, level_container, boundary)? {
             LocalBoundary::AtIndex(index) => Ok(children[..index].to_vec()),
             LocalBoundary::InParagraph {
@@ -615,7 +620,7 @@ impl Session {
                 if !left.is_empty() {
                     let mut prefix = paragraph;
                     prefix.inlines = left;
-                    output.push(Block::Paragraph(prefix));
+                    output.push(Arc::new(Block::Paragraph(prefix)));
                 }
                 Ok(output)
             }
@@ -639,7 +644,7 @@ impl Session {
         block: &Block,
         parent_container: &BlockContainerPath,
         boundary: &PasteBoundary,
-    ) -> Result<Vec<Block>, EditError> {
+    ) -> Result<Vec<Arc<Block>>, EditError> {
         let Block::Environment(environment) = block else {
             return Err(EditError::InvalidPosition);
         };
@@ -653,15 +658,15 @@ impl Session {
         let mut updated = environment.clone();
         updated.title = None;
         updated.children = children;
-        Ok(vec![Block::Environment(updated)])
+        Ok(vec![Arc::new(Block::Environment(updated))])
     }
 
     fn rebuild_suffix_children(
         &self,
-        children: &[Block],
+        children: &[Arc<Block>],
         level_container: &BlockContainerPath,
         boundary: &PasteBoundary,
-    ) -> Result<Vec<Block>, EditError> {
+    ) -> Result<Vec<Arc<Block>>, EditError> {
         match self.resolve_local_boundary(children, level_container, boundary)? {
             LocalBoundary::AtIndex(index) => Ok(children[index..].to_vec()),
             LocalBoundary::InParagraph {
@@ -674,7 +679,7 @@ impl Session {
                 if !right.is_empty() {
                     let mut suffix = paragraph;
                     suffix.inlines = right;
-                    output.push(Block::Paragraph(suffix));
+                    output.push(Arc::new(Block::Paragraph(suffix)));
                 }
                 output.extend(children[child_index + 1..].iter().cloned());
                 Ok(output)
@@ -693,9 +698,9 @@ impl Session {
 
     fn splice_fragment(
         &self,
-        mut prefix: Vec<Block>,
-        mut fragment: Vec<Block>,
-        mut suffix: Vec<Block>,
+        mut prefix: Vec<Arc<Block>>,
+        mut fragment: Vec<Arc<Block>>,
+        mut suffix: Vec<Arc<Block>>,
         options: SpliceOptions,
     ) -> Result<PlannedBlocks, EditError> {
         let SpliceOptions {
@@ -704,19 +709,21 @@ impl Session {
             start_clipped,
             end_clipped,
         } = options;
-        if start_clipped && !matches!(fragment.first(), Some(Block::Paragraph(_))) {
+        if start_clipped && !matches!(fragment.first().map(Arc::as_ref), Some(Block::Paragraph(_)))
+        {
             return Err(EditError::ClipboardHostMismatch);
         }
-        if end_clipped && !matches!(fragment.last(), Some(Block::Paragraph(_))) {
+        if end_clipped && !matches!(fragment.last().map(Arc::as_ref), Some(Block::Paragraph(_))) {
             return Err(EditError::ClipboardHostMismatch);
         }
         let mut caret: Option<PasteCaretHint> = None;
         let mut end_merged = false;
         if start_clipped && start_merge_allowed {
-            let Some(Block::Paragraph(prefix_paragraph)) = prefix.last_mut() else {
+            let Some(Block::Paragraph(prefix_paragraph)) = prefix.last_mut().map(Arc::make_mut)
+            else {
                 return Err(EditError::ClipboardHostMismatch);
             };
-            let first = fragment.remove(0);
+            let first = Arc::unwrap_or_clone(fragment.remove(0));
             let Block::Paragraph(first) = first else {
                 return Err(EditError::ClipboardHostMismatch);
             };
@@ -730,10 +737,12 @@ impl Session {
         if end_clipped && end_merge_allowed {
             end_merged = true;
             if fragment.is_empty() {
-                let Some(Block::Paragraph(prefix_paragraph)) = prefix.last_mut() else {
+                let Some(Block::Paragraph(prefix_paragraph)) = prefix.last_mut().map(Arc::make_mut)
+                else {
                     return Err(EditError::ClipboardHostMismatch);
                 };
-                let Some(Block::Paragraph(suffix_paragraph)) = suffix.first() else {
+                let Some(Block::Paragraph(suffix_paragraph)) = suffix.first().map(Arc::as_ref)
+                else {
                     return Err(EditError::ClipboardHostMismatch);
                 };
                 let offset = text_length_of_inlines(&prefix_paragraph.inlines)?;
@@ -747,10 +756,13 @@ impl Session {
                     offset,
                 });
             } else {
-                let Some(Block::Paragraph(fragment_paragraph)) = fragment.last_mut() else {
+                let Some(Block::Paragraph(fragment_paragraph)) =
+                    fragment.last_mut().map(Arc::make_mut)
+                else {
                     return Err(EditError::ClipboardHostMismatch);
                 };
-                let Some(Block::Paragraph(suffix_paragraph)) = suffix.first() else {
+                let Some(Block::Paragraph(suffix_paragraph)) = suffix.first().map(Arc::as_ref)
+                else {
                     return Err(EditError::ClipboardHostMismatch);
                 };
                 let offset = text_length_of_inlines(&fragment_paragraph.inlines)?;
@@ -765,7 +777,10 @@ impl Session {
                 });
             }
         }
-        if matches!(fragment.last(), Some(Block::ExplicitBreak(_))) {
+        if matches!(
+            fragment.last().map(Arc::as_ref),
+            Some(Block::ExplicitBreak(_))
+        ) {
             // 片段以页断结束时，caret 落到页断后的首个段落；没有后缀时落在前缀段尾。
             caret = first_paragraph_hint(&suffix)?
                 .or(last_paragraph_hint(&prefix)?)
@@ -908,7 +923,7 @@ struct SpliceOptions {
 
 /// 规划后的块序列与折叠选区提示。
 struct PlannedBlocks {
-    blocks: Vec<Block>,
+    blocks: Vec<Arc<Block>>,
     caret: Option<PasteCaretHint>,
 }
 
@@ -918,7 +933,7 @@ fn retain_aligned_paste_paragraph(
     merged_suffix: bool,
 ) -> Option<usize> {
     if let Some(index) = planned.blocks.iter().position(
-        |block| matches!(block, Block::Paragraph(paragraph) if paragraph.id == original.id),
+        |block| matches!(block.as_ref(), Block::Paragraph(paragraph) if paragraph.id == original.id),
     ) {
         return Some(index);
     }
@@ -929,9 +944,9 @@ fn retain_aligned_paste_paragraph(
         return None;
     };
     let index = planned.blocks.iter().position(
-        |block| matches!(block, Block::Paragraph(paragraph) if paragraph.id == *paragraph_id),
+        |block| matches!(block.as_ref(), Block::Paragraph(paragraph) if paragraph.id == *paragraph_id),
     )?;
-    let Block::Paragraph(joined) = &mut planned.blocks[index] else {
+    let Block::Paragraph(joined) = Arc::make_mut(&mut planned.blocks[index]) else {
         return None;
     };
     // 末段裁切的边界会把原后缀并入片段末段。这一接缝仍属于原对齐段落。
@@ -942,9 +957,9 @@ fn retain_aligned_paste_paragraph(
     Some(index)
 }
 
-fn first_paragraph_hint(blocks: &[Block]) -> Result<Option<PasteCaretHint>, EditError> {
+fn first_paragraph_hint(blocks: &[Arc<Block>]) -> Result<Option<PasteCaretHint>, EditError> {
     for block in blocks {
-        match block {
+        match block.as_ref() {
             Block::Paragraph(paragraph) => {
                 return Ok(Some(PasteCaretHint::Paragraph {
                     paragraph_id: paragraph.id.clone(),
@@ -972,9 +987,9 @@ fn first_paragraph_hint(blocks: &[Block]) -> Result<Option<PasteCaretHint>, Edit
     Ok(None)
 }
 
-fn last_paragraph_hint(blocks: &[Block]) -> Result<Option<PasteCaretHint>, EditError> {
+fn last_paragraph_hint(blocks: &[Arc<Block>]) -> Result<Option<PasteCaretHint>, EditError> {
     for block in blocks.iter().rev() {
-        match block {
+        match block.as_ref() {
             Block::Paragraph(paragraph) => {
                 return Ok(Some(PasteCaretHint::Paragraph {
                     paragraph_id: paragraph.id.clone(),
@@ -999,11 +1014,11 @@ fn last_paragraph_hint(blocks: &[Block]) -> Result<Option<PasteCaretHint>, EditE
     Ok(None)
 }
 
-fn caret_hint_for_blocks(blocks: &[Block]) -> Result<Option<PasteCaretHint>, EditError> {
+fn caret_hint_for_blocks(blocks: &[Arc<Block>]) -> Result<Option<PasteCaretHint>, EditError> {
     let Some(last) = blocks.last() else {
         return Ok(None);
     };
-    let hint = match last {
+    let hint = match last.as_ref() {
         Block::Paragraph(paragraph) => Some(PasteCaretHint::Paragraph {
             paragraph_id: paragraph.id.clone(),
             offset: inline_nodes_length(&paragraph.inlines)?,
@@ -1032,14 +1047,14 @@ fn caret_hint_for_blocks(blocks: &[Block]) -> Result<Option<PasteCaretHint>, Edi
     Ok(hint)
 }
 
-fn fallback_caret(blocks: &mut Vec<Block>) -> Result<Option<PasteCaretHint>, EditError> {
+fn fallback_caret(blocks: &mut Vec<Arc<Block>>) -> Result<Option<PasteCaretHint>, EditError> {
     let hint = caret_hint_for_blocks(blocks)?;
     if hint.is_some() {
         return Ok(hint);
     }
     let paragraph = Paragraph::empty(NodeId::generate());
     let id = paragraph.id.clone();
-    blocks.push(Block::Paragraph(paragraph));
+    blocks.push(Arc::new(Block::Paragraph(paragraph)));
     Ok(Some(PasteCaretHint::Paragraph {
         paragraph_id: id,
         offset: 0,
@@ -1050,7 +1065,7 @@ fn last_paragraph_in_environment(
     environment: &caret_doc::BlockEnvironment,
 ) -> Result<Option<(NodeId, usize)>, EditError> {
     for child in environment.children.iter().rev() {
-        match child {
+        match &**child {
             Block::Paragraph(paragraph) => {
                 return Ok(Some((
                     paragraph.id.clone(),
@@ -1078,11 +1093,11 @@ fn last_paragraph_in_environment(
     Ok(None)
 }
 
-fn block_path_of(blocks: &[Block], block_id: &NodeId) -> Option<Vec<usize>> {
-    fn visit(blocks: &[Block], path: &mut Vec<usize>, target: &NodeId) -> Option<Vec<usize>> {
+fn block_path_of(blocks: &[Arc<Block>], block_id: &NodeId) -> Option<Vec<usize>> {
+    fn visit(blocks: &[Arc<Block>], path: &mut Vec<usize>, target: &NodeId) -> Option<Vec<usize>> {
         for (index, block) in blocks.iter().enumerate() {
             path.push(index);
-            match block {
+            match block.as_ref() {
                 Block::Environment(environment) => {
                     if &environment.id == target {
                         return Some(path.clone());
@@ -1114,8 +1129,8 @@ fn container_is_prefix(prefix: &BlockContainerPath, path: &BlockContainerPath) -
     true
 }
 
-fn blocks_contain_table(blocks: &[Block]) -> bool {
-    blocks.iter().any(|block| match block {
+fn blocks_contain_table(blocks: &[Arc<Block>]) -> bool {
+    blocks.iter().any(|block| match block.as_ref() {
         Block::Table(_) => true,
         Block::Environment(environment) => blocks_contain_table(&environment.children),
         Block::Paragraph(_)
@@ -1161,8 +1176,8 @@ fn common_container_path(
 fn compact_block_range(
     container: &BlockContainerPath,
     base_sibling_index: usize,
-    before: &[Block],
-    after: &[Block],
+    before: &[Arc<Block>],
+    after: &[Arc<Block>],
 ) -> DocumentPatch {
     let prefix = before
         .iter()

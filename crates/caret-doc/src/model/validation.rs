@@ -371,7 +371,10 @@ fn validate_block<'a>(
                     || !environment.props.is_empty()
                     || environment.title.is_some()
                     || environment.children.len() != 1
-                    || !matches!(environment.children.first(), Some(Block::Paragraph(_))))
+                    || !environment
+                        .children
+                        .first()
+                        .is_some_and(|block| matches!(block.as_ref(), Block::Paragraph(_))))
             {
                 return Err(ModelError::InvalidDocument(
                     "Alignment block requires one Paragraph, explicit alignment, and no title or definition"

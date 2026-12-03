@@ -766,7 +766,10 @@ fn parse_table_cell(value: Value) -> Result<TableCell, ModelError> {
         .map(serde_json::from_value)
         .transpose()
         .map_err(|error| ModelError::InvalidDocument(error.to_string()))?;
-    let blocks = take_nodes(&mut object, "blocks", block_from_value)?;
+    let blocks = take_nodes(&mut object, "blocks", block_from_value)?
+        .into_iter()
+        .map(std::sync::Arc::new)
+        .collect();
     reject_unknown_table_fields(&object, "table cell")?;
     Ok(TableCell {
         id,
@@ -794,7 +797,7 @@ fn table_to_value(table: &Table) -> Result<Value, ModelError> {
             let blocks = cell
                 .blocks
                 .iter()
-                .map(block_to_value)
+                .map(|block| block_to_value(block.as_ref()))
                 .collect::<Result<Vec<_>, _>>()?;
             let mut cell_object = Map::new();
             cell_object.insert("id".to_owned(), Value::String(cell.id.0.clone()));
@@ -843,7 +846,10 @@ fn parse_block_environment(value: Value) -> Result<Block, ModelError> {
             ));
         }
     };
-    let children = take_nodes(&mut object, "children", block_from_value)?;
+    let children = take_nodes(&mut object, "children", block_from_value)?
+        .into_iter()
+        .map(std::sync::Arc::new)
+        .collect();
     let title = object
         .remove("title")
         .filter(|value| !value.is_null())
@@ -1011,7 +1017,7 @@ pub(crate) fn block_to_value(block: &Block) -> Result<Value, ModelError> {
                 title: value.title.as_ref(),
                 children: &value.children,
             },
-            block_to_value,
+            |child| block_to_value(child.as_ref()),
         ),
         Block::Table(value) => table_to_value(value),
         Block::ExplicitBreak(value) => with_type("explicitBreak", value),

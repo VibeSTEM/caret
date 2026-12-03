@@ -15,6 +15,7 @@ use caret_structure::{
     DocumentNodeEdge, DocumentNodeKind, compare_document_node_edges, find_document_node,
 };
 use std::cmp::Ordering;
+use std::sync::Arc;
 
 /// 端点外侧边界映射为共享宿主的块外侧停靠状态。
 fn block_edge_host(
@@ -402,14 +403,14 @@ impl Session {
 
     fn collect_covered_block_nodes(
         &self,
-        blocks: &[Block],
+        blocks: &[Arc<Block>],
         start: &DocumentRangeEndpoint,
         end: &DocumentRangeEndpoint,
         environments: &mut Vec<NodeId>,
         atomic_blocks: &mut Vec<NodeId>,
     ) -> Result<(), EditError> {
         for block in blocks {
-            match block {
+            match block.as_ref() {
                 Block::Environment(environment) => {
                     let Some(unit) = self.block_range_unit(block) else {
                         continue;
@@ -433,7 +434,7 @@ impl Session {
                     };
                     if self.block_unit_is_covered(start, end, &unit)? {
                         atomic_blocks.push(unit.0);
-                    } else if let Block::Table(table) = block
+                    } else if let Block::Table(table) = block.as_ref()
                         && self.compare_range_endpoints(start, &unit.2)?.is_lt()
                         && self.compare_range_endpoints(end, &unit.1)?.is_gt()
                     {

@@ -33,8 +33,8 @@ fn cell_alignment_commands_relayout_the_caret_and_are_undoable()
         .document()
         .body
         .iter()
-        .find_map(|block| match block {
-            caret_doc::Block::Table(table) => match &table.rows[0].cells[1].blocks[0] {
+        .find_map(|block| match &**block {
+            caret_doc::Block::Table(table) => match &*table.rows[0].cells[1].blocks[0] {
                 caret_doc::Block::Paragraph(paragraph) => Some(paragraph.id.clone()),
                 _ => None,
             },
@@ -119,8 +119,11 @@ fn display_math_command_palette_excludes_adjustable_alignment()
 fn centered_command_in_section_moves_title_and_body_without_typing()
 -> Result<(), Box<dyn std::error::Error>> {
     let mut document = caret_doc::Document::blank();
-    let [caret_doc::Block::Paragraph(paragraph)] = document.body.as_mut_slice() else {
+    let [block] = document.body.as_mut_slice() else {
         return Err("blank document should have one paragraph".into());
+    };
+    let caret_doc::Block::Paragraph(paragraph) = std::sync::Arc::make_mut(block) else {
+        return Err("blank document should start with a paragraph".into());
     };
     paragraph.layout = Some(caret_doc::ParagraphLayoutOverrides {
         alignment: Some(caret_doc::BlockAlignment::Left),
@@ -192,7 +195,7 @@ fn structure_snapshot_keeps_parent_highlight_after_virtual_inner_exit() -> Resul
         definition_id: None,
         props: BTreeMap::new(),
         title: None,
-        children: vec![Block::Paragraph(paragraph())],
+        children: vec![Block::Paragraph(paragraph()).into()],
         alignment: None,
     });
     let outer = BlockEnvironment {
@@ -201,13 +204,13 @@ fn structure_snapshot_keeps_parent_highlight_after_virtual_inner_exit() -> Resul
         definition_id: None,
         props: BTreeMap::new(),
         title: Some(paragraph()),
-        children: vec![inner],
+        children: vec![inner.into()],
         alignment: None,
     };
     let outer_node_id = outer.id.clone();
     let outer_id = outer.id.to_string();
     let mut runtime = DocumentViewRuntime::new(Document {
-        body: vec![Block::Environment(outer)],
+        body: vec![Block::Environment(outer).into()],
         ..Document::blank()
     })
     .map_err(|error| error.to_string())?;
@@ -297,11 +300,11 @@ fn structure_snapshot_keeps_parent_highlight_after_virtual_inner_exit() -> Resul
         definition_id: None,
         props: BTreeMap::new(),
         title: Some(paragraph()),
-        children: vec![Block::Paragraph(paragraph())],
+        children: vec![Block::Paragraph(paragraph()).into()],
         alignment: None,
     };
     let mut root_runtime = DocumentViewRuntime::new(Document {
-        body: vec![Block::Environment(root_environment)],
+        body: vec![Block::Environment(root_environment).into()],
         ..Document::blank()
     })
     .map_err(|error| error.to_string())?;
@@ -364,7 +367,7 @@ fn tree_math_visual_movement_keeps_subsequent_text_inside_the_formula() -> Resul
         .document()
         .body
         .iter()
-        .find_map(|block| match block {
+        .find_map(|block| match &**block {
             caret_doc::Block::Paragraph(paragraph) => Some(paragraph),
             _ => None,
         })
@@ -477,7 +480,7 @@ fn tree_math_shift_movement_extends_the_formula_selection_without_leaving_the_ho
         .document()
         .body
         .iter()
-        .find_map(|block| match block {
+        .find_map(|block| match &**block {
             caret_doc::Block::Paragraph(paragraph) => Some(paragraph),
             _ => None,
         })
@@ -504,7 +507,7 @@ fn equation_tree_shift_selection_publishes_page_selection_rects() -> Result<(), 
     let paragraph_id = document
         .body
         .iter()
-        .find_map(|block| match block {
+        .find_map(|block| match &**block {
             caret_doc::Block::Paragraph(paragraph) => Some(paragraph.id.clone()),
             _ => None,
         })
@@ -514,7 +517,8 @@ fn equation_tree_shift_selection_publishes_page_selection_rects() -> Result<(), 
         caret_doc::Block::Equation(caret_doc::Equation {
             id: caret_doc::NodeId::generate(),
             math_tree: symbol_math_tree(&["x", "+", "y"]),
-        }),
+        })
+        .into(),
     );
     let mut runtime = DocumentViewRuntime::new(document)?;
     let caret = caret_engine::Pos {
@@ -590,14 +594,13 @@ fn align_tree_shift_selection_publishes_page_selection_rects() -> Result<(), Str
     let paragraph_id = document
         .body
         .iter()
-        .find_map(|block| match block {
+        .find_map(|block| match &**block {
             caret_doc::Block::Paragraph(paragraph) => Some(paragraph.id.clone()),
             _ => None,
         })
         .ok_or_else(|| "blank document should contain a paragraph".to_owned())?;
-    document
-        .body
-        .push(caret_doc::Block::Align(caret_doc::Align {
+    document.body.push(
+        caret_doc::Block::Align(caret_doc::Align {
             id: caret_doc::NodeId::generate(),
             rows: vec![
                 caret_doc::MathAlignRow {
@@ -609,7 +612,9 @@ fn align_tree_shift_selection_publishes_page_selection_rects() -> Result<(), Str
                     cells: vec![symbol_math_tree(&["c", "+", "d"])],
                 },
             ],
-        }));
+        })
+        .into(),
+    );
     let mut runtime = DocumentViewRuntime::new(document)?;
     let caret = caret_engine::Pos {
         story: caret_engine::StoryId::Body,
@@ -1005,12 +1010,13 @@ fn runtime_with_trailing_equation(
     math_id: &caret_doc::NodeId,
 ) -> Result<DocumentViewRuntime, String> {
     let mut document = caret_doc::Document::blank();
-    document
-        .body
-        .push(caret_doc::Block::Equation(caret_doc::Equation {
+    document.body.push(
+        caret_doc::Block::Equation(caret_doc::Equation {
             id: math_id.clone(),
             math_tree: equation_math_tree("x"),
-        }));
+        })
+        .into(),
+    );
     DocumentViewRuntime::new(document)
 }
 
@@ -1207,7 +1213,7 @@ fn runtime_with_inline_math(
     }
     let paragraph_id = paragraph.id.clone();
     let mut document = caret_doc::Document::blank();
-    document.body = vec![caret_doc::Block::Paragraph(paragraph)];
+    document.body = vec![caret_doc::Block::Paragraph(paragraph).into()];
     let mut runtime = DocumentViewRuntime::new(document)?;
     runtime.layout_snapshot_json()?;
     Ok((runtime, paragraph_id, math_id))

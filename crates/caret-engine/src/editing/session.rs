@@ -1602,9 +1602,6 @@ impl Session {
         if !valid {
             return Err(EditError::InvalidPosition);
         }
-        if document_changed && next_document.as_ref() == self.document() {
-            return Err(EditError::InvalidPosition);
-        }
         let next_paragraph_index = build_paragraph_index(&next_document.body);
         for position in [&selection.anchor, &selection.focus] {
             let location = next_paragraph_index
@@ -2041,8 +2038,8 @@ mod math_text_input_context_tests {
         };
         let mut document = Document::blank();
         document.body = vec![
-            caret_doc::Block::Paragraph(caret_doc::Paragraph::empty(NodeId::generate())),
-            caret_doc::Block::Align(align),
+            caret_doc::Block::Paragraph(caret_doc::Paragraph::empty(NodeId::generate())).into(),
+            caret_doc::Block::Align(align).into(),
         ];
         let mut session = Session::new(document)?;
         session.run(Command::EnterMath(Direction::Forward))?;

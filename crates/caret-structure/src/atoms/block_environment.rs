@@ -32,7 +32,7 @@ impl<'a> BlockEnvironmentAtom<'a> {
         self.environment.title.as_ref()
     }
 
-    pub(crate) fn children(&self) -> &'a [caret_doc::Block] {
+    pub(crate) fn children(&self) -> &'a [std::sync::Arc<caret_doc::Block>] {
         &self.environment.children
     }
 }

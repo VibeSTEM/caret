@@ -40,19 +40,25 @@ fn table_document(rows: usize, columns: usize) -> Document {
                 .map(|column_index| TableCell {
                     id: NodeId::generate(),
                     alignment: None,
-                    blocks: vec![Block::Paragraph(paragraph(&format!(
-                        "{CELL_TEXT} r{row_index} c{column_index}"
-                    )))],
+                    blocks: vec![
+                        Block::Paragraph(paragraph(&format!(
+                            "{CELL_TEXT} r{row_index} c{column_index}"
+                        )))
+                        .into(),
+                    ],
                 })
                 .collect(),
         })
         .collect();
     let mut document = Document::blank();
-    document.body = vec![Block::Table(Table {
-        id: NodeId::generate(),
-        alignment_ranges: Vec::new(),
-        rows,
-    })];
+    document.body = vec![
+        Block::Table(Table {
+            id: NodeId::generate(),
+            alignment_ranges: Vec::new(),
+            rows,
+        })
+        .into(),
+    ];
     document
 }
 
@@ -150,7 +156,7 @@ fn benchmark_table_layout(criterion: &mut Criterion) {
 
 fn report_column_alignment_size(document: &Document) {
     let mut explicit_cells = document.clone();
-    let Block::Table(table) = &mut explicit_cells.body[0] else {
+    let Block::Table(table) = std::sync::Arc::make_mut(&mut explicit_cells.body[0]) else {
         panic!("fixture must contain one table");
     };
     for row in &mut table.rows {

@@ -81,6 +81,7 @@ fn novel_document() -> Document {
                 mark_style: BTreeMap::new(),
                 props: BTreeMap::new(),
             })
+            .into()
         })
         .collect();
     document
@@ -105,7 +106,10 @@ fn place_caret_after_first_grapheme(
         .body
         .get(target_paragraph_index)
     {
-        Some(Block::Paragraph(paragraph)) => paragraph,
+        Some(block) => match block.as_ref() {
+            Block::Paragraph(paragraph) => paragraph,
+            _ => panic!("性能文档目标必须是段落"),
+        },
         _ => panic!("性能文档目标必须是段落"),
     };
     let text = paragraph
@@ -136,10 +140,10 @@ fn place_caret_after_first_grapheme(
     grapheme
 }
 
-fn document_character_count(blocks: &[Block]) -> usize {
+fn document_character_count(blocks: &[std::sync::Arc<Block>]) -> usize {
     blocks
         .iter()
-        .map(|block| match block {
+        .map(|block| match block.as_ref() {
             Block::Paragraph(paragraph) => {
                 paragraph.inlines.iter().map(inline_character_count).sum()
             }
@@ -190,7 +194,7 @@ fn benchmark_open_and_delete(criterion: &mut Criterion) {
         .body
         .iter()
         .enumerate()
-        .filter_map(|(index, block)| matches!(block, Block::Paragraph(_)).then_some(index))
+        .filter_map(|(index, block)| matches!(block.as_ref(), Block::Paragraph(_)).then_some(index))
         .collect();
     let target_paragraph_index = *paragraph_indices
         .get(paragraph_indices.len() / 2)

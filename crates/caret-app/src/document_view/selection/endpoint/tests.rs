@@ -7,7 +7,7 @@ fn blank_session_with_ids() -> Result<(caret_engine::Session, NodeId, NodeId), S
     let mut document = Document::blank();
     let body_para = Paragraph::empty(NodeId::generate());
     let body_id = body_para.id.clone();
-    document.body = vec![Block::Paragraph(body_para)];
+    document.body = vec![Block::Paragraph(body_para).into()];
     let preview_para = Paragraph::empty(NodeId::generate());
     let preview_id = preview_para.id.clone();
     let session = caret_engine::Session::new(document).map_err(|e| e.to_string())?;
@@ -32,7 +32,7 @@ fn body_endpoint_json(paragraph_id: &NodeId) -> serde_json::Value {
 fn parses_body_and_block_edge_endpoints_and_reports_layout_identity() -> Result<(), String> {
     let (session, body_id, preview_id) = blank_session_with_ids()?;
     let mut preview_doc = Document::blank();
-    preview_doc.body = vec![Block::Paragraph(Paragraph::empty(preview_id.clone()))];
+    preview_doc.body = vec![Block::Paragraph(Paragraph::empty(preview_id.clone())).into()];
     let preview_session = caret_engine::Session::new(preview_doc).map_err(|e| e.to_string())?;
 
     let block_id = NodeId::generate();

@@ -18,6 +18,10 @@ fn paragraph() -> Paragraph {
     Paragraph::empty(NodeId::generate())
 }
 
+fn block_refs(blocks: &[std::sync::Arc<Block>]) -> Vec<&Block> {
+    blocks.iter().map(std::sync::Arc::as_ref).collect()
+}
+
 fn paragraph_with_text(text: &str) -> Paragraph {
     let mut paragraph = paragraph();
     paragraph.inlines.push(text_flow(Run {
@@ -50,14 +54,18 @@ fn paragraph_text(paragraph: &Paragraph) -> String {
     text
 }
 
-fn environment(kind: BlockEnvironmentKind, children: Vec<Block>) -> Block {
+fn environment<I, B>(kind: BlockEnvironmentKind, children: I) -> Block
+where
+    I: IntoIterator<Item = B>,
+    B: Into<std::sync::Arc<Block>>,
+{
     Block::Environment(BlockEnvironment {
         id: NodeId::generate(),
         kind,
         definition_id: None,
         props: BTreeMap::new(),
         title: None,
-        children,
+        children: children.into_iter().map(Into::into).collect(),
         alignment: None,
     })
 }
@@ -214,13 +222,13 @@ fn backspace_deletes_sole_empty_block_math_in_table_cell_and_round_trips()
                 cells: vec![TableCell {
                     id: cell_id.clone(),
                     alignment: None,
-                    blocks: vec![formula],
+                    blocks: vec![formula.into()],
                 }],
             }],
             alignment_ranges: Vec::new(),
         });
         let mut original_document = Document::blank();
-        original_document.body.insert(0, table);
+        original_document.body.insert(0, table.into());
         original_document.validate()?;
         let mut session = Session::new(original_document.clone())?;
         let mut parked_selection = session.selection().clone();
@@ -289,7 +297,8 @@ fn backspace_deletes_sole_empty_block_math_in_table_cell_and_round_trips()
                 cell_id: cell_id.clone(),
             }
         );
-        let [Block::Table(table), _] = session.document().body.as_slice() else {
+        let body_refs = block_refs(&session.document().body);
+        let [Block::Table(table), _] = body_refs.as_slice() else {
             panic!("table should remain before the blank body paragraph");
         };
         let [row] = table.rows.as_slice() else {
@@ -298,7 +307,8 @@ fn backspace_deletes_sole_empty_block_math_in_table_cell_and_round_trips()
         let [cell] = row.cells.as_slice() else {
             panic!("table cell should remain");
         };
-        let [Block::Paragraph(paragraph)] = cell.blocks.as_slice() else {
+        let cell_blocks = block_refs(&cell.blocks);
+        let [Block::Paragraph(paragraph)] = cell_blocks.as_slice() else {
             panic!("sole formula should be replaced with one empty paragraph");
         };
         assert!(paragraph.inlines.is_empty(), "align={align}");
@@ -374,11 +384,12 @@ fn backspace_without_a_cell_fallback_preserves_empty_formula_state()
                     cells: vec![TableCell {
                         id: cell_id.clone(),
                         alignment: None,
-                        blocks: vec![formula, neighbor],
+                        blocks: vec![formula.into(), neighbor.into()],
                     }],
                 }],
                 alignment_ranges: Vec::new(),
-            }),
+            })
+            .into(),
         );
         document.validate()?;
         let mut session = Session::new(document)?;
@@ -466,10 +477,11 @@ fn structural_navigation_moves_between_nested_paragraphs_and_exits_container()
                 BlockEnvironmentKind::Custom,
                 vec![Block::Paragraph(nested)],
             )],
-        ),
-        Block::Paragraph(outside),
+        )
+        .into(),
+        Block::Paragraph(outside).into(),
     ];
-    if let Block::Environment(section) = &mut document.body[0] {
+    if let Block::Environment(section) = std::sync::Arc::make_mut(&mut document.body[0]) {
         section.title = Some(title);
     }
 
@@ -494,7 +506,7 @@ fn current_environment_view_keeps_parent_after_virtual_inner_block_boundary_stop
             definition_id: None,
             props: BTreeMap::new(),
             title: None,
-            children: vec![Block::Paragraph(paragraph())],
+            children: vec![Block::Paragraph(paragraph()).into()],
             alignment: None,
         })],
     ) {
@@ -504,7 +516,7 @@ fn current_environment_view_keeps_parent_after_virtual_inner_block_boundary_stop
     section.title = Some(paragraph());
     let section_id = section.id.clone();
     let mut session = Session::new(Document {
-        body: vec![Block::Environment(section)],
+        body: vec![Block::Environment(section).into()],
         ..Document::blank()
     })?;
 
@@ -564,8 +576,8 @@ fn formula_block_exit_uses_host_parent_not_hidden_paragraph_anchor()
     let second_section_id = second_section.id.clone();
     let mut session = Session::new(Document {
         body: vec![
-            Block::Environment(first_section),
-            Block::Environment(second_section),
+            Block::Environment(first_section).into(),
+            Block::Environment(second_section).into(),
         ],
         ..Document::blank()
     })?;
@@ -593,7 +605,7 @@ fn active_host_position_projects_section_internal_position()
     };
     let section_id = section.id.clone();
     let mut session = Session::new(Document {
-        body: vec![Block::Environment(section)],
+        body: vec![Block::Environment(section).into()],
         ..Document::blank()
     })?;
     session.run(Command::MoveStructure(Direction::Forward))?;
@@ -630,8 +642,9 @@ fn structure_selection_expands_from_paragraph_to_containing_environment()
         environment(
             BlockEnvironmentKind::Custom,
             vec![Block::Paragraph(first), Block::Paragraph(second)],
-        ),
-        Block::Paragraph(paragraph_with_text("outside")),
+        )
+        .into(),
+        Block::Paragraph(paragraph_with_text("outside")).into(),
     ];
     let mut session = Session::new(document)?;
 
@@ -673,7 +686,7 @@ fn mod_space_expands_table_selection_to_parent_and_preserves_the_outermost_range
             cells: vec![TableCell {
                 id: cell_id.clone(),
                 alignment: None,
-                blocks: vec![Block::Paragraph(paragraph)],
+                blocks: vec![Block::Paragraph(paragraph).into()],
             }],
         };
         let table_id = NodeId::generate();
@@ -708,8 +721,8 @@ fn mod_space_expands_table_selection_to_parent_and_preserves_the_outermost_range
             table
         };
         document.body = vec![
-            first_block,
-            Block::Paragraph(paragraph_with_text("outside")),
+            first_block.into(),
+            Block::Paragraph(paragraph_with_text("outside")).into(),
         ];
         let mut session = Session::new(document.clone())?;
         let anchor = if backward {
@@ -769,22 +782,22 @@ fn mod_space_expands_table_selection_to_parent_and_preserves_the_outermost_range
 #[test]
 fn right_arrow_exits_section_and_backspace_removes_only_empty_environment()
 -> Result<(), Box<dyn std::error::Error>> {
-    let mut section = match environment(BlockEnvironmentKind::Section, Vec::new()) {
+    let mut section = match environment(BlockEnvironmentKind::Section, Vec::<Block>::new()) {
         Block::Environment(section) => section,
         _ => unreachable!(),
     };
     section.title = Some(paragraph());
     let mut document = Document::blank();
     document.body = vec![
-        Block::Environment(section),
-        Block::Paragraph(paragraph_with_text("after")),
+        Block::Environment(section).into(),
+        Block::Paragraph(paragraph_with_text("after")).into(),
     ];
     let mut session = Session::new(document)?;
 
     let exit = session.run(Command::ExitBlockEnvironment(Direction::Forward))?;
     assert!(exit.selection_changed);
     assert!(!exit.document_changed);
-    assert!(matches!(session.document.body[1], Block::Paragraph(_)));
+    assert!(matches!(*session.document.body[1], Block::Paragraph(_)));
     assert_eq!(session.selection().focus.offset, 0);
 
     let deletion = session.run(Command::Delete(Direction::Backward))?;
@@ -794,10 +807,10 @@ fn right_arrow_exits_section_and_backspace_removes_only_empty_environment()
             .document
             .body
             .iter()
-            .any(|block| matches!(block, Block::Environment(_)))
+            .any(|block| matches!(&**block, Block::Environment(_)))
     );
     session.run(Command::Undo)?;
-    assert!(matches!(session.document.body[0], Block::Environment(_)));
+    assert!(matches!(*session.document.body[0], Block::Environment(_)));
     Ok(())
 }
 
@@ -816,7 +829,7 @@ fn undoing_environment_creation_clears_its_virtual_exit_before_typing()
     let inserted = session.run(Command::InsertText("first".to_owned()))?;
     assert!(inserted.document_changed);
     assert_eq!(
-        paragraph_text(match &session.document.body[0] {
+        paragraph_text(match &*session.document.body[0] {
             Block::Paragraph(paragraph) => paragraph,
             _ => return Err("撤销环境创建后应能在正文输入".into()),
         }),
@@ -850,7 +863,7 @@ fn composition_at_block_boundary_stop_is_one_undoable_edit()
         generation_before_composition + 1
     );
     assert_eq!(session.document.body.len(), 2);
-    let paragraph = match &session.document.body[1] {
+    let paragraph = match &*session.document.body[1] {
         Block::Paragraph(paragraph) => paragraph,
         _ => return Err("组字提交应在环境外创建段落".into()),
     };
@@ -874,11 +887,11 @@ fn composition_at_block_boundary_stop_is_one_undoable_edit()
 
     session.run(Command::Undo)?;
     assert_eq!(session.document.body.len(), 1);
-    assert!(matches!(session.document.body[0], Block::Environment(_)));
+    assert!(matches!(*session.document.body[0], Block::Environment(_)));
     session.run(Command::Redo)?;
     assert_eq!(session.document.body.len(), 2);
     assert_eq!(
-        paragraph_text(match &session.document.body[1] {
+        paragraph_text(match &*session.document.body[1] {
             Block::Paragraph(paragraph) => paragraph,
             _ => return Err("重做应恢复环境外的输入".into()),
         }),
@@ -940,9 +953,9 @@ fn backspace_in_paragraph_after_nonempty_section_deletes_text()
     let paragraph_id = paragraph.id.clone();
     let mut document = Document::blank();
     document.body = vec![
-        Block::Paragraph(paragraph_with_text("before")),
-        Block::Environment(section),
-        Block::Paragraph(paragraph),
+        Block::Paragraph(paragraph_with_text("before")).into(),
+        Block::Environment(section).into(),
+        Block::Paragraph(paragraph).into(),
     ];
     let mut session = Session::new(document)?;
     let position = Pos {
@@ -960,13 +973,13 @@ fn backspace_in_paragraph_after_nonempty_section_deletes_text()
 
     assert!(effect.document_changed);
     assert_eq!(
-        paragraph_text(match &session.document.body[2] {
+        paragraph_text(match &*session.document.body[2] {
             Block::Paragraph(paragraph) => paragraph,
             _ => return Err("Section 后方的普通段落应保留".into()),
         }),
         "afer"
     );
-    assert!(matches!(session.document.body[1], Block::Environment(_)));
+    assert!(matches!(*session.document.body[1], Block::Environment(_)));
     Ok(())
 }
 
@@ -984,7 +997,10 @@ fn backspace_at_paragraph_start_adjacent_to_nonempty_section_preserves_both_bloc
     let paragraph = paragraph_with_text("after");
     let paragraph_id = paragraph.id.clone();
     let mut document = Document::blank();
-    document.body = vec![Block::Environment(section), Block::Paragraph(paragraph)];
+    document.body = vec![
+        Block::Environment(section).into(),
+        Block::Paragraph(paragraph).into(),
+    ];
     let mut session = Session::new(document)?;
     let position = Pos {
         story: StoryId::Body,
@@ -1002,9 +1018,9 @@ fn backspace_at_paragraph_start_adjacent_to_nonempty_section_preserves_both_bloc
     assert!(!effect.document_changed);
     assert_eq!(session.selection().focus, position);
     assert_eq!(session.document.body.len(), 2);
-    assert!(matches!(session.document.body[0], Block::Environment(_)));
+    assert!(matches!(*session.document.body[0], Block::Environment(_)));
     assert_eq!(
-        paragraph_text(match &session.document.body[1] {
+        paragraph_text(match &*session.document.body[1] {
             Block::Paragraph(paragraph) => paragraph,
             _ => return Err("Section 后方的普通段落应保留".into()),
         }),
@@ -1039,7 +1055,11 @@ fn backspace_on_selected_section_deletes_nested_subtree_and_undo_redo_restore_it
     };
     let after = paragraph_with_text("after");
     let mut document = Document::blank();
-    document.body = vec![Block::Paragraph(before), section, Block::Paragraph(after)];
+    document.body = vec![
+        Block::Paragraph(before).into(),
+        section.into(),
+        Block::Paragraph(after).into(),
+    ];
     let mut session = Session::new(document)?;
     session.select_block_environment(section_id.clone())?;
     let selection_before_delete = session.selection().clone();
@@ -1051,18 +1071,18 @@ fn backspace_on_selected_section_deletes_nested_subtree_and_undo_redo_restore_it
     assert_eq!(session.document_generation(), 1);
     assert!(session.selected_block_environment().is_none());
     assert_eq!(session.document.body.len(), 2);
-    assert!(matches!(session.document.body[0], Block::Paragraph(_)));
-    assert!(matches!(session.document.body[1], Block::Paragraph(_)));
+    assert!(matches!(*session.document.body[0], Block::Paragraph(_)));
+    assert!(matches!(*session.document.body[1], Block::Paragraph(_)));
     assert_eq!(session.selection().focus.offset, "before".len());
 
     session.run(Command::Undo)?;
     assert_eq!(session.document.body.len(), 3);
-    let Block::Environment(restored_section) = &session.document.body[1] else {
+    let Block::Environment(restored_section) = &*session.document.body[1] else {
         return Err("撤销后应恢复 Section 环境".into());
     };
     assert_eq!(restored_section.id, section_id);
     assert!(matches!(
-        restored_section.children[1],
+        *restored_section.children[1],
         Block::Environment(_)
     ));
     assert_eq!(session.selection(), &selection_before_delete);
@@ -1070,8 +1090,8 @@ fn backspace_on_selected_section_deletes_nested_subtree_and_undo_redo_restore_it
 
     session.run(Command::Redo)?;
     assert_eq!(session.document.body.len(), 2);
-    assert!(matches!(session.document.body[0], Block::Paragraph(_)));
-    assert!(matches!(session.document.body[1], Block::Paragraph(_)));
+    assert!(matches!(*session.document.body[0], Block::Paragraph(_)));
+    assert!(matches!(*session.document.body[1], Block::Paragraph(_)));
     Ok(())
 }
 
@@ -1103,7 +1123,7 @@ fn delete_key_deletes_selected_environment_and_mod_backspace_keeps_structure_sel
         _ => unreachable!(),
     };
     let mut document = Document::blank();
-    document.body = vec![first_environment, second_environment];
+    document.body = vec![first_environment.into(), second_environment.into()];
     let mut session = Session::new(document)?;
     let first_body_position = Pos {
         story: StoryId::Body,
@@ -1149,7 +1169,7 @@ fn delete_key_deletes_selected_environment_and_mod_backspace_keeps_structure_sel
     assert!(deleted.document_changed);
     assert_eq!(session.document.body.len(), 1);
     assert!(matches!(
-        &session.document.body[0],
+        &*session.document.body[0],
         Block::Environment(environment) if environment.id == first_environment_id
     ));
     session.run(Command::Undo)?;
@@ -1173,7 +1193,7 @@ fn undo_notifies_when_only_visual_affinity_changes() -> Result<(), Box<dyn std::
     let following = paragraph_with_text("after");
     let following_id = following.id.clone();
     let mut document = Document::blank();
-    document.body = vec![environment, Block::Paragraph(following)];
+    document.body = vec![environment.into(), Block::Paragraph(following).into()];
     let mut session = Session::new(document)?;
     let following_start = Pos {
         story: StoryId::Body,
@@ -1217,7 +1237,7 @@ fn failed_navigation_selection_preserves_the_current_structure_selection()
         _ => unreachable!(),
     };
     let mut document = Document::blank();
-    document.body = vec![Block::Paragraph(before), environment];
+    document.body = vec![Block::Paragraph(before).into(), environment.into()];
     let mut session = Session::new(document)?;
     session.select_block_environment(environment_id.clone())?;
     let selection_before = session.selection().clone();
@@ -1270,9 +1290,9 @@ fn shifted_keyboard_navigation_into_block_keeps_anchor_visual_affinity()
     let after_id = after.id.clone();
     let mut document = Document::blank();
     document.body = vec![
-        Block::Paragraph(before),
-        environment(BlockEnvironmentKind::Custom, vec![Block::Paragraph(inside)]),
-        Block::Paragraph(after),
+        Block::Paragraph(before).into(),
+        environment(BlockEnvironmentKind::Custom, vec![Block::Paragraph(inside)]).into(),
+        Block::Paragraph(after).into(),
     ];
     let mut session = Session::new(document)?;
     let anchor = Pos {
@@ -1355,14 +1375,14 @@ fn deleting_nested_environments_with_identical_paragraph_ranges_is_atomic()
         _ => unreachable!(),
     };
     let inner_id = match &outer {
-        Block::Environment(environment) => match &environment.children[0] {
+        Block::Environment(environment) => match &*environment.children[0] {
             Block::Environment(inner) => inner.id.clone(),
             _ => unreachable!(),
         },
         _ => unreachable!(),
     };
     let mut document = Document::blank();
-    document.body = vec![outer];
+    document.body = vec![outer.into()];
     let mut session = Session::new(document)?;
     let anchor = Pos {
         story: StoryId::Body,
@@ -1384,13 +1404,13 @@ fn deleting_nested_environments_with_identical_paragraph_ranges_is_atomic()
     let effect = session.run(Command::Delete(Direction::Backward))?;
     assert!(effect.document_changed);
     assert_eq!(session.document().body.len(), 1);
-    assert!(matches!(session.document().body[0], Block::Paragraph(_)));
+    assert!(matches!(*session.document().body[0], Block::Paragraph(_)));
     assert!(session.can_undo());
 
     session.run(Command::Undo)?;
     assert_eq!(session.document(), &before);
     session.run(Command::Redo)?;
-    assert!(matches!(session.document().body[0], Block::Paragraph(_)));
+    assert!(matches!(*session.document().body[0], Block::Paragraph(_)));
     Ok(())
 }
 
@@ -1406,23 +1426,23 @@ fn deleting_the_only_selected_environment_keeps_an_editable_blank_paragraph()
         _ => unreachable!(),
     };
     let mut document = Document::blank();
-    document.body = vec![custom];
+    document.body = vec![custom.into()];
     let mut session = Session::new(document)?;
     session.select_block_environment(custom_id.clone())?;
 
     session.run(Command::Delete(Direction::Backward))?;
 
     assert_eq!(session.document.body.len(), 1);
-    let Block::Paragraph(placeholder) = &session.document.body[0] else {
+    let Block::Paragraph(placeholder) = &*session.document.body[0] else {
         return Err("删除唯一环境后应保留可编辑空段落".into());
     };
     assert!(TextMap::new(placeholder)?.text.is_empty());
     assert_eq!(session.selection().focus.paragraph_id, placeholder.id);
 
     session.run(Command::Undo)?;
-    assert!(matches!(session.document.body[0], Block::Environment(_)));
+    assert!(matches!(*session.document.body[0], Block::Environment(_)));
     session.run(Command::Redo)?;
-    let Block::Paragraph(placeholder) = &session.document.body[0] else {
+    let Block::Paragraph(placeholder) = &*session.document.body[0] else {
         return Err("重做后应再次保留空段落".into());
     };
     assert!(TextMap::new(placeholder)?.text.is_empty());
@@ -1446,9 +1466,9 @@ fn deleting_last_environment_preserves_breaks_and_restores_inserted_fallback()
         let page_break = Block::ExplicitBreak(caret_doc::ExplicitBreak::default());
         let mut document = Document::blank();
         document.body = if break_before_environment {
-            vec![page_break, environment]
+            vec![page_break.into(), environment.into()]
         } else {
-            vec![environment, page_break]
+            vec![environment.into(), page_break.into()]
         };
         let mut session = Session::new(document)?;
         let original = session.document().clone();
@@ -1478,14 +1498,14 @@ fn deleting_last_environment_preserves_breaks_and_restores_inserted_fallback()
                 .document()
                 .body
                 .iter()
-                .any(|block| matches!(block, Block::Paragraph(_)))
+                .any(|block| matches!(&**block, Block::Paragraph(_)))
         );
         assert!(
             session
                 .document()
                 .body
                 .iter()
-                .any(|block| matches!(block, Block::ExplicitBreak(_)))
+                .any(|block| matches!(&**block, Block::ExplicitBreak(_)))
         );
         let after_delete = session.document().clone();
 
@@ -1509,28 +1529,28 @@ fn explicit_environment_removal_preserves_content_and_is_undoable()
     };
     section.title = Some(paragraph_with_text("title"));
     let mut document = Document::blank();
-    document.body = vec![Block::Environment(section)];
+    document.body = vec![Block::Environment(section).into()];
     let mut session = Session::new(document)?;
 
     let effect = session.run(Command::EditorKey(EditorKey::ModBackspace))?;
     assert!(effect.document_changed);
     assert_eq!(session.document.body.len(), 2);
     assert_eq!(
-        paragraph_text(match &session.document.body[0] {
+        paragraph_text(match &*session.document.body[0] {
             Block::Paragraph(paragraph) => paragraph,
             _ => return Err("标题应提升为普通段落".into()),
         }),
         "title"
     );
     assert_eq!(
-        paragraph_text(match &session.document.body[1] {
+        paragraph_text(match &*session.document.body[1] {
             Block::Paragraph(paragraph) => paragraph,
             _ => return Err("正文应保留为普通段落".into()),
         }),
         "body"
     );
     session.run(Command::Undo)?;
-    assert!(matches!(session.document.body[0], Block::Environment(_)));
+    assert!(matches!(*session.document.body[0], Block::Environment(_)));
     Ok(())
 }
 
@@ -1548,7 +1568,7 @@ fn exiting_environment_requires_collapsed_selection_at_paragraph_edge()
     };
     section.title = Some(title);
     let mut document = Document::blank();
-    document.body = vec![Block::Environment(section)];
+    document.body = vec![Block::Environment(section).into()];
     let mut session = Session::new(document)?;
 
     let middle = Pos {
@@ -1603,7 +1623,7 @@ fn unwrapping_from_body_maps_the_environment_title_story() -> Result<(), Box<dyn
     let environment_id = section.id.clone();
     section.title = Some(title);
     let mut document = Document::blank();
-    document.body = vec![Block::Environment(section)];
+    document.body = vec![Block::Environment(section).into()];
     let mut session = Session::new(document)?;
     let body_position = Pos {
         story: StoryId::Body,
@@ -1635,13 +1655,13 @@ fn unwrapping_from_body_maps_the_environment_title_story() -> Result<(), Box<dyn
 #[test]
 fn backspace_during_composition_does_not_unwrap_empty_environment()
 -> Result<(), Box<dyn std::error::Error>> {
-    let mut section = match environment(BlockEnvironmentKind::Section, Vec::new()) {
+    let mut section = match environment(BlockEnvironmentKind::Section, Vec::<Block>::new()) {
         Block::Environment(section) => section,
         _ => unreachable!(),
     };
     section.title = Some(paragraph());
     let mut document = Document::blank();
-    document.body = vec![Block::Environment(section)];
+    document.body = vec![Block::Environment(section).into()];
     let mut session = Session::new(document)?;
     session.run(Command::UpdateComposition {
         id: 7,
@@ -1653,7 +1673,7 @@ fn backspace_during_composition_does_not_unwrap_empty_environment()
         Err(EditError::CompositionPending)
     ));
     assert!(session.composition().is_some());
-    assert!(matches!(session.document.body[0], Block::Environment(_)));
+    assert!(matches!(*session.document.body[0], Block::Environment(_)));
     Ok(())
 }
 
@@ -1664,7 +1684,7 @@ fn formulas_keep_empty_block_environments_from_backspace_cleanup()
         for use_align in [false, true] {
             let environment = formula_environment(empty_formula, use_align);
             let mut document = Document::blank();
-            document.body = vec![environment.clone()];
+            document.body = vec![environment.clone().into()];
 
             // Backspace at an empty environment title may unwrap only a truly empty shell.
             let mut session = Session::new(document.clone())?;
@@ -1680,7 +1700,9 @@ fn formulas_keep_empty_block_environments_from_backspace_cleanup()
             let outside = paragraph();
             let outside_id = outside.id.clone();
             let mut adjacent_document = document.clone();
-            adjacent_document.body.push(Block::Paragraph(outside));
+            adjacent_document
+                .body
+                .push(Block::Paragraph(outside).into());
             let mut adjacent_session = Session::new(adjacent_document.clone())?;
             let position = Pos {
                 story: StoryId::Body,
@@ -1728,7 +1750,7 @@ fn deleting_formula_environment_undo_redo_restores_exact_tree_and_focus()
             unreachable!();
         };
         let environment_id = block_environment.id.clone();
-        original.body = vec![environment];
+        original.body = vec![environment.into()];
 
         let mut session = Session::new(original.clone())?;
         session.select_block_environment(environment_id.clone())?;
@@ -1789,7 +1811,10 @@ fn environment_content_classifies_each_block_variant_conservatively()
             }),
             true,
         ),
-        (environment(BlockEnvironmentKind::Custom, Vec::new()), false),
+        (
+            environment(BlockEnvironmentKind::Custom, Vec::<Block>::new()),
+            false,
+        ),
         (
             environment(
                 BlockEnvironmentKind::Custom,
@@ -1810,11 +1835,11 @@ fn environment_content_classifies_each_block_variant_conservatively()
     ];
 
     for (block, expected) in cases {
-        let mut container = match environment(BlockEnvironmentKind::Custom, Vec::new()) {
+        let mut container = match environment(BlockEnvironmentKind::Custom, Vec::<Block>::new()) {
             Block::Environment(environment) => environment,
             _ => unreachable!(),
         };
-        container.children.push(block);
+        container.children.push(block.into());
         assert_eq!(super::environment_has_content(&container)?, expected);
     }
     Ok(())
@@ -1839,16 +1864,17 @@ fn unsupported_inline_content_keeps_backspace_failure_atomic()
     };
     section.title = Some(paragraph());
     let mut document = Document::blank();
-    document.body = vec![Block::Environment(section)];
+    document.body = vec![Block::Environment(section).into()];
     let mut session = Session::new(document)?;
 
     // Inject content unsupported by TextMap after Session built its position indexes, so
     // the failure occurs inside the cleanup transaction rather than during initialization.
-    let Block::Environment(section) = &mut std::sync::Arc::make_mut(&mut session.document).body[0]
+    let Block::Environment(section) =
+        std::sync::Arc::make_mut(&mut std::sync::Arc::make_mut(&mut session.document).body[0])
     else {
         unreachable!();
     };
-    let Block::Paragraph(paragraph) = &mut section.children[0] else {
+    let Block::Paragraph(paragraph) = std::sync::Arc::make_mut(&mut section.children[0]) else {
         unreachable!();
     };
     paragraph
@@ -1873,52 +1899,53 @@ fn unsupported_inline_content_keeps_backspace_failure_atomic()
 #[test]
 fn backspace_removes_only_an_empty_environment_at_its_start()
 -> Result<(), Box<dyn std::error::Error>> {
-    let mut empty_section = match environment(BlockEnvironmentKind::Section, Vec::new()) {
+    let mut empty_section = match environment(BlockEnvironmentKind::Section, Vec::<Block>::new()) {
         Block::Environment(section) => section,
         _ => unreachable!(),
     };
     empty_section.title = Some(paragraph());
     let mut empty_document = Document::blank();
-    empty_document.body = vec![Block::Environment(empty_section)];
+    empty_document.body = vec![Block::Environment(empty_section).into()];
     let mut empty_session = Session::new(empty_document)?;
 
     let removed = empty_session.run(Command::Delete(Direction::Backward))?;
     assert!(removed.document_changed);
     assert!(matches!(
-        empty_session.document.body[0],
+        *empty_session.document.body[0],
         Block::Paragraph(_)
     ));
     empty_session.run(Command::Undo)?;
     assert!(matches!(
-        empty_session.document.body[0],
+        *empty_session.document.body[0],
         Block::Environment(_)
     ));
     empty_session.run(Command::Redo)?;
     assert!(matches!(
-        empty_session.document.body[0],
+        *empty_session.document.body[0],
         Block::Paragraph(_)
     ));
 
-    let mut nonempty_section = match environment(BlockEnvironmentKind::Section, Vec::new()) {
+    let mut nonempty_section = match environment(BlockEnvironmentKind::Section, Vec::<Block>::new())
+    {
         Block::Environment(section) => section,
         _ => unreachable!(),
     };
     nonempty_section.title = Some(paragraph_with_text("title"));
     let mut nonempty_document = Document::blank();
-    nonempty_document.body = vec![Block::Environment(nonempty_section)];
+    nonempty_document.body = vec![Block::Environment(nonempty_section).into()];
     let mut nonempty_session = Session::new(nonempty_document)?;
 
     let unchanged = nonempty_session.run(Command::Delete(Direction::Backward))?;
     assert!(!unchanged.document_changed);
     assert!(matches!(
-        nonempty_session.document.body[0],
+        *nonempty_session.document.body[0],
         Block::Environment(_)
     ));
     let exit = nonempty_session.run(Command::ExitBlockEnvironment(Direction::Backward))?;
     assert!(exit.selection_changed);
     assert!(!exit.document_changed);
     assert!(matches!(
-        nonempty_session.document.body[0],
+        *nonempty_session.document.body[0],
         Block::Environment(_)
     ));
     Ok(())
@@ -1933,11 +1960,12 @@ fn exiting_a_trailing_environment_moves_to_the_previous_outside_paragraph()
     let inside = paragraph();
     let inside_id = inside.id.clone();
     document.body = vec![
-        Block::Paragraph(before),
+        Block::Paragraph(before).into(),
         environment(
             BlockEnvironmentKind::Section,
             vec![Block::Paragraph(inside)],
-        ),
+        )
+        .into(),
     ];
 
     let mut session = Session::new(document)?;
@@ -1957,10 +1985,8 @@ fn exiting_the_last_environment_creates_an_undoable_outside_paragraph()
     let inside = paragraph_with_text("inside");
     let inside_id = inside.id.clone();
     let mut document = Document::blank();
-    document.body = vec![environment(
-        BlockEnvironmentKind::Custom,
-        vec![Block::Paragraph(inside)],
-    )];
+    document.body =
+        vec![environment(BlockEnvironmentKind::Custom, vec![Block::Paragraph(inside)]).into()];
     let mut session = Session::new(document)?;
 
     let effect = session.run(Command::ExitStructure)?;
@@ -1968,7 +1994,7 @@ fn exiting_the_last_environment_creates_an_undoable_outside_paragraph()
     assert!(effect.document_changed);
     assert!(effect.selection_changed);
     assert_eq!(session.document().body.len(), 2);
-    let Block::Paragraph(outside) = &session.document().body[1] else {
+    let Block::Paragraph(outside) = &*session.document().body[1] else {
         panic!("exiting the trailing environment should create a sibling paragraph");
     };
     assert!(outside.inlines.is_empty());
@@ -2024,10 +2050,10 @@ fn escape_collapses_selection_before_leaving_the_current_environment()
     let body_id = body.id.clone();
     let outside_id = outside.id.clone();
     document.body = vec![
-        environment(BlockEnvironmentKind::Section, vec![Block::Paragraph(body)]),
-        Block::Paragraph(outside),
+        environment(BlockEnvironmentKind::Section, vec![Block::Paragraph(body)]).into(),
+        Block::Paragraph(outside).into(),
     ];
-    if let Block::Environment(section) = &mut document.body[0] {
+    if let Block::Environment(section) = std::sync::Arc::make_mut(&mut document.body[0]) {
         section.title = Some(title);
     }
 
@@ -2065,10 +2091,10 @@ fn escape_cancels_command_input_before_leaving_the_current_environment()
     let body_id = body.id.clone();
     let outside_id = outside.id.clone();
     document.body = vec![
-        environment(BlockEnvironmentKind::Section, vec![Block::Paragraph(body)]),
-        Block::Paragraph(outside),
+        environment(BlockEnvironmentKind::Section, vec![Block::Paragraph(body)]).into(),
+        Block::Paragraph(outside).into(),
     ];
-    if let Block::Environment(section) = &mut document.body[0] {
+    if let Block::Environment(section) = std::sync::Arc::make_mut(&mut document.body[0]) {
         section.title = Some(title);
     }
 
@@ -2094,7 +2120,7 @@ fn section_command_converts_current_paragraph_and_undo_redo_restore_structure()
     let mut document = Document::blank();
     let title = paragraph();
     let title_id = title.id.clone();
-    document.body = vec![Block::Paragraph(title)];
+    document.body = vec![Block::Paragraph(title).into()];
     let mut session = Session::new(document)?;
     let original_position = session.selection().focus.clone();
 
@@ -2115,7 +2141,7 @@ fn section_command_converts_current_paragraph_and_undo_redo_restore_structure()
     };
     let mapped_position = position_map.map(&original_position);
     assert!(session.command_line().is_none());
-    let Block::Environment(section) = &session.document().body[0] else {
+    let Block::Environment(section) = &*session.document().body[0] else {
         panic!("section command should create a block environment");
     };
     assert_eq!(section.kind, BlockEnvironmentKind::Section);
@@ -2142,15 +2168,15 @@ fn section_command_converts_current_paragraph_and_undo_redo_restore_structure()
     );
 
     session.run(Command::Undo)?;
-    assert!(matches!(session.document().body[0], Block::Paragraph(_)));
+    assert!(matches!(*session.document().body[0], Block::Paragraph(_)));
     assert_eq!(session.selection().focus.story, StoryId::Body);
     assert_eq!(session.selection().focus.paragraph_id, title_id);
 
     session.run(Command::Redo)?;
-    assert!(matches!(session.document().body[0], Block::Environment(_)));
+    assert!(matches!(*session.document().body[0], Block::Environment(_)));
     assert_eq!(
         session.selection().focus.story,
-        StoryId::EnvironmentTitle(match &session.document().body[0] {
+        StoryId::EnvironmentTitle(match &*session.document().body[0] {
             Block::Environment(environment) => environment.id.clone(),
             _ => unreachable!(),
         })
@@ -2162,7 +2188,7 @@ fn section_command_converts_current_paragraph_and_undo_redo_restore_structure()
 fn section_command_on_existing_text_creates_a_separate_empty_section()
 -> Result<(), Box<dyn std::error::Error>> {
     let mut document = Document::blank();
-    document.body = vec![Block::Paragraph(paragraph_with_text("existing text"))];
+    document.body = vec![Block::Paragraph(paragraph_with_text("existing text")).into()];
     let mut session = Session::new(document)?;
     session.run(Command::BeginCommandLine)?;
     session.run(Command::TypeCommandLine("section".to_owned()))?;
@@ -2171,13 +2197,13 @@ fn section_command_on_existing_text_creates_a_separate_empty_section()
     assert!(effect.document_changed);
     assert_eq!(session.document.body.len(), 2);
     assert_eq!(
-        paragraph_text(match &session.document.body[0] {
+        paragraph_text(match &*session.document.body[0] {
             Block::Paragraph(paragraph) => paragraph,
             _ => return Err("现有文本应保留为普通段落".into()),
         }),
         "existing text"
     );
-    let Block::Environment(section) = &session.document.body[1] else {
+    let Block::Environment(section) = &*session.document.body[1] else {
         return Err("命令应在新段落位置创建 Section".into());
     };
     assert_eq!(section.kind, BlockEnvironmentKind::Section);
@@ -2189,7 +2215,7 @@ fn section_command_on_existing_text_creates_a_separate_empty_section()
     session.run(Command::Undo)?;
     assert_eq!(session.document.body.len(), 1);
     assert_eq!(
-        paragraph_text(match &session.document.body[0] {
+        paragraph_text(match &*session.document.body[0] {
             Block::Paragraph(paragraph) => paragraph,
             _ => return Err("撤销后原文本段落应保留".into()),
         }),
@@ -2201,13 +2227,13 @@ fn section_command_on_existing_text_creates_a_separate_empty_section()
 #[test]
 fn typing_at_block_boundary_stop_materializes_one_outside_paragraph()
 -> Result<(), Box<dyn std::error::Error>> {
-    let mut section = match environment(BlockEnvironmentKind::Section, Vec::new()) {
+    let mut section = match environment(BlockEnvironmentKind::Section, Vec::<Block>::new()) {
         Block::Environment(section) => section,
         _ => unreachable!(),
     };
     section.title = Some(paragraph_with_text("title"));
     let mut document = Document::blank();
-    document.body = vec![Block::Environment(section)];
+    document.body = vec![Block::Environment(section).into()];
     let mut session = Session::new(document)?;
 
     let generation = session.document_generation();
@@ -2222,7 +2248,7 @@ fn typing_at_block_boundary_stop_materializes_one_outside_paragraph()
     let inserted = session.run(Command::InsertText("outside".to_owned()))?;
     assert!(inserted.document_changed);
     assert_eq!(session.document.body.len(), 2);
-    let paragraph = match &session.document.body[0] {
+    let paragraph = match &*session.document.body[0] {
         Block::Paragraph(paragraph) => paragraph,
         _ => return Err("环境外输入应在 Section 前创建段落".into()),
     };
@@ -2245,7 +2271,7 @@ fn typing_at_block_boundary_stop_materializes_one_outside_paragraph()
     );
     session.run(Command::Undo)?;
     assert_eq!(session.document.body.len(), 1);
-    assert!(matches!(session.document.body[0], Block::Environment(_)));
+    assert!(matches!(*session.document.body[0], Block::Environment(_)));
     Ok(())
 }
 
@@ -2268,13 +2294,13 @@ fn enter_at_block_boundary_stop_materializes_outside_paragraphs()
                 .as_ref()
                 .map(|title| title.id.clone())
                 .ok_or_else(|| std::io::Error::other("Section title should exist"))?;
-            let body_id = match &section.children[0] {
+            let body_id = match &*section.children[0] {
                 Block::Paragraph(paragraph) => paragraph.id.clone(),
                 _ => unreachable!(),
             };
             let environment = Block::Environment(section);
             let mut document = Document::blank();
-            document.body = vec![environment.clone()];
+            document.body = vec![environment.clone().into()];
             let original_document = document.clone();
             let mut session = Session::new(document)?;
 
@@ -2308,9 +2334,9 @@ fn enter_at_block_boundary_stop_materializes_outside_paragraphs()
                 Direction::Backward => 1,
                 Direction::Forward => 0,
             };
-            assert_eq!(session.document.body[environment_index], environment);
+            assert_eq!(session.document.body[environment_index], environment.into());
             let outside_index = 1 - environment_index;
-            let Block::Paragraph(outside) = &session.document.body[outside_index] else {
+            let Block::Paragraph(outside) = &*session.document.body[outside_index] else {
                 return Err("Enter should materialize a Paragraph outside the environment".into());
             };
             let expected_offset = if key == EditorKey::ShiftEnter { 1 } else { 0 };
@@ -2324,7 +2350,7 @@ fn enter_at_block_boundary_stop_materializes_outside_paragraphs()
             session.run(Command::InsertText("after".to_owned()))?;
             assert_eq!(session.document.body.len(), 2);
             assert_eq!(
-                paragraph_text(match &session.document.body[outside_index] {
+                paragraph_text(match &*session.document.body[outside_index] {
                     Block::Paragraph(paragraph) => paragraph,
                     _ => unreachable!(),
                 }),
@@ -2349,7 +2375,7 @@ fn custom_environment_command_wraps_current_paragraph_and_focus_index_tracks_it(
         props: BTreeMap::new(),
     }));
     let content_id = content.id.clone();
-    document.body = vec![Block::Paragraph(content)];
+    document.body = vec![Block::Paragraph(content).into()];
     let mut session = Session::new(document)?;
 
     let effect = session.run(Command::CreateBlockEnvironment(
@@ -2357,13 +2383,13 @@ fn custom_environment_command_wraps_current_paragraph_and_focus_index_tracks_it(
     ))?;
 
     assert!(effect.document_changed);
-    let Block::Environment(custom) = &session.document().body[0] else {
+    let Block::Environment(custom) = &*session.document().body[0] else {
         panic!("custom environment command should wrap the current paragraph");
     };
     assert_eq!(custom.kind, BlockEnvironmentKind::Custom);
     assert!(custom.title.is_none());
     assert_eq!(custom.children.len(), 1);
-    let Block::Paragraph(child) = &custom.children[0] else {
+    let Block::Paragraph(child) = &*custom.children[0] else {
         panic!("custom environment should preserve the wrapped paragraph");
     };
     assert_eq!(child.id, content_id);
@@ -2376,9 +2402,9 @@ fn custom_environment_command_wraps_current_paragraph_and_focus_index_tracks_it(
     assert_eq!(stack[0].kind, StructureKind::Custom);
 
     session.run(Command::Undo)?;
-    assert!(matches!(session.document().body[0], Block::Paragraph(_)));
+    assert!(matches!(*session.document().body[0], Block::Paragraph(_)));
     session.run(Command::Redo)?;
-    assert!(matches!(session.document().body[0], Block::Environment(_)));
+    assert!(matches!(*session.document().body[0], Block::Environment(_)));
     Ok(())
 }
 
@@ -2390,7 +2416,7 @@ fn environment_creation_rejects_nesting_overflow_without_partial_mutation()
         content = environment(BlockEnvironmentKind::Custom, vec![content]);
     }
     let mut document = Document::blank();
-    document.body = vec![content];
+    document.body = vec![content.into()];
     let mut session = Session::new(document)?;
     let before_document = session.document().clone();
     let before_selection = session.selection().clone();
@@ -2483,9 +2509,9 @@ fn deleting_cross_host_range_removes_math_block_and_range_text_in_one_step()
     let after = paragraph_with_text("cd");
     let mut document = Document::blank();
     document.body = vec![
-        Block::Paragraph(before.clone()),
-        equation,
-        Block::Paragraph(after.clone()),
+        Block::Paragraph(before.clone()).into(),
+        equation.into(),
+        Block::Paragraph(after.clone()).into(),
     ];
     let mut session = Session::new(document)?;
     let original = session.document().clone();
@@ -2558,11 +2584,11 @@ fn deleting_range_spanning_equation_align_and_section_undoes_as_one_operation()
     let after = paragraph_with_text("cd");
     let mut document = Document::blank();
     document.body = vec![
-        Block::Paragraph(before.clone()),
-        equation,
-        Block::Environment(section),
-        align,
-        Block::Paragraph(after.clone()),
+        Block::Paragraph(before.clone()).into(),
+        equation.into(),
+        Block::Environment(section).into(),
+        align.into(),
+        Block::Paragraph(after.clone()).into(),
     ];
     let mut session = Session::new(document)?;
     let original = session.document().clone();
@@ -2603,10 +2629,10 @@ fn deleting_cross_host_range_with_equation_and_middle_paragraph_merges_like_text
     let after = paragraph_with_text("xyz");
     let mut document = Document::blank();
     document.body = vec![
-        Block::Paragraph(before.clone()),
-        equation,
-        Block::Paragraph(middle.clone()),
-        Block::Paragraph(after.clone()),
+        Block::Paragraph(before.clone()).into(),
+        equation.into(),
+        Block::Paragraph(middle.clone()).into(),
+        Block::Paragraph(after.clone()).into(),
     ];
     let mut session = Session::new(document)?;
     let original = session.document().clone();
@@ -2669,12 +2695,12 @@ fn deleting_cross_host_range_merges_endpoints_and_removes_all_middle_paragraphs(
     let after = paragraph_with_text("right");
     let mut document = Document::blank();
     document.body = vec![
-        Block::Paragraph(before.clone()),
-        equation,
-        Block::Paragraph(first_middle),
-        align,
-        Block::Paragraph(second_middle),
-        Block::Paragraph(after.clone()),
+        Block::Paragraph(before.clone()).into(),
+        equation.into(),
+        Block::Paragraph(first_middle).into(),
+        align.into(),
+        Block::Paragraph(second_middle).into(),
+        Block::Paragraph(after.clone()).into(),
     ];
     let mut session = Session::new(document)?;
     let original = session.document().clone();
@@ -2724,10 +2750,10 @@ fn incompatible_endpoint_paragraph_styles_keep_structure_deletion_atomic()
         .insert("outlineLevel".to_owned(), serde_json::json!(2));
     let mut document = Document::blank();
     document.body = vec![
-        Block::Paragraph(before.clone()),
-        equation,
-        Block::Paragraph(middle),
-        Block::Paragraph(after.clone()),
+        Block::Paragraph(before.clone()).into(),
+        equation.into(),
+        Block::Paragraph(middle).into(),
+        Block::Paragraph(after.clone()).into(),
     ];
     let mut session = Session::new(document)?;
     select_text_endpoints(
@@ -2775,7 +2801,7 @@ fn deleting_block_edge_range_removes_middle_paragraphs_instead_of_clearing_them(
     );
     let second_id = block_id(&second);
     let mut document = Document::blank();
-    document.body = vec![first, Block::Paragraph(middle), second];
+    document.body = vec![first.into(), Block::Paragraph(middle).into(), second.into()];
     let mut session = Session::new(document)?;
     let original = session.document().clone();
     session.install_structure_selection(StructureSelection {
@@ -2797,7 +2823,7 @@ fn deleting_block_edge_range_removes_middle_paragraphs_instead_of_clearing_them(
 
     // 块外侧边界端点保持对象删除语义；范围中间的普通段落整段移除而不是清空。
     assert_eq!(session.document().body.len(), 1);
-    let Block::Paragraph(placeholder) = &session.document().body[0] else {
+    let Block::Paragraph(placeholder) = &*session.document().body[0] else {
         return Err("删除全部块后应保留可编辑空段落".into());
     };
     assert!(TextMap::new(placeholder)?.text.is_empty());
@@ -2808,7 +2834,7 @@ fn deleting_block_edge_range_removes_middle_paragraphs_instead_of_clearing_them(
     assert_eq!(session.document(), &original);
     session.run(Command::Redo)?;
     assert_eq!(session.document().body.len(), 1);
-    assert!(matches!(session.document().body[0], Block::Paragraph(_)));
+    assert!(matches!(*session.document().body[0], Block::Paragraph(_)));
     Ok(())
 }
 
@@ -2819,7 +2845,7 @@ fn deleting_selected_block_object_keeps_preceding_empty_paragraph_identity()
     let equation = equation_block();
     let equation_id = block_id(&equation);
     let mut document = Document::blank();
-    document.body = vec![Block::Paragraph(preceding.clone()), equation];
+    document.body = vec![Block::Paragraph(preceding.clone()).into(), equation.into()];
     let mut session = Session::new(document)?;
     let original = session.document().clone();
     let original_selection = session.selection().clone();
@@ -2831,7 +2857,7 @@ fn deleting_selected_block_object_keeps_preceding_empty_paragraph_identity()
     // 块对象删除只移除对象本身；范围外的空段落必须保留原 ID 和位置。
     assert_eq!(session.document().body.len(), 1);
     assert!(matches!(
-        &session.document().body[0],
+        &*session.document().body[0],
         Block::Paragraph(paragraph) if paragraph.id == preceding.id
     ));
     // caret 沿用对象删除规则：折叠到范围起点一侧段落的末尾边界。
@@ -2849,7 +2875,7 @@ fn deleting_selected_block_object_keeps_preceding_empty_paragraph_identity()
     session.run(Command::Redo)?;
     assert_eq!(session.document().body.len(), 1);
     assert!(matches!(
-        &session.document().body[0],
+        &*session.document().body[0],
         Block::Paragraph(paragraph) if paragraph.id == preceding.id
     ));
     Ok(())
@@ -2862,7 +2888,7 @@ fn deleting_text_to_block_edge_range_keeps_preceding_empty_paragraph()
     let equation = equation_block();
     let equation_id = block_id(&equation);
     let mut document = Document::blank();
-    document.body = vec![Block::Paragraph(preceding.clone()), equation];
+    document.body = vec![Block::Paragraph(preceding.clone()).into(), equation.into()];
     let mut session = Session::new(document)?;
     session.install_structure_selection(StructureSelection {
         anchor: DocumentRangeEndpoint::Text(body_position(&preceding, 0, Affinity::Downstream)),
@@ -2880,7 +2906,7 @@ fn deleting_text_to_block_edge_range_keeps_preceding_empty_paragraph()
 
     assert_eq!(session.document().body.len(), 1);
     assert!(matches!(
-        &session.document().body[0],
+        &*session.document().body[0],
         Block::Paragraph(paragraph) if paragraph.id == preceding.id
     ));
     Ok(())
@@ -2893,7 +2919,7 @@ fn deleting_block_edge_to_text_range_keeps_following_empty_paragraph()
     let equation_id = block_id(&equation);
     let following = paragraph();
     let mut document = Document::blank();
-    document.body = vec![equation, Block::Paragraph(following.clone())];
+    document.body = vec![equation.into(), Block::Paragraph(following.clone()).into()];
     let mut session = Session::new(document)?;
     session.install_structure_selection(StructureSelection {
         anchor: DocumentRangeEndpoint::BlockEdge {
@@ -2907,7 +2933,7 @@ fn deleting_block_edge_to_text_range_keeps_following_empty_paragraph()
 
     assert_eq!(session.document().body.len(), 1);
     assert!(matches!(
-        &session.document().body[0],
+        &*session.document().body[0],
         Block::Paragraph(paragraph) if paragraph.id == following.id
     ));
     Ok(())
@@ -2920,7 +2946,7 @@ fn shift_right_from_empty_paragraph_deletes_block_object_without_the_paragraph()
     let equation = equation_block();
     let equation_id = block_id(&equation);
     let mut document = Document::blank();
-    document.body = vec![Block::Paragraph(preceding.clone()), equation];
+    document.body = vec![Block::Paragraph(preceding.clone()).into(), equation.into()];
     let mut session = Session::new(document)?;
     let caret = body_position(&preceding, 0, Affinity::Downstream);
     session.run(Command::SetSelection(Some(Selection {
@@ -2946,7 +2972,7 @@ fn shift_right_from_empty_paragraph_deletes_block_object_without_the_paragraph()
 
     assert_eq!(session.document().body.len(), 1);
     assert!(matches!(
-        &session.document().body[0],
+        &*session.document().body[0],
         Block::Paragraph(paragraph) if paragraph.id == preceding.id
     ));
     Ok(())
@@ -2959,7 +2985,7 @@ fn shift_left_from_empty_paragraph_deletes_block_object_without_the_paragraph()
     let equation_id = block_id(&equation);
     let following = paragraph();
     let mut document = Document::blank();
-    document.body = vec![equation, Block::Paragraph(following.clone())];
+    document.body = vec![equation.into(), Block::Paragraph(following.clone()).into()];
     let mut session = Session::new(document)?;
     let caret = body_position(&following, 0, Affinity::Downstream);
     session.run(Command::SetSelection(Some(Selection {
@@ -2981,7 +3007,7 @@ fn shift_left_from_empty_paragraph_deletes_block_object_without_the_paragraph()
 
     assert_eq!(session.document().body.len(), 1);
     assert!(matches!(
-        &session.document().body[0],
+        &*session.document().body[0],
         Block::Paragraph(paragraph) if paragraph.id == following.id
     ));
     Ok(())
@@ -2997,7 +3023,7 @@ fn deleting_selected_custom_environment_keeps_preceding_empty_paragraph_identity
     );
     let custom_id = block_id(&custom);
     let mut document = Document::blank();
-    document.body = vec![Block::Paragraph(preceding.clone()), custom];
+    document.body = vec![Block::Paragraph(preceding.clone()).into(), custom.into()];
     let mut session = Session::new(document)?;
     let original = session.document().clone();
 
@@ -3006,7 +3032,7 @@ fn deleting_selected_custom_environment_keeps_preceding_empty_paragraph_identity
 
     assert_eq!(session.document().body.len(), 1);
     assert!(matches!(
-        &session.document().body[0],
+        &*session.document().body[0],
         Block::Paragraph(paragraph) if paragraph.id == preceding.id
     ));
     session.run(Command::Undo)?;
@@ -3023,9 +3049,9 @@ fn deleting_selected_block_object_keeps_empty_paragraphs_on_both_sides()
     let following = paragraph();
     let mut document = Document::blank();
     document.body = vec![
-        Block::Paragraph(preceding.clone()),
-        equation,
-        Block::Paragraph(following.clone()),
+        Block::Paragraph(preceding.clone()).into(),
+        equation.into(),
+        Block::Paragraph(following.clone()).into(),
     ];
     let mut session = Session::new(document)?;
     select_block_object(&mut session, equation_id)?;
@@ -3034,11 +3060,11 @@ fn deleting_selected_block_object_keeps_empty_paragraphs_on_both_sides()
 
     assert_eq!(session.document().body.len(), 2);
     assert!(matches!(
-        &session.document().body[0],
+        &*session.document().body[0],
         Block::Paragraph(paragraph) if paragraph.id == preceding.id
     ));
     assert!(matches!(
-        &session.document().body[1],
+        &*session.document().body[1],
         Block::Paragraph(paragraph) if paragraph.id == following.id
     ));
     Ok(())
@@ -3053,9 +3079,9 @@ fn deleting_selected_math_block_object_keeps_neighbouring_paragraph()
     let after = paragraph_with_text("after");
     let mut document = Document::blank();
     document.body = vec![
-        Block::Paragraph(before.clone()),
-        equation,
-        Block::Paragraph(after),
+        Block::Paragraph(before.clone()).into(),
+        equation.into(),
+        Block::Paragraph(after).into(),
     ];
     let mut session = Session::new(document)?;
     select_block_object(&mut session, equation_id)?;
@@ -3080,9 +3106,9 @@ fn typing_over_cross_host_structure_selection_replaces_range_in_one_step()
     let after = paragraph_with_text("cd");
     let mut document = Document::blank();
     document.body = vec![
-        Block::Paragraph(before.clone()),
-        equation,
-        Block::Paragraph(after.clone()),
+        Block::Paragraph(before.clone()).into(),
+        equation.into(),
+        Block::Paragraph(after.clone()).into(),
     ];
     let mut session = Session::new(document)?;
     let original = session.document().clone();
@@ -3123,9 +3149,9 @@ fn pasting_multiline_text_over_structure_selection_uses_shared_paste_path()
     let after = paragraph_with_text("cd");
     let mut document = Document::blank();
     document.body = vec![
-        Block::Paragraph(before.clone()),
-        equation,
-        Block::Paragraph(after.clone()),
+        Block::Paragraph(before.clone()).into(),
+        equation.into(),
+        Block::Paragraph(after.clone()).into(),
     ];
     let mut session = Session::new(document)?;
     let original = session.document().clone();
@@ -3163,9 +3189,9 @@ fn copied_structure_range_keeps_block_math_as_object_and_environment_text()
     let after = paragraph_with_text("cd");
     let mut document = Document::blank();
     document.body = vec![
-        Block::Paragraph(before.clone()),
-        equation,
-        Block::Paragraph(after.clone()),
+        Block::Paragraph(before.clone()).into(),
+        equation.into(),
+        Block::Paragraph(after.clone()).into(),
     ];
     let mut session = Session::new(document)?;
     select_text_endpoints(
@@ -3188,7 +3214,7 @@ fn copied_structure_range_keeps_block_math_as_object_and_environment_text()
     section.title = Some(paragraph_with_text("Section title"));
     let section_id = section.id.clone();
     let mut document = Document::blank();
-    document.body = vec![Block::Environment(section)];
+    document.body = vec![Block::Environment(section).into()];
     let mut session = Session::new(document)?;
     session.select_block_environment(section_id)?;
     assert_eq!(session.selected_text()?, "Section title\nbody text");
@@ -3202,7 +3228,7 @@ fn escape_clears_structure_selection_while_block_stop_is_active()
     let equation = equation_block();
     let equation_id = block_id(&equation);
     let mut document = Document::blank();
-    document.body = vec![Block::Paragraph(before.clone()), equation];
+    document.body = vec![Block::Paragraph(before.clone()).into(), equation.into()];
     let mut session = Session::new(document)?;
     select_block_object(&mut session, equation_id.clone())?;
     session.selection = Selection {
@@ -3228,7 +3254,7 @@ fn deleting_document_start_math_block_falls_back_to_the_following_paragraph()
     let equation_id = block_id(&equation);
     let following = paragraph_with_text("after");
     let mut document = Document::blank();
-    document.body = vec![equation, Block::Paragraph(following.clone())];
+    document.body = vec![equation.into(), Block::Paragraph(following.clone()).into()];
     let mut session = Session::new(document)?;
     let original = session.document().clone();
     select_block_object(&mut session, equation_id)?;
@@ -3260,7 +3286,7 @@ fn typing_over_selected_math_block_inserts_at_the_neighbour_and_keeps_one_undo_s
     let equation = equation_block();
     let equation_id = block_id(&equation);
     let mut document = Document::blank();
-    document.body = vec![Block::Paragraph(before.clone()), equation];
+    document.body = vec![Block::Paragraph(before.clone()).into(), equation.into()];
     let mut session = Session::new(document)?;
     let original = session.document().clone();
     select_block_object(&mut session, equation_id)?;
@@ -3289,9 +3315,9 @@ fn backspace_after_shift_extension_consumes_the_range_before_the_math_adjacency_
     let following = paragraph();
     let mut document = Document::blank();
     document.body = vec![
-        Block::Paragraph(before.clone()),
-        equation,
-        Block::Paragraph(following.clone()),
+        Block::Paragraph(before.clone()).into(),
+        equation.into(),
+        Block::Paragraph(following.clone()).into(),
     ];
     let mut session = Session::new(document)?;
     let caret = body_position(&before, "a".len(), Affinity::Upstream);
@@ -3324,7 +3350,7 @@ fn backspace_after_shift_extension_consumes_the_range_before_the_math_adjacency_
 
     // 范围事务而不是公式邻接特例：两端文本段落合并，公式与空终点段落一并移除。
     assert_eq!(session.document().body.len(), 1);
-    assert!(matches!(session.document().body[0], Block::Paragraph(_)));
+    assert!(matches!(*session.document().body[0], Block::Paragraph(_)));
     assert_eq!(
         paragraph_text(paragraph_at_block(&session.document().body[0])),
         "a"
@@ -3338,7 +3364,7 @@ fn backspace_after_shift_extension_consumes_the_range_before_the_math_adjacency_
     session.run(Command::Undo)?;
     assert_eq!(session.document().body.len(), 3);
     assert!(matches!(
-        session.document().body[1],
+        *session.document().body[1],
         Block::Equation(ref equation) if equation.id == equation_id
     ));
     assert_eq!(session.selection(), &selection_before_delete);
@@ -3353,9 +3379,9 @@ fn empty_insertion_over_structure_selection_is_a_plain_noop()
     let after = paragraph_with_text("cd");
     let mut document = Document::blank();
     document.body = vec![
-        Block::Paragraph(before.clone()),
-        equation,
-        Block::Paragraph(after.clone()),
+        Block::Paragraph(before.clone()).into(),
+        equation.into(),
+        Block::Paragraph(after.clone()).into(),
     ];
     let mut session = Session::new(document)?;
     let original = session.document().clone();
@@ -3394,10 +3420,10 @@ fn deleting_selected_equation_between_two_math_hosts_keeps_the_neighbour_and_res
     let after = paragraph_with_text("p1");
     let mut document = Document::blank();
     document.body = vec![
-        Block::Paragraph(before.clone()),
-        equation,
-        align.clone(),
-        Block::Paragraph(after),
+        Block::Paragraph(before.clone()).into(),
+        equation.into(),
+        align.clone().into(),
+        Block::Paragraph(after).into(),
     ];
     let mut session = Session::new(document)?;
     let original = session.document().clone();
@@ -3447,10 +3473,10 @@ fn deleting_range_covering_adjacent_equation_and_align_removes_both_in_one_trans
     let after = paragraph_with_text("p1");
     let mut document = Document::blank();
     document.body = vec![
-        Block::Paragraph(before.clone()),
-        equation,
-        align,
-        Block::Paragraph(after),
+        Block::Paragraph(before.clone()).into(),
+        equation.into(),
+        align.into(),
+        Block::Paragraph(after).into(),
     ];
     let mut session = Session::new(document)?;
     let original = session.document().clone();
@@ -3484,7 +3510,7 @@ fn deleting_range_covering_adjacent_equation_and_align_removes_both_in_one_trans
             .document()
             .body
             .iter()
-            .all(|block| matches!(block, Block::Paragraph(_)))
+            .all(|block| matches!(&**block, Block::Paragraph(_)))
     );
     assert_eq!(session.document_generation(), generation_before_delete + 1);
     let deleted_document = session.document().clone();
@@ -3508,15 +3534,18 @@ fn failed_replace_over_structure_selection_rolls_back_every_interaction_field()
     let equation_id = block_id(&equation);
     let section_id = NodeId::generate();
     let mut document = Document::blank();
-    document.body = vec![Block::Environment(BlockEnvironment {
-        id: section_id,
-        kind: BlockEnvironmentKind::Section,
-        definition_id: None,
-        props: BTreeMap::new(),
-        title: Some(title),
-        children: vec![equation],
-        alignment: None,
-    })];
+    document.body = vec![
+        Block::Environment(BlockEnvironment {
+            id: section_id,
+            kind: BlockEnvironmentKind::Section,
+            definition_id: None,
+            props: BTreeMap::new(),
+            title: Some(title),
+            children: vec![equation.into()],
+            alignment: None,
+        })
+        .into(),
+    ];
     let mut session = Session::new(document)?;
     // 让待用行内样式处于活动状态，回滚后必须原样保留而不是被静默清空。
     session.run(Command::ToggleInlineFormat(
@@ -3584,7 +3613,7 @@ fn failed_replace_over_structure_selection_rolls_back_every_interaction_field()
     // 回滚后同一结构范围仍可被后续事务正常消费。
     session.run(Command::Delete(Direction::Backward))?;
     assert_eq!(session.document().body.len(), 1);
-    let Block::Environment(section) = &session.document().body[0] else {
+    let Block::Environment(section) = &*session.document().body[0] else {
         return Err("回滚后删除应保留 Section 环境".into());
     };
     assert!(section.children.is_empty());
@@ -3604,11 +3633,11 @@ fn block_edge_range_removes_paragraph_between_two_math_blocks()
     let after = paragraph_with_text("p3");
     let mut document = Document::blank();
     document.body = vec![
-        Block::Paragraph(before.clone()),
-        first,
-        Block::Paragraph(middle),
-        second,
-        Block::Paragraph(after.clone()),
+        Block::Paragraph(before.clone()).into(),
+        first.into(),
+        Block::Paragraph(middle).into(),
+        second.into(),
+        Block::Paragraph(after.clone()).into(),
     ];
     let mut session = Session::new(document)?;
     let original = session.document().clone();
@@ -3637,10 +3666,10 @@ fn block_edge_range_removes_paragraph_between_two_math_blocks()
         "p3"
     );
     assert!(!session.document().body.iter().any(|block| {
-        matches!(block, Block::Paragraph(paragraph) if paragraph.id == middle_id)
+        matches!(&**block, Block::Paragraph(paragraph) if paragraph.id == middle_id)
     }));
     assert!(!session.document().body.iter().any(|block| {
-        matches!(block, Block::Equation(equation)
+        matches!(&**block, Block::Equation(equation)
             if equation.id == first_id || equation.id == second_id)
     }));
 
@@ -3662,9 +3691,9 @@ fn block_edge_start_removes_paragraphs_before_the_text_focus()
     let second_id = second.id.clone();
     let mut document = Document::blank();
     document.body = vec![
-        equation,
-        Block::Paragraph(first),
-        Block::Paragraph(second.clone()),
+        equation.into(),
+        Block::Paragraph(first).into(),
+        Block::Paragraph(second.clone()).into(),
     ];
     let mut session = Session::new(document)?;
     let original = session.document().clone();
@@ -3685,13 +3714,11 @@ fn block_edge_start_removes_paragraphs_before_the_text_focus()
         paragraph_text(paragraph_at_block(&session.document().body[0])),
         "wo"
     );
-    assert!(
-        !session.document().body.iter().any(|block| {
-            matches!(block, Block::Paragraph(paragraph) if paragraph.id == first_id)
-        })
-    );
+    assert!(!session.document().body.iter().any(|block| {
+        matches!(&**block, Block::Paragraph(paragraph) if paragraph.id == first_id)
+    }));
     assert!(matches!(
-        session.document().body.as_slice(),
+        block_refs(&session.document().body).as_slice(),
         [Block::Paragraph(paragraph)] if paragraph.id == second_id
     ));
 
@@ -3710,9 +3737,9 @@ fn block_edge_end_removes_paragraphs_after_the_text_start() -> Result<(), Box<dy
     let equation_id = block_id(&equation);
     let mut document = Document::blank();
     document.body = vec![
-        Block::Paragraph(first.clone()),
-        Block::Paragraph(second),
-        equation,
+        Block::Paragraph(first.clone()).into(),
+        Block::Paragraph(second).into(),
+        equation.into(),
     ];
     let mut session = Session::new(document)?;
     let original = session.document().clone();
@@ -3734,7 +3761,7 @@ fn block_edge_end_removes_paragraphs_after_the_text_start() -> Result<(), Box<dy
         "o"
     );
     assert!(!session.document().body.iter().any(|block| {
-        matches!(block, Block::Paragraph(paragraph) if paragraph.id == second_id)
+        matches!(&**block, Block::Paragraph(paragraph) if paragraph.id == second_id)
     }));
 
     session.run(Command::Undo)?;
@@ -3762,7 +3789,7 @@ fn deleting_equation_range_inside_an_environment_merges_child_paragraphs()
     };
     let environment_id = environment.id.clone();
     let mut document = Document::blank();
-    document.body = vec![Block::Environment(environment)];
+    document.body = vec![Block::Environment(environment).into()];
     let mut session = Session::new(document)?;
     let original = session.document().clone();
     select_text_endpoints(
@@ -3778,13 +3805,13 @@ fn deleting_equation_range_inside_an_environment_merges_child_paragraphs()
     session.run(Command::Delete(Direction::Backward))?;
 
     // 同一环境容器内的两端段落按跨段删除合并，环境本身保留。
-    let Block::Environment(environment) = &session.document().body[0] else {
+    let Block::Environment(environment) = &*session.document().body[0] else {
         return Err("删除后应保留 Custom 环境".into());
     };
     assert_eq!(environment.id, environment_id);
     assert_eq!(environment.children.len(), 1);
     assert_eq!(
-        paragraph_text(match &environment.children[0] {
+        paragraph_text(match &*environment.children[0] {
             Block::Paragraph(paragraph) => paragraph,
             _ => return Err("环境内应只剩合并段落".into()),
         }),
@@ -3805,10 +3832,10 @@ fn unmergeable_text_range_falls_back_to_object_deletion_and_keeps_break()
     let equation_id = block_id(&equation);
     let mut document = Document::blank();
     document.body = vec![
-        Block::Paragraph(before.clone()),
-        Block::ExplicitBreak(caret_doc::ExplicitBreak::default()),
-        equation,
-        Block::Paragraph(after.clone()),
+        Block::Paragraph(before.clone()).into(),
+        Block::ExplicitBreak(caret_doc::ExplicitBreak::default()).into(),
+        equation.into(),
+        Block::Paragraph(after.clone()).into(),
     ];
     let mut session = Session::new(document)?;
     let original = session.document().clone();
@@ -3831,7 +3858,7 @@ fn unmergeable_text_range_falls_back_to_object_deletion_and_keeps_break()
         "a"
     );
     assert!(matches!(
-        session.document().body[1],
+        *session.document().body[1],
         Block::ExplicitBreak(_)
     ));
     assert_eq!(
@@ -3852,9 +3879,9 @@ fn commit_composition_replacing_structure_range_is_one_undoable_edit()
     let after = paragraph_with_text("cd");
     let mut document = Document::blank();
     document.body = vec![
-        Block::Paragraph(before.clone()),
-        equation,
-        Block::Paragraph(after.clone()),
+        Block::Paragraph(before.clone()).into(),
+        equation.into(),
+        Block::Paragraph(after.clone()).into(),
     ];
     let mut session = Session::new(document)?;
     let original = session.document().clone();

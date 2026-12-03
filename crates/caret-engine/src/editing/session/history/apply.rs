@@ -42,9 +42,14 @@ fn restore_document_font_family(
     family: Option<String>,
 ) -> bool {
     // 撤销记录只由已校验的编辑命令创建，重放时目标应始终有效。
-    let restored = document.global_settings.set_font_family(target, family);
+    let mut settings = document.global_settings.clone();
+    let restored = settings.set_font_family(target, family);
     debug_assert!(restored.is_ok(), "history contains an invalid font target");
-    restored.is_ok()
+    if restored.is_err() || settings == document.global_settings {
+        return false;
+    }
+    document.global_settings = settings;
+    true
 }
 
 impl LatinFontFamilyState {
@@ -194,12 +199,12 @@ impl DocumentPatch {
                 if before.len() == 1
                     && after.len() == 1
                     && matches!(
-                        (&before[0], &after[0]),
+                        (before[0].as_ref(), after[0].as_ref()),
                         (Block::Paragraph(before), Block::Paragraph(after))
                             if before.id == after.id
                     ) =>
             {
-                let Block::Paragraph(paragraph) = &before[0] else {
+                let Block::Paragraph(paragraph) = before[0].as_ref() else {
                     unreachable!("guard verified paragraph")
                 };
                 Some(paragraph.id.clone())
@@ -235,56 +240,44 @@ impl DocumentPatch {
             return self.apply_unchecked(document, direction);
         }
         let mut candidate = document.clone();
-        let changed = if let Self::Compound(patches) = self {
-            if direction.is_undo() {
-                for patch in patches.iter().rev() {
-                    let mut next = candidate.clone();
-                    if !patch.apply_unchecked(&mut next, direction) || next == candidate {
-                        return false;
-                    }
-                    candidate = next;
-                }
-            } else {
-                for patch in patches {
-                    let mut next = candidate.clone();
-                    if !patch.apply_unchecked(&mut next, direction) || next == candidate {
-                        return false;
-                    }
-                    candidate = next;
-                }
-            }
-            candidate != *document
-        } else {
-            self.apply_unchecked(&mut candidate, direction) && candidate != *document
-        };
+        let changed = self.apply_to_candidate(&mut candidate, direction)
+            && !same_document(&candidate, document);
         if changed {
             *document = candidate;
         }
         changed
     }
 
+    /// 候选仅在整个补丁成功时发布；单个子补丁直接修改该候选。
+    fn apply_to_candidate(&self, document: &mut Document, direction: HistoryDirection) -> bool {
+        match self {
+            Self::PendingStyle => false,
+            Self::Compound(patches) => {
+                let apply = |patch: &Self| {
+                    if matches!(patch, Self::Compound(_)) {
+                        patch.apply_transactionally(document, direction)
+                    } else {
+                        patch.apply_to_candidate(document, direction)
+                    }
+                };
+                if direction.is_undo() {
+                    patches.iter().rev().all(apply)
+                } else {
+                    patches.iter().all(apply)
+                }
+            }
+            _ => self.apply_unchecked(document, direction),
+        }
+    }
+
     fn apply_unchecked(&self, document: &mut Document, direction: HistoryDirection) -> bool {
         match self {
             Self::PendingStyle => true,
-            Self::Compound(patches) => {
-                if direction.is_undo() {
-                    for patch in patches.iter().rev() {
-                        if !patch.apply_transactionally(document, direction) {
-                            return false;
-                        }
-                    }
-                } else {
-                    for patch in patches {
-                        if !patch.apply_transactionally(document, direction) {
-                            return false;
-                        }
-                    }
-                }
-                true
-            }
+            Self::Compound(_) => unreachable!("compound patches are applied to a candidate"),
             Self::Paragraphs { before, after, .. } => {
                 let (expected, target) = direction.snapshots(before, after);
-                apply_paragraph_states_in_place(document, expected, target)
+                !same_paragraph_states(expected, target)
+                    && apply_paragraph_states_in_place(document, expected, target)
             }
             Self::ParagraphInsertion {
                 parent_environment_ids,
@@ -301,10 +294,12 @@ impl DocumentPatch {
                 set_page_geometry(document, *direction.snapshots(before, after).1)
             }
             Self::LatinFontFamily { before, after } => {
-                direction
-                    .snapshots(before, after)
-                    .1
-                    .restore(&mut document.global_settings);
+                let settings = &mut document.global_settings;
+                let target = direction.snapshots(before, after).1;
+                if LatinFontFamilyState::capture(settings) == *target {
+                    return false;
+                }
+                target.restore(settings);
                 true
             }
             Self::DocumentFontFamily {
@@ -420,6 +415,33 @@ impl DocumentPatch {
     }
 }
 
+fn same_paragraph_states(left: &[ParagraphState], right: &[ParagraphState]) -> bool {
+    if left.len() != right.len() {
+        return false;
+    }
+    let same = |left: &ParagraphState, right: &ParagraphState| {
+        left.paragraph == right.paragraph
+            && left.container == right.container
+            && left.is_title == right.is_title
+            && left.sibling_index == right.sibling_index
+    };
+    if left
+        .iter()
+        .zip(right)
+        .all(|(left, right)| left.id == right.id)
+    {
+        return left
+            .iter()
+            .zip(right)
+            .all(|(left, right)| same(left, right));
+    }
+    let by_id: std::collections::HashMap<_, _> =
+        left.iter().map(|state| (&state.id, state)).collect();
+    right
+        .iter()
+        .all(|state| by_id.get(&state.id).is_some_and(|other| same(other, state)))
+}
+
 pub(in crate::editing::session) fn apply_paragraph_states_in_place(
     document: &mut Document,
     current: &[ParagraphState],
@@ -468,7 +490,7 @@ pub(in crate::editing::session) fn apply_paragraph_states_in_place(
         }
         blocks.insert(
             state.sibling_index,
-            Block::Paragraph(state.paragraph.clone()),
+            Arc::new(Block::Paragraph(state.paragraph.clone())),
         );
     }
     true
@@ -496,7 +518,7 @@ fn remove_paragraph_state(document: &mut Document, state: &ParagraphState) -> bo
         return false;
     };
     if !matches!(
-        siblings.get(state.sibling_index),
+        siblings.get(state.sibling_index).map(Arc::as_ref),
         Some(Block::Paragraph(paragraph)) if paragraph.id == state.id && paragraph == &state.paragraph
     ) {
         return false;
@@ -506,9 +528,9 @@ fn remove_paragraph_state(document: &mut Document, state: &ParagraphState) -> bo
 }
 
 fn block_list_mut<'a>(
-    blocks: &'a mut Vec<Block>,
+    blocks: &'a mut Vec<Arc<Block>>,
     environment_ids: &[NodeId],
-) -> Option<&'a mut Vec<Block>> {
+) -> Option<&'a mut Vec<Arc<Block>>> {
     caret_structure::block_list_by_environment_ids_mut(blocks, environment_ids)
 }
 
@@ -525,17 +547,17 @@ fn apply_paragraph_insertion(
     if insert {
         if blocks
             .iter()
-            .any(|block| matches!(block, Block::Paragraph(existing) if existing.id == paragraph.id))
+            .any(|block| matches!(block.as_ref(), Block::Paragraph(existing) if existing.id == paragraph.id))
         {
             return false;
         }
         if sibling_index <= blocks.len() {
-            blocks.insert(sibling_index, Block::Paragraph(paragraph.clone()));
+            blocks.insert(sibling_index, Arc::new(Block::Paragraph(paragraph.clone())));
             true
         } else {
             false
         }
-    } else if matches!(blocks.get(sibling_index), Some(Block::Paragraph(current)) if current == paragraph)
+    } else if matches!(blocks.get(sibling_index).map(Arc::as_ref), Some(Block::Paragraph(current)) if current == paragraph)
     {
         let index = sibling_index;
         blocks.remove(index);
@@ -563,18 +585,18 @@ fn apply_environment_creation(
     let expected_environment =
         environment_from_paragraph(environment_id.clone(), kind, paragraph.clone(), alignment);
     let expected = if create {
-        matches!(current, Block::Paragraph(value) if value == paragraph)
+        matches!(current.as_ref(), Block::Paragraph(value) if value == paragraph)
     } else {
-        matches!(current, Block::Environment(value) if value == &expected_environment)
+        matches!(current.as_ref(), Block::Environment(value) if value == &expected_environment)
     };
     if !expected {
         return false;
     }
-    blocks[sibling_index] = if create {
+    blocks[sibling_index] = Arc::new(if create {
         Block::Environment(expected_environment)
     } else {
         Block::Paragraph(paragraph.clone())
-    };
+    });
     true
 }
 
@@ -590,12 +612,15 @@ fn apply_environment_insertion(
     };
     if insert {
         if sibling_index <= blocks.len() {
-            blocks.insert(sibling_index, Block::Environment(environment.clone()));
+            blocks.insert(
+                sibling_index,
+                Arc::new(Block::Environment(environment.clone())),
+            );
             true
         } else {
             false
         }
-    } else if matches!(blocks.get(sibling_index), Some(Block::Environment(value)) if value == environment)
+    } else if matches!(blocks.get(sibling_index).map(Arc::as_ref), Some(Block::Environment(value)) if value == environment)
     {
         blocks.remove(sibling_index);
         true
@@ -609,8 +634,8 @@ fn apply_block_range(
     document: &mut Document,
     container: &BlockContainerPath,
     sibling_index: usize,
-    current: &[Block],
-    replacement: &[Block],
+    current: &[Arc<Block>],
+    replacement: &[Arc<Block>],
 ) -> bool {
     let Some(blocks) = block_list_in_container_mut(&mut document.body, container) else {
         return false;
@@ -620,7 +645,7 @@ fn apply_block_range(
     };
     if !blocks
         .get(sibling_index..end)
-        .is_some_and(|actual| persisted_blocks_equal(actual, current))
+        .is_some_and(|actual| same_blocks(actual, current) && !same_blocks(actual, replacement))
     {
         return false;
     }
@@ -649,7 +674,9 @@ fn apply_alignment(
             else {
                 return false;
             };
-            let Some(Block::Environment(environment)) = blocks.get_mut(*sibling_index) else {
+            let Some(Block::Environment(environment)) =
+                blocks.get_mut(*sibling_index).map(Arc::make_mut)
+            else {
                 return false;
             };
             if environment.id != *environment_id
@@ -673,7 +700,8 @@ fn apply_alignment(
             else {
                 return false;
             };
-            let Some(Block::Table(table)) = blocks.get_mut(*table_sibling_index) else {
+            let Some(Block::Table(table)) = blocks.get_mut(*table_sibling_index).map(Arc::make_mut)
+            else {
                 return false;
             };
             if table.id != cell.table_id {
@@ -710,6 +738,7 @@ fn apply_table_alignment_ranges(
 ) -> bool {
     let Some(Block::Table(table)) = block_list_in_container_mut(&mut document.body, container)
         .and_then(|blocks| blocks.get_mut(sibling_index))
+        .map(Arc::make_mut)
     else {
         return false;
     };
@@ -724,15 +753,62 @@ fn apply_table_alignment_ranges(
     true
 }
 
-fn persisted_blocks_equal(left: &[Block], right: &[Block]) -> bool {
+// 排除组合补丁互相抵消的情况。未修改的块用共享身份比较，无需走整棵语义树。
+fn same_document(left: &Document, right: &Document) -> bool {
+    left.global_settings == right.global_settings
+        && left.page_sections == right.page_sections
+        && same_blocks(&left.body, &right.body)
+}
+
+fn same_blocks(left: &[Arc<Block>], right: &[Arc<Block>]) -> bool {
     left.len() == right.len()
-        && left.iter().zip(right).all(|(left, right)| {
-            left == right
-                || match (serde_json::to_value(left), serde_json::to_value(right)) {
-                    (Ok(left), Ok(right)) => left == right,
-                    _ => false,
-                }
-        })
+        && left
+            .iter()
+            .zip(right)
+            .all(|(left, right)| Arc::ptr_eq(left, right) || same_block(left, right))
+}
+
+fn same_block(left: &Block, right: &Block) -> bool {
+    match (left, right) {
+        (Block::Environment(left), Block::Environment(right)) => {
+            let BlockEnvironment {
+                id,
+                kind,
+                definition_id,
+                props,
+                alignment,
+                title,
+                children,
+            } = left;
+            *id == right.id
+                && *kind == right.kind
+                && *definition_id == right.definition_id
+                && *props == right.props
+                && *alignment == right.alignment
+                && *title == right.title
+                && same_blocks(children, &right.children)
+        }
+        (Block::Table(left), Block::Table(right)) => {
+            let caret_doc::Table {
+                id,
+                rows,
+                alignment_ranges,
+            } = left;
+            *id == right.id
+                && *alignment_ranges == right.alignment_ranges
+                && rows.len() == right.rows.len()
+                && rows.iter().zip(&right.rows).all(|(left, right)| {
+                    left.id == right.id
+                        && left.cells.len() == right.cells.len()
+                        && left.cells.iter().zip(&right.cells).all(|(left, right)| {
+                            left.id == right.id
+                                && left.alignment == right.alignment
+                                && same_blocks(&left.blocks, &right.blocks)
+                        })
+                })
+        }
+        _ => left == right,
+    }
 }
 
 fn apply_environment_boundary_paragraphs(
@@ -750,7 +826,11 @@ fn apply_environment_boundary_paragraphs(
         if sibling_index <= blocks.len() {
             blocks.splice(
                 sibling_index..sibling_index,
-                paragraphs.iter().cloned().map(Block::Paragraph),
+                paragraphs
+                    .iter()
+                    .cloned()
+                    .map(Block::Paragraph)
+                    .map(Arc::new),
             );
             true
         } else {
@@ -762,7 +842,7 @@ fn apply_environment_boundary_paragraphs(
             match actual {
                 [] => false,
                 actual => actual.iter().zip(paragraphs).all(|(block, expected)| {
-                    matches!(block, Block::Paragraph(paragraph) if paragraph == expected)
+                    matches!(block.as_ref(), Block::Paragraph(paragraph) if paragraph == expected)
                 }),
             }
         });
@@ -788,7 +868,7 @@ fn apply_environment_deletion(
     };
     if restore {
         if let Some(paragraph) = fallback_paragraph {
-            if !matches!(blocks.get(sibling_index), Some(Block::Paragraph(value)) if value == paragraph)
+            if !matches!(blocks.get(sibling_index).map(Arc::as_ref), Some(Block::Paragraph(value)) if value == paragraph)
             {
                 return false;
             }
@@ -798,23 +878,26 @@ fn apply_environment_deletion(
         }
         if blocks
             .iter()
-            .any(|block| matches!(block, Block::Environment(value) if value.id == environment.id))
+            .any(|block| matches!(block.as_ref(), Block::Environment(value) if value.id == environment.id))
         {
             return false;
         }
         if sibling_index <= blocks.len() {
-            blocks.insert(sibling_index, Block::Environment(environment.clone()));
+            blocks.insert(
+                sibling_index,
+                Arc::new(Block::Environment(environment.clone())),
+            );
             true
         } else {
             false
         }
-    } else if matches!(blocks.get(sibling_index), Some(Block::Environment(value)) if value == environment)
+    } else if matches!(blocks.get(sibling_index).map(Arc::as_ref), Some(Block::Environment(value)) if value == environment)
     {
         blocks.remove(sibling_index);
         if let Some(paragraph) = fallback_paragraph
             && sibling_index <= blocks.len()
         {
-            blocks.insert(sibling_index, Block::Paragraph(paragraph.clone()));
+            blocks.insert(sibling_index, Arc::new(Block::Paragraph(paragraph.clone())));
         }
         true
     } else {
@@ -835,26 +918,26 @@ fn apply_environment_unwrap(
     if restore {
         let mut flattened = Vec::with_capacity(environment.children.len() + 1);
         if let Some(title) = &environment.title {
-            flattened.push(Block::Paragraph(title.clone()));
+            flattened.push(Arc::new(Block::Paragraph(title.clone())));
         }
         flattened.extend(environment.children.iter().cloned());
         let end = sibling_index.saturating_add(flattened.len());
         if end <= blocks.len() && blocks[sibling_index..end] == flattened {
             blocks.splice(
                 sibling_index..end,
-                [Block::Environment(environment.clone())],
+                [Arc::new(Block::Environment(environment.clone()))],
             );
             return true;
         }
         return false;
     }
-    if !matches!(blocks.get(sibling_index), Some(Block::Environment(value)) if value == environment)
+    if !matches!(blocks.get(sibling_index).map(Arc::as_ref), Some(Block::Environment(value)) if value == environment)
     {
         return false;
     }
     let mut flattened = Vec::with_capacity(environment.children.len() + 1);
     if let Some(title) = &environment.title {
-        flattened.push(Block::Paragraph(title.clone()));
+        flattened.push(Arc::new(Block::Paragraph(title.clone())));
     }
     flattened.extend(environment.children.iter().cloned());
     blocks.splice(sibling_index..=sibling_index, flattened);
@@ -862,8 +945,13 @@ fn apply_environment_unwrap(
 }
 
 fn set_page_geometry(document: &mut Document, geometry: PageGeometry) -> bool {
-    if let Some(section) = document.page_sections.first_mut() {
-        return section.set_geometry(geometry).is_ok();
+    let Some(section) = document.page_sections.first_mut() else {
+        return false;
+    };
+    let mut replacement = section.clone();
+    if replacement.set_geometry(geometry).is_err() || replacement == *section {
+        return false;
     }
-    false
+    *section = replacement;
+    true
 }

@@ -12,6 +12,7 @@ use caret_doc::{
     ParagraphContent,
 };
 use caret_math::{MathFragment, MathInputKind, ParsedMath};
+use std::sync::Arc;
 
 /// 一个复制单元：已按选区裁切的规范块。
 struct CopyUnit {
@@ -231,19 +232,19 @@ impl Session {
 
     fn collect_copy_units(
         &self,
-        blocks: &[Block],
+        blocks: &[Arc<Block>],
         path: &mut Vec<usize>,
         context: &CopyContext<'_>,
     ) -> Result<Vec<CopyUnit>, EditError> {
         let mut units = Vec::new();
         for (index, block) in blocks.iter().enumerate() {
             path.push(index);
-            match block {
+            match block.as_ref() {
                 Block::Table(table) => {
                     if context.atomic_blocks.contains(&table.id) {
                         validate_copy_block(block)?;
                         units.push(CopyUnit {
-                            block: block.clone(),
+                            block: block.as_ref().clone(),
                             clipped_start: false,
                             clipped_end: false,
                         });
@@ -272,7 +273,7 @@ impl Session {
                     if context.environments.contains(&environment.id) {
                         validate_copy_block(block)?;
                         units.push(CopyUnit {
-                            block: block.clone(),
+                            block: block.as_ref().clone(),
                             clipped_start: false,
                             clipped_end: false,
                         });
@@ -293,7 +294,7 @@ impl Session {
                     if self.block_selected_for_copy(block, path, context)? {
                         validate_copy_block(block)?;
                         units.push(CopyUnit {
-                            block: block.clone(),
+                            block: block.as_ref().clone(),
                             clipped_start: false,
                             clipped_end: false,
                         });
@@ -303,7 +304,7 @@ impl Session {
                     if self.block_path_strictly_inside(path, context)? {
                         validate_copy_block(block)?;
                         units.push(CopyUnit {
-                            block: block.clone(),
+                            block: block.as_ref().clone(),
                             clipped_start: false,
                             clipped_end: false,
                         });

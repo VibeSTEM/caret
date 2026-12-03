@@ -85,7 +85,7 @@ fn rejected_snapshot_does_not_split_the_next_typing_undo_group() -> Result<(), S
         document
             .body
             .iter()
-            .find_map(|block| match block {
+            .find_map(|block| match &**block {
                 Block::Paragraph(paragraph) => Some(
                     paragraph
                         .inlines

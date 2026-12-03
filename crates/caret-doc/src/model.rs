@@ -161,7 +161,7 @@ pub struct Document {
     #[serde(default)]
     pub global_settings: DocumentSettings,
     #[serde(default)]
-    pub body: Vec<Block>,
+    pub body: Vec<std::sync::Arc<Block>>,
     pub page_sections: Vec<PageSection>,
 }
 
@@ -170,7 +170,7 @@ impl Document {
         let paragraph = Paragraph::empty(NodeId::generate());
         Self {
             global_settings: DocumentSettings::default(),
-            body: vec![Block::Paragraph(paragraph)],
+            body: vec![std::sync::Arc::new(Block::Paragraph(paragraph))],
             page_sections: vec![PageSection::default_with_id(NodeId::generate())],
         }
     }
