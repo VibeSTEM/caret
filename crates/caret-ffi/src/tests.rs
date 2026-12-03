@@ -10,9 +10,10 @@ use crate::document::{
     install_prepared_document, interaction_state_json, layout_snapshot_json,
     mark_document_saved_json, move_to_visual_line_edge_json, move_vertical_caret_json,
     move_visual_caret_json, new_blank_document_runtime, new_document_write_batch, paste_text_json,
-    place_caret_at_page_json, prepare_document_file, prepare_recovery_document,
-    rasterize_page_glyphs, selected_text_json, set_document_auto_save_enabled, set_selection_json,
-    split_paragraph_json, write_document_file_in_batch,
+    place_caret_at_page_json, poll_document_layout_frames, prepare_document_file,
+    prepare_document_file_frames, prepare_recovery_document, rasterize_page_glyphs,
+    selected_text_json, set_document_auto_save_enabled, set_selection_json, split_paragraph_json,
+    write_document_file_in_batch,
 };
 
 use crate::generated::bridge::{AutoSavePreferenceIntent, GlyphRasterRequest};
@@ -725,6 +726,82 @@ fn ffi_document_file_round_trip_preserves_edits_and_only_marks_written_revisions
     assert_eq!(exhausted.ticket, 0);
 
     let _ = std::fs::remove_dir_all(root);
+    Ok(())
+}
+
+#[test]
+fn ffi_binary_open_preserves_the_ticket_and_publishes_ordered_pages()
+-> Result<(), Box<dyn std::error::Error>> {
+    let directory = std::env::temp_dir().join(format!(
+        "caret-ffi-binary-open-{}-{}",
+        std::process::id(),
+        SystemTime::now().duration_since(UNIX_EPOCH)?.as_nanos()
+    ));
+    std::fs::create_dir(&directory)?;
+    let _cleanup = core::mem::DropGuard::new(directory.clone(), |path| {
+        let _ = std::fs::remove_dir_all(path);
+    });
+    let path = directory.join("multipage.cdoc");
+    let mut file: serde_json::Value = serde_json::from_slice(include_bytes!(
+        "../../../tests/fixtures/document/v1-minimal.cdoc"
+    ))?;
+    let template = file["document"]["body"][0].clone();
+    const PARAGRAPH_COUNT: usize = 160;
+    file["document"]["body"] = serde_json::Value::Array(
+        (0..PARAGRAPH_COUNT)
+            .map(|index| {
+                let mut paragraph = template.clone();
+                paragraph["id"] = format!("paragraph-{index}").into();
+                paragraph
+            })
+            .collect(),
+    );
+    std::fs::write(&path, serde_json::to_vec(&file)?)?;
+    let path = path.to_string_lossy().into_owned();
+
+    let missing = prepare_document_file_frames(format!("{path}.missing"), 1, 0);
+    assert!(!missing.error.is_empty());
+    assert_eq!(missing.ticket, 0);
+    assert!(missing.pages.is_empty());
+    let exhausted = prepare_document_file_frames(path.clone(), u64::MAX, 0);
+    assert_eq!(exhausted.error, "document.session_generation_exhausted");
+
+    let mut runtime = new_blank_document_runtime();
+    let first = prepare_document_file_frames(path, 1, 0);
+    assert!(first.error.is_empty(), "{}", first.error);
+    assert!(first.layout_pending);
+    assert!(!first.metadata.is_empty());
+    assert!(!first.pages.is_empty() && !first.paragraphs.is_empty());
+    assert_eq!(document_session_generation(&runtime), 1);
+    assert!(install_prepared_document(&mut runtime, first.ticket).is_empty());
+    assert_eq!(document_session_generation(&runtime), 2);
+
+    let deadline = Instant::now() + Duration::from_secs(20);
+    let complete = loop {
+        let frames = poll_document_layout_frames(&mut runtime);
+        assert!(frames.error.is_empty(), "{}", frames.error);
+        if !frames.metadata.is_empty() {
+            break frames;
+        }
+        assert!(frames.layout_pending && Instant::now() < deadline);
+        std::thread::sleep(Duration::from_millis(5));
+    };
+    assert_eq!(complete.ticket, 0);
+    assert!(!complete.layout_pending);
+    assert!(complete.pages.len() > first.pages.len());
+    for (prefix, page) in first.pages.iter().zip(&complete.pages) {
+        assert_eq!(prefix.data, page.data);
+    }
+    let full: serde_json::Value = serde_json::from_str(&layout_snapshot_json(&mut runtime))?;
+    assert_eq!(
+        full["paragraphs"].as_array().map(Vec::len),
+        Some(PARAGRAPH_COUNT)
+    );
+
+    let idle = poll_document_layout_frames(&mut runtime);
+    assert!(idle.error.is_empty());
+    assert!(!idle.layout_pending);
+    assert!(idle.metadata.is_empty());
     Ok(())
 }
 
