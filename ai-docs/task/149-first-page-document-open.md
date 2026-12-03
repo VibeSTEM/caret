@@ -36,8 +36,9 @@
 | 2026-12-03 | macOS arm64，Criterion release，1M 字打开，10 样本 | Rust 首帧数据准备对照 | 旧整份布局和 JSON 快照 1.68 秒，新首批二进制帧 162.43 ms。 |
 | 2026-12-03 | Rust 帧往返、稳定前缀、编辑代际拒绝和 worker 断线 | 保持顺序、页面几何和代际 | 最终集成会话 23 项、断线回退及 FFI 二进制票据回归通过。 |
 | 2026-12-03 | Qt CTest 全量及新增 ShellDocumentFileTest 精确复验 | 窗口正常显示首批和完整页面 | 20/20 CTest 通过。增量窗口用例验证同一会话和文档代际，GUI 轮询延迟后单独复验通过。 |
-| 2026-12-03 | workspace Clippy 与 Rust 覆盖率 | 通过 | 通过。Rust 全局行 89.39%、函数 86.19%，FFI 行 85.83%。 |
-| 2026-12-03 | `cargo coverage native` | Native 产品门槛 | 函数 91.70%、行 86.85%，20 项 CTest 全通过。 |
+| 2026-12-03 | workspace Clippy 与 Rust 覆盖率，含字体升级 | 通过 | Rust 全局行 89.43%、函数 86.22%，FFI 行 85.83%。 |
+| 2026-12-03 | `cargo coverage native`，含字体升级 | Native 产品门槛 | 函数 91.70%、行 86.97%，20 项 CTest 全通过。 |
+| 2026-12-03 | macOS ARM64，固定 nightly 的 Miri 精确复验 | 验证 worker 回收及旧代际拒绝 | 稳定前缀到完整页面、前缀期间编辑后拒绝旧代际两项均通过。 |
 
 ## 风险与回退
 
