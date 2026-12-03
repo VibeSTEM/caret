@@ -347,9 +347,9 @@ void ShellDocumentCanvasTest::underlinedTextRendersTheRustFfiDecorationInTheQtCa
     QCOMPARE(unadjusted_glyph_rect, QRectF(16.0, 36.0, 14.0, 18.0));
 
     auto runtime = caret::ffi::new_blank_document_runtime();
-    const rust::String initial_snapshot = caret::ffi::layout_snapshot_json(*runtime);
-    QVERIFY(
-        !std::string_view(initial_snapshot.data(), initial_snapshot.size()).starts_with("error:"));
+    const caret::ffi::JsonResult initial_result = caret::ffi::layout_snapshot_json(*runtime);
+    QVERIFY(initial_result.status.code.empty());
+    const rust::String& initial_snapshot = initial_result.json;
     const QJsonObject initial =
         QJsonDocument::fromJson(
             QByteArray(initial_snapshot.data(), static_cast<qsizetype>(initial_snapshot.size())))
@@ -384,9 +384,9 @@ void ShellDocumentCanvasTest::underlinedTextRendersTheRustFfiDecorationInTheQtCa
         QVERIFY(!std::string_view(response.data(), response.size()).starts_with("error:"));
     }
 
-    const rust::String updated_snapshot = caret::ffi::layout_snapshot_json(*runtime);
-    QVERIFY(
-        !std::string_view(updated_snapshot.data(), updated_snapshot.size()).starts_with("error:"));
+    const caret::ffi::JsonResult updated_result = caret::ffi::layout_snapshot_json(*runtime);
+    QVERIFY(updated_result.status.code.empty());
+    const rust::String& updated_snapshot = updated_result.json;
     QVERIFY(caret::install_layout_snapshot(QString::fromUtf8(
         updated_snapshot.data(), static_cast<qsizetype>(updated_snapshot.size()))));
     QVERIFY(caret::install_document_runtime(std::move(runtime)));

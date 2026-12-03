@@ -31,14 +31,15 @@ QVariantMap LayoutViewModel::refreshRecoveryEntries() {
     ++m_pending_file_operations;
     setDocumentFileBusy(true);
     emit documentFileChanged();
-    auto* watcher = new QFutureWatcher<QByteArray>(this);
-    connect(watcher, &QFutureWatcher<QByteArray>::finished, this, [this, watcher] {
-        const QByteArray response = watcher->result();
+    auto* watcher = new QFutureWatcher<ffi::JsonResult>(this);
+    connect(watcher, &QFutureWatcher<ffi::JsonResult>::finished, this, [this, watcher] {
+        const ffi::JsonResult result = watcher->result();
+        const QByteArray response = layout_view_model_support::response_bytes(result);
         watcher->deleteLater();
         m_recovery_operation_busy = false;
         --m_pending_file_operations;
         setDocumentFileBusy(m_pending_file_operations != 0);
-        if (const auto error = layout_view_model_support::response_error(response)) {
+        if (const auto error = layout_view_model_support::status_error(result.status)) {
             emit documentFileChanged();
             reportFileOperation(RecoveryScan, false, *error);
             return;
@@ -59,10 +60,8 @@ QVariantMap LayoutViewModel::refreshRecoveryEntries() {
         emit documentFileChanged();
         reportFileOperation(RecoveryScan, true, QString{});
     });
-    watcher->setFuture(QtConcurrent::run(&m_document_io_pool, [] {
-        const rust::String response = ffi::recovery_entries_json();
-        return layout_view_model_support::response_bytes(response);
-    }));
+    watcher->setFuture(
+        QtConcurrent::run(&m_document_io_pool, [] { return ffi::recovery_entries_json(); }));
     return {{QStringLiteral("valid"), true}, {QStringLiteral("pending"), true}};
 #else
     return {{QStringLiteral("valid"), false},
@@ -76,12 +75,11 @@ QVariantMap LayoutViewModel::discardRecovery(const QString& id) {
         return {{QStringLiteral("valid"), false},
                 {QStringLiteral("error"), QStringLiteral("recovery.operation_unavailable")}};
     }
-    const rust::String response =
+    const ffi::FfiStatus response =
         ffi::discard_recovery(layout_view_model_support::to_rust_string(id));
-    const QByteArray bytes(response.data(), static_cast<qsizetype>(response.size()));
-    if (!bytes.isEmpty()) {
+    if (!response.code.empty()) {
         return {{QStringLiteral("valid"), false},
-                {QStringLiteral("error"), QString::fromUtf8(bytes)}};
+                {QStringLiteral("error"), layout_view_model_support::status_message(response)}};
     }
     for (qsizetype index = 0; index < m_recovery_entries.size(); ++index) {
         if (m_recovery_entries[index].toMap().value(QStringLiteral("id")).toString() == id) {
@@ -108,9 +106,9 @@ QVariantMap LayoutViewModel::exportRecovery(const QString& id, const QString& pa
     ++m_pending_file_operations;
     setDocumentFileBusy(true);
     emit documentFileChanged();
-    auto* watcher = new QFutureWatcher<QString>(this);
-    connect(watcher, &QFutureWatcher<QString>::finished, this, [this, watcher] {
-        const QString error = watcher->result();
+    auto* watcher = new QFutureWatcher<ffi::FfiStatus>(this);
+    connect(watcher, &QFutureWatcher<ffi::FfiStatus>::finished, this, [this, watcher] {
+        const QString error = layout_view_model_support::status_message(watcher->result());
         watcher->deleteLater();
         m_recovery_operation_busy = false;
         --m_pending_file_operations;
@@ -119,10 +117,10 @@ QVariantMap LayoutViewModel::exportRecovery(const QString& id, const QString& pa
         reportFileOperation(RecoveryExport, error.isEmpty(), error);
     });
     watcher->setFuture(QtConcurrent::run(&m_document_io_pool, [id, path] {
-        const rust::String response =
+        const ffi::FfiStatus response =
             ffi::export_recovery(layout_view_model_support::to_rust_string(id),
                                  layout_view_model_support::to_rust_string(path));
-        return QString::fromUtf8(response.data(), static_cast<qsizetype>(response.size()));
+        return response;
     }));
     return {{QStringLiteral("valid"), true}, {QStringLiteral("pending"), true}};
 #else
@@ -141,11 +139,10 @@ QVariantMap LayoutViewModel::discardCurrentRecovery() {
         return {{QStringLiteral("valid"), false},
                 {QStringLiteral("error"), QStringLiteral("document.save_wrong_thread")}};
     }
-    const rust::String response = ffi::discard_document_recovery(*runtime);
-    const QByteArray bytes(response.data(), static_cast<qsizetype>(response.size()));
-    if (!bytes.isEmpty()) {
+    const ffi::FfiStatus response = ffi::discard_document_recovery(*runtime);
+    if (!response.code.empty()) {
         return {{QStringLiteral("valid"), false},
-                {QStringLiteral("error"), QString::fromUtf8(bytes)}};
+                {QStringLiteral("error"), layout_view_model_support::status_message(response)}};
     }
     refreshAutoSaveDeadline();
     return {{QStringLiteral("valid"), true}};

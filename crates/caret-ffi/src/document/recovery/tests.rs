@@ -34,8 +34,12 @@ impl RecoveryTestEnvironment {
             std::process::id(),
             NEXT_TEST_DIRECTORY.fetch_add(1, Ordering::Relaxed)
         ));
-        assert!(configure_document_recovery(root.to_string_lossy().into_owned()).is_empty());
-        assert_eq!(recovery_entries_json(), "[]");
+        assert!(
+            configure_document_recovery(root.to_string_lossy().into_owned())
+                .code
+                .is_empty()
+        );
+        assert_eq!(recovery_entries_json().json, "[]");
         let storage = configured_recovery_storage()
             .unwrap_or_else(|error| panic!("recovery storage should be configured: {error}"));
         Self {
@@ -91,7 +95,7 @@ fn external_replacement_preserves_and_exports_original_bytes() {
     assert!(std::fs::write(&document_path, original_external_bytes).is_ok());
     let mut runtime = new_blank_document_runtime();
     let snapshot = document_save_snapshot(&mut runtime);
-    assert!(snapshot.error.is_empty());
+    assert!(snapshot.status.code.is_empty());
     let batch = new_document_write_batch();
     assert!(
         write_document_file_replace_external(
@@ -99,6 +103,7 @@ fn external_replacement_preserves_and_exports_original_bytes() {
             document_path.to_string_lossy().into_owned(),
             snapshot.bytes.clone(),
         )
+        .code
         .is_empty()
     );
     assert_eq!(
@@ -106,7 +111,7 @@ fn external_replacement_preserves_and_exports_original_bytes() {
         Some(snapshot.bytes.clone())
     );
 
-    let entries = recovery_entries_json();
+    let entries = recovery_entries_json().json;
     let parsed_result: Result<serde_json::Value, _> = serde_json::from_str(&entries);
     assert!(parsed_result.is_ok(), "recovery entries should be JSON");
     let parsed = parsed_result.unwrap_or_default();
@@ -123,13 +128,14 @@ fn external_replacement_preserves_and_exports_original_bytes() {
             external_id.clone(),
             exported_path.to_string_lossy().into_owned(),
         )
+        .code
         .is_empty()
     );
     assert_eq!(
         std::fs::read(&exported_path).ok(),
         Some(original_external_bytes.to_vec())
     );
-    assert!(discard_recovery(external_id).is_empty());
+    assert!(discard_recovery(external_id).code.is_empty());
 }
 
 #[test]
@@ -139,7 +145,7 @@ fn saving_a_session_clears_its_recovery_backup() {
     let document_path = root.join("document.cdoc");
     let mut runtime = new_blank_document_runtime();
     let snapshot = document_save_snapshot(&mut runtime);
-    assert!(snapshot.error.is_empty());
+    assert!(snapshot.status.code.is_empty());
     let storage_result = configured_recovery_storage();
     assert!(
         storage_result.is_ok(),
@@ -180,7 +186,7 @@ fn saving_a_session_clears_its_recovery_backup() {
         .is_ok()
     );
     assert!(
-        set_document_recovery_id(
+        !set_document_recovery_id(
             &mut runtime,
             snapshot.session_generation.saturating_add(1),
             snapshot.document_generation,
@@ -189,7 +195,8 @@ fn saving_a_session_clears_its_recovery_backup() {
             document_path.to_string_lossy().into_owned(),
             snapshot.baseline_digest.clone(),
         )
-        .starts_with("error:")
+        .code
+        .is_empty()
     );
     assert!(auto_save_deadline_json(&runtime).is_empty());
     assert!(
@@ -202,6 +209,7 @@ fn saving_a_session_clears_its_recovery_backup() {
             document_path.to_string_lossy().into_owned(),
             snapshot.baseline_digest.clone(),
         )
+        .code
         .is_empty()
     );
     let deadline = auto_save_deadline_json(&runtime);
@@ -219,7 +227,7 @@ fn saving_a_session_clears_its_recovery_backup() {
         snapshot.session_generation,
         deadline_generation.unwrap_or_default(),
     );
-    assert!(captured.error.is_empty());
+    assert!(captured.status.code.is_empty());
     assert!(!captured.stale_deadline);
     assert_eq!(captured.recovery_id, recovery_id);
     assert_eq!(captured.document_generation, 1);
@@ -248,10 +256,11 @@ fn saving_a_session_clears_its_recovery_backup() {
             document_path.to_string_lossy().into_owned(),
             snapshot.baseline_digest.clone(),
         )
+        .code
         .is_empty()
     );
     assert!(
-        recovery_update_write_finished(
+        !recovery_update_write_finished(
             &mut runtime,
             snapshot.session_generation,
             captured.document_generation,
@@ -259,7 +268,9 @@ fn saving_a_session_clears_its_recovery_backup() {
             captured.recovery_binding_generation,
             true,
         )
-        .starts_with("error:")
+        .status
+        .code
+        .is_empty()
     );
     let replacement_deadline = auto_save_deadline_json(&runtime);
     assert!(
@@ -277,6 +288,7 @@ fn saving_a_session_clears_its_recovery_backup() {
             document_path.to_string_lossy().into_owned(),
             snapshot.baseline_digest.clone(),
         )
+        .code
         .is_empty()
     );
     let rebound_deadline = auto_save_deadline_json(&runtime);
@@ -305,7 +317,7 @@ fn saving_a_session_clears_its_recovery_backup() {
         captured.recovery_binding_generation
     );
     assert!(
-        recovery_update_write_finished(
+        !recovery_update_write_finished(
             &mut runtime,
             snapshot.session_generation,
             captured.document_generation,
@@ -313,7 +325,9 @@ fn saving_a_session_clears_its_recovery_backup() {
             captured.recovery_binding_generation,
             true,
         )
-        .starts_with("error:")
+        .status
+        .code
+        .is_empty()
     );
     let still_scheduled = auto_save_deadline_json(&runtime);
     assert!(still_scheduled.is_empty());
@@ -337,10 +351,12 @@ fn saving_a_session_clears_its_recovery_backup() {
             rebound.recovery_binding_generation,
             true,
         )
+        .status
+        .code
         .is_empty()
     );
     let current_snapshot = document_save_snapshot(&mut runtime);
-    assert!(current_snapshot.error.is_empty());
+    assert!(current_snapshot.status.code.is_empty());
     let stale_save = mark_document_saved_json(
         &mut runtime,
         current_snapshot.session_generation,
@@ -349,7 +365,8 @@ fn saving_a_session_clears_its_recovery_backup() {
         document_path.to_string_lossy().into_owned(),
         current_snapshot.content_digest.clone(),
     );
-    let stale_status: serde_json::Value = serde_json::from_str(&stale_save).unwrap_or_default();
+    let stale_status: serde_json::Value =
+        serde_json::from_str(&stale_save.json).unwrap_or_default();
     assert_eq!(stale_status["dirty"], true);
     assert_eq!(stale_status["recoveryId"], recovery_id);
     let remaining_after_stale_save = storage.list().unwrap_or_default();
@@ -363,8 +380,8 @@ fn saving_a_session_clears_its_recovery_backup() {
         document_path.to_string_lossy().into_owned(),
         current_snapshot.content_digest,
     );
-    assert!(!saved.starts_with("error:"));
-    let saved_status_result: Result<serde_json::Value, _> = serde_json::from_str(&saved);
+    assert!(saved.status.code.is_empty());
+    let saved_status_result: Result<serde_json::Value, _> = serde_json::from_str(&saved.json);
     assert!(saved_status_result.is_ok(), "saved status should be JSON");
     let saved_status = saved_status_result.unwrap_or_default();
     assert_eq!(
@@ -382,7 +399,7 @@ fn saving_a_session_clears_its_recovery_backup() {
     assert!(!remaining.contains(&recovery_id));
     assert!(!remaining.contains(&replacement_id));
 
-    assert!(discard_document_recovery(&mut runtime).is_empty());
+    assert!(discard_document_recovery(&mut runtime).code.is_empty());
 }
 
 #[test]
@@ -393,7 +410,7 @@ fn recovery_binding_generation_rollover_rebinds_without_stale_writes() {
     let rollover_path = root.join("rollover.cdoc");
     let mut rollover_runtime = new_blank_document_runtime();
     let rollover_initial = document_save_snapshot(&mut rollover_runtime);
-    assert!(rollover_initial.error.is_empty());
+    assert!(rollover_initial.status.code.is_empty());
     let rollover_store = storage.store_for_session(&rollover_path, None, &rollover_initial.bytes);
     assert!(rollover_store.is_ok());
     let Ok((rollover_id, rollover_lease)) = rollover_store else {
@@ -411,6 +428,7 @@ fn recovery_binding_generation_rollover_rebinds_without_stale_writes() {
             rollover_path.to_string_lossy().into_owned(),
             String::new(),
         )
+        .code
         .is_empty()
     );
 
@@ -460,7 +478,7 @@ fn recovery_binding_generation_rollover_rebinds_without_stale_writes() {
         new_session_generation,
         rollover_timer_generation.unwrap_or_default(),
     );
-    assert!(rollover_snapshot.error.is_empty());
+    assert!(rollover_snapshot.status.code.is_empty());
     assert_eq!(rollover_snapshot.document_generation, 0);
     assert_eq!(
         rollover_snapshot.recovery_binding_generation,
@@ -478,9 +496,9 @@ fn recovery_binding_generation_rollover_rebinds_without_stale_writes() {
         rollover_snapshot.bytes.clone(),
     );
     assert!(
-        rollover_update.error.is_empty(),
+        rollover_update.status.code.is_empty(),
         "{}",
-        rollover_update.error
+        rollover_update.status.code
     );
     let new_binding_generation = rollover_update.binding_generation;
     assert_ne!(new_binding_generation, old_binding_generation);
@@ -495,8 +513,8 @@ fn recovery_binding_generation_rollover_rebinds_without_stale_writes() {
         new_binding_generation,
         true,
     );
-    let followup_json: serde_json::Value = serde_json::from_str(&followup).unwrap_or_default();
-    assert_eq!(followup_json["recovery"], true, "{followup}");
+    let followup_json: serde_json::Value = serde_json::from_str(&followup.json).unwrap_or_default();
+    assert_eq!(followup_json["recovery"], true, "{followup_json}");
     rollover_runtime.monotonic_origin = Instant::now() - Duration::from_secs(20);
     let next_generation = followup_json["generation"]
         .as_str()
@@ -507,7 +525,11 @@ fn recovery_binding_generation_rollover_rebinds_without_stale_writes() {
         new_session_generation,
         next_generation,
     );
-    assert!(newer_snapshot.error.is_empty(), "{}", newer_snapshot.error);
+    assert!(
+        newer_snapshot.status.code.is_empty(),
+        "{}",
+        newer_snapshot.status.code
+    );
     assert_eq!(newer_snapshot.document_generation, 1);
     assert_eq!(
         newer_snapshot.recovery_binding_generation,
@@ -536,7 +558,11 @@ fn recovery_binding_generation_rollover_rebinds_without_stale_writes() {
         newer_snapshot.recovery_rebind_pending,
         newer_snapshot.bytes.clone(),
     );
-    assert!(newer_update.error.is_empty(), "{}", newer_update.error);
+    assert!(
+        newer_update.status.code.is_empty(),
+        "{}",
+        newer_update.status.code
+    );
 
     let queued_gate = rollover_runtime.recovery_update_gate.clone();
     let rollover_saved = mark_document_saved_json(
@@ -547,7 +573,11 @@ fn recovery_binding_generation_rollover_rebinds_without_stale_writes() {
         rollover_path.to_string_lossy().into_owned(),
         newer_snapshot.content_digest,
     );
-    assert!(!rollover_saved.starts_with("error:"), "{rollover_saved}");
+    assert!(
+        rollover_saved.status.code.is_empty(),
+        "{}",
+        rollover_saved.status.code
+    );
     assert!(
         rollover_runtime
             .runtime
@@ -616,6 +646,7 @@ fn failed_recovery_rebind_retries_and_blocks_conflicting_writes() {
             retry_path.to_string_lossy().into_owned(),
             String::new(),
         )
+        .code
         .is_empty()
     );
     let retry_envelope_path = root.join("recovery").join(format!("{retry_id}.json"));
@@ -713,7 +744,7 @@ fn failed_recovery_rebind_retries_and_blocks_conflicting_writes() {
         failed_rebind_session_generation.unwrap_or_default(),
         failed_rebind_generation.unwrap_or_default(),
     );
-    assert!(failed_retry_snapshot.error.is_empty());
+    assert!(failed_retry_snapshot.status.code.is_empty());
     assert!(failed_retry_snapshot.recovery_rebind_pending);
     let failed_worker_result = update_recovery_document_for_snapshot(
         retry_id.clone(),
@@ -725,19 +756,18 @@ fn failed_recovery_rebind_retries_and_blocks_conflicting_writes() {
         failed_retry_snapshot.bytes.clone(),
     );
     assert!(!failed_worker_result.superseded);
-    assert!(!failed_worker_result.error.is_empty());
-    assert!(
-        recovery_update_write_finished_with_binding(
-            &mut retry_runtime,
-            failed_retry_snapshot.session_generation,
-            failed_retry_snapshot.document_generation,
-            retry_id.clone(),
-            failed_retry_snapshot.recovery_binding_generation,
-            failed_worker_result.binding_generation,
-            false,
-        )
-        .is_empty()
+    assert!(!failed_worker_result.status.code.is_empty());
+    let no_deadline = recovery_update_write_finished_with_binding(
+        &mut retry_runtime,
+        failed_retry_snapshot.session_generation,
+        failed_retry_snapshot.document_generation,
+        retry_id.clone(),
+        failed_retry_snapshot.recovery_binding_generation,
+        failed_worker_result.binding_generation,
+        false,
     );
+    assert!(no_deadline.status.code.is_empty());
+    assert_eq!(no_deadline.json, "null");
     assert!(auto_save_deadline_json(&retry_runtime).is_empty());
     assert!(std::fs::write(&retry_envelope_path, original_envelope.unwrap_or_default(),).is_ok());
     assert!(!insert_text_json(&mut retry_runtime, "retry edit".to_owned()).starts_with("error:"));
@@ -763,7 +793,11 @@ fn failed_recovery_rebind_retries_and_blocks_conflicting_writes() {
         retry_deadline_session.unwrap_or_default(),
         retry_deadline_generation.unwrap_or_default(),
     );
-    assert!(retry_snapshot.error.is_empty(), "{}", retry_snapshot.error);
+    assert!(
+        retry_snapshot.status.code.is_empty(),
+        "{}",
+        retry_snapshot.status.code
+    );
     assert!(
         retry_snapshot.recovery_rebind_pending,
         "snapshot={}, stale={}, pending={}, target={}, deadline={}",
@@ -791,7 +825,7 @@ fn failed_recovery_rebind_retries_and_blocks_conflicting_writes() {
         retry_snapshot.bytes.clone(),
     );
     assert!(stale_worker.superseded);
-    assert!(!stale_worker.error.is_empty());
+    assert!(!stale_worker.status.code.is_empty());
     let rescheduled = recovery_update_write_finished_with_binding(
         &mut retry_runtime,
         retry_snapshot.session_generation,
@@ -801,7 +835,7 @@ fn failed_recovery_rebind_retries_and_blocks_conflicting_writes() {
         stale_worker.binding_generation,
         false,
     );
-    let deadline: serde_json::Value = serde_json::from_str(&rescheduled).unwrap_or_default();
+    let deadline: serde_json::Value = serde_json::from_str(&rescheduled.json).unwrap_or_default();
     let session = deadline["sessionGeneration"]
         .as_str()
         .and_then(|v| v.parse().ok())
@@ -823,9 +857,9 @@ fn failed_recovery_rebind_retries_and_blocks_conflicting_writes() {
         retry_snapshot.bytes.clone(),
     );
     assert!(
-        retry_worker_result.error.is_empty(),
+        retry_worker_result.status.code.is_empty(),
         "{}",
-        retry_worker_result.error
+        retry_worker_result.status.code
     );
     assert!(
         recovery_update_write_finished_with_binding(
@@ -837,6 +871,8 @@ fn failed_recovery_rebind_retries_and_blocks_conflicting_writes() {
             retry_worker_result.binding_generation,
             true,
         )
+        .status
+        .code
         .is_empty()
     );
     retry_runtime.recovery_lease = None;
@@ -881,6 +917,7 @@ fn failed_recovery_rebind_retries_and_blocks_conflicting_writes() {
             conflict_path.to_string_lossy().into_owned(),
             baseline_digest.clone(),
         )
+        .code
         .is_empty()
     );
     let conflict_envelope_path = root.join("recovery").join(format!("{conflict_id}.json"));
@@ -906,6 +943,7 @@ fn failed_recovery_rebind_retries_and_blocks_conflicting_writes() {
             conflict_path.to_string_lossy().into_owned(),
             baseline_digest.clone(),
         )
+        .code
         .is_empty()
     );
     let before_conflict_write = std::fs::read(&conflict_envelope_path).unwrap_or_default();
@@ -925,7 +963,7 @@ fn failed_recovery_rebind_retries_and_blocks_conflicting_writes() {
         },
         0,
     );
-    assert!(!rejected_conflict.error.is_empty());
+    assert!(!rejected_conflict.status.code.is_empty());
     assert_eq!(
         std::fs::read(&conflict_envelope_path).ok(),
         Some(before_conflict_write),
@@ -935,7 +973,8 @@ fn failed_recovery_rebind_retries_and_blocks_conflicting_writes() {
 
     assert!(
         !prepare_recovery_document("missing-entry".to_owned(), 0, 0)
-            .error
+            .status
+            .code
             .is_empty()
     );
     cancel_pending_recovery_lease("missing-entry".to_owned());

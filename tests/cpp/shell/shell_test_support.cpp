@@ -27,7 +27,6 @@
 #include "theme_catalog.hpp"
 #include <QQmlApplicationEngine>
 #include <cstddef>
-#include <string_view>
 #include <utility>
 #endif
 
@@ -78,13 +77,14 @@ bool ShellTestBase::configureDocumentRecovery(const QString& recovery_root) {
     const QByteArray root = recovery_root.toUtf8();
     return caret::ffi::configure_document_recovery(
                rust::String(root.constData(), static_cast<std::size_t>(root.size())))
-        .empty();
+        .code.empty();
 }
 
 bool ShellTestBase::installBlankDocumentRuntime() {
     auto runtime = caret::ffi::new_blank_document_runtime();
-    const rust::String snapshot = caret::ffi::layout_snapshot_json(*runtime);
-    if (std::string_view(snapshot.data(), snapshot.size()).starts_with("error:")) {
+    const caret::ffi::JsonResult result = caret::ffi::layout_snapshot_json(*runtime);
+    const rust::String& snapshot = result.json;
+    if (!result.status.code.empty()) {
         return false;
     }
     if (!caret::install_layout_snapshot(
@@ -112,13 +112,14 @@ bool AppFixture::initialize(const QString& recovery_root, QString* error, bool s
     const QByteArray root = recovery_root.toUtf8();
     if (!caret::ffi::configure_document_recovery(
              rust::String(root.constData(), static_cast<std::size_t>(root.size())))
-             .empty()) {
+             .code.empty()) {
         *error = QStringLiteral("recovery storage setup failed");
         return false;
     }
     auto document = caret::ffi::new_blank_document_runtime();
-    const rust::String snapshot = caret::ffi::layout_snapshot_json(*document);
-    if (std::string_view(snapshot.data(), snapshot.size()).starts_with("error:") ||
+    const caret::ffi::JsonResult result = caret::ffi::layout_snapshot_json(*document);
+    const rust::String& snapshot = result.json;
+    if (!result.status.code.empty() ||
         !caret::install_layout_snapshot(
             QString::fromUtf8(snapshot.data(), static_cast<qsizetype>(snapshot.size()))) ||
         !caret::install_document_runtime(std::move(document))) {

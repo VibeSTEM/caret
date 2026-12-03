@@ -72,6 +72,19 @@ mod generated {
 
     #[cxx::bridge(namespace = "caret::ffi")]
     pub(crate) mod bridge {
+        /// 跨层失败状态；`code` 为空表示成功，错误详情保留领域返回的诊断文本。
+        struct FfiStatus {
+            category: String,
+            code: String,
+            detail: String,
+        }
+
+        /// 失败时载荷为空；成功时载荷为有效 JSON，可选数据缺省时使用 `null`。
+        struct JsonResult {
+            json: String,
+            status: FfiStatus,
+        }
+
         struct GlyphRasterRequest {
             page_index: u32,
             px_per_pt: f64,
@@ -157,7 +170,7 @@ mod generated {
             document_generation: u64,
             font_generation: u64,
             page_index: u32,
-            error: String,
+            status: FfiStatus,
             images: Vec<GlyphImage>,
             placements: Vec<GlyphPlacement>,
             decorations: Vec<GlyphDecoration>,
@@ -167,7 +180,7 @@ mod generated {
         struct DocumentOpenResult {
             ticket: u64,
             snapshot_json: String,
-            error: String,
+            status: FfiStatus,
         }
 
         struct LayoutSnapshotFrame {
@@ -180,7 +193,7 @@ mod generated {
             metadata: Vec<u8>,
             pages: Vec<LayoutSnapshotFrame>,
             paragraphs: Vec<LayoutSnapshotFrame>,
-            error: String,
+            status: FfiStatus,
         }
 
         struct ThemeCatalogResult {
@@ -201,7 +214,7 @@ mod generated {
             replace_allowed: bool,
             recovery_binding: DocumentSaveRecoveryBinding,
             recovery_created: bool,
-            error: String,
+            status: FfiStatus,
         }
 
         struct DocumentSaveSnapshot {
@@ -217,13 +230,13 @@ mod generated {
             recovery_id: String,
             recovery_original_path: String,
             recovery_baseline_digest: String,
-            error: String,
+            status: FfiStatus,
         }
 
         struct RecoveryUpdateResult {
             binding_generation: u64,
             superseded: bool,
-            error: String,
+            status: FfiStatus,
         }
 
         struct SettingsSnapshot {
@@ -234,7 +247,7 @@ mod generated {
             window_height: u32,
             theme_id: String,
             language: String,
-            error: String,
+            status: FfiStatus,
             warning: String,
         }
 
@@ -255,7 +268,7 @@ mod generated {
         struct AutoSavePreferenceResult {
             needs_path: bool,
             changed: bool,
-            error: String,
+            status: FfiStatus,
             warning: String,
         }
 
@@ -292,7 +305,7 @@ mod generated {
             /// 释放未安装的候选文档 ticket。
             fn cancel_prepared_document(ticket: u64);
             /// 在 GUI 线程安装候选文档；打开期间文档若被修改则拒绝替换。
-            fn install_prepared_document(runtime: &mut DocumentRuntime, ticket: u64) -> String;
+            fn install_prepared_document(runtime: &mut DocumentRuntime, ticket: u64) -> FfiStatus;
             /// 使用当前批次最近一次成功写入推进条件保存基线。
             fn write_document_file_checked_in_batch(
                 batch: &DocumentWriteBatch,
@@ -307,7 +320,7 @@ mod generated {
                 batch: &DocumentWriteBatch,
                 path: String,
                 bytes: Vec<u8>,
-            ) -> String;
+            ) -> FfiStatus;
             /// 释放未领取的新恢复租约，保留恢复条目。
             fn cancel_pending_recovery_lease(id: String);
             /// 将冲突恢复项绑定至仍然活动的文档会话。
@@ -319,23 +332,23 @@ mod generated {
                 id: String,
                 original_path: String,
                 baseline_digest: String,
-            ) -> String;
+            ) -> FfiStatus;
             /// 用户确认替换前备份外部原始字节，并登记成功写入的批次基线。
             fn write_document_file_replace_external(
                 batch: &DocumentWriteBatch,
                 path: String,
                 bytes: Vec<u8>,
-            ) -> String;
+            ) -> FfiStatus;
             /// 配置由 Qt 提供的本机应用数据目录。
-            fn configure_document_recovery(root: String) -> String;
+            fn configure_document_recovery(root: String) -> FfiStatus;
             /// 列出启动恢复提示所需的本地文档元数据。
-            fn recovery_entries_json() -> String;
+            fn recovery_entries_json() -> JsonResult;
             /// 丢弃用户明确选择的恢复条目。
-            fn discard_recovery(id: String) -> String;
+            fn discard_recovery(id: String) -> FfiStatus;
             /// 将恢复区中的外部原始文件备份写到用户选择的位置。
-            fn export_recovery(id: String, path: String) -> String;
+            fn export_recovery(id: String, path: String) -> FfiStatus;
             /// 丢弃当前文档时删除其关联恢复条目。
-            fn discard_document_recovery(runtime: &mut DocumentRuntime) -> String;
+            fn discard_document_recovery(runtime: &mut DocumentRuntime) -> FfiStatus;
             /// 后台准备恢复文档，安装前仍校验当前会话代际。
             fn prepare_recovery_document(
                 id: String,
@@ -358,7 +371,7 @@ mod generated {
                 session_generation: u64,
                 generation: u64,
             ) -> DocumentSaveSnapshot;
-            /// 完成恢复副本写入并返回下一个有效 deadline。
+            /// 完成恢复副本写入并返回下一个有效 deadline；失败状态不携带载荷。
             fn recovery_update_write_finished_with_binding(
                 runtime: &mut DocumentRuntime,
                 session_generation: u64,
@@ -367,7 +380,7 @@ mod generated {
                 recovery_binding_generation: u64,
                 worker_binding_generation: u64,
                 succeeded: bool,
-            ) -> String;
+            ) -> JsonResult;
             /// 捕获不可变文档字节和会话/文档代际。
             fn document_save_snapshot(runtime: &mut DocumentRuntime) -> DocumentSaveSnapshot;
             /// 轻量读取当前会话代际，避免仅校验回调时序列化整份文档。
@@ -405,8 +418,8 @@ mod generated {
                 path: String,
                 content_digest: String,
                 succeeded: bool,
-            ) -> String;
-            /// 写入成功后推进对应会话的保存点。
+            ) -> JsonResult;
+            /// 写入成功后推进对应会话的保存点；返回原有状态 JSON 载荷及独立错误状态。
             fn mark_document_saved_json(
                 runtime: &mut DocumentRuntime,
                 session_generation: u64,
@@ -414,9 +427,9 @@ mod generated {
                 history_state_id: u64,
                 path: String,
                 content_digest: String,
-            ) -> String;
+            ) -> JsonResult;
             /// 返回文档名、路径和未保存状态。
-            fn document_status_json(runtime: &mut DocumentRuntime) -> String;
+            fn document_status_json(runtime: &mut DocumentRuntime) -> JsonResult;
             /// 在 Rust Session 中撤销/重做并返回最新布局快照。
             fn undo_json(runtime: &mut DocumentRuntime) -> String;
             fn redo_json(runtime: &mut DocumentRuntime) -> String;
@@ -427,7 +440,7 @@ mod generated {
             /// 获取当前 SettingsService 中活动主题对应的完整主题目录。
             fn settings_theme_catalog(runtime: &mut SettingsRuntime) -> ThemeCatalogResult;
             /// 返回由 Rust LanguageService 提供的语言标识与原生显示名称。
-            fn settings_language_catalog(runtime: &mut SettingsRuntime) -> String;
+            fn settings_language_catalog(runtime: &mut SettingsRuntime) -> JsonResult;
             /// 返回由 Rust Preferences 校验的窗口尺寸约束。
             fn settings_constraints() -> SettingsConstraints;
             /// 返回启动时设置加载的非致命诊断；无诊断时为空。
@@ -450,8 +463,8 @@ mod generated {
                 caret_blink_enabled: bool,
                 command_suggestions_enabled: bool,
             ) -> SettingsSnapshot;
-            /// 同步调用期间借用句柄，不得留存引用或跨线程调用；返回 UTF-8 JSON 或 error: 错误。
-            fn layout_snapshot_json(runtime: &mut DocumentRuntime) -> String;
+            /// 同步调用期间借用句柄，不得留存引用或跨线程调用；JSON 与诊断分开返回。
+            fn layout_snapshot_json(runtime: &mut DocumentRuntime) -> JsonResult;
             /// 返回仅含 caret、选区和 IME 上下文的轻量交互快照。
             fn interaction_state_json(runtime: &mut DocumentRuntime) -> String;
             /// 更新 Session 命令查询；非执行交互返回轻量快照，不触发布局。

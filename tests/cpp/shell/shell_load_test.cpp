@@ -395,6 +395,37 @@ void ShellLoadTest::settingsDialogDraftCancelAndFailure() {
     QTRY_COMPARE(unavailable.state(), caret::SettingsDialogController::Closed);
 }
 
+void ShellLoadTest::settingsDialogDuplicateFailedApplyCanBeCancelled() {
+    caret::SettingsDialogController controller;
+    QSignalSpy state_changes(&controller, &caret::SettingsDialogController::stateChanged);
+    controller.open();
+    QTRY_COMPARE(controller.state(), caret::SettingsDialogController::Editing);
+    controller.editCaretBlinkEnabled(false);
+    controller.apply();
+    controller.apply();
+    QVERIFY(QMetaObject::invokeMethod(&controller, "apply", Qt::QueuedConnection));
+    QVERIFY(QMetaObject::invokeMethod(&controller, "apply", Qt::QueuedConnection));
+    QTRY_COMPARE(controller.state(), caret::SettingsDialogController::Failed);
+    QCOMPARE(state_changes.size(), 3);
+    QVERIFY(!controller.error().isEmpty());
+    controller.cancel();
+    QTRY_COMPARE(controller.state(), caret::SettingsDialogController::Closed);
+    QCOMPARE(state_changes.size(), 4);
+
+    caret::SettingsDialogController queued_controller;
+    QSignalSpy queued_state_changes(&queued_controller,
+                                    &caret::SettingsDialogController::stateChanged);
+    queued_controller.open();
+    QTRY_COMPARE(queued_controller.state(), caret::SettingsDialogController::Editing);
+    queued_controller.editCaretBlinkEnabled(false);
+    QVERIFY(QMetaObject::invokeMethod(&queued_controller, "apply", Qt::QueuedConnection));
+    QVERIFY(QMetaObject::invokeMethod(&queued_controller, "apply", Qt::QueuedConnection));
+    QTRY_COMPARE(queued_controller.state(), caret::SettingsDialogController::Failed);
+    QCOMPARE(queued_state_changes.size(), 3);
+    queued_controller.cancel();
+    QTRY_COMPARE(queued_controller.state(), caret::SettingsDialogController::Closed);
+}
+
 #ifdef CARET_ENABLE_APP
 void ShellLoadTest::preferencesWithoutRuntimeRejectChangesAndKeepDefaults() {
     if (caret::settings_runtime() != nullptr) {
@@ -438,6 +469,40 @@ void ShellLoadTest::settingsDialogCommitsPreferencesThroughRust() {
     caret::PreferencesViewModel reloaded;
     QVERIFY(!reloaded.caretBlinkEnabled());
     QVERIFY(!reloaded.commandSuggestionsEnabled());
+}
+
+void ShellLoadTest::settingsDialogRetriesAfterPersistenceFailure() {
+    QTemporaryDir directory;
+    QVERIFY(directory.isValid());
+    const QString settings_directory = directory.filePath(QStringLiteral("settings"));
+    const QByteArray path = (settings_directory + QStringLiteral("/settings.json")).toUtf8();
+    auto runtime = caret::ffi::new_settings_runtime(
+        rust::String(path.constData(), static_cast<std::size_t>(path.size())));
+    QVERIFY(caret::install_settings_runtime(std::move(runtime)));
+    caret::PreferencesViewModel preferences;
+    caret::SettingsViewModel settings;
+    caret::SettingsDialogController controller;
+    controller.setPreferences(&preferences);
+    controller.setSettingsObject(&settings);
+    controller.open();
+    QTRY_COMPARE(controller.state(), caret::SettingsDialogController::Editing);
+    controller.editCaretBlinkEnabled(false);
+    QFile obstruction(settings_directory);
+    QVERIFY(obstruction.open(QIODevice::WriteOnly));
+    QCOMPARE(obstruction.write(QByteArrayLiteral("not-a-directory")),
+             qsizetype(sizeof("not-a-directory") - 1));
+    obstruction.close();
+    controller.apply();
+    QTRY_COMPARE(controller.state(), caret::SettingsDialogController::Failed);
+    QVERIFY(!controller.error().isEmpty());
+    QVERIFY(QFile::remove(settings_directory));
+    QVERIFY(QDir().mkpath(settings_directory));
+    QCoreApplication::processEvents();
+
+    controller.apply();
+    QTRY_COMPARE(controller.state(), caret::SettingsDialogController::Closed);
+    QVERIFY(!preferences.caretBlinkEnabled());
+    QVERIFY(QFile::exists(QString::fromUtf8(path)));
 }
 
 void ShellLoadTest::preferencesPersistAndRefreshUserFacingSwitches() {
@@ -654,7 +719,7 @@ void ShellLoadTest::settingsSelectionUpdatesThemeLanguageAndPersistsAtomically()
     QCOMPARE(QCoreApplication::translate("SettingsDialog", "Settings"), QStringLiteral("設定"));
     const caret::ffi::SettingsSnapshot committed =
         caret::ffi::settings_snapshot(*caret::settings_runtime());
-    QVERIFY(committed.error.empty());
+    QVERIFY(committed.status.code.empty());
     QVERIFY(!committed.caret_blink_enabled);
 
     auto reopened = caret::ffi::new_settings_runtime(

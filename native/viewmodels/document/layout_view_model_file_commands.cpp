@@ -100,7 +100,12 @@ QVariantMap LayoutViewModel::beginPreparedDocumentInstall(PreparedDocumentSource
         return {{QStringLiteral("valid"), false},
                 {QStringLiteral("error"), QStringLiteral("layout.runtime_unavailable")}};
     }
-    const rust::String status_response = ffi::document_status_json(*runtime);
+    const ffi::JsonResult status_response = ffi::document_status_json(*runtime);
+    if (!status_response.status.code.empty()) {
+        return {{QStringLiteral("valid"), false},
+                {QStringLiteral("error"),
+                 layout_view_model_support::status_message(status_response.status)}};
+    }
     const QByteArray status_bytes = layout_view_model_support::response_bytes(status_response);
     QJsonParseError status_parse_error;
     const QJsonDocument status_document =
@@ -170,15 +175,11 @@ QVariantMap LayoutViewModel::beginPreparedDocumentInstall(PreparedDocumentSource
                 refresh_recovery_after_failure();
                 return;
             }
-            const rust::String install_response =
+            const ffi::FfiStatus install_response =
                 ffi::install_prepared_document(*active_runtime, result.ticket);
-            const QByteArray install_bytes =
-                layout_view_model_support::response_bytes(install_response);
-            if (!install_bytes.isEmpty()) {
-                // Rust 使用 error: 标记失败响应；打开和恢复向 UI 暴露相同的错误文本。
-                const auto error = layout_view_model_support::response_error(install_bytes);
+            if (!install_response.code.empty()) {
                 reportFileOperation(operation, false,
-                                    error.value_or(QString::fromUtf8(install_bytes)));
+                                    layout_view_model_support::status_message(install_response));
                 refresh_recovery_after_failure();
                 return;
             }
@@ -224,15 +225,14 @@ QVariantMap LayoutViewModel::beginPreparedDocumentInstall(PreparedDocumentSource
                 layout_view_model_support::to_rust_string(source_id), expected_session_generation,
                 expected_document_generation);
             result.ticket = prepared.ticket;
-            if (prepared.error.empty()) {
+            if (prepared.status.code.empty()) {
                 const QByteArray snapshot_json =
                     QByteArray::fromRawData(prepared.snapshot_json.data(),
                                             static_cast<qsizetype>(prepared.snapshot_json.size()));
                 valid_snapshot =
                     layout_snapshot::parse(snapshot_json, *result.snapshot, result.error);
             } else {
-                result.error = QString::fromUtf8(prepared.error.data(),
-                                                 static_cast<qsizetype>(prepared.error.size()));
+                result.error = layout_view_model_support::status_message(prepared.status);
             }
         } else {
             const auto prepared = ffi::prepare_document_file_frames(
@@ -240,11 +240,10 @@ QVariantMap LayoutViewModel::beginPreparedDocumentInstall(PreparedDocumentSource
                 expected_document_generation);
             result.ticket = prepared.ticket;
             result.layout_pending = prepared.layout_pending;
-            if (prepared.error.empty()) {
+            if (prepared.status.code.empty()) {
                 valid_snapshot = parsePreparedFrames(prepared, *result.snapshot, result.error);
             } else {
-                result.error = QString::fromUtf8(prepared.error.data(),
-                                                 static_cast<qsizetype>(prepared.error.size()));
+                result.error = layout_view_model_support::status_message(prepared.status);
             }
         }
         if (!valid_snapshot) {
@@ -273,10 +272,9 @@ void LayoutViewModel::pollOpenLayout(qulonglong session_generation) {
         return;
     }
     const auto frames = ffi::poll_document_layout_frames(*runtime);
-    if (!frames.error.empty()) {
-        reportFileOperation(
-            FileOpen, false,
-            QString::fromUtf8(frames.error.data(), static_cast<qsizetype>(frames.error.size())));
+    if (!frames.status.code.empty()) {
+        reportFileOperation(FileOpen, false,
+                            layout_view_model_support::status_message(frames.status));
         return;
     }
     if (frames.layout_pending) {
@@ -378,12 +376,11 @@ std::optional<QString> mark_document_save_snapshot(quint64 session_generation,
     if (runtime == nullptr) {
         return QStringLiteral("layout.runtime_unavailable");
     }
-    const rust::String status = ffi::mark_document_saved_json(
+    const ffi::JsonResult status = ffi::mark_document_saved_json(
         *runtime, session_generation, document_generation, history_state_id,
         layout_view_model_support::to_rust_string(path),
         layout_view_model_support::to_rust_string(content_digest));
-    const QByteArray status_bytes = layout_view_model_support::response_bytes(status);
-    return layout_view_model_support::response_error(status_bytes);
+    return layout_view_model_support::status_error(status.status);
 }
 } // namespace
 
@@ -445,9 +442,8 @@ QVariantMap LayoutViewModel::saveDocument(const QString& requested_path,
     }
 
     ffi::DocumentSaveSnapshot snapshot = ffi::document_save_snapshot(*runtime);
-    if (!snapshot.error.empty()) {
-        const QString error =
-            QString::fromUtf8(snapshot.error.data(), static_cast<qsizetype>(snapshot.error.size()));
+    if (!snapshot.status.code.empty()) {
+        const QString error = layout_view_model_support::status_message(snapshot.status);
         emit documentSaveFinished(false);
         reportFileOperation(FileSave, false, error);
         return {{QStringLiteral("valid"), false}, {QStringLiteral("error"), error}};
@@ -498,12 +494,11 @@ QVariantMap LayoutViewModel::saveDocument(const QString& requested_path,
                 QString binding_error;
                 const auto& recovery = result->recovery_binding;
                 if (!recovery.id.empty()) {
-                    const rust::String binding = ffi::set_document_recovery_id(
+                    const ffi::FfiStatus binding = ffi::set_document_recovery_id(
                         *document_runtime(), session_generation, document_generation,
                         recovery.generation, recovery.id, recovery.original_path,
                         recovery.baseline_digest);
-                    binding_error =
-                        QString::fromUtf8(binding.data(), static_cast<qsizetype>(binding.size()));
+                    binding_error = layout_view_model_support::status_message(binding);
                 }
                 m_conflict_path = path;
                 m_conflict_session_generation = session_generation;
@@ -545,11 +540,11 @@ QVariantMap LayoutViewModel::saveDocument(const QString& requested_path,
                         layout_view_model_support::to_rust_string(baseline_digest),
                         std::move(recovery), document_generation));
             }
-            const rust::String error = ffi::write_document_file_in_batch(
+            const ffi::FfiStatus status = ffi::write_document_file_in_batch(
                 *save_batch->handle, layout_view_model_support::to_rust_string(path),
                 std::move(payload));
             auto result = std::make_shared<layout_view_model_support::DocumentWriteResult>();
-            result->error = QString::fromUtf8(error.data(), static_cast<qsizetype>(error.size()));
+            result->error = layout_view_model_support::status_message(status);
             return result;
         }));
     return {{QStringLiteral("valid"), true}, {QStringLiteral("pending"), true}};
@@ -578,7 +573,10 @@ void LayoutViewModel::refreshDocumentFileStatus() {
     if (runtime == nullptr) {
         return;
     }
-    const rust::String response = ffi::document_status_json(*runtime);
+    const ffi::JsonResult response = ffi::document_status_json(*runtime);
+    if (!response.status.code.empty()) {
+        return;
+    }
     const QByteArray bytes = layout_view_model_support::response_bytes(response);
     QJsonParseError parse_error;
     const QJsonDocument document = QJsonDocument::fromJson(bytes, &parse_error);
@@ -655,7 +653,8 @@ QVariantMap LayoutViewModel::replaceExternalVersion() {
                 {QStringLiteral("error"), QStringLiteral("document.no_pending_conflict")}};
     }
     ffi::DocumentSaveSnapshot snapshot = ffi::document_save_snapshot(*runtime);
-    if (!snapshot.error.empty() || snapshot.session_generation != m_conflict_session_generation) {
+    if (!snapshot.status.code.empty() ||
+        snapshot.session_generation != m_conflict_session_generation) {
         emit documentSaveFinished(false);
         return {{QStringLiteral("valid"), false},
                 {QStringLiteral("error"), QStringLiteral("document.stale_conflict")}};
@@ -672,12 +671,12 @@ QVariantMap LayoutViewModel::replaceExternalVersion() {
     const quint64 document_generation = snapshot.document_generation;
     const quint64 history_state_id = snapshot.history_state_id;
     const auto save_batch = queueDocumentWrite();
-    auto* watcher = new QFutureWatcher<QString>();
+    auto* watcher = new QFutureWatcher<ffi::FfiStatus>();
     watcher->setParent(this);
     connect(
-        watcher, &QFutureWatcher<QString>::finished, this,
+        watcher, &QFutureWatcher<ffi::FfiStatus>::finished, this,
         [this, watcher, path, digest, session_generation, document_generation, history_state_id] {
-            const QString error = watcher->result();
+            const QString error = layout_view_model_support::status_message(watcher->result());
             watcher->deleteLater();
             if (!finishDocumentSaveWrite(session_generation)) {
                 return;
@@ -697,10 +696,10 @@ QVariantMap LayoutViewModel::replaceExternalVersion() {
             for (const char byte : bytes) {
                 payload.push_back(static_cast<std::uint8_t>(byte));
             }
-            const rust::String result = ffi::write_document_file_replace_external(
+            const ffi::FfiStatus result = ffi::write_document_file_replace_external(
                 *save_batch->handle, layout_view_model_support::to_rust_string(path),
                 std::move(payload));
-            return QString::fromUtf8(result.data(), static_cast<qsizetype>(result.size()));
+            return result;
         }));
     return {{QStringLiteral("valid"), true}, {QStringLiteral("pending"), true}};
 #else

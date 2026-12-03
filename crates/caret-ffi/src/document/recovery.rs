@@ -3,7 +3,10 @@
 // SPDX-License-Identifier: Apache-2.0
 // 署名：Yuki Lu
 
-use super::{DocumentRuntime, DocumentWriteBatch, bridge, register_prepared_document};
+use super::{
+    DocumentRuntime, DocumentWriteBatch, bridge, json_result, register_prepared_document,
+    status_error, status_ok,
+};
 use caret_app::document_recovery::DocumentRecoveryCoordinator;
 pub(crate) use caret_app::document_recovery::RecoveryUpdateGate;
 use caret_app::document_recovery::{
@@ -44,7 +47,7 @@ pub(super) struct DocumentWriteResult<'a> {
 pub(super) fn document_write_finished(
     runtime: &mut DocumentRuntime,
     result: DocumentWriteResult<'_>,
-) -> String {
+) -> bridge::JsonResult {
     let DocumentWriteResult {
         kind,
         session_generation,
@@ -77,32 +80,32 @@ pub(super) fn document_write_finished(
             succeeded,
             now,
         }),
-        Err(error) => return format!("error:{error}"),
+        Err(error) => return json_result(Err(error.clone())),
     };
     match disposition {
         DocumentWriteCompletionDisposition::Stale => {
-            "error:document.stale_save_completion".to_owned()
+            json_result(Err("document.stale_save_completion".to_owned()))
         }
-        DocumentWriteCompletionDisposition::Deadline(deadline) => deadline
-            .map(super::autosave::format_lifecycle_deadline)
-            .unwrap_or_default(),
+        DocumentWriteCompletionDisposition::Deadline(deadline) => {
+            super::autosave::lifecycle_deadline_result(deadline)
+        }
         DocumentWriteCompletionDisposition::Status => super::document_status_json(runtime),
     }
 }
 
 /// 由宿主注入 AppLocalDataLocation；恢复策略仍由 Rust 存储服务管理。
-pub(crate) fn configure_document_recovery(root: String) -> String {
+pub(crate) fn configure_document_recovery(root: String) -> bridge::FfiStatus {
     let directory = Path::new(&root).join("recovery");
     RECOVERY_COORDINATOR
         .configure_startup_storage(directory)
-        .map_or_else(|error| error, |_| String::new())
+        .map_or_else(status_error, |_| status_ok())
 }
 
 /// 返回恢复条目的轻量元数据，不读取正文负载。
-pub(crate) fn recovery_entries_json() -> String {
+pub(crate) fn recovery_entries_json() -> bridge::JsonResult {
     let entries = match RECOVERY_COORDINATOR.scan_startup_entries() {
         Ok(entries) => entries,
-        Err(error) => return format!("error:{error}"),
+        Err(error) => return json_result(Err(error)),
     };
     let values: Vec<_> = entries
         .into_iter()
@@ -120,48 +123,48 @@ pub(crate) fn recovery_entries_json() -> String {
             })
         })
         .collect();
-    serde_json::Value::Array(values).to_string()
+    json_result(Ok(serde_json::Value::Array(values).to_string()))
 }
 
 /// 在 worker 中将备份的外部原始字节导出到用户明确选择的路径。
-pub(crate) fn export_recovery(id: String, path: String) -> String {
+pub(crate) fn export_recovery(id: String, path: String) -> bridge::FfiStatus {
     let storage = match configured_recovery_storage() {
         Ok(storage) => storage,
-        Err(error) => return error,
+        Err(error) => return status_error(error),
     };
     storage
         .export_external(&id, Path::new(&path))
         .err()
-        .map_or_else(String::new, |error| error.to_string())
+        .map_or_else(status_ok, |error| status_error(error.to_string()))
 }
 
 /// 丢弃用户明确选择的本地恢复项。
-pub(crate) fn discard_recovery(id: String) -> String {
+pub(crate) fn discard_recovery(id: String) -> bridge::FfiStatus {
     let storage = match configured_recovery_storage() {
         Ok(storage) => storage,
-        Err(error) => return error,
+        Err(error) => return status_error(error),
     };
     match storage.remove(&id) {
         Ok(()) => {
             RECOVERY_COORDINATOR.forget_gate(&id);
-            String::new()
+            status_ok()
         }
-        Err(error) => error.to_string(),
+        Err(error) => status_error(error.to_string()),
     }
 }
 
 /// 用户在关闭确认中选择丢弃文档时，先删除恢复项再解除会话绑定。
-pub(crate) fn discard_document_recovery(runtime: &mut DocumentRuntime) -> String {
+pub(crate) fn discard_document_recovery(runtime: &mut DocumentRuntime) -> bridge::FfiStatus {
     let session = match &mut runtime.runtime {
         Ok(session) => session,
-        Err(error) => return format!("error:{error}"),
+        Err(error) => return status_error(error),
     };
     if session.recovery_id().is_none() {
-        return String::new();
+        return status_ok();
     }
     let storage = match configured_recovery_storage() {
         Ok(storage) => storage,
-        Err(error) => return error,
+        Err(error) => return status_error(error),
     };
     RECOVERY_COORDINATOR
         .cleanup_bound_session(
@@ -174,7 +177,7 @@ pub(crate) fn discard_document_recovery(runtime: &mut DocumentRuntime) -> String
                 update_gate: &mut runtime.recovery_update_gate,
             },
         )
-        .map_or_else(|error| error.to_string(), |_| String::new())
+        .map_or_else(|error| status_error(error.to_string()), |_| status_ok())
 }
 
 /// 在后台将恢复会话的最新 `.cdoc` 字节更新至原恢复项。
@@ -196,7 +199,8 @@ pub(crate) fn update_recovery_document(
         false,
         bytes,
     )
-    .error
+    .status
+    .code
 }
 
 /// 后台按 ID gate 串行执行必要的重绑与快照更新，结果携带可安装的持久化代际。
@@ -229,10 +233,14 @@ fn update_recovery_document_with_binding(
     rebind_requested: bool,
     bytes: Vec<u8>,
 ) -> bridge::RecoveryUpdateResult {
-    let fail = |binding_generation, error| bridge::RecoveryUpdateResult {
+    let fail = |binding_generation, error: String| bridge::RecoveryUpdateResult {
         binding_generation,
         superseded: false,
-        error,
+        status: if error.is_empty() {
+            status_ok()
+        } else {
+            status_error(error)
+        },
     };
     let gate = match RECOVERY_COORDINATOR.existing_gate(&id) {
         Ok(gate) => gate,
@@ -258,7 +266,11 @@ fn update_recovery_document_with_binding(
     bridge::RecoveryUpdateResult {
         binding_generation: outcome.binding_generation,
         superseded: outcome.superseded,
-        error: outcome.error,
+        status: if outcome.error.is_empty() {
+            status_ok()
+        } else {
+            status_error(outcome.error)
+        },
     }
 }
 
@@ -284,12 +296,12 @@ pub(crate) fn prepare_recovery_document(
         Ok((ticket, snapshot_json)) => bridge::DocumentOpenResult {
             ticket,
             snapshot_json,
-            error: String::new(),
+            status: super::status_ok(),
         },
         Err(error) => bridge::DocumentOpenResult {
             ticket: 0,
             snapshot_json: String::new(),
-            error,
+            status: status_error(error),
         },
     }
 }
@@ -338,7 +350,7 @@ pub(crate) fn write_document_file_checked_in_batch(
         replace_allowed: outcome.replace_allowed,
         recovery_binding,
         recovery_created: outcome.recovery_created,
-        error: outcome.error.unwrap_or_default(),
+        status: outcome.error.map_or_else(status_ok, status_error),
     }
 }
 
@@ -347,11 +359,11 @@ pub(crate) fn write_document_file_in_batch(
     batch: &DocumentWriteBatch,
     path: String,
     bytes: Vec<u8>,
-) -> String {
+) -> bridge::FfiStatus {
     DocumentStorage
         .save_snapshot_unconditionally_in_batch(&batch.storage, Path::new(&path), &bytes)
         .err()
-        .map_or_else(String::new, |error| error.to_string())
+        .map_or_else(status_ok, |error| status_error(error.to_string()))
 }
 
 /// 只释放尚未绑定的新租约，不删除可供恢复的条目。
@@ -368,15 +380,15 @@ pub(crate) fn set_document_recovery_id(
     id: String,
     original_path: String,
     baseline_digest: String,
-) -> String {
+) -> bridge::FfiStatus {
     let baseline_digest = (!baseline_digest.is_empty()).then_some(baseline_digest);
     let storage = match configured_recovery_storage() {
         Ok(storage) => storage,
-        Err(error) => return error,
+        Err(error) => return status_error(error),
     };
     let session = match &mut runtime.runtime {
         Ok(session) => session,
-        Err(error) => return format!("error:{error}"),
+        Err(error) => return status_error(error),
     };
     RECOVERY_COORDINATOR
         .bind_session(caret_app::document_recovery::RecoverySessionBind {
@@ -396,16 +408,7 @@ pub(crate) fn set_document_recovery_id(
             baseline_digest: baseline_digest.clone(),
             now: runtime.monotonic_origin.elapsed(),
         })
-        .map_or_else(
-            |error| {
-                if error == "document.stale_recovery_completion" {
-                    format!("error:{error}")
-                } else {
-                    error
-                }
-            },
-            |_| String::new(),
-        )
+        .map_or_else(status_error, |_| status_ok())
 }
 
 /// 用户确认替换冲突版本前，先把当前外部原始字节存入恢复区再原子写回。
@@ -413,7 +416,7 @@ pub(crate) fn write_document_file_replace_external(
     batch: &DocumentWriteBatch,
     path: String,
     bytes: Vec<u8>,
-) -> String {
+) -> bridge::FfiStatus {
     let target = Path::new(&path);
     let storage = configured_recovery_storage().ok();
     RECOVERY_COORDINATOR
@@ -425,7 +428,7 @@ pub(crate) fn write_document_file_replace_external(
             &bytes,
         )
         .err()
-        .unwrap_or_default()
+        .map_or_else(status_ok, status_error)
 }
 
 /// 保存成功后推进对应会话的保存点，并按需移除恢复副本。
@@ -436,7 +439,7 @@ pub(crate) fn mark_document_saved_json(
     history_state_id: u64,
     path: String,
     content_digest: String,
-) -> String {
+) -> bridge::JsonResult {
     document_write_finished(
         runtime,
         DocumentWriteResult {

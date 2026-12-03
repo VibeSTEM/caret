@@ -172,7 +172,10 @@ void ShellDocumentRecoveryTest::recoveryEntriesCanBeRestoredExportedAndDiscarded
     QCOMPARE(replacement_target.write(external_bytes), qint64(external_bytes.size()));
     replacement_target.close();
     auto replacement_runtime = caret::ffi::new_blank_document_runtime();
-    const rust::String snapshot_json = caret::ffi::layout_snapshot_json(*replacement_runtime);
+    const caret::ffi::JsonResult layout_result =
+        caret::ffi::layout_snapshot_json(*replacement_runtime);
+    QVERIFY(layout_result.status.code.empty());
+    const rust::String& snapshot_json = layout_result.json;
     QVERIFY(caret::install_layout_snapshot(
         QString::fromUtf8(snapshot_json.data(), static_cast<qsizetype>(snapshot_json.size()))));
     const auto replacement_snapshot = caret::ffi::document_save_snapshot(*replacement_runtime);
@@ -184,7 +187,7 @@ void ShellDocumentRecoveryTest::recoveryEntriesCanBeRestoredExportedAndDiscarded
     const auto batch = caret::ffi::new_document_write_batch();
     QVERIFY(caret::ffi::write_document_file_replace_external(*batch, to_rust_string(document_path),
                                                              to_rust_bytes(replacement_bytes))
-                .empty());
+                .code.empty());
 
     QVERIFY(restored_view_model.refreshRecoveryEntries().value(QStringLiteral("pending")).toBool());
     const QList<QVariant> external_listed = wait_for_operation(restored_operations);

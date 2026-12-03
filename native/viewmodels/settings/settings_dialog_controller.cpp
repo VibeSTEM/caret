@@ -10,6 +10,7 @@
 #include <QState>
 #include <QStateMachine>
 #include <QString>
+#include <QTimer>
 #include <memory>
 #include <qobject.h>
 #include <qtmetamacros.h>
@@ -140,14 +141,28 @@ void SettingsDialogController::editLanguage(const QString& language) {
 }
 
 void SettingsDialogController::apply() {
-    if (m_state == Editing || m_state == Failed) {
-        emit applyRequested();
+    if ((m_state == Editing || m_state == Failed) && !m_apply_requested) {
+        m_apply_requested = true;
+        const quint64 generation = ++m_apply_generation;
+        // 先排队合并同一事件循环中的重复调用，再让状态机处理唯一的提交请求。
+        QTimer::singleShot(0, this, [this, generation]() {
+            if (!m_apply_requested || generation != m_apply_generation) {
+                return;
+            }
+            if (m_state == Editing || m_state == Failed) {
+                emit applyRequested();
+            } else {
+                m_apply_requested = false;
+            }
+        });
     }
 }
 
 void SettingsDialogController::cancel() {
     m_open_when_ready = false;
     if (m_state == Editing || m_state == Failed) {
+        ++m_apply_generation;
+        m_apply_requested = false;
         emit cancelRequested();
     }
 }
@@ -158,6 +173,12 @@ void SettingsDialogController::enterState(State state) {
     }
     const State previous = m_state;
     m_state = state;
+    if (state == Applying || state == Closed || state == Failed) {
+        m_apply_requested = false;
+    }
+    if (state == Closed) {
+        ++m_apply_generation;
+    }
     emit stateChanged();
     if (state == Closed) {
         emit closed();

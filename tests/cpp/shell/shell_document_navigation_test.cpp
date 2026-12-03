@@ -13,14 +13,14 @@
 #include <QtCore/qstring.h>
 #include <QtCore/qvariant.h>
 #include <QtTest/qtestcase.h>
-#include <string_view>
 #include <utility>
 
 #ifdef CARET_ENABLE_APP
 void ShellDocumentNavigationTest::documentCaretNavigationUpdatesObservablePosition() {
     auto runtime = caret::ffi::new_blank_document_runtime();
-    const rust::String snapshot = caret::ffi::layout_snapshot_json(*runtime);
-    QVERIFY(!std::string_view(snapshot.data(), snapshot.size()).starts_with("error:"));
+    const caret::ffi::JsonResult layout_result = caret::ffi::layout_snapshot_json(*runtime);
+    QVERIFY(layout_result.status.code.empty());
+    const rust::String& snapshot = layout_result.json;
     QVERIFY(caret::install_layout_snapshot(
         QString::fromUtf8(snapshot.data(), static_cast<qsizetype>(snapshot.size()))));
     QVERIFY(caret::install_document_runtime(std::move(runtime)));

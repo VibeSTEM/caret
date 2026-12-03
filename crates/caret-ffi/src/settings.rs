@@ -3,6 +3,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // 署名：Yuki Lu
 
+use crate::document::{json_result, status_error, status_ok};
 use crate::generated::bridge;
 
 /// Settings 组合服务及其宿主注入的持久化路径。
@@ -62,7 +63,7 @@ pub(crate) fn settings_snapshot(runtime: &mut SettingsRuntime) -> bridge::Settin
             window_height: snapshot.preferences.window_height,
             theme_id: snapshot.theme_id,
             language: snapshot.language,
-            error: String::new(),
+            status: status_ok(),
             warning: runtime
                 .runtime
                 .persistence_warning()
@@ -77,7 +78,7 @@ pub(crate) fn settings_snapshot(runtime: &mut SettingsRuntime) -> bridge::Settin
             window_height: 0,
             theme_id: String::new(),
             language: String::new(),
-            error: format!("settings.initialize: {error}"),
+            status: status_error(format!("settings.initialize: {error}")),
             warning: String::new(),
         },
     }
@@ -87,11 +88,8 @@ pub(crate) fn settings_theme_catalog(runtime: &mut SettingsRuntime) -> bridge::T
     theme_catalog_result(runtime.runtime.theme_catalog_json())
 }
 
-pub(crate) fn settings_language_catalog(runtime: &mut SettingsRuntime) -> String {
-    runtime
-        .runtime
-        .language_catalog_json()
-        .unwrap_or_else(|error| format!("error:{error}"))
+pub(crate) fn settings_language_catalog(runtime: &mut SettingsRuntime) -> bridge::JsonResult {
+    json_result(runtime.runtime.language_catalog_json())
 }
 
 pub(crate) fn settings_constraints() -> bridge::SettingsConstraints {
@@ -115,7 +113,7 @@ pub(crate) fn set_caret_blink_enabled(
 ) -> bridge::SettingsSnapshot {
     if let Err(error) = runtime.runtime.set_caret_blink_enabled(enabled) {
         let mut snapshot = settings_snapshot(runtime);
-        snapshot.error = error;
+        snapshot.status = status_error(error);
         return snapshot;
     }
     settings_snapshot(runtime)
@@ -127,7 +125,7 @@ pub(crate) fn set_auto_save_enabled(
 ) -> bridge::SettingsSnapshot {
     if let Err(error) = runtime.runtime.set_auto_save_enabled(enabled) {
         let mut snapshot = settings_snapshot(runtime);
-        snapshot.error = error;
+        snapshot.status = status_error(error);
         return snapshot;
     }
     settings_snapshot(runtime)
@@ -147,7 +145,7 @@ pub(crate) fn set_ui_selection(
         command_suggestions_enabled,
     ) {
         let mut snapshot = settings_snapshot(runtime);
-        snapshot.error = error;
+        snapshot.status = status_error(error);
         return snapshot;
     }
     settings_snapshot(runtime)

@@ -90,6 +90,8 @@ class SettingsDialogController : public QObject {
     QString m_draft_theme_id;
     QString m_draft_language;
     bool m_open_when_ready = false;
+    bool m_apply_requested = false;
+    quint64 m_apply_generation = 0;
     QString m_error;
 };
 

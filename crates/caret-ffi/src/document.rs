@@ -19,6 +19,37 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Instant;
 
+pub(crate) fn status_ok() -> bridge::FfiStatus {
+    bridge::FfiStatus {
+        category: String::new(),
+        code: String::new(),
+        detail: String::new(),
+    }
+}
+
+pub(crate) fn status_error(error: impl AsRef<str>) -> bridge::FfiStatus {
+    let error = error.as_ref();
+    let (code, detail) = error.split_once(": ").unwrap_or((error, ""));
+    bridge::FfiStatus {
+        category: code.split('.').next().unwrap_or_default().to_owned(),
+        code: code.to_owned(),
+        detail: detail.to_owned(),
+    }
+}
+
+pub(crate) fn json_result(result: Result<String, String>) -> bridge::JsonResult {
+    match result {
+        Ok(json) => bridge::JsonResult {
+            json,
+            status: status_ok(),
+        },
+        Err(error) => bridge::JsonResult {
+            json: String::new(),
+            status: status_error(error),
+        },
+    }
+}
+
 pub(super) fn prepared_documents() -> &'static Mutex<HashMap<u64, PreparedDocument>> {
     static PREPARED: OnceLock<Mutex<HashMap<u64, PreparedDocument>>> = OnceLock::new();
     PREPARED.get_or_init(|| Mutex::new(HashMap::new()))
@@ -111,12 +142,12 @@ pub(crate) fn prepare_document_file(
         Ok((ticket, snapshot_json)) => bridge::DocumentOpenResult {
             ticket,
             snapshot_json,
-            error: String::new(),
+            status: status_ok(),
         },
         Err(error) => bridge::DocumentOpenResult {
             ticket: 0,
             snapshot_json: String::new(),
-            error,
+            status: status_error(error),
         },
     }
 }
@@ -147,7 +178,7 @@ pub(crate) fn prepare_document_file_frames(
     })();
     match result {
         Ok((ticket, frames)) => into_open_frames(ticket, frames),
-        Err(error) => empty_open_frames(false, error),
+        Err(error) => empty_open_frames(false, status_error(error)),
     }
 }
 
@@ -159,12 +190,12 @@ pub(crate) fn poll_document_layout_frames(
 
     match runtime.runtime.as_mut() {
         Ok(session) => match session.view_mut().poll_open_layout() {
-            Ok(OpenLayoutPoll::Pending) => empty_open_frames(true, String::new()),
-            Ok(OpenLayoutPoll::Idle) => empty_open_frames(false, String::new()),
+            Ok(OpenLayoutPoll::Pending) => empty_open_frames(true, status_ok()),
+            Ok(OpenLayoutPoll::Idle) => empty_open_frames(false, status_ok()),
             Ok(OpenLayoutPoll::Complete(frames)) => into_open_frames(0, frames),
-            Err(error) => empty_open_frames(false, error),
+            Err(error) => empty_open_frames(false, status_error(error)),
         },
-        Err(error) => empty_open_frames(false, error.clone()),
+        Err(error) => empty_open_frames(false, status_error(error)),
     }
 }
 
@@ -186,18 +217,21 @@ fn into_open_frames(
             .into_iter()
             .map(|data| bridge::LayoutSnapshotFrame { data })
             .collect(),
-        error: String::new(),
+        status: status_ok(),
     }
 }
 
-fn empty_open_frames(layout_pending: bool, error: String) -> bridge::PreparedDocumentFrames {
+fn empty_open_frames(
+    layout_pending: bool,
+    status: bridge::FfiStatus,
+) -> bridge::PreparedDocumentFrames {
     bridge::PreparedDocumentFrames {
         ticket: 0,
         layout_pending,
         metadata: Vec::new(),
         pages: Vec::new(),
         paragraphs: Vec::new(),
-        error,
+        status,
     }
 }
 
@@ -213,19 +247,22 @@ pub(crate) fn cancel_prepared_document(ticket: u64) {
 }
 
 /// 在 GUI 线程以 ticket 安装候选会话；捕获后发生的输入会令本次打开过期。
-pub(crate) fn install_prepared_document(runtime: &mut DocumentRuntime, ticket: u64) -> String {
+pub(crate) fn install_prepared_document(
+    runtime: &mut DocumentRuntime,
+    ticket: u64,
+) -> bridge::FfiStatus {
     let prepared = match prepared_documents().lock() {
         Ok(mut documents) => documents.remove(&ticket),
-        Err(_) => return "error:document.open_registry_unavailable".to_owned(),
+        Err(_) => return status_error("document.open_registry_unavailable"),
     };
     let Some(prepared) = prepared else {
-        return "error:document.open_ticket_expired".to_owned();
+        return status_error("document.open_ticket_expired");
     };
     let session = match &mut runtime.runtime {
         Ok(session) => session,
         Err(error) => {
             prepared.cancel();
-            return format!("error:{error}");
+            return status_error(error);
         }
     };
     prepared
@@ -238,7 +275,7 @@ pub(crate) fn install_prepared_document(runtime: &mut DocumentRuntime, ticket: u
                 update_gate: &mut runtime.recovery_update_gate,
             },
         )
-        .map_or_else(|error| format!("error:{error}"), |_| String::new())
+        .map_or_else(status_error, |_| status_ok())
 }
 
 /// 捕获当前文档的保存快照，并在目标文件冲突时先保存本地恢复副本。
@@ -248,9 +285,9 @@ pub(crate) fn document_save_snapshot(
     let mut snapshot = match &mut runtime.runtime {
         Ok(runtime) => match runtime.save_snapshot() {
             Ok(snapshot) => to_bridge_snapshot(snapshot),
-            Err(error) => empty_save_snapshot(error),
+            Err(error) => empty_save_snapshot(status_error(error)),
         },
-        Err(error) => empty_save_snapshot(error.clone()),
+        Err(error) => empty_save_snapshot(status_error(error)),
     };
     snapshot.recovery_binding_generation = runtime.recovery_binding_generation;
     snapshot.recovery_rebind_pending = runtime
@@ -284,11 +321,11 @@ fn to_bridge_snapshot(snapshot: DocumentSaveSnapshot) -> bridge::DocumentSaveSna
         recovery_id,
         recovery_original_path: snapshot.recovery_original_path.unwrap_or_default(),
         recovery_baseline_digest: snapshot.recovery_baseline_digest.unwrap_or_default(),
-        error: String::new(),
+        status: status_ok(),
     }
 }
 
-pub(super) fn empty_save_snapshot(error: String) -> bridge::DocumentSaveSnapshot {
+pub(super) fn empty_save_snapshot(status: bridge::FfiStatus) -> bridge::DocumentSaveSnapshot {
     bridge::DocumentSaveSnapshot {
         stale_deadline: false,
         session_generation: 0,
@@ -302,22 +339,22 @@ pub(super) fn empty_save_snapshot(error: String) -> bridge::DocumentSaveSnapshot
         recovery_id: String::new(),
         recovery_original_path: String::new(),
         recovery_baseline_digest: String::new(),
-        error,
+        status,
     }
 }
 
 pub(super) fn stale_deadline_snapshot() -> bridge::DocumentSaveSnapshot {
-    let mut snapshot = empty_save_snapshot(String::new());
+    let mut snapshot = empty_save_snapshot(status_ok());
     snapshot.stale_deadline = true;
     snapshot
 }
 
 /// 返回当前文档身份和保存状态的轻量 JSON 投影。
-pub(crate) fn document_status_json(runtime: &mut DocumentRuntime) -> String {
-    match &runtime.runtime {
-        Ok(runtime) => runtime.status_json(),
-        Err(error) => format!("error:{error}"),
-    }
+pub(crate) fn document_status_json(runtime: &mut DocumentRuntime) -> bridge::JsonResult {
+    json_result(match &runtime.runtime {
+        Ok(runtime) => Ok(runtime.status_json()),
+        Err(error) => Err(error.clone()),
+    })
 }
 
 pub(crate) fn undo_json(runtime: &mut DocumentRuntime) -> String {
@@ -328,9 +365,12 @@ pub(crate) fn redo_json(runtime: &mut DocumentRuntime) -> String {
     json_response(runtime, DocumentViewRuntime::redo_json)
 }
 
-/// 返回页面/段落布局 JSON；错误以 `error:` 开头，调用方不可当作快照消费。
-pub(crate) fn layout_snapshot_json(runtime: &mut DocumentRuntime) -> String {
-    json_response(runtime, DocumentViewRuntime::layout_snapshot_json)
+/// 返回页面/段落布局 JSON；布局载荷与错误状态分开传输。
+pub(crate) fn layout_snapshot_json(runtime: &mut DocumentRuntime) -> bridge::JsonResult {
+    json_result(json_response_result(
+        runtime,
+        DocumentViewRuntime::layout_snapshot_json,
+    ))
 }
 
 /// 返回不包含全文布局的 caret、选区与 IME 交互状态。
@@ -501,8 +541,15 @@ fn json_response(
     runtime: &mut DocumentRuntime,
     operation: impl FnOnce(&mut DocumentViewRuntime) -> Result<String, String>,
 ) -> String {
+    json_response_result(runtime, operation).unwrap_or_else(|error| format!("error:{error}"))
+}
+
+fn json_response_result(
+    runtime: &mut DocumentRuntime,
+    operation: impl FnOnce(&mut DocumentViewRuntime) -> Result<String, String>,
+) -> Result<String, String> {
     let origin = runtime.monotonic_origin;
-    let result = match &mut runtime.runtime {
+    match &mut runtime.runtime {
         Ok(session) => runtime.lifecycle.run_edit_command(
             session,
             runtime.recovery_update_gate.as_deref(),
@@ -510,8 +557,7 @@ fn json_response(
             || origin.elapsed(),
         ),
         Err(error) => Err(error.clone()),
-    };
-    result.unwrap_or_else(|error| format!("error:{error}"))
+    }
 }
 
 #[cfg(test)]
@@ -672,7 +718,7 @@ pub(crate) fn rasterize_page_glyphs(
         document_generation: rasterized.document_generation,
         font_generation: rasterized.font_generation,
         page_index,
-        error: String::new(),
+        status: status_ok(),
         images,
         placements,
         decorations,
@@ -685,7 +731,7 @@ fn empty_glyph_frame(page_index: u32, error: String) -> bridge::PageGlyphFrame {
         document_generation: 0,
         font_generation: 0,
         page_index,
-        error,
+        status: status_error(error),
         images: Vec::new(),
         placements: Vec::new(),
         decorations: Vec::new(),
@@ -696,6 +742,18 @@ fn empty_glyph_frame(page_index: u32, error: String) -> bridge::PageGlyphFrame {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn typed_status_separates_category_code_and_error_detail() {
+        let status = status_error("document.read_failed: permission denied");
+        assert_eq!(status.category, "document");
+        assert_eq!(status.code, "document.read_failed");
+        assert_eq!(status.detail, "permission denied");
+        let success = status_ok();
+        assert!(success.category.is_empty());
+        assert!(success.code.is_empty());
+        assert!(success.detail.is_empty());
+    }
 
     #[test]
     fn revision_rollover_restarts_deadline_epoch_and_saves_revision_zero()
@@ -757,7 +815,7 @@ mod tests {
         );
 
         let snapshot = auto_save_deadline_fired(&mut runtime, session_generation, generation);
-        assert!(snapshot.error.is_empty());
+        assert!(snapshot.status.code.is_empty());
         assert_eq!(snapshot.document_generation, 0);
         assert_eq!(snapshot.session_generation, session_generation);
         assert_eq!(
@@ -769,8 +827,10 @@ mod tests {
                 "stale.cdoc".to_owned(),
                 "stale-digest".to_owned(),
                 true,
-            ),
-            "error:document.stale_save_completion"
+            )
+            .status
+            .code,
+            "document.stale_save_completion"
         );
 
         let response = auto_save_write_finished(
@@ -782,7 +842,8 @@ mod tests {
             "new-digest".to_owned(),
             true,
         );
-        let status: serde_json::Value = serde_json::from_str(&response)?;
+        assert!(response.status.code.is_empty());
+        let status: serde_json::Value = serde_json::from_str(&response.json)?;
         assert_eq!(status["path"], "new.cdoc");
         assert_eq!(status["savedGeneration"], "0");
         assert_eq!(status["dirty"], false);
@@ -824,10 +885,21 @@ mod tests {
             monotonic_origin: Instant::now(),
         };
         let expected = "error:document.initialization_failed";
+        assert_eq!(
+            document_status_json(&mut runtime).status.code,
+            "document.initialization_failed"
+        );
+        assert_eq!(
+            mark_document_saved_json(&mut runtime, 1, 0, 0, "test.cdoc".to_owned(), String::new())
+                .status
+                .code,
+            "document.initialization_failed"
+        );
+        assert_eq!(
+            layout_snapshot_json(&mut runtime).status.code,
+            "document.initialization_failed"
+        );
         let responses = [
-            document_status_json(&mut runtime),
-            mark_document_saved_json(&mut runtime, 1, 0, 0, "test.cdoc".to_owned(), String::new()),
-            layout_snapshot_json(&mut runtime),
             interaction_state_json(&mut runtime),
             document_hit_test_json(&mut runtime, 0, 1.0, 1.0),
             place_caret_at_page_json(&mut runtime, 0, 1.0, 1.0),
@@ -851,7 +923,7 @@ mod tests {
         assert!(responses.iter().all(|response| response == expected));
 
         let snapshot = document_save_snapshot(&mut runtime);
-        assert_eq!(snapshot.error, "document.initialization_failed");
+        assert_eq!(snapshot.status.code, "document.initialization_failed");
         assert!(snapshot.bytes.is_empty());
         let frame = rasterize_page_glyphs(
             &mut runtime,
@@ -866,7 +938,7 @@ mod tests {
                 foreground_alpha: 255,
             },
         );
-        assert_eq!(frame.error, "document.initialization_failed");
+        assert_eq!(frame.status.code, "document.initialization_failed");
         assert_eq!(frame.page_index, 2);
         assert!(frame.images.is_empty());
         assert!(frame.placements.is_empty());

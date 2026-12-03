@@ -5,7 +5,8 @@
 
 use super::recovery::{DocumentWriteResult, document_write_finished};
 use super::{
-    DocumentRuntime, bridge, document_save_snapshot, empty_save_snapshot, stale_deadline_snapshot,
+    DocumentRuntime, bridge, document_save_snapshot, empty_save_snapshot, json_result,
+    stale_deadline_snapshot, status_error, status_ok,
 };
 use crate::settings::SettingsRuntime;
 use caret_app::document_lifecycle::{
@@ -84,7 +85,7 @@ fn preference_result(
     bridge::AutoSavePreferenceResult {
         needs_path: result == Ok(ChoosePath),
         changed,
-        error: result.err().unwrap_or_default(),
+        status: result.map_or_else(status_error, |_| status_ok()),
         warning: warning.to_owned(),
     }
 }
@@ -118,7 +119,7 @@ pub(crate) fn auto_save_deadline_json(runtime: &DocumentRuntime) -> String {
     }
 }
 
-pub(super) fn format_lifecycle_deadline(deadline: DocumentLifecycleDeadline) -> String {
+fn format_lifecycle_deadline(deadline: DocumentLifecycleDeadline) -> String {
     format_deadline(
         caret_app::autosave::AutoSaveDeadline {
             session_generation: deadline.session_generation(),
@@ -127,6 +128,15 @@ pub(super) fn format_lifecycle_deadline(deadline: DocumentLifecycleDeadline) -> 
         },
         deadline.is_recovery_update(),
     )
+}
+
+pub(super) fn lifecycle_deadline_result(
+    deadline: Option<DocumentLifecycleDeadline>,
+) -> bridge::JsonResult {
+    let payload = deadline
+        .map(format_lifecycle_deadline)
+        .unwrap_or_else(|| "null".to_owned());
+    json_result(Ok(payload))
 }
 
 fn format_deadline(deadline: caret_app::autosave::AutoSaveDeadline, recovery: bool) -> String {
@@ -152,7 +162,7 @@ pub(crate) fn recovery_update_deadline_fired(
         return stale_deadline_snapshot();
     };
     let snapshot = document_save_snapshot(runtime);
-    if snapshot.error.is_empty()
+    if snapshot.status.code.is_empty()
         && snapshot.document_generation == revision
         && !snapshot.recovery_id.is_empty()
     {
@@ -161,10 +171,10 @@ pub(crate) fn recovery_update_deadline_fired(
         let _ = runtime
             .lifecycle
             .recovery_update_finished(revision, false, now);
-        empty_save_snapshot(if snapshot.error.is_empty() {
-            "recovery.stale_revision".to_owned()
+        empty_save_snapshot(if snapshot.status.code.is_empty() {
+            status_error("recovery.stale_revision")
         } else {
-            snapshot.error
+            snapshot.status
         })
     }
 }
@@ -178,7 +188,7 @@ pub(crate) fn recovery_update_write_finished(
     recovery_id: String,
     recovery_binding_generation: u64,
     succeeded: bool,
-) -> String {
+) -> bridge::JsonResult {
     recovery_update_write_finished_with_binding(
         runtime,
         session_generation,
@@ -198,14 +208,14 @@ pub(crate) fn recovery_update_write_finished_with_binding(
     recovery_binding_generation: u64,
     worker_binding_generation: u64,
     succeeded: bool,
-) -> String {
+) -> bridge::JsonResult {
     let Some(gate) = runtime.recovery_update_gate.as_ref() else {
-        return "error:document.stale_recovery_completion".to_owned();
+        return json_result(Err("document.stale_recovery_completion".to_owned()));
     };
     let now = runtime.monotonic_origin.elapsed();
     let session = match &runtime.runtime {
         Ok(session) => session,
-        Err(error) => return format!("error:{error}"),
+        Err(error) => return json_result(Err(error.clone())),
     };
     match caret_app::document_recovery::DocumentRecoveryCoordinator.update_finished(
         caret_app::document_recovery::RecoveryUpdateCompletion {
@@ -222,8 +232,8 @@ pub(crate) fn recovery_update_write_finished_with_binding(
             now,
         },
     ) {
-        Ok(deadline) => deadline.map(format_lifecycle_deadline).unwrap_or_default(),
-        Err(error) => format!("error:{error}"),
+        Ok(deadline) => lifecycle_deadline_result(deadline),
+        Err(error) => json_result(Err(error.to_owned())),
     }
 }
 
@@ -241,14 +251,14 @@ pub(crate) fn auto_save_deadline_fired(
         return stale_deadline_snapshot();
     };
     let snapshot = document_save_snapshot(runtime);
-    if snapshot.error.is_empty() && snapshot.document_generation == revision {
+    if snapshot.status.code.is_empty() && snapshot.document_generation == revision {
         snapshot
     } else {
         let _ = runtime.lifecycle.auto_save_finished(revision, false, now);
-        empty_save_snapshot(if snapshot.error.is_empty() {
-            "autosave.stale_revision".to_owned()
+        empty_save_snapshot(if snapshot.status.code.is_empty() {
+            status_error("autosave.stale_revision")
         } else {
-            snapshot.error
+            snapshot.status
         })
     }
 }
@@ -262,7 +272,7 @@ pub(crate) fn auto_save_write_finished(
     path: String,
     content_digest: String,
     succeeded: bool,
-) -> String {
+) -> bridge::JsonResult {
     document_write_finished(
         runtime,
         DocumentWriteResult {
