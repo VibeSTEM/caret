@@ -4879,6 +4879,12 @@ fn mixed_math_drag_reprojects_its_anchor_after_preedit_repagination()
     let inline_id = NodeId::generate();
     let first_id = NodeId::generate();
     let mut document = Document::blank();
+    // 用较小的版心触发真实分页，缩短 IME 预编辑和逐页 hit map 的测试输入。
+    let mut geometry = document.page_sections[0].geometry()?;
+    let (width, height) = geometry.page_size_pt();
+    geometry.margins.right = width - geometry.margins.left - 150.0;
+    geometry.margins.bottom = height - geometry.margins.top - 94.0;
+    document.page_sections[0].set_geometry(geometry)?;
     document.body = vec![
         Block::Paragraph(paragraph_with_id(&first_id, "first")).into(),
         Block::Table(caret_doc::Table {
@@ -4925,7 +4931,7 @@ fn mixed_math_drag_reprojects_its_anchor_after_preedit_repagination()
             .run(caret_engine::Command::SetSelection(Some(
                 collapsed_selection(&first_id, 5),
             )))?;
-        let preedit = "wide line word ".repeat(450);
+        let preedit = "wide line word ".repeat(13);
         let cursor = preedit.len();
         runtime.input_method_event_json(preedit, String::new(), 0, 0, cursor)?;
         let pages = runtime.current_snapshot()?.pages.len();
@@ -4972,6 +4978,9 @@ fn drag_hit_uses_right_cell_on_blank_lines_beside_taller_neighbor()
     let right_id = NodeId::generate();
     let right_cell_id = NodeId::generate();
     let mut document = Document::blank();
+    let mut geometry = document.page_sections[0].geometry()?;
+    geometry.margins.right = geometry.page_size_pt().0 - geometry.margins.left - 128.0;
+    document.page_sections[0].set_geometry(geometry)?;
     document.body = vec![
         Block::Table(caret_doc::Table {
             id: table_id.clone(),
@@ -4983,8 +4992,11 @@ fn drag_hit_uses_right_cell_on_blank_lines_beside_taller_neighbor()
                         id: NodeId::generate(),
                         alignment: None,
                         blocks: vec![
-                            Block::Paragraph(paragraph_with_id(&left_id, &"left text ".repeat(40)))
-                                .into(),
+                            Block::Paragraph(paragraph_with_id(
+                                &left_id,
+                                "left cell wraps onto more lines",
+                            ))
+                            .into(),
                         ],
                     },
                     caret_doc::TableCell {
@@ -5036,6 +5048,12 @@ fn drag_hit_uses_right_cell_on_blank_lines_beside_taller_neighbor()
         })
         .ok_or("left cell stop")?;
     let y = tall_line["position"]["yPt"].as_f64().ok_or("left stop y")?;
+    let last_right_y = right_stops
+        .iter()
+        .filter_map(|stop| stop["position"]["yPt"].as_f64())
+        .max_by(f64::total_cmp)
+        .ok_or("right stop y")?;
+    assert!(y > last_right_y, "hit below the text of the shorter cell");
     let hit: Value = serde_json::from_str(&runtime.hit_test_json(0, right_x, y)?)?;
     assert_eq!(hit["position"]["story"]["cellId"], right_cell_id.as_str());
     let regions = hit_map["cellHitRegions"]

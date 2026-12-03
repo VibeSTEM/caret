@@ -2773,8 +2773,12 @@ fn math_tree_vertical_navigation_escapes_nested_fraction_to_outer_sibling()
 #[test]
 fn undo_restores_anchor_visual_side_at_a_soft_wrap_boundary()
 -> Result<(), Box<dyn std::error::Error>> {
-    let mut runtime = DocumentViewRuntime::new_blank()?;
-    let original_text = "The quick brown fox jumps over the lazy dog. ".repeat(6);
+    let mut document = Document::blank();
+    let mut geometry = document.page_sections[0].geometry()?;
+    geometry.margins.right = geometry.page_size_pt().0 - geometry.margins.left - 105.0;
+    document.page_sections[0].set_geometry(geometry)?;
+    let mut runtime = DocumentViewRuntime::new(document)?;
+    let original_text = "The quick brown fox jumps over the lazy dog. ".to_owned();
     runtime.insert_text_json(original_text.clone())?;
     let paragraph_id = runtime.session.selection().focus.paragraph_id.to_string();
     let hit_map: Value = serde_json::from_str(&runtime.drag_hit_map_json(0)?)?;
