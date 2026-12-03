@@ -5,7 +5,7 @@
 
 use super::DocumentViewRuntime;
 use caret_engine::{DocumentLayoutSnapshot, DocumentLayoutView};
-use std::sync::{Arc, mpsc};
+use std::{sync::Arc, thread::JoinHandle};
 
 /// 文档打开使用的二进制布局数据。页面与段落批次可独立解码。
 pub struct PreparedLayoutFrames {
@@ -126,7 +126,7 @@ pub enum OpenLayoutPoll {
 
 pub(super) struct PendingOpenLayout {
     generation: u64,
-    result: mpsc::Receiver<Result<CompletedLayout, String>>,
+    worker: JoinHandle<Result<CompletedLayout, String>>,
 }
 
 struct CompletedLayout {
@@ -146,28 +146,23 @@ impl DocumentViewRuntime {
         let session = self.session.checkpoint().into_session();
         let mut layout = self.layout.clone_for_worker();
         let generation = session.document_generation();
-        let (sender, result) = mpsc::sync_channel(1);
-        if std::thread::Builder::new()
+        let Ok(worker) = std::thread::Builder::new()
             .name("caret-document-layout".to_owned())
             .spawn(move || {
-                let completed = (|| {
-                    let snapshot = layout
-                        .layout_session(&session)
-                        .map_err(|error| error.to_string())?;
-                    let value = serde_json::to_value(DocumentLayoutView::from(&snapshot))
-                        .map_err(|error| format!("layout.serialize: {error}"))?;
-                    let frames = PreparedLayoutFrames::from_layout(value)?;
-                    Ok(CompletedLayout { snapshot, frames })
-                })();
-                let _ = sender.send(completed);
+                let snapshot = layout
+                    .layout_session(&session)
+                    .map_err(|error| error.to_string())?;
+                let value = serde_json::to_value(DocumentLayoutView::from(&snapshot))
+                    .map_err(|error| format!("layout.serialize: {error}"))?;
+                let frames = PreparedLayoutFrames::from_layout(value)?;
+                Ok(CompletedLayout { snapshot, frames })
             })
-            .is_err()
-        {
+        else {
             return Ok(false);
-        }
+        };
 
         self.last_snapshot = Some(Arc::new(prefix));
-        self.pending_open_layout = Some(PendingOpenLayout { generation, result });
+        self.pending_open_layout = Some(PendingOpenLayout { generation, worker });
         Ok(true)
     }
 
@@ -177,21 +172,25 @@ impl DocumentViewRuntime {
             return Ok(OpenLayoutPoll::Idle);
         };
         if pending.generation != self.session.document_generation() {
-            self.pending_open_layout = None;
+            if let Some(stale) = self.pending_open_layout.take()
+                && stale.worker.is_finished()
+            {
+                let _ = stale.worker.join();
+            }
             return Ok(OpenLayoutPoll::Idle);
         }
-        if self.composition_snapshot.is_some() || self.session.composition().is_some() {
+        if self.composition_snapshot.is_some()
+            || self.session.composition().is_some()
+            || !pending.worker.is_finished()
+        {
             return Ok(OpenLayoutPoll::Pending);
         }
-        let result = match pending.result.try_recv() {
-            Ok(completed) => completed,
-            Err(mpsc::TryRecvError::Empty) => return Ok(OpenLayoutPoll::Pending),
-            Err(mpsc::TryRecvError::Disconnected) => {
-                Err("layout.background_unavailable".to_owned())
-            }
-        };
-        self.pending_open_layout = None;
-        if let Ok(CompletedLayout {
+        let result = self
+            .pending_open_layout
+            .take()
+            .and_then(|pending| pending.worker.join().ok())
+            .and_then(Result::ok);
+        if let Some(CompletedLayout {
             snapshot,
             mut frames,
         }) = result
@@ -252,7 +251,7 @@ mod tests {
     }
 
     #[test]
-    fn disconnected_layout_worker_rebuilds_the_complete_snapshot()
+    fn failed_layout_worker_rebuilds_the_complete_snapshot()
     -> Result<(), Box<dyn std::error::Error>> {
         let mut document = Document::blank();
         document.body.extend(
@@ -265,12 +264,11 @@ mod tests {
             .ok_or("expected an eligible layout prefix")?;
         let initial_page_count = prefix.pages.len();
         runtime.last_snapshot = Some(Arc::new(prefix));
-        let (sender, result) = mpsc::sync_channel(1);
-        drop(sender);
         runtime.pending_open_layout = Some(PendingOpenLayout {
             generation: runtime.session.document_generation(),
-            result,
+            worker: std::thread::spawn(|| Err("injected worker failure".to_owned())),
         });
+        wait_for_worker(&runtime)?;
 
         let OpenLayoutPoll::Complete(complete) = runtime.poll_open_layout()? else {
             panic!("layout must complete synchronously after a worker failure");
@@ -278,6 +276,99 @@ mod tests {
         assert!(complete.pages.len() > initial_page_count);
         assert_eq!(runtime.base_snapshot()?.pages.len(), complete.pages.len());
         assert!(matches!(runtime.poll_open_layout()?, OpenLayoutPoll::Idle));
+        Ok(())
+    }
+
+    fn wait_for_worker(view: &DocumentViewRuntime) -> Result<(), Box<dyn std::error::Error>> {
+        use std::time::{Duration, Instant};
+
+        let pending = view
+            .pending_open_layout
+            .as_ref()
+            .ok_or("expected a pending layout worker")?;
+        let timeout = Duration::from_secs(if cfg!(miri) { 1200 } else { 20 });
+        let deadline = Instant::now() + timeout;
+        while !pending.worker.is_finished() {
+            if Instant::now() >= deadline {
+                return Err("background layout worker did not finish".into());
+            }
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        Ok(())
+    }
+
+    fn multipage_open_fixture() -> Result<Vec<u8>, caret_doc::DocumentError> {
+        let mut document = caret_doc::Document::blank();
+        for _ in 0..160 {
+            document.body.push(
+                caret_doc::Block::Paragraph(caret_doc::Paragraph::empty(
+                    caret_doc::NodeId::generate(),
+                ))
+                .into(),
+            );
+        }
+        caret_doc::CdocFile::new(document)?.to_bytes()
+    }
+
+    #[test]
+    fn prepared_open_publishes_a_stable_prefix_and_completes_with_current_metadata()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let bytes = multipage_open_fixture()?;
+        let path = std::path::Path::new("multipage.cdoc");
+        let (mut session, first) =
+            crate::document_session::DocumentSessionService::prepare_open_frames(&bytes, path, 2)?;
+        assert!(first.has_more_pages);
+        assert!(!first.metadata.is_empty());
+        let first_pages = first.pages.len();
+        assert!(first_pages >= 1);
+        let first_snapshot = session.view_mut().layout_snapshot_value(None)?;
+        assert_eq!(
+            first_snapshot["pages"].as_array().map(Vec::len),
+            Some(first_pages)
+        );
+
+        wait_for_worker(session.view_mut())?;
+        let super::OpenLayoutPoll::Complete(full) = session.view_mut().poll_open_layout()? else {
+            return Err("background layout did not complete".into());
+        };
+        assert!(!full.has_more_pages);
+        assert!(full.pages.len() > first_pages);
+        assert_eq!(first.pages, full.pages[..first_pages]);
+        assert!(!full.metadata.is_empty());
+        let full_snapshot = session.view_mut().layout_snapshot_value(None)?;
+        for field in ["sessionId", "documentGeneration", "fontGeneration"] {
+            assert_eq!(first_snapshot[field], full_snapshot[field]);
+        }
+        assert!(matches!(
+            session.view_mut().poll_open_layout()?,
+            super::OpenLayoutPoll::Idle
+        ));
+        Ok(())
+    }
+
+    #[test]
+    fn editing_during_prefix_layout_discards_the_background_revision()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let bytes = multipage_open_fixture()?;
+        let path = std::path::Path::new("multipage.cdoc");
+        let (mut session, first) =
+            crate::document_session::DocumentSessionService::prepare_open_frames(&bytes, path, 2)?;
+        assert!(first.has_more_pages);
+        let generation = session.view_mut().document_generation();
+        session.view_mut().insert_text_json("a".to_owned())?;
+        assert!(session.view_mut().document_generation() > generation);
+        wait_for_worker(session.view_mut())?;
+        assert!(matches!(
+            session.view_mut().poll_open_layout()?,
+            super::OpenLayoutPoll::Idle
+        ));
+        let snapshot = session.view_mut().layout_snapshot_value(None)?;
+        assert_eq!(snapshot["paragraphs"][0]["text"], "a");
+        assert!(
+            snapshot["pages"]
+                .as_array()
+                .is_some_and(|pages| pages.len() > first.pages.len())
+        );
         Ok(())
     }
 }
