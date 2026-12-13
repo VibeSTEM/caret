@@ -1,6 +1,6 @@
 # Task 索引
 
-更新日期：2026-12-03。非平凡改动先从[模板](task/_template.md)建 task，在本索引登记，然后再动代码。行为规格在[架构](architecture/README.md)和[规范](standards/README.md)。2026-10-25 删去未执行的旧队列，现行任务从 001 重新编号。
+更新日期：2026-12-14。非平凡改动先从[模板](task/_template.md)建 task，在本索引登记，然后再动代码。行为规格在[架构](architecture/README.md)和[规范](standards/README.md)。2026-10-25 删去未执行的旧队列，现行任务从 001 重新编号。
 
 ## 使用方式
 
@@ -183,5 +183,6 @@
 | 149 | 性能 | [先显示大文档的可见页并按页传输布局](task/149-first-page-document-open.md) | P2 | 134、137、147、148 | L | done |
 | 150 | 质量清理 | [复查并处理开放 Issue #220–#234](task/150-open-issues-followup.md) | P1 | 131–149 | L | in-progress |
 | 151 | 质量清理 | [修复夜间检查与文档布局的开放问题](task/151-open-issues-nightly-and-layout.md) | P1 | 136、141、145、149、150 | L | implemented |
+| 152 | 工程规范 | [统一委派职责与独立评审条件](task/152-review-routing.md) | P2 | 无 | S | done |
 
 分类描述任务主题；里程碑和实施边界写在对应任务中。任务拆分、状态变更及执行记录以各任务文档为准。
