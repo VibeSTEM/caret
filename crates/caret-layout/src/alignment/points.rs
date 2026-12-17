@@ -3,7 +3,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // 署名：Yuki Lu
 
-use caret_grid_layout::horizontal_alignment_offset;
+use vibestem_grid_layout::horizontal_alignment_offset;
 
 use super::{PhysicalAlignment, center};
 

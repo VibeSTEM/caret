@@ -23,7 +23,7 @@ struct CrateCoverageMinimum {
     lines: u64,
 }
 
-// 逐 crate 基线留出适量跨平台 cfg 余量（如 caret-build / caret-foundation），同时拦截新增测试欠覆盖回归。
+// 逐 crate 基线留出适量跨平台 cfg 余量（如 caret-build），同时拦截新增测试欠覆盖回归。
 const CRATE_MINIMUMS: &[CrateCoverageMinimum] = &[
     CrateCoverageMinimum {
         name: "caret-app",
@@ -41,16 +41,6 @@ const CRATE_MINIMUMS: &[CrateCoverageMinimum] = &[
         lines: 90,
     },
     CrateCoverageMinimum {
-        name: "caret-dsl-core",
-        functions: 95,
-        lines: 90,
-    },
-    CrateCoverageMinimum {
-        name: "caret-dslc",
-        functions: 90,
-        lines: 94,
-    },
-    CrateCoverageMinimum {
         name: "caret-engine",
         functions: 86,
         lines: 86,
@@ -64,16 +54,6 @@ const CRATE_MINIMUMS: &[CrateCoverageMinimum] = &[
         name: "caret-font-roles",
         functions: 95,
         lines: 95,
-    },
-    CrateCoverageMinimum {
-        name: "caret-foundation",
-        functions: 80,
-        lines: 82,
-    },
-    CrateCoverageMinimum {
-        name: "caret-grid-layout",
-        functions: 92,
-        lines: 92,
     },
     CrateCoverageMinimum {
         name: "caret-layout",

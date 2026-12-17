@@ -63,16 +63,16 @@ pub enum LineMetricsError {
 }
 
 /// 把文档行距转换成共享网格使用的行距语义。
-pub fn row_spacing_for_line_spacing(spacing: LineSpacing) -> caret_grid_layout::RowSpacing {
+pub fn row_spacing_for_line_spacing(spacing: LineSpacing) -> vibestem_grid_layout::RowSpacing {
     match spacing {
-        LineSpacing::Natural => caret_grid_layout::RowSpacing::Natural,
-        LineSpacing::Multiple { percent } => caret_grid_layout::RowSpacing::Multiple {
+        LineSpacing::Natural => vibestem_grid_layout::RowSpacing::Natural,
+        LineSpacing::Multiple { percent } => vibestem_grid_layout::RowSpacing::Multiple {
             percent: f64::from(percent),
         },
-        LineSpacing::AtLeast { min_centipoints } => caret_grid_layout::RowSpacing::AtLeast {
+        LineSpacing::AtLeast { min_centipoints } => vibestem_grid_layout::RowSpacing::AtLeast {
             minimum_height: DocumentUnits::centipoints_to_points(min_centipoints),
         },
-        LineSpacing::Exactly { centipoints } => caret_grid_layout::RowSpacing::Exactly {
+        LineSpacing::Exactly { centipoints } => vibestem_grid_layout::RowSpacing::Exactly {
             height: DocumentUnits::centipoints_to_points(centipoints),
         },
     }
@@ -83,7 +83,7 @@ pub fn row_spacing_for_content_line_spacing(
     spacing: LineSpacing,
     body_height_pt: f32,
     body_baseline_pt: f32,
-) -> Result<caret_grid_layout::RowSpacing, LineMetricsError> {
+) -> Result<vibestem_grid_layout::RowSpacing, LineMetricsError> {
     if !body_height_pt.is_finite() || body_height_pt <= 0.0 {
         return Err(LineMetricsError::InvalidFontMetrics);
     }
@@ -92,7 +92,7 @@ pub fn row_spacing_for_content_line_spacing(
         _ if !body_baseline_pt.is_finite() || body_baseline_pt < 0.0 => {
             Err(LineMetricsError::InvalidFontMetrics)
         }
-        _ => Ok(caret_grid_layout::RowSpacing::ExpandToFit {
+        _ => Ok(vibestem_grid_layout::RowSpacing::ExpandToFit {
             base_height: f64::from(body_height_pt),
             base_baseline: f64::from(body_baseline_pt),
         }),
@@ -152,7 +152,7 @@ pub fn calculate_line_metrics_with_grid(
             .iter()
             .map(|object| object.descent_pt)
             .fold(0.0_f32, f32::max);
-        let Some((height_pt, baseline_pt)) = caret_grid_layout::expand_row_to_fit(
+        let Some((height_pt, baseline_pt)) = vibestem_grid_layout::expand_row_to_fit(
             f64::from(base.height_pt),
             f64::from(base.baseline_pt),
             f64::from(object_ascent),
@@ -199,7 +199,7 @@ pub fn calculate_content_line_metrics_with_grid(
             if base_baseline > base_height {
                 return Err(LineMetricsError::InvalidObjectMetrics);
             }
-            caret_grid_layout::RowSpacing::ExpandToFit {
+            vibestem_grid_layout::RowSpacing::ExpandToFit {
                 base_height,
                 base_baseline,
             }
@@ -207,7 +207,7 @@ pub fn calculate_content_line_metrics_with_grid(
     };
     // 网格行先把单元格的 signed 度量夹到行最小度量 0，再解析行距；直接计算复用
     // 同一夹取规则与共享行框算法，不再为单个行框装配伪 GridSpec。
-    let frame = caret_grid_layout::calculate_row_frame(
+    let frame = vibestem_grid_layout::calculate_row_frame(
         f64::from(line_grid.ascent_pt),
         f64::from(line_grid.descent_pt),
         f64::from(line_grid.leading_pt),
@@ -277,13 +277,13 @@ fn calculate_line_metrics_with_grid_inner(
             .fold(0.0, f32::max),
     );
     let row_spacing = row_spacing_for_line_spacing(spacing);
-    let frame = caret_grid_layout::calculate_row_frame_with_content_leading(
-        caret_grid_layout::RowMetrics {
+    let frame = vibestem_grid_layout::calculate_row_frame_with_content_leading(
+        vibestem_grid_layout::RowMetrics {
             ascent: f64::from(line_grid.ascent_pt),
             descent: f64::from(line_grid.descent_pt),
             leading: f64::from(line_grid.leading_pt),
         },
-        caret_grid_layout::RowMetrics {
+        vibestem_grid_layout::RowMetrics {
             ascent: f64::from(ascent_pt),
             descent: f64::from(descent_pt),
             leading: f64::from(content_metrics.leading_pt),

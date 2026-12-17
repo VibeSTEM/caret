@@ -4,8 +4,8 @@
 // 署名：Yuki Lu
 
 use caret_doc::BlockAlignment;
-use caret_grid_layout::{HorizontalAlignment, horizontal_alignment_offset};
 use parley::{Alignment, AlignmentOptions, Layout};
+use vibestem_grid_layout::{HorizontalAlignment, horizontal_alignment_offset};
 
 mod center;
 mod helpers;

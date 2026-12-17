@@ -5,7 +5,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-use crate::command::{cargo, cargo_command, run, run_scanner};
+use crate::command::{cargo, run, run_scanner};
 use crate::paths::repository_root;
 
 pub(super) fn format_all(
@@ -161,28 +161,25 @@ fn files_with_extensions(files: &[PathBuf], extensions: &[&str]) -> Vec<PathBuf>
 }
 
 fn run_pa_formatter(check: bool, files: &[PathBuf]) -> Result<(), Box<dyn Error>> {
-    let (description, mut build) = cargo_command("build", ["--locked", "--package", "caret-dslc"])?;
-    build.arg("--target").arg(env!("CARET_TEST_HOST"));
-    run(&description, build)?;
-    let profile = if env!("CARET_TEST_BUILD_TYPE") == "Release" {
-        "release"
-    } else {
-        "debug"
-    };
-    let binary = Path::new(env!("CARET_TEST_CARGO_TARGET_DIR"))
-        .join(profile)
-        .join(caret_build::exe_name("caret-dslc"));
-    if !binary.is_file() {
-        return Err(format!("caret-dslc 不存在：{}", binary.display()).into());
-    }
     for file in files {
-        let mut command = Command::new(&binary);
-        command.arg("format");
-        if check {
-            command.arg("--check");
+        let source = fs::read_to_string(file)
+            .map_err(|error| format!("读取 {} 失败：{error}", file.display()))?;
+        let formatted = match vibestem_dsl_core::source_kind(&source) {
+            Some(vibestem_dsl_core::SourceKind::Fsm) => {
+                vibestem_dsl_core::fsm::format_source(&source)
+                    .map_err(|error| format!("格式化 {} 失败：{error}", file.display()))?
+            }
+            _ => vibestem_dsl_core::format_source_with_default_context(&source, "Caret")
+                .map_err(|error| format!("格式化 {} 失败：{error}", file.display()))?,
+        };
+        if formatted == source {
+            continue;
         }
-        command.arg(file);
-        run(&format!("caret-dslc format {}", file.display()), command)?;
+        if check {
+            return Err(format!("{} requires formatting", file.display()).into());
+        }
+        fs::write(file, formatted)
+            .map_err(|error| format!("写入 {} 失败：{error}", file.display()))?;
     }
     Ok(())
 }
@@ -448,11 +445,11 @@ mod tests {
     -> Result<(), Box<dyn Error>> {
         let root = repository_root()?;
         let theme_file = root.join("qml/Themes/gui-default.pa");
-        let fixture = root.join("crates/caret-dsl-core/tests/fixtures/caret-cn.pa");
+        let fixture = root.join("tests/fixtures/dsl/artifacts.pa");
         assert!(is_pa_source_path(root, &theme_file));
         assert!(pa_sources(root, &root.join("qml/Themes"))?.contains(&theme_file));
         assert!(!is_pa_source_path(root, &fixture));
-        assert!(!pa_sources(root, &root.join("crates/caret-dsl-core"))?.contains(&fixture));
+        assert!(!pa_sources(root, &root.join("tests/fixtures/dsl"))?.contains(&fixture));
         assert!(!is_pa_source_path(root, &root.join("qml/Other.qml")));
         Ok(())
     }

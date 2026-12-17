@@ -9,7 +9,7 @@
 # - math-backend：Rust 变更时单独运行公式后端测试（cargo math-backend，不构建原生端）；
 # - format：Ubuntu 上通过 cargo format --check 检查 Rust、C++/CXX、CMake、QML 和 `.pa`；
 # - dependency-audit：仅在依赖清单/审计配置变更时运行；
-# - 条件 Miri（caret-app/caret-dsl-core 变更）与条件 Linux ASan+UBSan（native/cpp/native_labels 变更）随 PR 运行；
+# - 条件 Miri（caret-app 变更）与条件 Linux ASan+UBSan（native/cpp/native_labels 变更）随 PR 运行；
 #   main push 额外运行一次全量 workspace nextest；nightly 独占全平台完整矩阵、TSan、coverage 与性能基准。
 name: CI
 

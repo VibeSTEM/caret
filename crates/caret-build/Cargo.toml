@@ -11,7 +11,7 @@ publish = false
 sha2.workspace = true
 serde.workspace = true
 serde_json.workspace = true
-cc.workspace = true
+vibestem-platform = { workspace = true, features = ["sdk-discovery"] }
 shlex = "=2.0.1"
 
 [lints]

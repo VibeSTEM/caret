@@ -8,7 +8,7 @@ use std::fmt::{Display, Formatter};
 use std::sync::Arc;
 
 #[cfg(test)]
-use caret_dsl_core::{EvaluatedValue, evaluate_theme, evaluate_variables};
+use vibestem_dsl_core::{EvaluatedValue, evaluate_theme, evaluate_variables};
 
 mod schema;
 

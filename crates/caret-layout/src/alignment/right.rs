@@ -6,6 +6,6 @@
 use super::PhysicalAlignment;
 
 pub(super) const PLACEMENT: PhysicalAlignment = PhysicalAlignment {
-    grid: caret_grid_layout::HorizontalAlignment::Right,
+    grid: vibestem_grid_layout::HorizontalAlignment::Right,
     paragraph: parley::Alignment::Right,
 };

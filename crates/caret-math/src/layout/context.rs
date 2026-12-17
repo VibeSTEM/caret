@@ -133,7 +133,7 @@ pub(crate) struct Context<'a> {
     pub base_size: f64,
     pub diagnostics: Vec<MathDiagnostic>,
     pub host_table_id: Option<caret_doc::NodeId>,
-    pub host_row_spacing: Option<caret_grid_layout::RowSpacing>,
+    pub host_row_spacing: Option<vibestem_grid_layout::RowSpacing>,
     pub host_row_ascent: f64,
     pub host_row_descent: f64,
     pub host_row_leading: f64,

@@ -21,7 +21,6 @@ const NATIVE_LABELS: &[(&str, &[&str])] = &[
 // Rust package 的直接消费端可能跨过 CXX/构建脚本进入 native 测试。
 // 新增此类边时同步扩展此表和下面的回归用例。
 const RUST_NATIVE_LABELS: &[(&str, &[&str])] = &[
-    ("caret-dsl-core", &["cpp", "i18n", "qml"]),
     ("caret-app", &["qml"]),
     ("caret-ffi", &["qml"]),
     ("caret-launcher", &["cpp", "i18n", "qml"]),
@@ -1028,7 +1027,6 @@ fn derive_ci_flags(
     let packages_union = plan.packages();
     plan.miri = plan.full
         || packages_union.contains("caret-app")
-        || packages_union.contains("caret-dsl-core")
         || paths.iter().any(|path| {
             path.starts_with("tests/src/miri/")
                 || matches!(
@@ -1091,7 +1089,7 @@ fn native_header_affects_qml_typeinfo(path: &str) -> bool {
 
 fn package_path_requires_native_tests(package: &str, path: &str) -> bool {
     match package {
-        "caret-ffi" | "caret-dsl-core" | "caret-build" | "caret-launcher" => true,
+        "caret-ffi" | "caret-build" | "caret-launcher" => true,
         "caret-app" => path.starts_with("crates/caret-app/src/settings/"),
         _ => false,
     }

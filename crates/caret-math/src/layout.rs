@@ -67,7 +67,7 @@ pub struct MathHostRowGrid {
     /// 正文基础行框额外 leading。
     pub leading: f64,
     /// 宿主采用的正文行距语义。
-    pub spacing: caret_grid_layout::RowSpacing,
+    pub spacing: vibestem_grid_layout::RowSpacing,
 }
 
 /// 数学排版输入错误。

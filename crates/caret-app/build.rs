@@ -8,7 +8,7 @@ use std::fmt::Write as _;
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use caret_dsl_core::{EvaluatedValue, evaluate_theme, evaluate_variables};
+use vibestem_dsl_core::{EvaluatedValue, evaluate_theme, evaluate_variables};
 
 fn write_value(out: &mut String, value: &EvaluatedValue) -> Result<(), Box<dyn Error>> {
     match value {

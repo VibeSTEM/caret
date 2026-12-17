@@ -108,7 +108,7 @@ fn exactly_content_line_spacing_does_not_require_a_nonnegative_body_baseline()
 
     assert_eq!(
         spacing,
-        caret_grid_layout::RowSpacing::Exactly { height: 1.0 }
+        vibestem_grid_layout::RowSpacing::Exactly { height: 1.0 }
     );
     Ok(())
 }
