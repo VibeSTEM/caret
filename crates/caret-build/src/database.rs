@@ -203,6 +203,9 @@ pub fn read(path: &Path) -> Result<Vec<CompileCommand>, String> {
 
 pub fn write(path: &Path, commands: &[CompileCommand]) -> Result<(), String> {
     let bytes = serde_json::to_vec_pretty(commands).map_err(|e| e.to_string())?;
+    if std::fs::read(path).ok().as_deref() == Some(bytes.as_slice()) {
+        return Ok(());
+    }
     std::fs::write(path, bytes).map_err(|e| format!("写入 {}：{e}", path.display()))
 }
 

@@ -4,10 +4,18 @@ set(CARET_COMMAND_LINE_PROTOCOL_JSON
     "${CMAKE_CURRENT_SOURCE_DIR}/../../shared/command_line_protocol.json")
 file(READ "${CARET_COMMAND_LINE_PROTOCOL_JSON}" CARET_COMMAND_LINE_PROTOCOL_SOURCE)
 file(MAKE_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/generated")
-file(
-  WRITE "${CMAKE_CURRENT_BINARY_DIR}/generated/command_line_protocol_json.hpp"
-  "#pragma once\nnamespace caret::layout_snapshot {\ninline constexpr char kCommandLineProtocolJson[] = R\"caretprotocol(${CARET_COMMAND_LINE_PROTOCOL_SOURCE})caretprotocol\";\n}\n"
+set(_command_line_protocol_header
+    "${CMAKE_CURRENT_BINARY_DIR}/generated/command_line_protocol_json.hpp")
+set(_command_line_protocol_content
+    "#pragma once\nnamespace caret::layout_snapshot {\ninline constexpr char kCommandLineProtocolJson[] = R\"caretprotocol(${CARET_COMMAND_LINE_PROTOCOL_SOURCE})caretprotocol\";\n}\n"
 )
+set(_command_line_protocol_existing "")
+if(EXISTS "${_command_line_protocol_header}")
+  file(READ "${_command_line_protocol_header}" _command_line_protocol_existing)
+endif()
+if(NOT _command_line_protocol_existing STREQUAL _command_line_protocol_content)
+  file(WRITE "${_command_line_protocol_header}" "${_command_line_protocol_content}")
+endif()
 set_property(
   DIRECTORY
   APPEND

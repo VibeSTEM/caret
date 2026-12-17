@@ -20,7 +20,6 @@ path = "rust/document.rs"
 caret-build.workspace = true
 
 [dependencies]
-caret-build.workspace = true
 caret-doc.workspace = true
 
 [dev-dependencies]

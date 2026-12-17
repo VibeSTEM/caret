@@ -734,13 +734,18 @@ fn compute_clang_tidy_cache_key(
     let (_, args) = build_driver_args(entry, &[])?;
     let normalized_source = normalize_arg_prefixes(&source.to_string_lossy(), context.replacements);
 
+    let normalized_pp = normalize_arg_prefixes(
+        &String::from_utf8_lossy(&preprocessed),
+        context.replacements,
+    );
+
     let mut payload = Vec::new();
     let push_part = |buf: &mut Vec<u8>, tag: &[u8], data: &[u8]| {
         buf.extend_from_slice(tag);
         buf.extend_from_slice(&(data.len() as u64).to_le_bytes());
         buf.extend_from_slice(data);
     };
-    push_part(&mut payload, b"ver", b"caret-clang-tidy-cache-v1");
+    push_part(&mut payload, b"ver", b"caret-clang-tidy-cache-v2");
     push_part(
         &mut payload,
         b"mode",
@@ -762,7 +767,7 @@ fn compute_clang_tidy_cache_key(
         push_part(&mut payload, b"arg", norm.as_bytes());
     }
     push_part(&mut payload, b"src", &source_bytes);
-    push_part(&mut payload, b"pp", &preprocessed);
+    push_part(&mut payload, b"pp", normalized_pp.as_bytes());
     Ok(caret_build::sha256_bytes(&payload))
 }
 
@@ -774,6 +779,7 @@ fn touch_cache_entry(path: &Path) {
 
 fn prune_clang_tidy_cache(cache_dir: &Path) {
     const MAX_AGE: Duration = Duration::from_secs(30 * 24 * 60 * 60);
+    const MAX_TMP_AGE: Duration = Duration::from_secs(60 * 60);
     const MAX_ENTRIES: usize = 2000;
     let Ok(entries) = std::fs::read_dir(cache_dir) else {
         return;
@@ -782,13 +788,23 @@ fn prune_clang_tidy_cache(cache_dir: &Path) {
     let mut kept = Vec::new();
     for entry in entries.flatten() {
         let path = entry.path();
-        if path.extension().and_then(|ext| ext.to_str()) != Some("ok") {
-            continue;
-        }
+        let ext = path.extension().and_then(|ext| ext.to_str());
         let modified = entry
             .metadata()
             .and_then(|meta| meta.modified())
             .unwrap_or(SystemTime::UNIX_EPOCH);
+        if ext.is_some_and(|value| value.starts_with("tmp-")) {
+            if now
+                .duration_since(modified)
+                .is_ok_and(|age| age > MAX_TMP_AGE)
+            {
+                let _ = std::fs::remove_file(&path);
+            }
+            continue;
+        }
+        if ext != Some("ok") {
+            continue;
+        }
         let expired = now.duration_since(modified).is_ok_and(|age| age > MAX_AGE);
         if expired {
             let _ = std::fs::remove_file(&path);
@@ -838,9 +854,16 @@ where
                     let entry = &commands[index];
                     let cache_file = if context.check {
                         context.cache_dir.and_then(|dir| {
-                            compute_clang_tidy_cache_key(entry, context, &preprocess)
-                                .ok()
-                                .map(|hash| dir.join(format!("{hash}.ok")))
+                            match compute_clang_tidy_cache_key(entry, context, &preprocess) {
+                                Ok(hash) => Some(dir.join(format!("{hash}.ok"))),
+                                Err(error) => {
+                                    eprintln!(
+                                        "clang-tidy 缓存键计算失败（回退直跑）{}：{error}",
+                                        entry.file.display()
+                                    );
+                                    None
+                                }
+                            }
                         })
                     } else {
                         None
@@ -864,7 +887,11 @@ where
                                 if std::fs::write(&tmp, entry.file.to_string_lossy().as_bytes())
                                     .is_ok()
                                 {
-                                    let _ = std::fs::rename(&tmp, path);
+                                    if std::fs::rename(&tmp, path).is_err() {
+                                        let _ = std::fs::remove_file(&tmp);
+                                    }
+                                } else {
+                                    let _ = std::fs::remove_file(&tmp);
                                 }
                             }
                         }

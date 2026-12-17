@@ -35,6 +35,11 @@ pub fn replace_directory_with_files(
     fs::create_dir_all(parent)
         .map_err(|error| format!("创建父目录 {} 失败：{error}", parent.display()))?;
 
+    // 内容与文件集合完全一致时跳过替换，避免刷新 mtime 触发 Ninja/lrelease 级联重编。
+    if directory_matches_files(target, files) {
+        return Ok(());
+    }
+
     let staging = unique_sibling(parent, directory_name, "staging");
     fs::create_dir(&staging)
         .map_err(|error| format!("创建暂存目录 {} 失败：{error}", staging.display()))?;
@@ -86,6 +91,35 @@ pub fn replace_directory_with_files(
         eprintln!("清理已替换的构建目录 {} 失败：{error}", backup.display());
     }
     Ok(())
+}
+
+fn directory_matches_files(target: &Path, files: &BTreeMap<String, Vec<u8>>) -> bool {
+    let Ok(entries) = fs::read_dir(target) else {
+        return false;
+    };
+    let mut existing_count = 0usize;
+    for entry in entries {
+        let Ok(entry) = entry else {
+            return false;
+        };
+        let Ok(file_type) = entry.file_type() else {
+            return false;
+        };
+        if !file_type.is_file() {
+            return false;
+        }
+        let Some(name) = entry.file_name().to_str().map(str::to_owned) else {
+            return false;
+        };
+        let Some(expected) = files.get(&name) else {
+            return false;
+        };
+        if fs::read(entry.path()).ok().as_deref() != Some(expected.as_slice()) {
+            return false;
+        }
+        existing_count += 1;
+    }
+    existing_count == files.len()
 }
 
 fn is_single_file_name(name: &str) -> bool {

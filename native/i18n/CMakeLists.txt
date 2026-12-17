@@ -16,7 +16,7 @@ execute_process(
   OUTPUT_STRIP_TRAILING_WHITESPACE)
 message(STATUS "caret i18n lrelease：${_lrelease_version}")
 
-file(GLOB CARET_I18N_TS_FILES "${CARET_I18N_TS_DIR}/*.ts")
+file(GLOB CARET_I18N_TS_FILES CONFIGURE_DEPENDS "${CARET_I18N_TS_DIR}/*.ts")
 if(NOT CARET_I18N_TS_FILES)
   message(FATAL_ERROR "${CARET_I18N_TS_DIR} 下没有 .ts")
 endif()
@@ -40,10 +40,16 @@ foreach(_qm IN LISTS CARET_I18N_QM_FILES)
   get_filename_component(_qm_name "${_qm}" NAME)
   string(APPEND _i18n_qrc_entries "    <file>${_qm_name}</file>\n")
 endforeach()
-file(
-  WRITE "${_i18n_qrc}"
-  "<!DOCTYPE RCC>\n<RCC version=\"1.0\">\n  <qresource prefix=\"/i18n\">\n${_i18n_qrc_entries}  </qresource>\n</RCC>\n"
+set(_i18n_qrc_content
+    "<!DOCTYPE RCC>\n<RCC version=\"1.0\">\n  <qresource prefix=\"/i18n\">\n${_i18n_qrc_entries}  </qresource>\n</RCC>\n"
 )
+set(_i18n_qrc_existing "")
+if(EXISTS "${_i18n_qrc}")
+  file(READ "${_i18n_qrc}" _i18n_qrc_existing)
+endif()
+if(NOT _i18n_qrc_existing STREQUAL _i18n_qrc_content)
+  file(WRITE "${_i18n_qrc}" "${_i18n_qrc_content}")
+endif()
 
 qt_add_resources(CARET_I18N_RESOURCE_SOURCES "${_i18n_qrc}")
 add_library(caret_i18n OBJECT ${CARET_I18N_RESOURCE_SOURCES})
