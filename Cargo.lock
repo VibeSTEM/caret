@@ -103,7 +103,6 @@ version = "0.1.0"
 dependencies = [
  "base64",
  "caret-doc",
- "caret-dsl-core",
  "caret-engine",
  "caret-font-roles",
  "ciborium",
@@ -112,17 +111,18 @@ dependencies = [
  "serde_json",
  "sha2",
  "unicode-segmentation",
+ "vibestem-dsl-core",
 ]
 
 [[package]]
 name = "caret-build"
 version = "0.1.0"
 dependencies = [
- "cc",
  "serde",
  "serde_json",
  "sha2",
  "shlex",
+ "vibestem-platform",
 ]
 
 [[package]]
@@ -132,25 +132,6 @@ dependencies = [
  "base64",
  "serde",
  "serde_json",
-]
-
-[[package]]
-name = "caret-dsl-core"
-version = "0.1.0"
-dependencies = [
- "criterion",
- "pest",
- "pest_derive",
- "quick-xml",
- "serde",
- "serde_json",
-]
-
-[[package]]
-name = "caret-dslc"
-version = "0.1.0"
-dependencies = [
- "caret-dsl-core",
 ]
 
 [[package]]
@@ -176,10 +157,10 @@ version = "0.1.0"
 dependencies = [
  "caret-app",
  "caret-build",
- "caret-foundation",
  "cxx",
  "cxx-build",
  "serde_json",
+ "vibestem-platform",
 ]
 
 [[package]]
@@ -187,23 +168,13 @@ name = "caret-font-roles"
 version = "0.1.0"
 
 [[package]]
-name = "caret-foundation"
-version = "0.1.0"
-dependencies = [
- "libc",
-]
-
-[[package]]
-name = "caret-grid-layout"
-version = "0.1.0"
-
-[[package]]
 name = "caret-launcher"
 version = "0.1.0"
 dependencies = [
  "caret-build",
- "caret-dsl-core",
  "caret-ffi",
+ "vibestem-dsl-core",
+ "vibestem-platform",
 ]
 
 [[package]]
@@ -212,7 +183,6 @@ version = "0.1.0"
 dependencies = [
  "caret-doc",
  "caret-font-roles",
- "caret-grid-layout",
  "criterion",
  "fontique",
  "glifo",
@@ -226,6 +196,7 @@ dependencies = [
  "skrifa",
  "unicode-segmentation",
  "vello_cpu",
+ "vibestem-grid-layout",
  "zeno",
 ]
 
@@ -235,11 +206,11 @@ version = "0.1.0"
 dependencies = [
  "caret-doc",
  "caret-font-roles",
- "caret-grid-layout",
  "read-fonts",
  "serde_json",
  "skrifa",
  "unicode-segmentation",
+ "vibestem-grid-layout",
 ]
 
 [[package]]
@@ -258,6 +229,7 @@ dependencies = [
  "caret-build",
  "caret-doc",
  "serde_json",
+ "vibestem-dsl-core",
  "yaml-rust2",
 ]
 
@@ -1556,6 +1528,32 @@ name = "version_check"
 version = "0.9.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "0b928f33d975fc6ad9f86c8f283853ad26bdd5b10b7f1542aa2fa15e2289105a"
+
+[[package]]
+name = "vibestem-dsl-core"
+version = "0.1.0"
+source = "git+https://github.com/VibeSTEM/vibestem-kit?rev=44c27f632176793c2b5cffcfc76bce7160d6c962#44c27f632176793c2b5cffcfc76bce7160d6c962"
+dependencies = [
+ "pest",
+ "pest_derive",
+ "quick-xml",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "vibestem-grid-layout"
+version = "0.1.0"
+source = "git+https://github.com/VibeSTEM/vibestem-kit?rev=44c27f632176793c2b5cffcfc76bce7160d6c962#44c27f632176793c2b5cffcfc76bce7160d6c962"
+
+[[package]]
+name = "vibestem-platform"
+version = "0.1.0"
+source = "git+https://github.com/VibeSTEM/vibestem-kit?rev=44c27f632176793c2b5cffcfc76bce7160d6c962#44c27f632176793c2b5cffcfc76bce7160d6c962"
+dependencies = [
+ "cc",
+ "libc",
+]
 
 [[package]]
 name = "walkdir"

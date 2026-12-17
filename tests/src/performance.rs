@@ -45,7 +45,6 @@ const RUST_CPU_BENCHES: &[(&str, &str, u32)] = &[
     ("caret-app", "document_history_save_criterion", 210),
     ("caret-engine", "math_edit_criterion", 170),
     ("caret-engine", "document_position_criterion", 20),
-    ("caret-dsl-core", "dsl_core_criterion", 29),
 ];
 
 const MILLION_CHARACTER_BENCHES: &[&str] = &[

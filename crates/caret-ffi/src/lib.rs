@@ -28,7 +28,7 @@ fn command_line_wire_valid(mode: &str, prefix: &str) -> bool {
 
 /// 安装进程级崩溃处理器；CXX 将错误转换成 `rust::Error` 交给 native 入口显示。
 fn install_crash_handler(log_dir: &str) -> Result<String, String> {
-    caret_foundation::crash::install_crash_handler(log_dir)
+    vibestem_platform::crash::install_crash_handler(log_dir, "caret-native")
         .map(|path| path.display().to_string())
         .map_err(|error| error.to_string())
 }

@@ -13,8 +13,9 @@ use std::process::{Command, ExitCode};
 use std::time::SystemTime;
 
 use caret_build as provision;
-use caret_dsl_core::{
-    ArtifactSource, MAX_ARTIFACT_BYTES, MAX_ARTIFACT_SOURCES, MAX_SOURCE_BYTES, parse_artifacts,
+use vibestem_dsl_core::{
+    ArtifactSource, MAX_ARTIFACT_BYTES, MAX_ARTIFACT_SOURCES, MAX_SOURCE_BYTES,
+    parse_artifacts_with_default_context,
 };
 
 #[path = "src/ffi_names.rs"]
@@ -415,14 +416,15 @@ fn emit_translation_sources(i18n_dir: &Path, ts_dir: &Path) -> Result<(), String
         loaded.push((format!("resources/i18n/{file_name}"), source));
     }
 
-    let snapshot = parse_artifacts(
+    let snapshot = parse_artifacts_with_default_context(
         loaded
             .iter()
             .map(|(source_id, source)| ArtifactSource { source_id, source }),
+        "Caret",
     )
     .map_err(|error| error.to_string())?;
     let generated = snapshot
-        .emit_translation_sources()
+        .emit_translation_sources_with_default_catalog("caret")
         .map_err(|error| error.to_string())?;
     let mut files = BTreeMap::new();
     for output in generated {

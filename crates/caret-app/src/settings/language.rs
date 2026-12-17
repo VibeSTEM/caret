@@ -155,11 +155,11 @@ mod tests {
 
     #[cfg_attr(
         miri,
-        ignore = "Miri 不支持 caret_dsl_core::parse（pest/stacker）使用的外部汇编栈指针"
+        ignore = "Miri 不支持 vibestem_dsl_core::parse（pest/stacker）使用的外部汇编栈指针"
     )]
     #[test]
     fn supported_locale_metadata_matches_the_built_in_translation_files() {
-        use caret_dsl_core::{Status, parse};
+        use vibestem_dsl_core::{Status, parse};
 
         fn placeholders(value: &str) -> Vec<String> {
             let characters: Vec<char> = value.chars().collect();

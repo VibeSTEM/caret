@@ -362,15 +362,6 @@ jobs:
             sha256sum "$report_dir/font-manifest.txt"
             printf 'started_at_utc=%s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)"
             cargo performance rust cpu --samples 31 --shard "${{ matrix.shard }}"
-            # 将额外的 DSL CLI 测量放在基准权重较轻的分片。
-            if [ "${{ matrix.shard }}" = "2/3" ]; then
-              cargo build --locked -p caret-dslc
-              cargo build --locked --release -p caret-dslc
-              cargo hyperfine --runs 30 --warmup 5 \
-                --export-json "$report_dir/dslc-hyperfine.json" \
-                'target/debug/caret-dslc check tests/fixtures/dsl/artifacts.pa' \
-                'target/release/caret-dslc check tests/fixtures/dsl/artifacts.pa'
-            fi
           } 2>&1 | tee "$report_dir/cpu-${{ matrix.label }}.log"
 
       - name: Collect Criterion statistics

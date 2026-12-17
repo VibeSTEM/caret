@@ -7,13 +7,13 @@
 //   原路径：crates/typst-layout/src/math/table.rs
 //   提交：9dfd3a08500b7896045f907433cf7b4b02434fad（v0.15.1）
 //   版权：Copyright 2023 Typst Project Developers，Apache License 2.0
-//   修改：网格列宽、行高、对齐和网格线坐标已抽取至 caret-grid-layout；本适配器保留数学片段、数学轴线、字号线宽和行节点盒；
+//   修改：网格列宽、行高、对齐和网格线坐标已抽取至 vibestem-grid-layout；本适配器保留数学片段、数学轴线、字号线宽和行节点盒；
 //   单元格为单个片段（按列指定对齐）；支持整行（`\intertext`）；为矩阵行输出稳定节点 ID 命中盒。
 
-use caret_grid_layout::{
+use read_fonts::tables::math::MathConstant as C;
+use vibestem_grid_layout::{
     CellMetrics, GridRow, GridSpec, HorizontalAlignment, RowSpacing, layout_grid,
 };
-use read_fonts::tables::math::MathConstant as C;
 
 use super::context::{Context, Style};
 use super::frame::{Fragment, Frame, FrameRowClip, Item, Point};
@@ -157,10 +157,12 @@ pub(crate) fn layout_table(
                 }
             }
             TableRow::Full(full) => {
-                let position = row_layout.full.unwrap_or(caret_grid_layout::CellPosition {
-                    x: 0.0,
-                    baseline: row_layout.baseline,
-                });
+                let position = row_layout
+                    .full
+                    .unwrap_or(vibestem_grid_layout::CellPosition {
+                        x: 0.0,
+                        baseline: row_layout.baseline,
+                    });
                 let pos = Point::new(position.x, position.baseline - full.ascent());
                 frame.push_frame(pos, full.frame);
             }

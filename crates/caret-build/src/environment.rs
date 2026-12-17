@@ -5,7 +5,6 @@
 
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::process::Command;
 
 /// Qt 与 macOS 原生 SDK 制品共同支持的最低部署版本。
 pub const MACOS_DEPLOYMENT_TARGET: &str = "14.4";
@@ -43,12 +42,7 @@ pub fn use_system_tools() -> bool {
 pub fn windows_sdk_env(
     target: &str,
 ) -> Result<Vec<(std::ffi::OsString, std::ffi::OsString)>, String> {
-    if !target.contains("windows-msvc") {
-        return Ok(Vec::new());
-    }
-    cc::windows_registry::find_tool(target, "cl.exe")
-        .map(|tool| tool.env().to_vec())
-        .ok_or_else(|| "未找到 MSVC Build Tools / Windows SDK；请安装平台 SDK 后重试".to_owned())
+    vibestem_platform::sdk::msvc_environment(target)
 }
 
 /// 将目录前置到环境变量列表的 PATH（大小写不敏感识别既有 PATH；列表缺失
@@ -152,21 +146,7 @@ fn env_key_eq(key: &std::ffi::OsStr, expected: &str) -> bool {
 
 /// 官方 LLVM 不替代 Apple SDK；显式 sysroot 保证 CXX 和 CMake 使用同一套平台头文件。
 pub fn macos_sdk() -> Result<Option<PathBuf>, String> {
-    if !cfg!(target_os = "macos") {
-        return Ok(None);
-    }
-    let output = Command::new("xcrun")
-        .args(["--sdk", "macosx", "--show-sdk-path"])
-        .output()
-        .map_err(|e| format!("无法定位 Apple SDK：{e}"))?;
-    if !output.status.success() {
-        return Err(String::from_utf8_lossy(&output.stderr).into_owned());
-    }
-    let path = PathBuf::from(String::from_utf8_lossy(&output.stdout).trim());
-    if !path.is_dir() {
-        return Err(format!("Apple SDK 不存在：{}", path.display()));
-    }
-    Ok(Some(path))
+    vibestem_platform::sdk::macos_sdk_path()
 }
 
 /// 从 build script 的 `OUT_DIR` 解析 Cargo target 根。build-dir 布局由 Cargo

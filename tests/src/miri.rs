@@ -276,18 +276,6 @@ pub(super) fn miri(arguments: Vec<String>) -> Result<(), Box<dyn Error>> {
             "miri_font_catalog_contains_only_the_embedded_families",
         ])?,
     )?;
-    // 保留诊断、文档格式化、TS 输出和 parser 前置限额等纯 Rust DSL 测试。
-    for test in [
-        "diagnostic::tests::",
-        "format::tests::",
-        "ts::tests::",
-        "artifact::tests::aggregate_input_bytes_are_bounded_before_parsing",
-    ] {
-        run(
-            "Miri caret-dsl-core",
-            miri_command(&["-p", "caret-dsl-core", "--lib", "--", test])?,
-        )?;
-    }
     if let (
         AppSelection::Shard {
             report: Some(report),

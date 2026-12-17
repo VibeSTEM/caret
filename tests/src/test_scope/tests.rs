@@ -190,8 +190,8 @@ fn label_regex_is_anchored_and_deterministic() {
 #[test]
 fn repository_crate_change_selects_direct_package_and_consumers() -> Result<(), Box<dyn Error>> {
     let root = repository_root()?;
-    let plan = make_plan(&["crates/caret-foundation/Cargo.toml".into()], &root)?;
-    assert!(plan.packages_l1.contains("caret-foundation"));
+    let plan = make_plan(&["crates/caret-doc/Cargo.toml".into()], &root)?;
+    assert!(plan.packages_l1.contains("caret-doc"));
     assert!(plan.packages_l2.contains("caret-ffi"), "{plan:?}");
     assert!(!plan.native);
     assert!(plan.native_labels.is_empty());
@@ -305,12 +305,18 @@ fn rust_test_harness_sources_stay_scoped_to_the_runner() -> Result<(), Box<dyn E
 }
 
 #[test]
-fn dslc_and_app_changes_select_their_packages() -> Result<(), Box<dyn Error>> {
+fn font_roles_and_app_changes_select_their_packages() -> Result<(), Box<dyn Error>> {
     let root = repository_root()?;
-    let dslc = make_plan(&["crates/caret-dslc/src/main.rs".into()], &root)?;
-    assert!(dslc.packages_l1.contains("caret-dslc"), "{dslc:?}");
-    assert!(dslc.packages_l2.is_empty(), "{dslc:?}");
-    assert!(!dslc.native);
+    let font_roles = make_plan(&["crates/caret-font-roles/src/lib.rs".into()], &root)?;
+    assert!(
+        font_roles.packages_l1.contains("caret-font-roles"),
+        "{font_roles:?}"
+    );
+    assert!(
+        font_roles.packages_l2.contains("caret-layout"),
+        "{font_roles:?}"
+    );
+    assert!(!font_roles.native);
 
     let app = make_plan(&["crates/caret-app/src/lib.rs".into()], &root)?;
     assert!(app.packages_l1.contains("caret-app"), "{app:?}");
@@ -386,10 +392,6 @@ fn rust_dispatch_runs_document_integration_target_for_selected_packages()
 fn criterion_benches_select_their_registered_cargo_packages() -> Result<(), Box<dyn Error>> {
     let root = repository_root()?;
     for (path, package) in [
-        (
-            "tests/performance/rust/cpu/dsl_core_criterion.rs",
-            "caret-dsl-core",
-        ),
         (
             "tests/performance/rust/cpu/layout_criterion.rs",
             "caret-layout",
@@ -1005,12 +1007,11 @@ fn unknown_native_module_selects_all_tests() -> Result<(), Box<dyn Error>> {
 }
 
 #[test]
-fn dsl_build_dependency_selects_native_translation_tests() -> Result<(), Box<dyn Error>> {
+fn kit_pin_manifest_change_triggers_full_scope_and_native_translation_tests()
+-> Result<(), Box<dyn Error>> {
     let root = repository_root()?;
-    let plan = make_plan(&["crates/caret-dsl-core/Cargo.toml".into()], &root)?;
-    assert!(plan.packages_l1.contains("caret-dsl-core"));
-    assert!(plan.packages_l2.contains("caret-dslc"), "{plan:?}");
-    assert!(plan.packages_l2.contains("caret-app"), "{plan:?}");
+    let plan = make_plan(&["Cargo.toml".into(), "Cargo.lock".into()], &root)?;
+    assert!(plan.full, "{plan:?}");
     assert!(plan.native_labels.contains("i18n"));
     assert!(plan.native_labels.contains("qml"));
     Ok(())
@@ -1158,12 +1159,12 @@ fn tool_configs_expand_only_their_own_lint_scope() -> Result<(), Box<dyn Error>>
     let mixed = make_plan(
         &[
             ".github/workflows/ci.yml".into(),
-            "crates/caret-foundation/src/lib.rs".into(),
+            "crates/caret-doc/src/lib.rs".into(),
         ],
         &root,
     )?;
     assert!(mixed.runner_tests && mixed.rust, "{mixed:?}");
-    assert!(mixed.rust_lint_packages.contains("caret-foundation"));
+    assert!(mixed.rust_lint_packages.contains("caret-doc"));
     assert!(!mixed.cpp_lint && !mixed.qml_lint, "{mixed:?}");
 
     for path in ["resources/i18n/caret-en.pa", "qml/Themes/gui-default.pa"] {
@@ -1194,11 +1195,7 @@ fn conditional_miri_and_sanitize_asan_follow_affected_domains() -> Result<(), Bo
         );
     }
 
-    // 2. caret-dsl-core 同时被 native i18n/QML 与 Miri 检查覆盖。
-    let dsl_core = make_plan(&["crates/caret-dsl-core/src/lib.rs".into()], &root)?;
-    assert!(dsl_core.miri && dsl_core.sanitize_asan, "{dsl_core:?}");
-
-    // 3. native C++/QML/FFI 触发条件 ASan+UBSan，不触发无关的 Miri。
+    // 2. native C++/QML/FFI 触发条件 ASan+UBSan，不触发无关的 Miri。
     for path in [
         "native/adapters/icon_provider.cpp",
         "tests/cpp/i18n/qm_load_test.cpp",
@@ -1213,11 +1210,9 @@ fn conditional_miri_and_sanitize_asan_follow_affected_domains() -> Result<(), Bo
         assert!(!plan.miri, "{path}: 不应触发 Miri: {plan:?}");
     }
 
-    // 4. 不相关改动（caret-dslc CLI、workflow）两者均跳过。
-    for path in ["crates/caret-dslc/src/main.rs", ".github/workflows/ci.yml"] {
-        let plan = make_plan(&[path.into()], &root)?;
-        assert!(!plan.miri && !plan.sanitize_asan, "{path}: {plan:?}");
-    }
+    // 3. 不相关改动（workflow）两者均跳过。
+    let workflow = make_plan(&[".github/workflows/ci.yml".into()], &root)?;
+    assert!(!workflow.miri && !workflow.sanitize_asan, "{workflow:?}");
 
     // 5. main 全量 nextest 命令与单包分发保持排除 native 集成可执行目标。
     assert_eq!(

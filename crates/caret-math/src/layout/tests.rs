@@ -2247,7 +2247,7 @@ fn host_row_grid_applies_body_fixed_advance_to_each_align_row() {
             ascent: 8.0,
             descent: 2.0,
             leading: 2.0,
-            spacing: caret_grid_layout::RowSpacing::Exactly { height: 12.0 },
+            spacing: vibestem_grid_layout::RowSpacing::Exactly { height: 12.0 },
         },
     )
     .unwrap_or_else(|error| panic!("host-grid Align should lay out: {error}"));

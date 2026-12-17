@@ -184,5 +184,6 @@
 | 150 | 质量清理 | [复查并处理开放 Issue #220–#234](task/150-open-issues-followup.md) | P1 | 131–149 | L | in-progress |
 | 151 | 质量清理 | [修复夜间检查与文档布局的开放问题](task/151-open-issues-nightly-and-layout.md) | P1 | 136、141、145、149、150 | L | implemented |
 | 152 | 工程规范 | [统一委派职责与独立评审条件](task/152-review-routing.md) | P2 | 无 | S | done |
+| 153 | 架构 | [接入独立 vibestem-kit 并迁移平台、网格与 DSL crate](task/153-vibestem-kit-migration.md) | P1 | — | M | done |
 
 分类描述任务主题；里程碑和实施边界写在对应任务中。任务拆分、状态变更及执行记录以各任务文档为准。

@@ -6,7 +6,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // 署名：Yuki Lu
 
-use caret_grid_layout::{
+use vibestem_grid_layout::{
     CellMetrics, GridRow, GridSpec, HorizontalAlignment, RowSpacing, layout_grid,
 };
 
@@ -250,8 +250,8 @@ impl std::fmt::Display for TableLayoutError {
 
 impl std::error::Error for TableLayoutError {}
 
-impl From<caret_grid_layout::GridLayoutError> for TableLayoutError {
-    fn from(_: caret_grid_layout::GridLayoutError) -> Self {
+impl From<vibestem_grid_layout::GridLayoutError> for TableLayoutError {
+    fn from(_: vibestem_grid_layout::GridLayoutError) -> Self {
         Self::InvalidMeasurement
     }
 }
