@@ -7,7 +7,7 @@
 # - lint：Ubuntu 合并 native/QML/layering 检查进 lint-native（共享单次构建且独立报错），另含 lint-machete；
 # - 代码变更触发 Windows 桌面链接检查。跨平台完整测试与 Objective-C++ 检查由 Nightly 执行。
 # - math-backend：Rust 变更时单独运行公式后端测试（cargo math-backend，不构建原生端）；
-# - format：Ubuntu 上通过 cargo format --check 检查 Rust、C++/CXX、CMake、QML 和 `.pa`；
+# - format：Ubuntu 上通过 cargo format --check 检查 Rust、C++/CXX、CMake、QML 和 `.vs`；
 # - dependency-audit：仅在依赖清单/审计配置变更时运行；
 # - 条件 Miri（caret-app 变更）与条件 Linux ASan+UBSan（native/cpp/native_labels 变更）随 PR 运行；
 #   main push 额外运行一次全量 workspace nextest；nightly 独占全平台完整矩阵、TSan、coverage 与性能基准。
@@ -340,9 +340,9 @@ jobs:
         run: cargo format --changed --check
 
   runner-tests:
-    name: caret-tests selector self-test (ubuntu)
+    name: caret-xtask selector self-test (ubuntu)
     needs: [changes]
-    if: needs.changes.outputs.runner_tests == 'true' && !contains(fromJSON(needs.changes.outputs.test_packages), 'caret-tests')
+    if: needs.changes.outputs.runner_tests == 'true' && !contains(fromJSON(needs.changes.outputs.test_packages), 'caret-xtask')
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
@@ -365,7 +365,7 @@ jobs:
 
       - name: Test CI path selector
         shell: bash
-        run: cargo test --locked --package caret-tests --bin caret-tests
+        run: cargo test --locked --package caret-xtask --bin caret-xtask
 
   math-backend:
     name: cargo math-backend (ubuntu)
@@ -453,7 +453,7 @@ jobs:
         env:
           TEST_PACKAGES: ${{ needs.changes.outputs.test_packages }}
         run: |
-          cargo run --locked --package caret-tests -- test-rust "$TEST_PACKAGES"
+          cargo run --locked --package caret-xtask -- test-rust "$TEST_PACKAGES"
 
       - name: Build affected Rust binary targets
         if: needs.changes.outputs.rust == 'true'
@@ -505,7 +505,7 @@ jobs:
       - name: Verify Cargo-provisioned toolchain
         if: needs.changes.outputs.native_labels != '[]'
         shell: bash
-        run: cargo run --locked --package caret-tests -- toolchain
+        run: cargo run --locked --package caret-xtask -- toolchain
 
       - uses: ./.github/actions/caret-cache-save
         with:
@@ -645,7 +645,7 @@ jobs:
 
       - name: Run full workspace Rust nextest suite on main push
         shell: bash
-        run: cargo run --locked --package caret-tests -- test-rust --workspace
+        run: cargo run --locked --package caret-xtask -- test-rust --workspace
 
       - uses: ./.github/actions/caret-cargo-tool-cache
         if: always()

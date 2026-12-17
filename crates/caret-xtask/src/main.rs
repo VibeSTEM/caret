@@ -69,7 +69,7 @@ fn main() -> ExitCode {
     match result {
         Ok(()) => ExitCode::SUCCESS,
         Err(error) => {
-            eprintln!("caret-tests: {error}");
+            eprintln!("caret-xtask: {error}");
             ExitCode::FAILURE
         }
     }

@@ -326,7 +326,7 @@ jobs:
     env:
       CMAKE_GENERATOR: Ninja
       # 报告目录必须放在 target 之外：Cargo 只在自己创建 target 根时写入
-      # CACHEDIR.TAG，预创建 target 会让 caret-tests 构建脚本找不到它。
+      # CACHEDIR.TAG，预创建 target 会让 caret-xtask 构建脚本找不到它。
       CARET_PERF_REPORT_DIR: ${{ github.workspace }}/performance-ci
     steps:
       - uses: actions/checkout@v7

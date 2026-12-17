@@ -50,7 +50,7 @@ jobs:
           persist-credentials: false
       - name: Build, selfcheck and archive static SDK with managed LLVM
         shell: bash
-        run: cargo run --locked --package caret-tests -- sdk-googletest target/sdk-production/googletest target/sdk-production/work '${{ matrix.sdk_triple }}'
+        run: cargo run --locked --package caret-xtask -- sdk-googletest target/sdk-production/googletest target/sdk-production/work '${{ matrix.sdk_triple }}'
       - name: Upload SDK archives and checksums
         uses: actions/upload-artifact@v7
         with:

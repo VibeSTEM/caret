@@ -1,4 +1,4 @@
-//! 构建时解析内置主题 .pa 资源并生成运行时主题目录。
+//! 构建时解析内置主题 .vs 资源并生成运行时主题目录。
 //
 // SPDX-License-Identifier: Apache-2.0
 // 署名：Yuki Lu
@@ -58,9 +58,9 @@ fn main() -> Result<(), Box<dyn Error>> {
         .join("qml")
         .join("Themes");
 
-    let gui_source = read_theme(&themes_dir, "gui-default.pa")?;
-    let light_source = read_theme(&themes_dir, "light.pa")?;
-    let dark_source = read_theme(&themes_dir, "dark.pa")?;
+    let gui_source = read_theme(&themes_dir, "gui-default.vs")?;
+    let light_source = read_theme(&themes_dir, "light.vs")?;
+    let dark_source = read_theme(&themes_dir, "dark.vs")?;
 
     let gui = evaluate_variables(&gui_source).map_err(|diag| diag.to_string())?;
     let light = evaluate_theme(&light_source).map_err(|diag| diag.to_string())?;

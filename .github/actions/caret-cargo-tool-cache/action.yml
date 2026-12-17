@@ -21,10 +21,10 @@ runs:
       run: |
         set -euo pipefail
         case "$TOOL" in
-          cargo-deny) source=tests/src/command.rs; constant=CARGO_DENY_VERSION ;;
-          cargo-machete) source=tests/src/command.rs; constant=CARGO_MACHETE_VERSION ;;
-          cargo-llvm-cov) source=tests/src/coverage.rs; constant=CARGO_LLVM_COV_VERSION ;;
-          cargo-nextest) source=tests/src/command.rs; constant=CARGO_NEXTEST_VERSION ;;
+          cargo-deny) source=crates/caret-xtask/src/command.rs; constant=CARGO_DENY_VERSION ;;
+          cargo-machete) source=crates/caret-xtask/src/command.rs; constant=CARGO_MACHETE_VERSION ;;
+          cargo-llvm-cov) source=crates/caret-xtask/src/coverage.rs; constant=CARGO_LLVM_COV_VERSION ;;
+          cargo-nextest) source=crates/caret-xtask/src/command.rs; constant=CARGO_NEXTEST_VERSION ;;
           *) printf 'Unsupported Cargo tool: %s\n' "$TOOL" >&2; exit 1 ;;
         esac
         case "$MODE" in

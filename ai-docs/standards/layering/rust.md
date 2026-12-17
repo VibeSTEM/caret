@@ -24,7 +24,8 @@
 上游 VibeSTEM Kit（固定 Git rev，不得依赖 caret-*）
 ├── vibestem-platform: {}
 ├── vibestem-grid-layout: {}
-└── vibestem-dsl-core: {}
+├── vibestem-dsl-core: {}
+└── vibestem-xtask: {vibestem-platform}
 
 L1 基础
 ├── caret-build: {vibestem-platform}

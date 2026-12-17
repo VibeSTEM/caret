@@ -13,7 +13,7 @@ use crate::paths::{native_build_dir, repository_root, target_root};
 pub(super) fn desktop(arguments: Vec<String>) -> Result<(), Box<dyn Error>> {
     if arguments.len() > 1 || arguments.first().is_some_and(|arg| arg.starts_with('-')) {
         return Err(
-            "用法：cargo caret-package [输出目录]；Release 用 cargo run --locked --release -p caret-tests -- package [输出目录]".into(),
+            "用法：cargo caret-package [输出目录]；Release 用 cargo run --locked --release -p caret-xtask -- package [输出目录]".into(),
         );
     }
     crate::build::build_launcher()?;

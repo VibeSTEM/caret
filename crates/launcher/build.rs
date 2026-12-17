@@ -362,10 +362,10 @@ fn emit_translation_sources(i18n_dir: &Path, ts_dir: &Path) -> Result<(), String
         let path = entry
             .map_err(|error| format!("读取 i18n 目录项失败：{error}"))?
             .path();
-        if path.is_file() && path.extension().is_some_and(|extension| extension == "pa") {
+        if path.is_file() && path.extension().is_some_and(|extension| extension == "vs") {
             if paths.len() == MAX_ARTIFACT_SOURCES {
                 return Err(format!(
-                    "{} 下的 .pa 文件超过来源上限 {MAX_ARTIFACT_SOURCES}",
+                    "{} 下的 .vs 文件超过来源上限 {MAX_ARTIFACT_SOURCES}",
                     i18n_dir.display()
                 ));
             }
@@ -375,7 +375,7 @@ fn emit_translation_sources(i18n_dir: &Path, ts_dir: &Path) -> Result<(), String
     paths.sort();
     if paths.is_empty() {
         return Err(format!(
-            "{} 下没有 .pa 字典；语言字典缺失时构建不支持继续",
+            "{} 下没有 .vs 字典；语言字典缺失时构建不支持继续",
             i18n_dir.display()
         ));
     }

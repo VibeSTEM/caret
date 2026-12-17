@@ -8,7 +8,7 @@ use serde_json::Value;
 
 use crate::build::build_launcher;
 use crate::command::run;
-use crate::paths::{repository_root, target_root};
+use crate::paths::{project, repository_root, target_root};
 
 const KIT_GIT_SOURCE_PREFIX: &str = "git+https://github.com/VibeSTEM/vibestem-kit";
 
@@ -45,9 +45,10 @@ const ALLOWED_RUST_EDGES: &[(&str, &[&str])] = &[
             "vibestem-dsl-core",
         ],
     ),
+    ("caret-tests", &["caret-app", "caret-build", "caret-doc"]),
     (
-        "caret-tests",
-        &["caret-app", "caret-build", "caret-doc", "vibestem-dsl-core"],
+        "caret-xtask",
+        &["caret-build", "vibestem-dsl-core", "vibestem-xtask"],
     ),
     // 运行时依赖 vibestem-platform 安装进程崩溃处理器；build script 使用 caret-build 定位托管 Clang。
     (
@@ -78,20 +79,8 @@ pub(super) fn check() -> Result<(), Box<dyn Error>> {
 }
 
 pub(super) fn check_cargo_graph() -> Result<(), Box<dyn Error>> {
-    let root = repository_root()?;
-    let output = Command::new("cargo")
-        .args(["metadata", "--locked", "--format-version", "1"])
-        .current_dir(root)
-        .output()?;
-    if !output.status.success() {
-        return Err(format!(
-            "cargo metadata 失败（{}）：{}",
-            output.status,
-            String::from_utf8_lossy(&output.stderr).trim()
-        )
-        .into());
-    }
-    let metadata: Value = serde_json::from_slice(&output.stdout)?;
+    let project = project()?;
+    let metadata = vibestem_xtask::metadata::load_resolved_locked(&project)?;
     let edges = validate_cargo_metadata(&metadata)
         .map_err(|error| format!("Cargo 分层检查失败：{error}"))?;
     for (source, dependency) in edges {

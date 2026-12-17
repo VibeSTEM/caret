@@ -1,4 +1,4 @@
-/// 验证语言 .pa 生成的 QM 能从构建树资源加载。
+/// 验证语言 .vs 生成的 QM 能从构建树资源加载。
 #include <QFile>
 #include <QObject>
 #include <QString>

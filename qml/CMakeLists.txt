@@ -81,9 +81,9 @@ qt_add_resources(
   PREFIX
   "/qt/qml/Caret/Shell"
   FILES
-  Themes/gui-default.pa
-  Themes/light.pa
-  Themes/dark.pa)
+  Themes/gui-default.vs
+  Themes/light.vs
+  Themes/dark.vs)
 
 set(CARET_SHELL_ICON_FILES
     icons/caret.svg

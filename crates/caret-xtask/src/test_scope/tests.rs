@@ -258,12 +258,12 @@ fn native_test_source_skips_rust_lint_and_qml_lint() -> Result<(), Box<dyn Error
 #[test]
 fn lint_runner_changes_stay_scoped_to_runner_tests() -> Result<(), Box<dyn Error>> {
     let root = repository_root()?;
-    let path = "tests/src/lint.rs";
+    let path = "crates/caret-xtask/src/lint.rs";
     let plan = make_plan(&[path.into()], &root)?;
     assert!(!plan.full, "{path}: {plan:?}");
     assert!(!plan.qml_lint, "{path}: {plan:?}");
     assert!(!plan.cpp_lint && !plan.cpp_lint_all, "{path}: {plan:?}");
-    assert!(plan.packages_l1.contains("caret-tests"), "{plan:?}");
+    assert!(plan.packages_l1.contains("caret-xtask"), "{plan:?}");
     assert!(!plan.native, "{path}: {plan:?}");
     Ok(())
 }
@@ -271,31 +271,35 @@ fn lint_runner_changes_stay_scoped_to_runner_tests() -> Result<(), Box<dyn Error
 #[test]
 fn rust_test_harness_sources_stay_scoped_to_the_runner() -> Result<(), Box<dyn Error>> {
     let root = repository_root()?;
-    for path in [
-        "tests/Cargo.toml",
-        "tests/src/coverage.rs",
-        "tests/src/layering.rs",
+    for (path, expected_pkg) in [
+        ("tests/Cargo.toml", "caret-tests"),
+        ("crates/caret-xtask/Cargo.toml", "caret-xtask"),
+        ("crates/caret-xtask/src/coverage.rs", "caret-xtask"),
+        ("crates/caret-xtask/src/layering.rs", "caret-xtask"),
     ] {
         let plan = make_plan(&[path.into()], &root)?;
         assert!(plan.rust, "{path}: {plan:?}");
-        assert!(plan.packages_l1.contains("caret-tests"), "{path}: {plan:?}");
+        assert!(plan.packages_l1.contains(expected_pkg), "{path}: {plan:?}");
         assert!(!plan.full, "{path}: {plan:?}");
         assert!(!plan.native, "{path}: {plan:?}");
         assert!(
-            plan.layering == (path == "tests/src/layering.rs" || path == "tests/Cargo.toml"),
+            plan.layering
+                == (path == "crates/caret-xtask/src/layering.rs"
+                    || path == "tests/Cargo.toml"
+                    || path == "crates/caret-xtask/Cargo.toml"),
             "{path}: {plan:?}"
         );
     }
-    let build = make_plan(&["tests/src/build.rs".into()], &root)?;
+    let build = make_plan(&["crates/caret-xtask/src/build.rs".into()], &root)?;
     assert!(build.native, "{build:?}");
     assert!(build.native_labels.contains("qml"), "{build:?}");
     assert!(!build.full, "{build:?}");
-    let selector = make_plan(&["tests/src/test_scope.rs".into()], &root)?;
+    let selector = make_plan(&["crates/caret-xtask/src/test_scope.rs".into()], &root)?;
     assert!(!selector.full && selector.rust, "{selector:?}");
-    assert!(selector.packages_l1.contains("caret-tests"), "{selector:?}");
+    assert!(selector.packages_l1.contains("caret-xtask"), "{selector:?}");
     assert_eq!(
         selector.rust_lint_packages,
-        BTreeSet::from(["caret-tests".into()]),
+        BTreeSet::from(["caret-xtask".into()]),
         "{selector:?}"
     );
     assert!(selector.native_labels.is_empty(), "{selector:?}");
@@ -471,9 +475,9 @@ fn qt_benchmark_format_signal_reaches_the_ci_format_job() -> Result<(), Box<dyn 
     assert!(outputs.lines().any(|line| line == "code=false"));
 
     let action = parse_workflow_yaml(include_str!(
-        "../../../.github/actions/changed-paths/action.yml"
+        "../../../../.github/actions/changed-paths/action.yml"
     ))?;
-    let workflow = parse_workflow_yaml(include_str!("../../../.github/workflows/ci.yml"))?;
+    let workflow = parse_workflow_yaml(include_str!("../../../../.github/workflows/ci.yml"))?;
     let changes = &workflow["jobs"]["changes"];
     let format_job = &workflow["jobs"]["format"];
     for output in [
@@ -542,9 +546,9 @@ fn qt_benchmark_format_signal_reaches_the_ci_format_job() -> Result<(), Box<dyn 
             "a recognized narrow path must keep its targeted format plan"
         );
         for broken_script in [
-            r#"echo 'cargo run --package caret-tests -- test-plan --ci >> $GITHUB_OUTPUT'"#,
-            r#"git diff | cargo run -p caret-tests -- test-plan --ci >/dev/null # >> "$GITHUB_OUTPUT""#,
-            r#"git diff | cargo run -p caret-tests -- test-plan --wrong >> "$GITHUB_OUTPUT""#,
+            r#"echo 'cargo run --package caret-xtask -- test-plan --ci >> $GITHUB_OUTPUT'"#,
+            r#"git diff | cargo run -p caret-xtask -- test-plan --ci >/dev/null # >> "$GITHUB_OUTPUT""#,
+            r#"git diff | cargo run -p caret-xtask -- test-plan --wrong >> "$GITHUB_OUTPUT""#,
         ] {
             assert!(
                 !matches!(published_format_outputs(broken_script, &outputs), Ok(published) if published == outputs),
@@ -559,9 +563,9 @@ fn qt_benchmark_format_signal_reaches_the_ci_format_job() -> Result<(), Box<dyn 
 fn empty_ci_baseline_keeps_empty_paths_and_enables_full_scope_format() -> Result<(), Box<dyn Error>>
 {
     let action = parse_workflow_yaml(include_str!(
-        "../../../.github/actions/changed-paths/action.yml"
+        "../../../../.github/actions/changed-paths/action.yml"
     ))?;
-    let workflow = parse_workflow_yaml(include_str!("../../../.github/workflows/ci.yml"))?;
+    let workflow = parse_workflow_yaml(include_str!("../../../../.github/workflows/ci.yml"))?;
     assert_eq!(
         action["outputs"]["full_scope"]["value"]
             .as_str()
@@ -627,7 +631,7 @@ fn empty_ci_baseline_keeps_empty_paths_and_enables_full_scope_format() -> Result
             );
         }
         let unguarded = r#"files=$(git diff --name-only)
-printf '%s\n' "$files" | cargo run --quiet --locked --package caret-tests -- test-plan --ci >> "$GITHUB_OUTPUT""#;
+printf '%s\n' "$files" | cargo run --quiet --locked --package caret-xtask -- test-plan --ci >> "$GITHUB_OUTPUT""#;
         assert!(
             published_empty_baseline_outputs(unguarded, "abc123", "empty").is_err(),
             "the old unguarded printf must not turn an empty diff into an empty path"
@@ -847,7 +851,7 @@ cargo() {
     esac
     shift
   done
-  [[ "$package" == caret-tests && $# == 2 && $1 == test-plan && $2 == --ci ]] || return 22
+  [[ "$package" == caret-xtask && $# == 2 && $1 == test-plan && $2 == --ci ]] || return 22
   local changed_path
   IFS= read -r changed_path
   [[ $changed_path == "$BENCHMARK" ]] || return 23
@@ -969,7 +973,7 @@ fn workspace_and_test_harness_changes_skip_qml_lint() -> Result<(), Box<dyn Erro
     let root = repository_root()?;
     for path in [
         "tests/Cargo.toml",
-        "tests/src/layering.rs",
+        "crates/caret-xtask/src/layering.rs",
         ".github/workflows/ci.yml",
         ".github/actions/changed-paths/action.yml",
     ] {
@@ -1021,9 +1025,9 @@ fn kit_pin_manifest_change_triggers_full_scope_and_native_translation_tests()
 fn theme_sources_select_the_app_package_and_qml_tests() -> Result<(), Box<dyn Error>> {
     let root = repository_root()?;
     for path in [
-        "qml/Themes/gui-default.pa",
-        "qml/Themes/dark.pa",
-        "qml/Themes/light.pa",
+        "qml/Themes/gui-default.vs",
+        "qml/Themes/dark.vs",
+        "qml/Themes/light.vs",
     ] {
         let plan = make_plan(&[path.into()], &root)?;
         assert!(plan.rust, "{plan:?}");
@@ -1167,7 +1171,7 @@ fn tool_configs_expand_only_their_own_lint_scope() -> Result<(), Box<dyn Error>>
     assert!(mixed.rust_lint_packages.contains("caret-doc"));
     assert!(!mixed.cpp_lint && !mixed.qml_lint, "{mixed:?}");
 
-    for path in ["resources/i18n/caret-en.pa", "qml/Themes/gui-default.pa"] {
+    for path in ["resources/i18n/caret-en.vs", "qml/Themes/gui-default.vs"] {
         let plan = make_plan(&[path.into()], &root)?;
         assert!(plan.rust, "{path}: {plan:?}");
         assert!(plan.rust_lint_packages.is_empty(), "{path}: {plan:?}");
@@ -1183,9 +1187,9 @@ fn conditional_miri_and_sanitize_asan_follow_affected_domains() -> Result<(), Bo
     for path in [
         "crates/caret-app/src/document_storage.rs",
         "crates/caret-doc/src/lib.rs",
-        "tests/src/miri.rs",
-        "tests/src/miri/report.rs",
-        "tests/src/miri_test_weights.tsv",
+        "crates/caret-xtask/src/miri.rs",
+        "crates/caret-xtask/src/miri/report.rs",
+        "crates/caret-xtask/src/miri_test_weights.tsv",
     ] {
         let plan = make_plan(&[path.into()], &root)?;
         assert!(plan.miri, "{path}: 应触发条件 Miri: {plan:?}");
