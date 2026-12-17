@@ -144,16 +144,5 @@ fn run_ctest(labels: Option<&str>) -> Result<(), Box<dyn Error>> {
 
 /// 受控 CTest 并行度：默认常规最多 4 并发、sanitizer/覆盖率最多 2 并发，支持 `CARET_CTEST_JOBS` 覆盖。
 fn ctest_parallel_jobs(conservative: bool) -> usize {
-    if let Some(explicit) = std::env::var("CARET_CTEST_JOBS")
-        .ok()
-        .and_then(|value| value.trim().parse::<usize>().ok())
-        .filter(|&jobs| jobs > 0)
-    {
-        return explicit;
-    }
-    let cap = if conservative { 2 } else { 4 };
-    std::thread::available_parallelism()
-        .map(|count| count.get().min(cap))
-        .unwrap_or(1)
-        .max(1)
+    vibestem_xtask::command::parallel_jobs("CARET_CTEST_JOBS", if conservative { 2 } else { 4 })
 }

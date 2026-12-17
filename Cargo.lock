@@ -1541,7 +1541,7 @@ checksum = "0b928f33d975fc6ad9f86c8f283853ad26bdd5b10b7f1542aa2fa15e2289105a"
 [[package]]
 name = "vibestem-dsl-core"
 version = "0.1.0"
-source = "git+https://github.com/VibeSTEM/vibestem-kit?rev=14902fcd34339e6a668d3120fc1d88f0d1087ef8#14902fcd34339e6a668d3120fc1d88f0d1087ef8"
+source = "git+https://github.com/VibeSTEM/vibestem-kit?rev=2714994ae3860997a53b6eae03571227acf53904#2714994ae3860997a53b6eae03571227acf53904"
 dependencies = [
  "pest",
  "pest_derive",
@@ -1553,12 +1553,12 @@ dependencies = [
 [[package]]
 name = "vibestem-grid-layout"
 version = "0.1.0"
-source = "git+https://github.com/VibeSTEM/vibestem-kit?rev=14902fcd34339e6a668d3120fc1d88f0d1087ef8#14902fcd34339e6a668d3120fc1d88f0d1087ef8"
+source = "git+https://github.com/VibeSTEM/vibestem-kit?rev=2714994ae3860997a53b6eae03571227acf53904#2714994ae3860997a53b6eae03571227acf53904"
 
 [[package]]
 name = "vibestem-platform"
 version = "0.1.0"
-source = "git+https://github.com/VibeSTEM/vibestem-kit?rev=14902fcd34339e6a668d3120fc1d88f0d1087ef8#14902fcd34339e6a668d3120fc1d88f0d1087ef8"
+source = "git+https://github.com/VibeSTEM/vibestem-kit?rev=2714994ae3860997a53b6eae03571227acf53904#2714994ae3860997a53b6eae03571227acf53904"
 dependencies = [
  "cc",
  "libc",
@@ -1567,7 +1567,7 @@ dependencies = [
 [[package]]
 name = "vibestem-xtask"
 version = "0.1.0"
-source = "git+https://github.com/VibeSTEM/vibestem-kit?rev=14902fcd34339e6a668d3120fc1d88f0d1087ef8#14902fcd34339e6a668d3120fc1d88f0d1087ef8"
+source = "git+https://github.com/VibeSTEM/vibestem-kit?rev=2714994ae3860997a53b6eae03571227acf53904#2714994ae3860997a53b6eae03571227acf53904"
 dependencies = [
  "serde",
  "serde_json",
