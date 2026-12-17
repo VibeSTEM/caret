@@ -8,7 +8,7 @@
 #   test_packages / native_labels —— PR 受影响测试选择；无法计算时回退全量
 #   changed_paths —— 统一的变更路径 JSON，供文件级格式与 lint 复用
 #   full_scope —— 无可用变更路径时，要求增量命令执行全量检查
-#   runner_tests —— 选择器/CI 路由自身变更时运行 caret-tests 自测
+#   runner_tests —— 选择器/CI 路由自身变更时运行 caret-xtask 自测
 # 保守默认：未识别路径一律视为代码触发全量检查；纯文档是唯一可整场跳过的类别。
 # .gitattributes 影响检出字节，保留在全量检查类别。
 # 基线：PR 对 base 分支取 merge-base diff，push 对 event.before 取累计 diff；
@@ -91,4 +91,4 @@ runs:
         # 选择器无法运行时让 CI 明确失败，不回退到第二套 shell 分类。
         if [ -n "$files" ]; then
           printf '%s\n' "$files"
-        fi | cargo run --quiet --locked --package caret-tests -- test-plan --ci >> "$GITHUB_OUTPUT"
+        fi | cargo run --quiet --locked --package caret-xtask -- test-plan --ci >> "$GITHUB_OUTPUT"

@@ -1,0 +1,24 @@
+[package]
+name = "caret-xtask"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish = false
+build = "build.rs"
+
+[build-dependencies]
+caret-build.workspace = true
+
+[dependencies]
+caret-build.workspace = true
+serde_json.workspace = true
+vibestem-dsl-core.workspace = true
+vibestem-xtask.workspace = true
+
+[dev-dependencies]
+yaml-rust2 = { version = "0.13", default-features = false }
+
+[lints]
+workspace = true

@@ -2,9 +2,9 @@
 
 use super::*;
 
-const GUI: &str = include_str!("../../../../../qml/Themes/gui-default.pa");
-const LIGHT: &str = include_str!("../../../../../qml/Themes/light.pa");
-const DARK: &str = include_str!("../../../../../qml/Themes/dark.pa");
+const GUI: &str = include_str!("../../../../../qml/Themes/gui-default.vs");
+const LIGHT: &str = include_str!("../../../../../qml/Themes/light.vs");
+const DARK: &str = include_str!("../../../../../qml/Themes/dark.vs");
 
 fn service() -> Result<ThemeService, ThemeError> {
     ThemeService::from_sources(

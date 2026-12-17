@@ -1,22 +1,23 @@
 [alias]
 # 桌面安装由 runner 调度 CMake Runtime component；cargo package 仍是标准 Rust 命令。
-caret-package = "run -q --locked --package caret-tests -- package"
-# 根目录跨语言质量入口；实现位于 tests/，避免 shell/Node 运行时分叉。
-performance = "run -q --locked --package caret-tests -- performance"
+caret-package = "run -q --locked --package caret-xtask -- package"
+# 根目录跨语言质量入口；实现位于 crates/caret-xtask，避免 shell/Node 运行时分叉。
+performance = "run -q --locked --package caret-xtask -- performance"
 # 命令级基准只在显式调用时下载并运行固定版本 hyperfine。
-hyperfine = "run -q --locked --package caret-tests -- toolchain hyperfine"
+hyperfine = "run -q --locked --package caret-xtask -- toolchain hyperfine"
 # 本地与 PR CI 共用 Rust 影响范围选择器；test-scope 和 verify-changed 从 origin/main 与工作树计算变更。
-test-plan = "run -q --locked --package caret-tests -- test-plan"
-test-scope = "run -q --locked --package caret-tests -- test-scope"
-quality = "run -q --locked --package caret-tests -- quality"
-verify-changed = "run -q --locked --package caret-tests -- verify-changed"
+test-plan = "run -q --locked --package caret-xtask -- test-plan"
+test-scope = "run -q --locked --package caret-xtask -- test-scope"
+test-rust = "run -q --locked --package caret-xtask -- test-rust"
+quality = "run -q --locked --package caret-xtask -- quality"
+verify-changed = "run -q --locked --package caret-xtask -- verify-changed"
 # 公式后端独立测试（#75）：解析、序列化往返、Typst 移植排版与段落内联盒，不依赖 Qt/原生构建。
 math-backend = "test --locked --package caret-math --package caret-layout --package caret-doc"
-lint = "run -q --locked --package caret-tests -- lint"
-format = "run -q --locked --package caret-tests -- format"
-audit = "run -q --locked --package caret-tests -- audit"
-coverage = "run -q --locked --package caret-tests -- coverage"
-sanitize = "run -q --locked --package caret-tests -- sanitize"
+lint = "run -q --locked --package caret-xtask -- lint"
+format = "run -q --locked --package caret-xtask -- format"
+audit = "run -q --locked --package caret-xtask -- audit"
+coverage = "run -q --locked --package caret-xtask -- coverage"
+sanitize = "run -q --locked --package caret-xtask -- sanitize"
 # 不叫 miri：别名会遮蔽真正的 cargo-miri 外部子命令（cargo #10049，
 # runner 内部 `cargo +nightly miri test` 需要解析到真身）。
-ub-check = "run -q --locked --package caret-tests -- ub-check"
+ub-check = "run -q --locked --package caret-xtask -- ub-check"

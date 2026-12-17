@@ -420,7 +420,6 @@ pub(super) fn changed_format_plan(
 fn is_rust_package_path(path: &str) -> bool {
     path.starts_with("crates/")
         || path.starts_with("tests/rust/")
-        || path.starts_with("tests/src/")
         || path.starts_with("tests/integration/")
         || (path.starts_with("tests/performance/rust/cpu/") && path.ends_with(".rs"))
         || matches!(
@@ -446,17 +445,17 @@ pub(super) fn run_scope(arguments: Vec<String>) -> Result<(), Box<dyn Error>> {
     let selected = selected_packages(&scope, &plan)?;
     run_rust_packages_set(&selected)?;
     // 全范围验证仍检查调度器自身，即使没有选中文档集成测试所在的包。
-    if scope == "all" && plan.rust && !selected.contains("caret-tests") {
+    if scope == "all" && plan.rust && !selected.contains("caret-xtask") {
         let mut command = cargo_nextest_command([
             "nextest".to_owned(),
             "run".to_owned(),
             "--locked".to_owned(),
             "--package".to_owned(),
-            "caret-tests".to_owned(),
+            "caret-xtask".to_owned(),
             "--bin".to_owned(),
-            "caret-tests".to_owned(),
+            "caret-xtask".to_owned(),
         ])?;
-        command.status_checked("caret-tests 自测")?;
+        command.status_checked("caret-xtask 自测")?;
     }
 
     let run_native = scope_runs_native(&scope, &plan);
@@ -482,7 +481,7 @@ pub(super) fn run_scope(arguments: Vec<String>) -> Result<(), Box<dyn Error>> {
 pub(super) fn run_rust_packages(arguments: Vec<String>) -> Result<(), Box<dyn Error>> {
     let argument = arguments
         .first()
-        .ok_or("用法：cargo run -p caret-tests -- test-rust '<JSON package list>|--workspace'")?;
+        .ok_or("用法：cargo run -p caret-xtask -- test-rust '<JSON package list>|--workspace'")?;
     if arguments.len() != 1 {
         return Err("test-rust 只接受一个 JSON package 列表或 --workspace".into());
     }
@@ -745,6 +744,20 @@ fn make_plan(paths: &[String], root: &Path) -> Result<Plan, Box<dyn Error>> {
             }
             continue;
         }
+        if path.starts_with("crates/caret-xtask/src/") {
+            plan.rust = true;
+            plan.runner_tests = true;
+            changed_packages.insert("caret-xtask".into());
+            rust_source_packages.insert("caret-xtask".into());
+            if path == "crates/caret-xtask/src/layering.rs" {
+                plan.layering = true;
+            }
+            if path == "crates/caret-xtask/src/build.rs" {
+                plan.native = true;
+                plan.native_labels.extend(all_native_labels.iter().cloned());
+            }
+            continue;
+        }
         if path.starts_with("crates/") || path.starts_with("tests/rust/") {
             plan.rust = true;
             if let Some(package) = package_for_path(path, &packages, root) {
@@ -799,20 +812,6 @@ fn make_plan(paths: &[String], root: &Path) -> Result<Plan, Box<dyn Error>> {
             let source = Path::new(path);
             plan.format |= caret_build::database::is_source(source)
                 || caret_build::database::is_header(source);
-            continue;
-        }
-        if path.starts_with("tests/src/") {
-            plan.rust = true;
-            plan.runner_tests = true;
-            changed_packages.insert("caret-tests".into());
-            rust_source_packages.insert("caret-tests".into());
-            if path == "tests/src/layering.rs" {
-                plan.layering = true;
-            }
-            if path == "tests/src/build.rs" {
-                plan.native = true;
-                plan.native_labels.extend(all_native_labels.iter().cloned());
-            }
             continue;
         }
         if path.starts_with("tests/integration/") {
@@ -886,7 +885,7 @@ fn make_plan(paths: &[String], root: &Path) -> Result<Plan, Box<dyn Error>> {
             plan.native_labels.extend(all_native_labels.iter().cloned());
             continue;
         }
-        if path.starts_with("qml/Themes/") && path.ends_with(".pa") {
+        if path.starts_with("qml/Themes/") && path.ends_with(".vs") {
             plan.rust = true;
             changed_packages.insert("caret-app".into());
             plan.qml = true;
@@ -1028,17 +1027,20 @@ fn derive_ci_flags(
     plan.miri = plan.full
         || packages_union.contains("caret-app")
         || paths.iter().any(|path| {
-            path.starts_with("tests/src/miri/")
+            path.starts_with("crates/caret-xtask/src/miri/")
                 || matches!(
                     path.as_str(),
-                    "tests/src/miri.rs" | "tests/src/miri_test_weights.tsv"
+                    "crates/caret-xtask/src/miri.rs"
+                        | "crates/caret-xtask/src/miri_test_weights.tsv"
                 )
         });
     plan.sanitize_asan = plan.full
         || plan.native
         || plan.cpp
         || !plan.native_labels.is_empty()
-        || paths.iter().any(|path| path == "tests/src/sanitize.rs");
+        || paths
+            .iter()
+            .any(|path| path == "crates/caret-xtask/src/sanitize.rs");
     plan.code = plan.rust || plan.cpp || plan.cmake || plan.native || plan.qml;
     plan.format |= plan.code;
 }
@@ -1244,10 +1246,7 @@ fn all_native_labels() -> BTreeSet<String> {
 }
 
 fn repository_root() -> Result<PathBuf, Box<dyn Error>> {
-    PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-        .parent()
-        .map(Path::to_path_buf)
-        .ok_or_else(|| "tests package 必须位于仓库根目录".into())
+    crate::paths::repository_root().map(Path::to_path_buf)
 }
 
 fn git_output<const N: usize>(root: &Path, arguments: [&str; N]) -> Result<String, Box<dyn Error>> {

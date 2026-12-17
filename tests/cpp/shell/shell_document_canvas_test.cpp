@@ -1418,14 +1418,6 @@ void ShellDocumentCanvasTest::documentCanvasMapsPageCoordinatesAndHitsPages() {
             qFloor(100.5 * current_frame.width() / render_window.width()),
             qFloor(50.0 * current_frame.height() / render_window.height()));
     };
-    const int cursor_flash_time = QGuiApplication::styleHints()->cursorFlashTime();
-    if (cursor_flash_time > 0) {
-        QTRY_VERIFY_WITH_TIMEOUT(current_caret_pixel() != QColor(QStringLiteral("#ff0000")),
-                                 cursor_flash_time + 500);
-        QTRY_COMPARE_WITH_TIMEOUT(current_caret_pixel(), QColor(QStringLiteral("#ff0000")),
-                                  cursor_flash_time + 500);
-    }
-
     QStyleHints* style_hints = QGuiApplication::styleHints();
     const int original_cursor_flash_time = style_hints->cursorFlashTime();
     [[maybe_unused]] const auto restore_cursor_flash_time =

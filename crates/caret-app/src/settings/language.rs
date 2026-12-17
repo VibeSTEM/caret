@@ -189,10 +189,10 @@ mod tests {
         }
 
         let source = [
-            include_str!("../../../../resources/i18n/caret-en.pa"),
-            include_str!("../../../../resources/i18n/caret-zh-Hans.pa"),
-            include_str!("../../../../resources/i18n/caret-zh-Hant.pa"),
-            include_str!("../../../../resources/i18n/caret-ja.pa"),
+            include_str!("../../../../resources/i18n/caret-en.vs"),
+            include_str!("../../../../resources/i18n/caret-zh-Hans.vs"),
+            include_str!("../../../../resources/i18n/caret-zh-Hant.vs"),
+            include_str!("../../../../resources/i18n/caret-ja.vs"),
         ];
         let locales = LanguageService::supported_locales();
 

@@ -87,11 +87,11 @@ fn check_registered_packages(packages: &[String]) -> Result<(), Box<dyn Error>> 
     Ok(())
 }
 
-const IGNORED_SOURCE_REGEX: &str = r"[/\\](launcher|caret-launcher|caret-tests)[/\\]";
+const IGNORED_SOURCE_REGEX: &str = r"[/\\](launcher|caret-launcher|caret-tests|caret-xtask)[/\\]";
 const NATIVE_PRODUCT_IGNORED_SOURCE_REGEX: &str = r"(/target/|googletest|/usr/|/tests/)";
-// 测试调度（caret-tests）与桌面壳入口不计入领域覆盖率；caret-build 与 Workspace 各成员库均纳入统计。
+// 测试调度（caret-xtask）、集成测试（caret-tests）与桌面壳入口不计入领域覆盖率；caret-build 与 Workspace 各成员库均纳入统计。
 // caret-tests::document 作为额外测试目标单独参与采集，避免执行会重新构建并启动 CTest 的 native 聚合入口。
-const WORKSPACE_TEST_EXCLUSIONS: &[&str] = &["caret-tests", "caret-launcher"];
+const WORKSPACE_TEST_EXCLUSIONS: &[&str] = &["caret-tests", "caret-xtask", "caret-launcher"];
 
 pub(super) fn run() -> Result<(), Box<dyn Error>> {
     let tool = ensure_cargo_tool("cargo-llvm-cov", CARGO_LLVM_COV_VERSION)?;

@@ -28,7 +28,7 @@ pub(super) fn format_all(
     } else {
         cargo("fmt", ["--all"])?;
     }
-    run_pa_format(check)?;
+    run_vs_format(check)?;
     check_cpp_format(check)?;
     run_cmake_format(check)?;
     run_qml_format(check)?;
@@ -74,12 +74,12 @@ fn format_changed(check: bool) -> Result<(), Box<dyn Error>> {
         .map(|path| root.join(path))
         .filter(|path| path.is_file())
         .collect::<Vec<_>>();
-    let pa_files = files_with_extensions(&changed_files, &["pa"])
+    let vs_files = files_with_extensions(&changed_files, &["vs"])
         .into_iter()
-        .filter(|path| is_pa_source_path(root, path))
+        .filter(|path| is_vs_source_path(root, path))
         .collect::<Vec<_>>();
-    if !pa_files.is_empty() {
-        run_pa_formatter(check, &pa_files)?;
+    if !vs_files.is_empty() {
+        run_vs_formatter(check, &vs_files)?;
     }
     let cpp_files = changed_files
         .iter()
@@ -160,7 +160,7 @@ fn files_with_extensions(files: &[PathBuf], extensions: &[&str]) -> Vec<PathBuf>
         .collect()
 }
 
-fn run_pa_formatter(check: bool, files: &[PathBuf]) -> Result<(), Box<dyn Error>> {
+fn run_vs_formatter(check: bool, files: &[PathBuf]) -> Result<(), Box<dyn Error>> {
     for file in files {
         let source = fs::read_to_string(file)
             .map_err(|error| format!("读取 {} 失败：{error}", file.display()))?;
@@ -236,43 +236,43 @@ fn format_qml_files(check: bool, files: &[PathBuf]) -> Result<(), Box<dyn Error>
     Ok(())
 }
 
-/// 所有仓库 `.pa` 源文件共享同一个 parser 和 formatter 规范。
-fn run_pa_format(check: bool) -> Result<(), Box<dyn Error>> {
+/// 所有仓库 `.vs` 源文件共享同一个 parser 和 formatter 规范。
+fn run_vs_format(check: bool) -> Result<(), Box<dyn Error>> {
     let root = repository_root()?;
     let mut files = Vec::new();
-    for directory in PA_SOURCE_ROOTS {
-        files.extend(pa_sources(root, &root.join(directory))?);
+    for directory in VS_SOURCE_ROOTS {
+        files.extend(vs_sources(root, &root.join(directory))?);
     }
     if files.is_empty() {
-        return Err(".pa 源文件清单为空".into());
+        return Err(".vs 源文件清单为空".into());
     }
     files.sort();
 
-    run_pa_formatter(check, &files)
+    run_vs_formatter(check, &files)
 }
 
-const PA_SOURCE_ROOTS: [&str; 3] = ["crates", "resources", "qml/Themes"];
+const VS_SOURCE_ROOTS: [&str; 3] = ["crates", "resources", "qml/Themes"];
 
-fn is_pa_source_path(root: &Path, path: &Path) -> bool {
+fn is_vs_source_path(root: &Path, path: &Path) -> bool {
     path.strip_prefix(root).is_ok_and(|relative| {
-        PA_SOURCE_ROOTS.iter().any(|dir| relative.starts_with(dir))
+        VS_SOURCE_ROOTS.iter().any(|dir| relative.starts_with(dir))
             && relative
                 .components()
                 .all(|part| part.as_os_str() != "fixtures")
     })
 }
 
-fn pa_sources(root: &Path, directory: &Path) -> std::io::Result<Vec<PathBuf>> {
+fn vs_sources(root: &Path, directory: &Path) -> std::io::Result<Vec<PathBuf>> {
     let mut files = Vec::new();
     for entry in fs::read_dir(directory)? {
         let entry = entry?;
         let path = entry.path();
-        if !is_pa_source_path(root, &path) {
+        if !is_vs_source_path(root, &path) {
             continue;
         }
         if entry.file_type()?.is_dir() {
-            files.extend(pa_sources(root, &path)?);
-        } else if path.extension().is_some_and(|extension| extension == "pa") {
+            files.extend(vs_sources(root, &path)?);
+        } else if path.extension().is_some_and(|extension| extension == "vs") {
             files.push(path);
         }
     }
@@ -441,16 +441,16 @@ mod tests {
     use super::*;
 
     #[test]
-    fn changed_and_full_pa_format_scopes_exclude_fixtures_and_include_production()
+    fn changed_and_full_vs_format_scopes_exclude_fixtures_and_include_production()
     -> Result<(), Box<dyn Error>> {
         let root = repository_root()?;
-        let theme_file = root.join("qml/Themes/gui-default.pa");
-        let fixture = root.join("tests/fixtures/dsl/artifacts.pa");
-        assert!(is_pa_source_path(root, &theme_file));
-        assert!(pa_sources(root, &root.join("qml/Themes"))?.contains(&theme_file));
-        assert!(!is_pa_source_path(root, &fixture));
-        assert!(!pa_sources(root, &root.join("tests/fixtures/dsl"))?.contains(&fixture));
-        assert!(!is_pa_source_path(root, &root.join("qml/Other.qml")));
+        let theme_file = root.join("qml/Themes/gui-default.vs");
+        let fixture = root.join("tests/fixtures/dsl/artifacts.vs");
+        assert!(is_vs_source_path(root, &theme_file));
+        assert!(vs_sources(root, &root.join("qml/Themes"))?.contains(&theme_file));
+        assert!(!is_vs_source_path(root, &fixture));
+        assert!(!vs_sources(root, &root.join("tests/fixtures/dsl"))?.contains(&fixture));
+        assert!(!is_vs_source_path(root, &root.join("qml/Other.qml")));
         Ok(())
     }
 }

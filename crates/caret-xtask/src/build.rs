@@ -48,10 +48,15 @@ pub(super) fn run_ctest_in(
     if !ctest.is_file() {
         return Err(format!("ctest 不存在：{}", ctest.display()).into());
     }
+    let jobs = ctest_parallel_jobs(true).to_string();
     let mut test = Command::new(ctest);
     test.envs(envs);
-    test.current_dir(native_dir)
-        .args(["--output-on-failure", "--no-tests=error"]);
+    test.current_dir(native_dir).args([
+        "--output-on-failure",
+        "--no-tests=error",
+        "--parallel",
+        &jobs,
+    ]);
     if let Some(exclude) = exclude {
         if let Some(names) = exclude.names {
             test.args(["-E", names]);
@@ -118,6 +123,7 @@ fn run_ctest(labels: Option<&str>) -> Result<(), Box<dyn Error>> {
     if !ctest.is_file() {
         return Err(format!("ctest 不存在：{}", ctest.display()).into());
     }
+    let jobs = ctest_parallel_jobs(false).to_string();
     let mut command = Command::new(ctest);
     command
         .envs(caret_build::native_test_env(env!("CARET_TEST_HOST"))?)
@@ -125,6 +131,8 @@ fn run_ctest(labels: Option<&str>) -> Result<(), Box<dyn Error>> {
         .args([
             "--output-on-failure",
             "--no-tests=error",
+            "--parallel",
+            &jobs,
             "-C",
             env!("CARET_TEST_BUILD_TYPE"),
         ]);
@@ -132,4 +140,9 @@ fn run_ctest(labels: Option<&str>) -> Result<(), Box<dyn Error>> {
         command.args(["-L", labels]);
     }
     run("ctest", command)
+}
+
+/// 受控 CTest 并行度：默认常规最多 4 并发、sanitizer/覆盖率最多 2 并发，支持 `CARET_CTEST_JOBS` 覆盖。
+fn ctest_parallel_jobs(conservative: bool) -> usize {
+    vibestem_xtask::command::parallel_jobs("CARET_CTEST_JOBS", if conservative { 2 } else { 4 })
 }

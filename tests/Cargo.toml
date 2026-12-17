@@ -20,14 +20,11 @@ path = "rust/document.rs"
 caret-build.workspace = true
 
 [dependencies]
-caret-build.workspace = true
 caret-doc.workspace = true
-serde_json.workspace = true
-vibestem-dsl-core.workspace = true
 
 [dev-dependencies]
 caret-app.workspace = true
-yaml-rust2 = { version = "0.13", default-features = false }
+serde_json.workspace = true
 
 [lints]
 workspace = true

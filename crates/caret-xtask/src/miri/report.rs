@@ -97,7 +97,7 @@ pub(super) fn update_weights(report_directory: &str) -> Result<(), Box<dyn Error
     for (test, seconds) in rows {
         output.push_str(&format!("{seconds}\t{test}\n"));
     }
-    let destination = root.join("tests/src/miri_test_weights.tsv");
+    let destination = root.join("crates/caret-xtask/src/miri_test_weights.tsv");
     write_atomically(&destination, output.as_bytes())
 }
 

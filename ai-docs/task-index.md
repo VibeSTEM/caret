@@ -185,5 +185,6 @@
 | 151 | 质量清理 | [修复夜间检查与文档布局的开放问题](task/151-open-issues-nightly-and-layout.md) | P1 | 136、141、145、149、150 | L | implemented |
 | 152 | 工程规范 | [统一委派职责与独立评审条件](task/152-review-routing.md) | P2 | 无 | S | done |
 | 153 | 架构 | [接入独立 vibestem-kit 并迁移平台、网格与 DSL crate](task/153-vibestem-kit-migration.md) | P1 | — | M | done |
+| 154 | 架构 | [Caret 拆分 `caret-xtask`、接入 `vibestem-xtask` 并将 DSL 切换为 `.vs`](task/154-xtask-reuse-and-vs-dsl.md) | P1 | 153 | M | done |
 
 分类描述任务主题；里程碑和实施边界写在对应任务中。任务拆分、状态变更及执行记录以各任务文档为准。

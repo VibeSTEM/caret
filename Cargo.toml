@@ -10,6 +10,7 @@ members = [
     "crates/caret-layout",
     "crates/caret-math",
     "crates/caret-structure",
+    "crates/caret-xtask",
     "crates/launcher",
     "tests",
 ]
@@ -37,9 +38,10 @@ caret-math = { path = "crates/caret-math", version = "0.1.0" }
 caret-structure = { path = "crates/caret-structure", version = "0.1.0" }
 caret-ffi = { path = "crates/caret-ffi", version = "0.1.0" }
 caret-font-roles = { path = "crates/caret-font-roles", version = "0.1.0" }
-vibestem-platform = { git = "https://github.com/VibeSTEM/vibestem-kit", rev = "44c27f632176793c2b5cffcfc76bce7160d6c962" }
-vibestem-grid-layout = { git = "https://github.com/VibeSTEM/vibestem-kit", rev = "44c27f632176793c2b5cffcfc76bce7160d6c962" }
-vibestem-dsl-core = { git = "https://github.com/VibeSTEM/vibestem-kit", rev = "44c27f632176793c2b5cffcfc76bce7160d6c962" }
+vibestem-platform = { version = "0.1.0", git = "https://github.com/VibeSTEM/vibestem-kit", rev = "2714994ae3860997a53b6eae03571227acf53904" }
+vibestem-grid-layout = { version = "0.1.0", git = "https://github.com/VibeSTEM/vibestem-kit", rev = "2714994ae3860997a53b6eae03571227acf53904" }
+vibestem-dsl-core = { version = "0.1.0", git = "https://github.com/VibeSTEM/vibestem-kit", rev = "2714994ae3860997a53b6eae03571227acf53904" }
+vibestem-xtask = { version = "0.1.0", git = "https://github.com/VibeSTEM/vibestem-kit", rev = "2714994ae3860997a53b6eae03571227acf53904" }
 cxx = "=1.0.202"
 cxx-build = "=1.0.202"
 serde_json = "1.0"

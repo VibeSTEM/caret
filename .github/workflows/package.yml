@@ -55,7 +55,7 @@ jobs:
         run: echo "MACOSX_DEPLOYMENT_TARGET=14.4" >> "$GITHUB_ENV"
       - name: Build and install release application
         shell: bash
-        run: cargo run --locked --release --package caret-tests -- package "$PACKAGE_DIR"
+        run: cargo run --locked --release --package caret-xtask -- package "$PACKAGE_DIR"
       - name: Verify Windows manifest embedding setup
         if: runner.os == 'Windows'
         shell: pwsh

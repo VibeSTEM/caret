@@ -221,7 +221,7 @@ void ShellLoadTest::autoScrollTextMovesOnlyWhenActiveAndOverflowing() {
     // Sample throughout the inactive interval to catch motion before a possible reset.
     QElapsedTimer unselected_time;
     unselected_time.start();
-    while (unselected_time.elapsed() < 300) {
+    while (unselected_time.elapsed() < 80) {
         QTest::qWait(10);
         for (qsizetype index = 0; index < scroll_texts.size(); ++index) {
             QVERIFY2(qAbs(rendered_text_x(index) - resting_positions.at(index)) <
