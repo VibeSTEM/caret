@@ -10,9 +10,10 @@ use super::metadata::can_materialize_source_as_text;
 use super::text_branch::text_source_boundary_from_map;
 use super::{
     MathEditBranch, MathEditTarget, MathPositionAffinity, MathSequenceStep, MathTreePosition,
-    Session, find_inline_math, inline_math_slots,
+    Session, find_inline_math, inline_math_slot_start,
 };
 use crate::VisualAffinity;
+use crate::math_validation::text_group_end;
 use caret_doc::{MathContent, MathFlow, MathTree, NodeId, ParagraphContent, Run, TextFlow};
 use caret_math::{MathContentSourceMap, MathFlowSourceMap, MathTreeSourceMap};
 use std::collections::BTreeMap;
@@ -196,11 +197,7 @@ impl Session {
         {
             return Err(EditError::InvalidPosition);
         }
-        let start = inline_math_slots(&paragraph)?
-            .into_iter()
-            .find(|(_, id)| id == math_id)
-            .map(|(start, _)| start)
-            .ok_or(EditError::InvalidPosition)?;
+        let start = inline_math_slot_start(&paragraph, math_id)?;
         let replacement = TextFlow {
             runs: vec![Run {
                 text: source.clone(),
@@ -511,8 +508,8 @@ fn content_sequences_correspond_for_position_mapping(
         if matches!(previous[previous_index], MathContent::Text(_))
             && matches!(projected[projected_index], MathContent::Text(_))
         {
-            let previous_end = text_group_end(previous, previous_index);
-            let projected_end = text_group_end(projected, projected_index);
+            let previous_end = crate::math_validation::text_group_end(previous, previous_index);
+            let projected_end = crate::math_validation::text_group_end(projected, projected_index);
             if !text_groups_correspond(
                 &previous[previous_index..previous_end],
                 &projected[projected_index..projected_end],
@@ -533,14 +530,6 @@ fn content_sequences_correspond_for_position_mapping(
         projected_index += 1;
     }
     previous_index == previous.len() && projected_index == projected.len()
-}
-
-fn text_group_end(contents: &[MathContent], start: usize) -> usize {
-    start
-        + contents[start..]
-            .iter()
-            .take_while(|content| matches!(content, MathContent::Text(_)))
-            .count()
 }
 
 fn text_groups_correspond(previous: &[MathContent], projected: &[MathContent]) -> bool {
@@ -603,8 +592,8 @@ fn map_text_position_in_contents(
         if matches!(previous[previous_index], MathContent::Text(_))
             && matches!(projected[projected_index], MathContent::Text(_))
         {
-            let previous_end = text_group_end(previous, previous_index);
-            let projected_end = text_group_end(projected, projected_index);
+            let previous_end = crate::math_validation::text_group_end(previous, previous_index);
+            let projected_end = crate::math_validation::text_group_end(projected, projected_index);
             if let Some(display_position) = text_group_source_to_display(
                 &previous[previous_index..previous_end],
                 &previous_maps[previous_index..previous_end],

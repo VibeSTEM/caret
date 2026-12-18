@@ -56,11 +56,7 @@ impl Session {
                     offset: 0,
                     affinity: Affinity::Downstream,
                 };
-                let start = inline_math_slots(self.paragraph_for(&probe)?)?
-                    .into_iter()
-                    .find(|(_, id)| id == math_id)
-                    .map(|(start, _)| start)
-                    .ok_or(EditError::InvalidPosition)?;
+                let start = inline_math_slot_start(self.paragraph_for(&probe)?, math_id)?;
                 let position = match direction {
                     Direction::Backward => Pos {
                         offset: start,
@@ -998,11 +994,7 @@ impl Session {
         if root_offset > math.math_tree.root.content.len() {
             return Err(EditError::InvalidPosition);
         }
-        let start = inline_math_slots(paragraph)?
-            .into_iter()
-            .find(|(_, id)| id == math_id)
-            .map(|(start, _)| start)
-            .ok_or(EditError::InvalidPosition)?;
+        let start = inline_math_slot_start(paragraph, math_id)?;
         let position = Pos {
             story,
             paragraph_id: paragraph_id.clone(),

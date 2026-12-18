@@ -54,11 +54,7 @@ impl Session {
             affinity: Affinity::Downstream,
         };
         let mut paragraph = self.paragraph_for(&position)?.clone();
-        let start = inline_math_slots(&paragraph)?
-            .into_iter()
-            .find(|(_, id)| *id == math_id)
-            .map(|(start, _)| start)
-            .ok_or(EditError::InvalidPosition)?;
+        let start = inline_math_slot_start(&paragraph, &math_id)?;
         let before_selection = self.selection.clone();
         let before_visual_affinity = self.selection_visual_affinity;
         let before_states = history::paragraph_states_for_ids(
@@ -522,11 +518,7 @@ impl Session {
         revision: &MathEditRevision,
     ) -> Result<Effect, EditError> {
         let paragraph_id = &position.paragraph_id;
-        let inline_start = inline_math_slots(&paragraph)?
-            .into_iter()
-            .find(|(_, id)| id == math_id)
-            .map(|(start, _)| start)
-            .ok_or(EditError::InvalidPosition)?;
+        let inline_start = inline_math_slot_start(&paragraph, math_id)?;
         if !replace_inline_math_with_split(&mut paragraph.inlines, math_id, split.contents) {
             return Err(EditError::InvalidPosition);
         }

@@ -44,6 +44,7 @@ mod table_layout;
 pub use caret_layout::FragmentHost;
 pub(crate) use produce::math_flow_is_empty_host;
 mod shared;
+pub(crate) use shared::find_inline_math_by_id;
 use shared::*;
 
 const UTF16_CHECKPOINT_STRIDE_BYTES: usize = 64;

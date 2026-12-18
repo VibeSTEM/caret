@@ -5,7 +5,7 @@
 
 use super::*;
 
-pub(super) fn find_inline_math_by_id<'a>(
+pub(crate) fn find_inline_math_by_id<'a>(
     nodes: &'a [ParagraphContent],
     id: &NodeId,
 ) -> Option<&'a caret_doc::InlineMath> {

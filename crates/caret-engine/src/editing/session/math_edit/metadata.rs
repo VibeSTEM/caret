@@ -882,8 +882,8 @@ fn content_sequence_source_is_textual(contents: &[MathContent], parsed: &[MathCo
         if matches!(contents[content_index], MathContent::Text(_))
             && matches!(parsed[parsed_index], MathContent::Text(_))
         {
-            let content_end = text_sequence_end(contents, content_index);
-            let parsed_end = text_sequence_end(parsed, parsed_index);
+            let content_end = crate::math_validation::text_group_end(contents, content_index);
+            let parsed_end = crate::math_validation::text_group_end(parsed, parsed_index);
             let content_sequence = &contents[content_index..content_end];
             let parsed_sequence = &parsed[parsed_index..parsed_end];
             if !content_sequence.iter().all(|content| match content {
@@ -892,7 +892,8 @@ fn content_sequence_source_is_textual(contents: &[MathContent], parsed: &[MathCo
             }) || !parsed_sequence.iter().all(|content| match content {
                 MathContent::Text(text) => text_flow_is_plain(text),
                 _ => false,
-            }) || text_sequence(content_sequence) != text_sequence(parsed_sequence)
+            }) || crate::math_validation::text_group_text(content_sequence)
+                != crate::math_validation::text_group_text(parsed_sequence)
             {
                 return false;
             }
@@ -907,29 +908,6 @@ fn content_sequence_source_is_textual(contents: &[MathContent], parsed: &[MathCo
         parsed_index += 1;
     }
     content_index == contents.len() && parsed_index == parsed.len()
-}
-
-fn text_sequence_end(contents: &[MathContent], start: usize) -> usize {
-    start
-        + contents[start..]
-            .iter()
-            .take_while(|content| matches!(content, MathContent::Text(_)))
-            .count()
-}
-
-fn text_sequence(contents: &[MathContent]) -> String {
-    contents
-        .iter()
-        .filter_map(|content| match content {
-            MathContent::Text(text) => Some(
-                text.runs
-                    .iter()
-                    .map(|run| run.text.as_str())
-                    .collect::<String>(),
-            ),
-            _ => None,
-        })
-        .collect()
 }
 
 fn content_source_is_textual(content: &MathContent, parsed: &MathContent) -> bool {

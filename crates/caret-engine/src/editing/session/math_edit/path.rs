@@ -257,7 +257,7 @@ fn source_map_covers_text(text: &TextFlow, source_map: &MathTextSourceMap) -> bo
     covered_until == display_len
 }
 
-fn text_flow_display_len(text: &TextFlow) -> Option<usize> {
+pub(super) fn text_flow_display_len(text: &TextFlow) -> Option<usize> {
     text.runs
         .iter()
         .try_fold(0usize, |length, run| length.checked_add(run.text.len()))
