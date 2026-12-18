@@ -13,7 +13,7 @@ flowchart TD
     I --> P["ParagraphContent / apply_paragraph_edits"]
     C --> S["Section：带标题与子块的 Block::Environment"]
     C --> E["Equation：带 MathTree 的 Block::Equation"]
-    S --> D["有序 Block 列表 / 块范围补丁"]
+    S --> D["有序 Block 列表 / 各自补丁 → finalize_structure_edit"]
     E --> D
     P --> T["Document"]
     D --> T
