@@ -85,6 +85,7 @@ void DocumentCanvas::setTableGuidelines(const QVariantList& guidelines) {
         return;
     }
     m_table_guidelines = guidelines;
+    ++m_table_guideline_revision;
     emit tableGuidelinesChanged();
     update();
 }
@@ -96,6 +97,7 @@ void DocumentCanvas::setTableGuidelineColor(const QColor& color) {
         return;
     }
     m_table_guideline_color = color;
+    ++m_table_guideline_revision;
     emit appearanceChanged();
     update();
 }

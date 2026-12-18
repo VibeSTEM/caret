@@ -29,7 +29,11 @@ use std::{
 };
 
 mod block_navigation;
+mod cpu_presets;
 mod geometry;
+pub use cpu_presets::{
+    CpuThreadPreset, cpu_thread_preset, process_layout_worker_budget, resolve_layout_workers,
+};
 mod hit;
 mod items;
 mod math_navigation;

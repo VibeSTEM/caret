@@ -247,6 +247,7 @@ class DocumentCanvas : public QQuickItem {
     QVariantList m_table_guidelines;
     QVariantList m_inline_highlight_rects;
     quint64 m_highlight_revision = 0;
+    quint64 m_table_guideline_revision = 0;
     quint64 m_glyph_frame_revision = 0;
     quint64 m_glyph_geometry_revision = 0;
     QColor m_caret_color;

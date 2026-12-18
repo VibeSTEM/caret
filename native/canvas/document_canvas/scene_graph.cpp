@@ -181,6 +181,8 @@ class CanvasRootNode final : public QSGNode {
     quint64 selection_geometry_revision = std::numeric_limits<quint64>::max();
     quint64 highlight_revision = std::numeric_limits<quint64>::max();
     quint64 highlight_geometry_revision = std::numeric_limits<quint64>::max();
+    quint64 table_guideline_revision = std::numeric_limits<quint64>::max();
+    quint64 table_guideline_geometry_revision = std::numeric_limits<quint64>::max();
 };
 
 void update_page_backgrounds(PageBackgroundGroupNode* group, int page_count, int first_page,
@@ -796,7 +798,8 @@ QSGNode* DocumentCanvas::updatePaintNode(QSGNode* old_node, UpdatePaintNodeData*
             rectangle->setColor(m_selection_color);
         }
     }
-    {
+    if (root->table_guideline_revision != m_table_guideline_revision ||
+        root->table_guideline_geometry_revision != m_glyph_geometry_revision) {
         while (root->table_guideline_group->firstChild() != nullptr) {
             QSGNode* child = root->table_guideline_group->firstChild();
             root->table_guideline_group->removeChildNode(child);
@@ -812,6 +815,8 @@ QSGNode* DocumentCanvas::updatePaintNode(QSGNode* old_node, UpdatePaintNodeData*
             }
             append_dashed_rect(root->table_guideline_group, visible_rect, m_table_guideline_color);
         }
+        root->table_guideline_revision = m_table_guideline_revision;
+        root->table_guideline_geometry_revision = m_glyph_geometry_revision;
     }
     if (root->highlight_revision != m_highlight_revision ||
         root->highlight_geometry_revision != m_glyph_geometry_revision) {

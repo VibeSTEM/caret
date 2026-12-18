@@ -34,6 +34,9 @@ pub struct UserPreferences {
     /// 是否在命名文档编辑后自动保存。
     #[serde(default = "default_auto_save_enabled")]
     pub auto_save_enabled: bool,
+    /// 整篇排版工作线程覆盖；`None` 表示 Auto（按宿主 CPU 预设与进程预算决定）。
+    #[serde(default)]
+    pub layout_threads: Option<u32>,
     pub recent_project_paths: Vec<String>,
 }
 
@@ -58,6 +61,7 @@ impl Default for UserPreferences {
             caret_blink_enabled: DEFAULT_CARET_BLINK_ENABLED,
             command_suggestions_enabled: DEFAULT_COMMAND_SUGGESTIONS_ENABLED,
             auto_save_enabled: DEFAULT_AUTO_SAVE_ENABLED,
+            layout_threads: None,
             recent_project_paths: Vec::new(),
         }
     }
@@ -68,6 +72,7 @@ impl Default for UserPreferences {
 pub enum PreferencesError {
     InvalidWindowWidth(u32),
     InvalidWindowHeight(u32),
+    InvalidLayoutThreads(u32),
     TooManyRecentProjects(usize),
     InvalidRecentProjectPath(String),
 }
@@ -80,6 +85,9 @@ impl fmt::Display for PreferencesError {
             }
             Self::InvalidWindowHeight(height) => {
                 write!(formatter, "preferences.invalid_window_height: {height}")
+            }
+            Self::InvalidLayoutThreads(threads) => {
+                write!(formatter, "preferences.invalid_layout_threads: {threads}")
             }
             Self::TooManyRecentProjects(count) => {
                 write!(formatter, "preferences.too_many_recent_projects: {count}")
@@ -142,6 +150,11 @@ fn validate_preferences(candidate: UserPreferences) -> Result<UserPreferences, P
         return Err(PreferencesError::InvalidWindowHeight(
             candidate.window_height,
         ));
+    }
+    if let Some(threads) = candidate.layout_threads
+        && threads == 0
+    {
+        return Err(PreferencesError::InvalidLayoutThreads(threads));
     }
     if candidate.recent_project_paths.len() > MAX_RECENT_PROJECTS {
         return Err(PreferencesError::TooManyRecentProjects(
@@ -241,6 +254,36 @@ mod tests {
                 "relative.cdoc".into()
             ))
         );
+        Ok(())
+    }
+
+    #[test]
+    fn layout_threads_preference_validates_nonzero_and_defaults_when_absent()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let mut service = PreferencesService::default();
+        assert_eq!(service.current().layout_threads, None);
+
+        let zero_candidate = UserPreferences {
+            layout_threads: Some(0),
+            ..service.current().clone()
+        };
+        assert_eq!(
+            service.commit(zero_candidate),
+            Err(PreferencesError::InvalidLayoutThreads(0))
+        );
+        assert_eq!(service.current().layout_threads, None);
+
+        let custom_candidate = UserPreferences {
+            layout_threads: Some(4),
+            ..service.current().clone()
+        };
+        service.commit(custom_candidate)?;
+        assert_eq!(service.current().layout_threads, Some(4));
+
+        // 旧版配置不含 layoutThreads 字段时默认回退到 Auto（None）。
+        let legacy_json = r#"{"windowWidth":1280,"windowHeight":720,"windowMaximized":true,"recentProjectPaths":[]}"#;
+        let parsed: UserPreferences = serde_json::from_str(legacy_json)?;
+        assert_eq!(parsed.layout_threads, None);
         Ok(())
     }
 }

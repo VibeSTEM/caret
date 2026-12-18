@@ -4,16 +4,187 @@
 // 署名：Yuki Lu
 
 use super::*;
+use std::sync::atomic::{AtomicBool, Ordering};
+
+/// 低于该阈值的短文档直接走串行塑形，避免线程调度和克隆字体目录的固定开销。
+pub(super) const PARALLEL_SHAPING_MIN_INPUTS: usize = 96;
+
+fn check_parallel_cancelled(
+    external: Option<&AtomicBool>,
+    local: Option<&AtomicBool>,
+) -> Result<(), DocumentLayoutError> {
+    check_layout_cancelled(external)?;
+    if local.is_some_and(|flag| flag.load(Ordering::Relaxed)) {
+        return Err(DocumentLayoutError::Cancelled);
+    }
+    Ok(())
+}
 
 impl DocumentLayoutService {
-    pub(super) fn shape_paragraphs(
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn shape_paragraphs_with_workers(
         &mut self,
         document: &Document,
         ordered_inputs: &[LayoutInput<'_>],
         reuse: Option<(&DocumentLayoutSnapshot, Option<&NodeId>)>,
         catalog: &mut FontCatalog,
         settings: ParagraphShapingSettings<'_>,
-        cancelled: Option<&std::sync::atomic::AtomicBool>,
+        cancelled: Option<&AtomicBool>,
+        workers: usize,
+        contains_math: bool,
+    ) -> Result<ShapedParagraphs, DocumentLayoutError> {
+        // 单段增量编辑或短文档走原串行快路径，避免线程和冷缓存开销。
+        let single_paragraph_reuse = reuse.is_some_and(|(_, changed_id)| changed_id.is_some());
+        let shapeable_count = ordered_inputs
+            .iter()
+            .filter(|item| {
+                matches!(
+                    item,
+                    LayoutInput::Paragraph { .. } | LayoutInput::Table { .. }
+                )
+            })
+            .count();
+        if workers <= 1 || single_paragraph_reuse || shapeable_count < PARALLEL_SHAPING_MIN_INPUTS {
+            return self.shape_paragraphs_serial(
+                document,
+                ordered_inputs,
+                reuse,
+                catalog,
+                settings,
+                cancelled,
+                None,
+            );
+        }
+
+        let worker_count = workers.min(ordered_inputs.len()).max(1);
+        let chunk_size = ordered_inputs.len().div_ceil(worker_count);
+        let chunks: Vec<&[LayoutInput<'_>]> = ordered_inputs.chunks(chunk_size).collect();
+        if chunks.len() <= 1 {
+            return self.shape_paragraphs_serial(
+                document,
+                ordered_inputs,
+                reuse,
+                catalog,
+                settings,
+                cancelled,
+                None,
+            );
+        }
+
+        let local_cancelled = AtomicBool::new(false);
+        struct CancelOnPanic<'a>(&'a AtomicBool, bool);
+        impl Drop for CancelOnPanic<'_> {
+            fn drop(&mut self) {
+                if self.1 {
+                    self.0.store(true, Ordering::Relaxed);
+                }
+            }
+        }
+        let chunk_results: Vec<Result<ShapedParagraphs, DocumentLayoutError>> =
+            std::thread::scope(|scope| {
+                let mut handles = Vec::with_capacity(chunks.len());
+                for chunk in chunks {
+                    let mut worker_catalog = catalog.clone();
+                    let local_cancelled_ref = &local_cancelled;
+                    handles.push(scope.spawn(move || {
+                        let mut panic_guard = CancelOnPanic(local_cancelled_ref, true);
+                        let mut worker_service = DocumentLayoutService::new();
+                        if contains_math {
+                            worker_service.math_layout_engine = Some(
+                                caret_math::layout::MathLayoutEngine::new().map_err(|error| {
+                                    local_cancelled_ref.store(true, Ordering::Relaxed);
+                                    DocumentLayoutError::Math(error.to_string())
+                                })?,
+                            );
+                        }
+                        let result = worker_service.shape_paragraphs_serial(
+                            document,
+                            chunk,
+                            reuse,
+                            &mut worker_catalog,
+                            settings,
+                            cancelled,
+                            Some(local_cancelled_ref),
+                        );
+                        if result.is_err() {
+                            local_cancelled_ref.store(true, Ordering::Relaxed);
+                        }
+                        panic_guard.1 = false;
+                        result
+                    }));
+                }
+                handles
+                    .into_iter()
+                    .map(|handle| {
+                        handle.join().unwrap_or_else(|_| {
+                            local_cancelled.store(true, Ordering::Relaxed);
+                            Err(DocumentLayoutError::Paragraph(
+                                "layout.parallel_worker_panicked".to_owned(),
+                            ))
+                        })
+                    })
+                    .collect()
+            });
+
+        // 外部取消优先回报 Cancelled；否则优先回报真实错误，避免后块出错触发
+        // local_cancelled 后被前块返回的 Cancelled 掩盖。
+        check_layout_cancelled(cancelled)?;
+        let mut first_cancelled: Option<DocumentLayoutError> = None;
+        let mut completed_chunks = Vec::with_capacity(chunk_results.len());
+        for result in chunk_results {
+            match result {
+                Ok(chunk) => completed_chunks.push(chunk),
+                Err(error @ DocumentLayoutError::Cancelled) => {
+                    if first_cancelled.is_none() {
+                        first_cancelled = Some(error);
+                    }
+                }
+                Err(error) => return Err(error),
+            }
+        }
+        if let Some(cancelled_error) = first_cancelled {
+            return Err(cancelled_error);
+        }
+
+        let total_paragraphs: usize = completed_chunks
+            .iter()
+            .map(|(paragraphs, _, _)| paragraphs.len())
+            .sum();
+        let total_tables: usize = completed_chunks
+            .iter()
+            .map(|(_, _, tables)| tables.len())
+            .sum();
+        let mut paragraphs = Vec::with_capacity(total_paragraphs);
+        let mut resolved_styles = Vec::with_capacity(total_paragraphs);
+        let mut shaped_tables = Vec::with_capacity(total_tables);
+        for (chunk_paragraphs, chunk_styles, mut chunk_tables) in completed_chunks {
+            let chunk_base = paragraphs.len();
+            paragraphs.extend(chunk_paragraphs);
+            resolved_styles.extend(chunk_styles);
+            if chunk_base > 0 {
+                for table in &mut chunk_tables {
+                    for row in &mut table.rows {
+                        for cell in &mut row.cells {
+                            cell.shift_paragraph_indices(chunk_base);
+                        }
+                    }
+                }
+            }
+            shaped_tables.extend(chunk_tables);
+        }
+        Ok((paragraphs, resolved_styles, shaped_tables))
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn shape_paragraphs_serial(
+        &mut self,
+        document: &Document,
+        ordered_inputs: &[LayoutInput<'_>],
+        reuse: Option<(&DocumentLayoutSnapshot, Option<&NodeId>)>,
+        catalog: &mut FontCatalog,
+        settings: ParagraphShapingSettings<'_>,
+        cancelled: Option<&AtomicBool>,
+        local_cancelled: Option<&AtomicBool>,
     ) -> Result<ShapedParagraphs, DocumentLayoutError> {
         let paragraph_count = ordered_inputs
             .iter()
@@ -23,7 +194,7 @@ impl DocumentLayoutService {
         let mut resolved_styles = Vec::with_capacity(paragraph_count);
         let mut shaped_tables = Vec::new();
         for item in ordered_inputs {
-            check_layout_cancelled(cancelled)?;
+            check_parallel_cancelled(cancelled, local_cancelled)?;
             match item {
                 LayoutInput::Paragraph {
                     paragraph,

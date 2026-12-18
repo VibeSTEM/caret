@@ -30,11 +30,12 @@ pub use editing::{
     utf8_offset_to_utf16, utf16_offset_to_utf8,
 };
 pub use layout::{
-    DocumentLayoutError, DocumentLayoutRuntime, DocumentLayoutService, DocumentLayoutSnapshot,
-    FontCatalog, FragmentHost, LaidOutParagraph, MathTextVerticalTarget, MathTreeVerticalTarget,
-    PageCaretGeometry, PageCellHitRegion, PageEnvironmentRange, PageHit, PageLayoutSnapshot,
-    PageMathStructureHit, PageMathTextDragStop, PageMathTextHit, PageMathTreeDragStop,
-    PageSelectionRect, TextLayoutDiagnostic,
+    CpuThreadPreset, DocumentLayoutError, DocumentLayoutRuntime, DocumentLayoutService,
+    DocumentLayoutSnapshot, FontCatalog, FragmentHost, LaidOutParagraph, MathTextVerticalTarget,
+    MathTreeVerticalTarget, PageCaretGeometry, PageCellHitRegion, PageEnvironmentRange, PageHit,
+    PageLayoutSnapshot, PageMathStructureHit, PageMathTextDragStop, PageMathTextHit,
+    PageMathTreeDragStop, PageSelectionRect, TextLayoutDiagnostic, cpu_thread_preset,
+    process_layout_worker_budget, resolve_layout_workers,
 };
 pub use layout_view::{
     DocumentLayoutDeltaView, DocumentLayoutView, DocumentPositionView, EnvironmentRangeView,

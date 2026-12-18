@@ -82,6 +82,6 @@ cargo quality
 
 Nightly 覆盖率是回归信号和最低门槛，不是测试目标：Rust 覆盖率纳入全部 workspace 产品与构建 crate（含 `caret-build`，仅排除 `caret-launcher` 与 `caret-tests` 调度框架），除全局函数与行覆盖率各至少 85% 外，还对全部 13 个被测 crate 执行逐 crate 函数/行基线门槛（未登记新 crate 将阻断）；native C++ 产品源码的全局函数和行覆盖率也各至少 85%。native 门槛排除测试源码、生成/构建产物、第三方和系统源码。Qt Quick Test 执行 QML 行为测试，并可能覆盖其调用的 C++ 产品代码；QML/JavaScript 源码不计入 C++ 覆盖率。当前仓库的锁定 Qt 测试工具没有提供 QML 源码覆盖率门槛；Qt 文档所列 QML 覆盖分析依赖单独安装的 Coco 工具，因此 QML 以行为测试和静态 `qmllint` 检查为准，不伪装成 C++ 85% 覆盖率。按 LLVM 可执行源码统计定义计算；模板实例、宏展开和行/区域映射会影响报告含义，查看报告时需结合未覆盖源码判断，不能用单个数字代替质量评审。低于门槛时应补充有行为意义的测试或修复范围配置，不得通过删除功能代码、缩窄覆盖统计范围或加入无意义断言来“刷”指标。LLVM 对函数、行、区域、分支等覆盖率的定义见[Clang 源码覆盖文档](https://clang.llvm.org/docs/SourceBasedCodeCoverage.html)；Qt 的测试框架说明见[Qt Test 最佳实践](https://doc.qt.io/qt-6/qttest-best-practices.html)和[Qt Quick Test](https://doc.qt.io/qt-6/qtquicktest-index.html)。
 
-覆盖率 artifact 保存原始汇总、产品源码报告和详细 HTML 供诊断；nightly 门禁以过滤后的 native 产品源码函数与行汇总为准。性能数字写明输入、机器、配置和测量方式；没有数据时标成待验证。编辑器的帧时间和排版预算写在架构文档里，不设进这条 CI 门槛。
+覆盖率 artifact 保存原始汇总、产品源码报告和详细 HTML 供诊断；nightly 门禁以过滤后的 native 产品源码函数与行汇总为准。性能基准与优化前后量化记录统一归档至[性能基准目录](../benchmark/README.md)，每条记录写明输入、机器、配置和测量方式；没有数据时标成待验证。编辑器的帧时间和排版预算写在架构文档里，不设进这条 CI 门槛。
 
 迁移测试时同时改 CMake、Cargo manifest 和文档，并清掉旧路径。同一用例不留两份。
