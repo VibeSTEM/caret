@@ -90,6 +90,10 @@ fn math_input_method_prefers_latin(session: &caret_engine::Session) -> bool {
         && session.math_text_input_context().is_some()
 }
 
+fn math_input_method_latin_only(session: &caret_engine::Session) -> bool {
+    !math_input_method_enabled(session)
+}
+
 pub(super) fn current_structure_state(session: &caret_engine::Session) -> Value {
     let exited_environment_id = session
         .block_boundary_exit()
@@ -1048,6 +1052,7 @@ impl DocumentViewRuntime {
             "anchorPosition": anchor_position,
             "enabled": math_input_method_enabled(&self.session),
             "preferLatin": math_input_method_prefers_latin(&self.session),
+            "latinOnly": math_input_method_latin_only(&self.session),
         });
         let math_context_key = math_context.as_ref().map(math_interaction_context);
         let math_tree_context_key = math_tree_context
@@ -1100,6 +1105,7 @@ impl DocumentViewRuntime {
         });
         let current_structure = current_structure_state(&self.session);
         let input_method_prefer_latin = math_input_method_prefers_latin(&self.session);
+        let input_method_latin_only = math_input_method_latin_only(&self.session);
         let highlight = current_highlight_state(self)?;
         let (math_geometry_context, math_tree_geometry_context) = math_geometry_contexts(
             self.composition_preview_session.as_ref(),
@@ -1176,6 +1182,10 @@ impl DocumentViewRuntime {
         input_method_context.insert(
             "preferLatin".to_owned(),
             serde_json::Value::from(input_method_prefer_latin),
+        );
+        input_method_context.insert(
+            "latinOnly".to_owned(),
+            serde_json::Value::from(input_method_latin_only),
         );
         if let Some((query, cursor_utf16)) = command_input_context {
             input_method_context.insert(

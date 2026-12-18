@@ -12,7 +12,8 @@ use crate::{MAX_MATH_SOURCE_BYTES, MathInputKind, ParsedMath};
 mod reconcile;
 mod source_map;
 pub use reconcile::{
-    reconcile_align_ranges, reconcile_tree_ranges, source_environment_props_match,
+    empty_flow_matches_parsed_placeholder, reconcile_align_ranges, reconcile_tree_ranges,
+    source_environment_props_match,
 };
 pub use source_map::{
     MathContentSourceMap, MathFlowSourceMap, MathRangeSourceMap, MathTextSourceMap,

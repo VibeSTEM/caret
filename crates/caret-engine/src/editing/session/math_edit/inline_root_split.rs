@@ -419,7 +419,7 @@ impl SplitContext<'_> {
         if let Some(id) = self.first_root_id.take() {
             parsed.root.id = id;
         }
-        let (parsed, _) = crate::math_validation::tree_for_history_projection_with_map(
+        let parsed = crate::math_validation::tree_for_history_projection(
             &parsed,
             &source,
             MathInputKind::Inline,

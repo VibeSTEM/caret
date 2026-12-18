@@ -1,9 +1,9 @@
 # 078 — 数学输入源的拉丁字符等效输出
 
-- 状态：ready
+- 状态：in-progress
 - 依赖：076
 - 优先级：P1
-- 创建 / 更新：2026-11-09 / 2026-11-09
+- 创建 / 更新：2026-11-09 / 2026-12-19
 
 ## 目标与背景
 
@@ -59,8 +59,12 @@
 
 | 日期 | 环境 / 命令 | 预期 | 实际结果 |
 | --- | --- | --- | --- |
-| — | Qt/native 自动测试 | 验证 hints、事件分派及 `\text` 输入法状态 | 未执行 |
-| — | macOS、Windows、Linux 手工验证 | 比对各自相同键盘布局的 Latin 与非 Latin 输入源输出 | 未执行 |
+| 2026-12-19 | macOS 27.2.1 (26B131) / Qt 6.12.0：`nm` / `strings` 检查 `libqcocoa.dylib` | 检查 Cocoa 插件是否具备 ASCII 布局翻译或输入源限制调用 | `libqcocoa.dylib` 仅引用 `TISCopyCurrentKeyboardInputSource`、`TISGetInputSourceProperty`、`kTISPropertyInputSourceLanguages`，未引用 `allowedInputSourceLocales`、`TISCopyCurrentASCIICapableKeyboardLayoutInputSource` 或 `UCKeyTranslate`（注：`ImhLatinOnly` 为内联枚举位掩码，符号检查不能单独排除位掩码判断） |
+| 2026-12-19 | macOS 27.2.1 (26B131) / 独立 `probe_tis` 与 `probe_layouts` | 确认当前中文输入源与 US / British / German 布局的 `UCKeyTranslate` 输出 | 当前 `com.apple.inputmethod.SCIM.ITABC`（`ascii=false`）底层布局为 `com.apple.keylayout.ABC`（`ascii=true`）；`0x2A` 在 ABC/US/British 为 `\`、在 German 为 `#`，`Shift+3` 在 British 为 `£`，`Option+Shift+7` 在 German 为 `\`，`0x06`/`0x10` 在 German 为 `y`/`z` |
+| 2026-12-19 | `cargo fmt --all -- --check`、`cargo format --check`、`cargo clippy --locked --offline -p caret-math -p caret-engine -p caret-app --all-targets -- -D warnings`、`cargo lint layering --no-build --check` | 格式、静态检查与分层无违规 | 全部通过 |
+| 2026-12-19 | `cargo test --locked --offline -p caret-math -p caret-engine -p caret-app` | 数学、引擎及应用单测全部通过 | `caret-math` 179/0、`caret-engine` 1032/0 + 1、`caret-app` 441/0（1 ignored） |
+| 2026-12-19 | `cargo build --locked --offline -p caret-launcher` 与 `ctest --test-dir target/native/debug` | 验证 `latinOnly` 契约、`Qt::ImhLatinOnly` / `Qt::ImhPreferLatin`、macOS 多布局翻译及 `\text` IME | `Qml.DocumentCanvas`、`Qml.DocumentInteraction`（含 `latinKeyTranslationPreservesNonUsLayouts` 验证 US/British/German）、`Qml.LayoutSnapshotValidation`、`Qml.MathTextDrag` 全部通过；`App.HeadlessWindowLoads` 在沙箱内返回 `69`（`AppConfigLocation` 不可写，待非沙箱环境复核） |
+| — | macOS、Windows、Linux 桌面实机手测 | 比对各自相同键盘布局的 Latin 与非 Latin 输入源输出 | 待实机验收（macOS 交互窗口、Windows、Linux 均未完成） |
 
 ## 风险与回退
 
@@ -69,7 +73,7 @@
 ## 决策与工作记录
 
 - 2026-11-09：从 076 拆出跨平台验收与数学标点 Latin 等效输出。用户确认中文输入源下数学内容应输出相应拉丁输入源字符；此前 macOS 字母输入通过，但 `\` 仍输出 `、`。
-- 2026-11-09：初步核对 Qt 6.12 API：`ImhPreferLatin` 是偏好，`ImhLatinOnly` 表示仅允许拉丁类输入；实际输入法可以忽略提示。禁止直接硬编码 US 物理键映射，先验证通用 hint 和系统同布局 Latin 源行为。
+- 2026-12-19：在 macOS 27.2.1 / Qt 6.12.0 上检查 `libqcocoa.dylib` 未引用 `allowedInputSourceLocales`、`TISCopyCurrentASCIICapableKeyboardLayoutInputSource` 或 `UCKeyTranslate`（不执行 ASCII 键盘布局回译）。引入 `inputMethodContext.latinOnly`（`!enabled`），在 `DocumentCanvas::inputMethodQuery(Qt::ImHints)` 报告 `Qt::ImhLatinOnly`（保留 MathText 的 `Qt::ImhPreferLatin` 与 IME 组合），并在 macOS 画布路径新增 `native/canvas/document_canvas/latin_key_translation_mac.mm`：仅在 `enabled=false && latinOnly=true`、原生自发按键、非命令修饰键（含显式拦截 Command 掩码）、非小键盘、非控制字符且当前输入源非 ASCII 兼容时，通过 `TISCopyCurrentKeyboardLayoutInputSource`（回退 `TISCopyCurrentASCIICapableKeyboardLayoutInputSource`）与 `UCKeyTranslate` 解析等效字符。不切换系统输入源、不硬编码 US 键位表、不替换 Unicode 标点值。实机验收时需额外留意非 US 死键布局（如德语 `^`/`´`）若 Qt 将 `event->text()` 送为空字符串，当前路径会跳过 `latinTextForKey`；Windows/Linux 与桌面实机交互验收待补齐。
 
 ## 完成摘要
 

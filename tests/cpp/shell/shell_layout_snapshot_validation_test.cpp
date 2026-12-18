@@ -432,6 +432,20 @@ void ShellLayoutSnapshotValidationTest::
     missing_input_context_prefer_latin.insert(QStringLiteral("inputMethodContext"),
                                               missing_prefer_latin_context);
     QVERIFY(reject(missing_input_context_prefer_latin));
+    QJsonObject invalid_input_context_latin_only = root;
+    QJsonObject invalid_latin_only_context =
+        root.value(QStringLiteral("inputMethodContext")).toObject();
+    invalid_latin_only_context.insert(QStringLiteral("latinOnly"), QStringLiteral("true"));
+    invalid_input_context_latin_only.insert(QStringLiteral("inputMethodContext"),
+                                            invalid_latin_only_context);
+    QVERIFY(reject(invalid_input_context_latin_only));
+    QJsonObject missing_input_context_latin_only = root;
+    QJsonObject missing_latin_only_context =
+        root.value(QStringLiteral("inputMethodContext")).toObject();
+    missing_latin_only_context.remove(QStringLiteral("latinOnly"));
+    missing_input_context_latin_only.insert(QStringLiteral("inputMethodContext"),
+                                            missing_latin_only_context);
+    QVERIFY(reject(missing_input_context_latin_only));
     const caret::LayoutViewModel after_rejections;
     QCOMPARE(after_rejections.pageLayouts(), published_pages);
     QCOMPARE(after_rejections.paragraphLayouts(), view_model.paragraphLayouts());

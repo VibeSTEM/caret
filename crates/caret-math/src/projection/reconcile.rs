@@ -107,7 +107,7 @@ fn reconcile_sidecar_flow(
     parsed: &MathFlow,
     map: &super::source_map::MathFlowSourceMap,
 ) -> Option<super::source_map::MathFlowSourceMap> {
-    if empty_target_matches_parsed_placeholder(&target.content, &parsed.content) {
+    if empty_flow_matches_parsed_placeholder(&target.content, &parsed.content) {
         return Some(super::source_map::MathFlowSourceMap::from_parser_parts(
             map.range.clone(),
             Vec::new(),
@@ -124,7 +124,11 @@ fn reconcile_sidecar_flow(
     ))
 }
 
-fn empty_target_matches_parsed_placeholder(target: &[MathContent], parsed: &[MathContent]) -> bool {
+/// 判断空数学流是否与解析器生成的单个空占位符等价。
+pub fn empty_flow_matches_parsed_placeholder(
+    target: &[MathContent],
+    parsed: &[MathContent],
+) -> bool {
     let is_placeholder = |contents: &[MathContent]| {
         matches!(
             contents,

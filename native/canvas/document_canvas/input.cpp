@@ -108,10 +108,16 @@ QVariant DocumentCanvas::inputMethodQuery(Qt::InputMethodQuery query) const {
     switch (query) {
     case Qt::ImEnabled:
         return m_input_method_context.value(QStringLiteral("enabled")).toBool();
-    case Qt::ImHints:
-        return m_input_method_context.value(QStringLiteral("preferLatin")).toBool()
-                   ? QVariant::fromValue(Qt::InputMethodHints(Qt::ImhPreferLatin))
-                   : QVariant::fromValue(Qt::InputMethodHints{});
+    case Qt::ImHints: {
+        Qt::InputMethodHints hints{};
+        if (m_input_method_context.value(QStringLiteral("latinOnly")).toBool()) {
+            hints |= Qt::ImhLatinOnly;
+        }
+        if (m_input_method_context.value(QStringLiteral("preferLatin")).toBool()) {
+            hints |= Qt::ImhPreferLatin;
+        }
+        return QVariant::fromValue(hints);
+    }
     case Qt::ImCursorRectangle:
         return m_input_method_cursor_rectangle.isEmpty() ? caretRect(m_caret_geometry)
                                                          : m_input_method_cursor_rectangle;
