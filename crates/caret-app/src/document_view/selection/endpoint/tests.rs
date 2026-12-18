@@ -229,6 +229,8 @@ fn parses_math_text_endpoints_for_inline_and_block_targets() -> Result<(), Strin
             "documentGeneration": "1",
             "fontGeneration": "1",
             "sessionId": "sess",
+            "xPt": 0.0,
+            "yPt": 0.0,
             "compositionRevision": "9"
         },
         "focus": {
@@ -245,7 +247,9 @@ fn parses_math_text_endpoints_for_inline_and_block_targets() -> Result<(), Strin
             "pageIndex": 0,
             "documentGeneration": "1",
             "fontGeneration": "1",
-            "sessionId": "sess"
+            "sessionId": "sess",
+            "xPt": 0.0,
+            "yPt": 0.0
         }
     });
     let (text_anchor, text_focus) =
@@ -315,6 +319,8 @@ fn rejects_malformed_endpoint_payloads_with_selection_diagnostics() -> Result<()
         "documentGeneration": "1",
         "fontGeneration": "1",
         "sessionId": "s",
+        "xPt": 1.0,
+        "yPt": 2.0,
         "compositionRevision": "2",
     });
     let valid_body = body_endpoint_json(&body_id);
@@ -625,5 +631,132 @@ fn rejects_malformed_endpoint_payloads_with_selection_diagnostics() -> Result<()
             "非法荷载应返回 selection.* 诊断码，实际为 {err}: {payload}"
         );
     }
+    Ok(())
+}
+
+#[test]
+fn rejects_missing_or_non_finite_coordinates_for_math_and_block_edge_endpoints()
+-> Result<(), String> {
+    let (session, body_id, math_id, block_id, row_id, cell_id) = math_endpoint_fixture()?;
+    let domain_id = math_drag_domain_id(
+        &MathEditTarget::Inline {
+            paragraph_id: body_id.clone(),
+            math_id: math_id.clone(),
+        },
+        7,
+    );
+    let math_endpoint = |x_pt: serde_json::Value, y_pt: serde_json::Value| {
+        let mut obj = serde_json::json!({
+            "kind": "math",
+            "domainId": domain_id,
+            "pageIndex": 0,
+            "documentGeneration": "1",
+            "fontGeneration": "1",
+            "sessionId": "session-1",
+            "token": 7,
+            "target": {"kind": "inline", "paragraphId": body_id.to_string(), "mathId": math_id.to_string()},
+            "path": [],
+            "offsetUtf8": "0",
+            "orderUtf8": "0",
+            "affinity": "downstream",
+            "visualAffinity": "downstream",
+        });
+        if !x_pt.is_null() {
+            obj["xPt"] = x_pt;
+        }
+        if !y_pt.is_null() {
+            obj["yPt"] = y_pt;
+        }
+        obj
+    };
+    let math_tree_endpoint = |x_pt: serde_json::Value, y_pt: serde_json::Value| {
+        let mut obj = serde_json::json!({
+            "kind": "mathTree",
+            "target": {"kind": "block", "blockId": block_id.to_string(), "align": true},
+            "treeHost": {"kind": "alignCell", "rowId": row_id.to_string(), "cellId": cell_id.to_string()},
+            "path": [],
+            "offsetUtf8": "0",
+            "affinity": "downstream",
+            "visualAffinity": "downstream",
+            "pageIndex": 0,
+            "documentGeneration": "1",
+            "fontGeneration": "1",
+            "sessionId": "session-1",
+        });
+        if !x_pt.is_null() {
+            obj["xPt"] = x_pt;
+        }
+        if !y_pt.is_null() {
+            obj["yPt"] = y_pt;
+        }
+        obj
+    };
+    let block_edge_endpoint = |x_pt: serde_json::Value, y_pt: serde_json::Value| {
+        let mut obj = serde_json::json!({
+            "kind": "blockEdge",
+            "domainId": "body",
+            "blockId": block_id.to_string(),
+            "side": "backward",
+            "visualAffinity": "downstream",
+            "sessionId": "session-1",
+            "documentGeneration": "1",
+            "fontGeneration": "1",
+            "pageIndex": 0,
+        });
+        if !x_pt.is_null() {
+            obj["xPt"] = x_pt;
+        }
+        if !y_pt.is_null() {
+            obj["yPt"] = y_pt;
+        }
+        obj
+    };
+    let bad_coords = [
+        (serde_json::Value::Null, serde_json::json!(1.0)),
+        (serde_json::json!(1.0), serde_json::Value::Null),
+    ];
+    for (x, y) in bad_coords {
+        for (label, endpoint, expected) in [
+            (
+                "math",
+                math_endpoint(x.clone(), y.clone()),
+                "selection.invalid_pointer_hit",
+            ),
+            (
+                "mathTree",
+                math_tree_endpoint(x.clone(), y.clone()),
+                "selection.invalid_pointer_hit",
+            ),
+            (
+                "blockEdge",
+                block_edge_endpoint(x.clone(), y.clone()),
+                "selection.invalid_block_edge",
+            ),
+        ] {
+            let payload = serde_json::json!({"anchor": endpoint, "focus": endpoint}).to_string();
+            assert_eq!(
+                parse_selection(&payload, &session, None).err().as_deref(),
+                Some(expected),
+                "{label} endpoint should reject missing coordinate: {payload}"
+            );
+        }
+    }
+    // 直接验证 helper 拒绝 NaN 与 ±Inf（serde_json 不会产出非有限 JSON 数字）。
+    assert_eq!(
+        require_finite_coordinate(Some(f64::NAN), "selection.invalid_pointer_hit"),
+        Err("selection.invalid_pointer_hit".to_owned())
+    );
+    assert_eq!(
+        require_finite_coordinate(Some(f64::INFINITY), "selection.invalid_pointer_hit"),
+        Err("selection.invalid_pointer_hit".to_owned())
+    );
+    assert_eq!(
+        require_finite_coordinate(Some(f64::NEG_INFINITY), "selection.invalid_block_edge"),
+        Err("selection.invalid_block_edge".to_owned())
+    );
+    assert_eq!(
+        require_finite_coordinate(Some(12.5), "selection.invalid_pointer_hit"),
+        Ok(12.5)
+    );
     Ok(())
 }

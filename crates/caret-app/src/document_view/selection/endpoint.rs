@@ -307,6 +307,12 @@ fn parse_endpoint(
     }
 }
 
+fn require_finite_coordinate(value: Option<f64>, error: &'static str) -> Result<f64, String> {
+    value
+        .filter(|coord| coord.is_finite())
+        .ok_or_else(|| error.to_owned())
+}
+
 fn parse_block_edge_endpoint(dto: PositionDto) -> Result<Endpoint, String> {
     if dto.domain_id.as_deref() != Some("body") {
         return Err("selection.invalid_pointer_domain".to_owned());
@@ -321,8 +327,6 @@ fn parse_block_edge_endpoint(dto: PositionDto) -> Result<Endpoint, String> {
         Some("forward") => caret_engine::Direction::Forward,
         _ => return Err("selection.invalid_block_edge".to_owned()),
     };
-    dto.y_pt
-        .ok_or_else(|| "selection.invalid_block_edge".to_owned())?;
     Ok(Endpoint::BlockEdge(BlockEdgeEndpoint {
         block_id,
         side,
@@ -343,12 +347,8 @@ fn parse_block_edge_endpoint(dto: PositionDto) -> Result<Endpoint, String> {
         page_index: dto
             .page_index
             .ok_or_else(|| "selection.invalid_page_index".to_owned())?,
-        x_pt: dto
-            .x_pt
-            .ok_or_else(|| "selection.invalid_block_edge".to_owned())?,
-        y_pt: dto
-            .y_pt
-            .ok_or_else(|| "selection.invalid_block_edge".to_owned())?,
+        x_pt: require_finite_coordinate(dto.x_pt, "selection.invalid_block_edge")?,
+        y_pt: require_finite_coordinate(dto.y_pt, "selection.invalid_block_edge")?,
         composition_revision: dto
             .composition_revision
             .map(|value| {
@@ -465,12 +465,8 @@ fn parse_math_tree_endpoint(dto: PositionDto) -> Result<Endpoint, String> {
         target,
         position,
         visual_affinity: parse_visual_affinity(dto.visual_affinity)?,
-        x_pt: dto
-            .x_pt
-            .ok_or_else(|| "selection.invalid_pointer_hit".to_owned())?,
-        y_pt: dto
-            .y_pt
-            .ok_or_else(|| "selection.invalid_pointer_hit".to_owned())?,
+        x_pt: require_finite_coordinate(dto.x_pt, "selection.invalid_pointer_hit")?,
+        y_pt: require_finite_coordinate(dto.y_pt, "selection.invalid_pointer_hit")?,
         composition_revision: dto
             .composition_revision
             .map(|value| {
@@ -617,8 +613,8 @@ fn parse_math_text_endpoint(dto: PositionDto) -> Result<Endpoint, String> {
         position,
         order_utf8,
         visual_affinity,
-        x_pt: dto.x_pt.unwrap_or(0.0),
-        y_pt: dto.y_pt.unwrap_or(0.0),
+        x_pt: require_finite_coordinate(dto.x_pt, "selection.invalid_pointer_hit")?,
+        y_pt: require_finite_coordinate(dto.y_pt, "selection.invalid_pointer_hit")?,
         composition_revision: dto
             .composition_revision
             .map(|value| {

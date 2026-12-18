@@ -320,97 +320,11 @@ impl<'a> MathSourceMap<'a> {
         }
     }
 
-    /// 过渡绑定入口：从当前源码重新生成 sidecar，再校验并绑定目标树。
-    ///
-    /// 编辑事务优先直接传入同次解析生成的 sidecar，避免重复解析。此入口保留给尚未迁移的
-    /// 调用点；源码、树或旧映射不能唯一对应时返回 `false`，原映射保持不变。
-    pub fn bind_tree_after_validated_edit(&mut self, tree: &MathTree) -> bool {
-        if self.kind == MathInputKind::Align {
-            return false;
-        }
-        let Ok(projection) = crate::parse_projection(&self.source, self.kind) else {
-            return false;
-        };
-        let (ProjectedMath::Tree(parsed), mut projection) = projection.into_parts() else {
-            return false;
-        };
-        let Some(parsed_map) = projection.tree().cloned() else {
-            return false;
-        };
-        let previous = self.tree.clone();
-        let Some(mapped) =
-            parsed_map.reconcile_for_tree(&parsed, tree, previous.as_ref(), &self.source, None)
-        else {
-            return false;
-        };
-        if !projection.bind_tree_sidecar_after_validated_edit(tree, mapped) {
-            return false;
-        }
-        self.tree = projection.tree;
-        true
-    }
-
-    /// 过渡 Align 绑定入口：重新解析当前源码并逐 cell 重建独立映射。
-    /// 编辑事务应优先传入同次解析的各 cell sidecar，避免重复解析。
-    pub fn bind_align_after_validated_edit(&mut self, align: &Align) -> bool {
-        if self.kind != MathInputKind::Align {
-            return false;
-        }
-        let Ok(projection) = crate::parse_projection(&self.source, self.kind) else {
-            return false;
-        };
-        let (ProjectedMath::Align(parsed), mut projection) = projection.into_parts() else {
-            return false;
-        };
-        let (Some(parsed_map), Some(previous_map)) = (projection.align(), self.align.clone())
-        else {
-            return false;
-        };
-        let mut rows = Vec::with_capacity(align.rows.len());
-        if parsed.rows.len() != align.rows.len()
-            || parsed_map.cell_navigation_ranges.len() != align.rows.len()
-        {
-            return false;
-        }
-        for (row_index, (parsed_row, target_row)) in parsed.rows.iter().zip(&align.rows).enumerate()
-        {
-            if parsed_row.cells.len() != target_row.cells.len() {
-                return false;
-            }
-            let mut cells = Vec::with_capacity(target_row.cells.len());
-            for (cell_index, (parsed_cell, target_cell)) in
-                parsed_row.cells.iter().zip(&target_row.cells).enumerate()
-            {
-                let (Some(parsed_cell_map), Some(scope)) = (
-                    parsed_map.cell_tree(row_index, cell_index),
-                    parsed_map.cell_range(row_index, cell_index),
-                ) else {
-                    return false;
-                };
-                let Some(mapped) = parsed_cell_map.reconcile_for_tree(
-                    parsed_cell,
-                    target_cell,
-                    previous_map.cell_tree(row_index, cell_index),
-                    &self.source,
-                    Some(&scope),
-                ) else {
-                    return false;
-                };
-                cells.push(mapped);
-            }
-            rows.push(cells);
-        }
-        if !projection.bind_align_sidecars_after_validated_edit(align, rows) {
-            return false;
-        }
-        self.align = projection.align;
-        true
-    }
-
     /// 按已有投影替换源码区间，并重定位公式体、编辑视图与 Align 单元格范围。
     /// `align_cell` 标识发生编辑的 cell，范围端点相接时据此区分所属单元格。
     /// 返回值的树映射在事务携带并验证候选树前不可用；调用方必须先完成树编辑，
-    /// 再调用对应的 `bind_*_after_validated_edit`，之后才能把投影提交给会话或历史。
+    /// 再调用对应的 `bind_tree_sidecar_after_validated_edit` 或
+    /// `bind_align_sidecars_after_validated_edit`，之后才能把投影提交给会话或历史。
     pub fn replace_source_range(
         &self,
         range: Range<usize>,

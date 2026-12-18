@@ -88,7 +88,7 @@ pub(super) fn reconcile_tree_sidecar(
     if target.schema_version != parsed.schema_version {
         return None;
     }
-    if previous.is_some_and(|map| sidecar_flow_has_extra(map.root())) {
+    if previous.is_some_and(|map| map.root().has_extra()) {
         return None;
     }
     parsed_map.validates_projection(parsed, source, scope)?;
@@ -626,34 +626,6 @@ fn reconcile_sidecar_texts(
         start = end;
     }
     Some(result)
-}
-
-fn sidecar_flow_has_extra(flow: &super::source_map::MathFlowSourceMap) -> bool {
-    !flow.range.extra.is_empty() || sidecar_sequence_has_extra(&flow.content)
-}
-
-fn sidecar_sequence_has_extra(content: &[super::source_map::MathContentSourceMap]) -> bool {
-    content.iter().any(sidecar_content_has_extra)
-}
-
-fn sidecar_content_has_extra(content: &super::source_map::MathContentSourceMap) -> bool {
-    use super::source_map::MathContentSourceMap as Map;
-    match content {
-        Map::Text(text) => {
-            !text.range.extra.is_empty()
-                || text
-                    .segments
-                    .iter()
-                    .any(|s| !s.extra.is_empty() || !s.source.extra.is_empty())
-        }
-        Map::Math {
-            range, operands, ..
-        } => !range.extra.is_empty() || operands.iter().any(sidecar_flow_has_extra),
-        Map::Environment { range, children } => {
-            !range.extra.is_empty() || sidecar_sequence_has_extra(children)
-        }
-        Map::Other => false,
-    }
 }
 
 #[cfg(test)]

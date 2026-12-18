@@ -645,8 +645,8 @@ impl Session {
                     "editing would discard unmapped math metadata".to_owned(),
                 ));
             }
+            bind_display_projection(&block, &mut source_projection, previous_projection)?;
         }
-        bind_display_projection(&block, &mut source_projection, previous_projection)?;
         let next_edit = committed_source_edit(change.edit, change.cursor, source_projection);
         let (container, index) = find_block_container_path(&self.document.body, block_id)
             .ok_or(EditError::InvalidPosition)?;

@@ -512,6 +512,7 @@ impl TextMap {
             .environment_spans
             .iter()
             .chain(self.property_spans.iter())
+            .filter(|span| span.start < span.end)
             .collect::<Vec<_>>();
         let at_start = spans.iter().any(|span| span.start == offset);
         let at_end = spans.iter().any(|span| span.end == offset);
@@ -519,12 +520,11 @@ impl TextMap {
             return None;
         }
         let inside_nonempty_host = spans.iter().any(|span| {
-            span.start < span.end
-                && if forward {
-                    span.end == offset && affinity == Affinity::Upstream
-                } else {
-                    span.start == offset && affinity == Affinity::Downstream
-                }
+            if forward {
+                span.end == offset && affinity == Affinity::Upstream
+            } else {
+                span.start == offset && affinity == Affinity::Downstream
+            }
         });
         Some(HostCaretTransition::for_text_boundary(
             forward,

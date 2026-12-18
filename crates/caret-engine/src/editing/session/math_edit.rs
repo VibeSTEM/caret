@@ -1102,6 +1102,62 @@ impl Session {
         self.math_edit.as_ref()
     }
 
+    fn validate_math_hit_preconditions(
+        &mut self,
+        session_id: Option<&NodeId>,
+        document_generation: u64,
+        font_generation: u64,
+        current_font_generation: u64,
+    ) -> Result<(), EditError> {
+        if self.composition.is_some() {
+            return Err(EditError::CompositionPending);
+        }
+        self.ensure_math_edit_revision_current()?;
+        if self.command_line.is_some() {
+            return Err(EditError::UnknownCommand);
+        }
+        if session_id != Some(&self.session_id)
+            || document_generation != self.document_generation
+            || font_generation != current_font_generation
+            || self.has_uncommitted_math_source_draft()
+        {
+            return Err(EditError::InvalidPosition);
+        }
+        Ok(())
+    }
+
+    fn apply_math_focus_selection(
+        &mut self,
+        target: &MathEditTarget,
+        cursor: usize,
+        branch: MathEditBranch,
+    ) -> Result<Effect, EditError> {
+        let position = parked_position_for_math_target(self, target)?
+            .unwrap_or_else(|| self.selection.focus.clone());
+        self.selection = Selection {
+            anchor: position.clone(),
+            focus: position.clone(),
+        };
+        self.selection_visual_affinity = match position.affinity {
+            Affinity::Upstream => VisualAffinity::Upstream,
+            Affinity::Downstream => VisualAffinity::Downstream,
+        };
+        self.set_math_edit(Some(MathEdit::entering(
+            target.clone(),
+            cursor,
+            branch,
+            self.current_math_edit_revision(),
+        )));
+        self.pending_inline_style.clear();
+        self.clear_structure_selection_state();
+        self.clear_host_caret_position();
+        self.advance_history_merge_epoch();
+        Ok(Effect {
+            selection_changed: true,
+            ..Effect::default()
+        })
+    }
+
     /// 从同一布局代际的数学结构命中进入树原生编辑。
     ///
     /// 命中须属于当前会话、文档和字体代际，并解析到有效的 MathFlow 插入位置；拒绝时
@@ -1111,20 +1167,12 @@ impl Session {
         hit: &crate::PageMathStructureHit,
         current_font_generation: u64,
     ) -> Result<Effect, EditError> {
-        if self.composition.is_some() {
-            return Err(EditError::CompositionPending);
-        }
-        self.ensure_math_edit_revision_current()?;
-        if self.command_line.is_some() {
-            return Err(EditError::UnknownCommand);
-        }
-        if hit.session_id.as_ref() != Some(&self.session_id)
-            || hit.document_generation != self.document_generation
-            || hit.font_generation != current_font_generation
-            || self.has_uncommitted_math_source_draft()
-        {
-            return Err(EditError::InvalidPosition);
-        }
+        self.validate_math_hit_preconditions(
+            hit.session_id.as_ref(),
+            hit.document_generation,
+            hit.font_generation,
+            current_font_generation,
+        )?;
         let align_cell = self.align_cell_for_target_and_host(&hit.target, &hit.position.host)?;
         let tree = math_tree_for_target(&self.document, &hit.target, align_cell)
             .ok_or(EditError::InvalidPosition)?;
@@ -1155,33 +1203,15 @@ impl Session {
             return Ok(Effect::default());
         }
 
-        let parked = parked_position_for_math_target(self, &hit.target)?;
-        let position = parked.unwrap_or_else(|| self.selection.focus.clone());
-        self.selection = Selection {
-            anchor: position.clone(),
-            focus: position.clone(),
-        };
-        self.selection_visual_affinity = match position.affinity {
-            Affinity::Upstream => VisualAffinity::Upstream,
-            Affinity::Downstream => VisualAffinity::Downstream,
-        };
-        self.set_math_edit(Some(MathEdit::entering(
-            hit.target.clone(),
-            focused_position.offset,
+        let cursor = focused_position.offset;
+        self.apply_math_focus_selection(
+            &hit.target,
+            cursor,
             MathEditBranch::Tree {
                 path: focused_position.path.clone(),
                 anchor: focused_position,
             },
-            self.current_math_edit_revision(),
-        )));
-        self.pending_inline_style.clear();
-        self.clear_structure_selection_state();
-        self.clear_host_caret_position();
-        self.advance_history_merge_epoch();
-        Ok(Effect {
-            selection_changed: true,
-            ..Effect::default()
-        })
+        )
     }
 
     /// 从同一当前布局代际的公式文本命中进入树原生编辑。
@@ -1193,56 +1223,15 @@ impl Session {
         hit: &crate::PageMathTextHit,
         current_font_generation: u64,
     ) -> Result<Effect, EditError> {
-        if self.composition.is_some() {
-            return Err(EditError::CompositionPending);
-        }
-        self.ensure_math_edit_revision_current()?;
-        if self.command_line.is_some() {
-            return Err(EditError::UnknownCommand);
-        }
-        if hit.session_id.as_ref() != Some(&self.session_id)
-            || hit.document_generation != self.document_generation
-            || hit.font_generation != current_font_generation
-            || self.has_uncommitted_math_source_draft()
-        {
-            return Err(EditError::InvalidPosition);
-        }
+        self.validate_math_hit_preconditions(
+            hit.session_id.as_ref(),
+            hit.document_generation,
+            hit.font_generation,
+            current_font_generation,
+        )?;
 
         let align_cell = hit.position.path.align_cell();
-        let expected_host = match (&hit.target, align_cell) {
-            (MathEditTarget::Inline { math_id, .. }, None) => MathPositionHost::InlineMath {
-                owner_id: math_id.clone(),
-            },
-            (
-                MathEditTarget::Block {
-                    block_id,
-                    align: false,
-                },
-                None,
-            ) => MathPositionHost::Equation {
-                owner_id: block_id.clone(),
-            },
-            (
-                MathEditTarget::Block {
-                    block_id,
-                    align: true,
-                },
-                Some((row, cell)),
-            ) => {
-                let Block::Align(value) = find_block_by_id(&self.document.body, block_id)
-                    .ok_or(EditError::InvalidPosition)?
-                else {
-                    return Err(EditError::InvalidPosition);
-                };
-                let row = value.rows.get(row).ok_or(EditError::InvalidPosition)?;
-                let cell = row.cells.get(cell).ok_or(EditError::InvalidPosition)?;
-                MathPositionHost::AlignCell {
-                    row_id: row.id.clone(),
-                    cell_id: cell.root.id.clone(),
-                }
-            }
-            _ => return Err(EditError::InvalidPosition),
-        };
+        let expected_host = self.math_position_host_for_target(&hit.target, align_cell)?;
         if expected_host != hit.host {
             return Err(EditError::InvalidPosition);
         }
@@ -1300,18 +1289,8 @@ impl Session {
             });
         }
 
-        let position = parked_position_for_math_target(self, &hit.target)?
-            .unwrap_or_else(|| self.selection.focus.clone());
-        self.selection = Selection {
-            anchor: position.clone(),
-            focus: position.clone(),
-        };
-        self.selection_visual_affinity = match position.affinity {
-            Affinity::Upstream => VisualAffinity::Upstream,
-            Affinity::Downstream => VisualAffinity::Downstream,
-        };
-        self.set_math_edit(Some(MathEdit::entering(
-            hit.target.clone(),
+        self.apply_math_focus_selection(
+            &hit.target,
             hit.position.offset,
             MathEditBranch::text(
                 hit.position.path.clone(),
@@ -1319,16 +1298,7 @@ impl Session {
                 hit.position.affinity,
                 hit.visual_affinity,
             ),
-            self.current_math_edit_revision(),
-        )));
-        self.pending_inline_style.clear();
-        self.clear_structure_selection_state();
-        self.clear_host_caret_position();
-        self.advance_history_merge_epoch();
-        Ok(Effect {
-            selection_changed: true,
-            ..Effect::default()
-        })
+        )
     }
 
     /// 原子应用公式文本拖选端点，保留当前会话的身份、代际与历史。

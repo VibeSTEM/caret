@@ -104,7 +104,7 @@ impl Session {
             map: previous_map,
             source: edit_source,
         };
-        if !source_map_can_materialize_as_text(previous.map.root()) {
+        if previous.map.root().has_extra() {
             return Err(EditError::UnsupportedOpaqueContent);
         }
         let projected = TreeProjection {
@@ -308,36 +308,6 @@ struct TreeProjection<'a> {
     tree: &'a MathTree,
     map: &'a MathTreeSourceMap,
     source: &'a str,
-}
-
-fn source_map_can_materialize_as_text(flow: &MathFlowSourceMap) -> bool {
-    flow.range_extra().is_empty()
-        && flow
-            .content()
-            .iter()
-            .all(source_content_map_can_materialize_as_text)
-}
-
-fn source_content_map_can_materialize_as_text(content: &MathContentSourceMap) -> bool {
-    match content {
-        MathContentSourceMap::Text(text) => {
-            text.range_extra().is_empty()
-                && text
-                    .segments()
-                    .iter()
-                    .all(|segment| segment.extra().is_empty() && segment.source_extra().is_empty())
-        }
-        MathContentSourceMap::Math {
-            range, operands, ..
-        } => range.extra().is_empty() && operands.iter().all(source_map_can_materialize_as_text),
-        MathContentSourceMap::Environment { range, children } => {
-            range.extra().is_empty()
-                && children
-                    .iter()
-                    .all(source_content_map_can_materialize_as_text)
-        }
-        MathContentSourceMap::Other => true,
-    }
 }
 
 fn map_source_position(
@@ -990,7 +960,7 @@ fn replace_inline_math_with_text_in_place(
 mod tests {
     use super::{
         TreeProjection, map_source_position as map_using_sidecars,
-        source_map_can_materialize_as_text, trees_correspond_for_position_mapping,
+        trees_correspond_for_position_mapping,
     };
     use caret_math::{MathInputKind, ProjectedMath, parse_projection, serialize_tree};
 
@@ -1249,7 +1219,7 @@ mod tests {
             .ok_or("sidecar reconciliation failed")?;
         assert!(source_map.bind_tree_sidecar_after_validated_edit(&tree, mapped));
         let map = source_map.tree().ok_or("sidecar missing")?;
-        assert!(source_map_can_materialize_as_text(map.root()));
+        assert!(!map.root().has_extra());
         Ok(())
     }
 }

@@ -79,52 +79,12 @@ impl Session {
         if let Some(effect) = self.move_from_block_boundary_stop(direction)? {
             return Ok(effect);
         }
+        if let Some(effect) = self.step_nonempty_inline_host_boundary(direction)? {
+            return Ok(effect);
+        }
         let pos = self.selection.focus.clone();
         let map = self.text_map_for(&pos)?;
         map.validate_pos(&pos)?;
-        let forward = direction == Direction::Forward;
-        let boundary_transition =
-            map.horizontal_environment_transition(pos.offset, pos.affinity, forward);
-        if forward
-            && pos.affinity == Affinity::Upstream
-            && matches!(
-                boundary_transition,
-                Some(HostCaretTransition::EnterStart | HostCaretTransition::LeaveAfter)
-            )
-        {
-            let target = Pos {
-                affinity: Affinity::Downstream,
-                ..pos
-            };
-            self.selection = Selection {
-                anchor: target.clone(),
-                focus: target,
-            };
-            return Ok(Effect {
-                selection_changed: true,
-                ..Effect::default()
-            });
-        }
-        if !forward
-            && pos.affinity == Affinity::Downstream
-            && matches!(
-                boundary_transition,
-                Some(HostCaretTransition::EnterEnd | HostCaretTransition::LeaveBefore)
-            )
-        {
-            let target = Pos {
-                affinity: Affinity::Upstream,
-                ..pos
-            };
-            self.selection = Selection {
-                anchor: target.clone(),
-                focus: target,
-            };
-            return Ok(Effect {
-                selection_changed: true,
-                ..Effect::default()
-            });
-        }
         let offset = match direction {
             Direction::Backward => map.previous_boundary(pos.offset),
             Direction::Forward => map.next_boundary(pos.offset),
@@ -151,6 +111,57 @@ impl Session {
             selection_changed: changed,
             ..Effect::default()
         })
+    }
+
+    /// 按宿主三态迁移非空行内格式环境与 Run 属性范围的同偏移边界亲和性。
+    pub(super) fn step_nonempty_inline_host_boundary(
+        &mut self,
+        direction: Direction,
+    ) -> Result<Option<Effect>, EditError> {
+        let pos = self.selection.focus.clone();
+        let map = self.text_map_for(&pos)?;
+        map.validate_pos(&pos)?;
+        let forward = direction == Direction::Forward;
+        let Some(transition) =
+            map.horizontal_environment_transition(pos.offset, pos.affinity, forward)
+        else {
+            return Ok(None);
+        };
+        let next_affinity = match (forward, pos.affinity, transition) {
+            (
+                true,
+                Affinity::Upstream,
+                HostCaretTransition::EnterStart | HostCaretTransition::LeaveAfter,
+            ) => Affinity::Downstream,
+            (
+                false,
+                Affinity::Downstream,
+                HostCaretTransition::EnterEnd | HostCaretTransition::LeaveBefore,
+            ) => Affinity::Upstream,
+            _ => return Ok(None),
+        };
+        let target = Pos {
+            affinity: next_affinity,
+            ..pos
+        };
+        self.selection = Selection {
+            anchor: target.clone(),
+            focus: target,
+        };
+        self.selection_visual_affinity = match next_affinity {
+            Affinity::Upstream => VisualAffinity::Upstream,
+            Affinity::Downstream => VisualAffinity::Downstream,
+        };
+        if matches!(
+            self.host_caret_position.as_ref(),
+            Some(position) if position.kind() == HostCaretKind::Inline
+        ) {
+            self.clear_host_caret_position();
+        }
+        Ok(Some(Effect {
+            selection_changed: true,
+            ..Effect::default()
+        }))
     }
 
     /// 处理零长度 InlineEnvironment 的唯一内部插入点及两侧退出。
