@@ -559,16 +559,8 @@ impl Writer {
 
     fn text(&mut self, node: &MathNode) {
         let style = Self::attribute(node, "style");
-        let text_mode = style == "text";
-        if text_mode {
-            self.command(match style {
-                "rm" => "textrm",
-                "bf" => "textbf",
-                "it" => "textit",
-                "sf" => "textsf",
-                "tt" => "texttt",
-                _ => "text",
-            });
+        if style == "text" {
+            self.command("text");
             self.raw("{");
             self.text_children(&node.children);
             self.raw("}");

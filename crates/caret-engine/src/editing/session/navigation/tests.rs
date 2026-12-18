@@ -3769,3 +3769,120 @@ fn selected_math_symbols_and_text_keep_control_words_and_color_scope()
     }
     Ok(())
 }
+
+#[test]
+fn visual_affinity_only_candidate_at_inline_edge_preserves_logical_affinity()
+-> Result<(), Box<dyn std::error::Error>> {
+    let host_id = NodeId::generate();
+    let mut document = Document::blank();
+    let Block::Paragraph(paragraph) = std::sync::Arc::make_mut(&mut document.body[0]) else {
+        return Err("expected paragraph".into());
+    };
+    paragraph.inlines = vec![ParagraphContent::Environment(InlineEnvironment {
+        id: host_id,
+        kind: InlineEnvironmentKind::Bold,
+        definition_id: None,
+        props: BTreeMap::new(),
+        children: vec![ParagraphContent::Text(TextFlow {
+            runs: vec![Run {
+                text: "ab".to_owned(),
+                language: None,
+                props: BTreeMap::new(),
+            }],
+        })],
+    })];
+    let paragraph_id = paragraph.id.clone();
+    let mut session = Session::new(document)?;
+    let inside_end = Pos {
+        story: crate::editing::StoryId::Body,
+        paragraph_id,
+        offset: 2,
+        affinity: Affinity::Upstream,
+    };
+    session.run(Command::SetSelection(Some(Selection {
+        anchor: inside_end.clone(),
+        focus: inside_end.clone(),
+    })))?;
+    let flipped_visual = match session.selection_visual_affinity() {
+        caret_layout::VisualAffinity::Upstream => caret_layout::VisualAffinity::Downstream,
+        caret_layout::VisualAffinity::Downstream => caret_layout::VisualAffinity::Upstream,
+    };
+    session.run(Command::EditorKey(EditorKey::RightArrow {
+        candidate: Some(NavigationCandidate::Document {
+            focus: inside_end,
+            visual_affinity: flipped_visual,
+            generation: NavigationGeneration {
+                session_id: session.session_id().clone(),
+                document_generation: session.document_generation(),
+                font_generation: 0,
+            },
+        }),
+        extend: false,
+    }))?;
+    assert_eq!(session.selection().focus.affinity, Affinity::Upstream);
+    assert_eq!(session.selection_visual_affinity(), flipped_visual);
+    Ok(())
+}
+
+#[test]
+fn non_extend_arrow_with_uncollapsed_selection_spanning_empty_inline_host_does_not_enter_host()
+-> Result<(), Box<dyn std::error::Error>> {
+    let empty_id = NodeId::generate();
+    let mut document = Document::blank();
+    let Block::Paragraph(paragraph) = std::sync::Arc::make_mut(&mut document.body[0]) else {
+        return Err("expected paragraph".into());
+    };
+    paragraph.inlines = vec![
+        ParagraphContent::Environment(InlineEnvironment {
+            id: empty_id,
+            kind: InlineEnvironmentKind::Bold,
+            definition_id: None,
+            props: BTreeMap::new(),
+            children: Vec::new(),
+        }),
+        ParagraphContent::Text(TextFlow {
+            runs: vec![Run {
+                text: "abc".to_owned(),
+                language: None,
+                props: BTreeMap::new(),
+            }],
+        }),
+    ];
+    let paragraph_id = paragraph.id.clone();
+    let mut session = Session::new(document)?;
+    let anchor = Pos {
+        story: crate::editing::StoryId::Body,
+        paragraph_id: paragraph_id.clone(),
+        offset: 3,
+        affinity: Affinity::Upstream,
+    };
+    let focus = Pos {
+        story: crate::editing::StoryId::Body,
+        paragraph_id: paragraph_id.clone(),
+        offset: 0,
+        affinity: Affinity::Downstream,
+    };
+    session.run(Command::SetSelection(Some(Selection { anchor, focus })))?;
+    session.run(Command::EditorKey(EditorKey::RightArrow {
+        candidate: Some(NavigationCandidate::Document {
+            focus: Pos {
+                story: crate::editing::StoryId::Body,
+                paragraph_id,
+                offset: 3,
+                affinity: Affinity::Upstream,
+            },
+            visual_affinity: caret_layout::VisualAffinity::Upstream,
+            generation: NavigationGeneration {
+                session_id: session.session_id().clone(),
+                document_generation: session.document_generation(),
+                font_generation: 0,
+            },
+        }),
+        extend: false,
+    }))?;
+    assert_eq!(session.selection().anchor, session.selection().focus);
+    assert_eq!(session.selection().focus.offset, 3);
+    assert!(session.current_inline_environment()?.is_none());
+    assert!(session.host_caret_position.is_none());
+    Ok(())
+}

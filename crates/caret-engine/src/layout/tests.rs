@@ -2078,6 +2078,23 @@ fn vertical_math_text_navigation_enters_the_adjacent_align_row() {
             &current.position,
             current.visual_affinity,
             1,
+            Some(f32::NAN),
+        )
+        .unwrap_or_else(|| panic!("non-finite preferred_x should fall back to current x"));
+    let crate::MathTextVerticalTarget::DifferentTextIsland(nan_next) = next else {
+        panic!("non-finite preferred_x should enter adjacent Align row: {next:?}");
+    };
+    assert!(matches!(
+        nan_next.host,
+        MathPositionHost::AlignCell { row_id, .. } if row_id == expected_next_row_id
+    ));
+    assert_eq!(nan_next.position.path.align_cell(), Some((1, 0)));
+    let next = snapshot
+        .move_math_text_vertical_target(
+            &current.target,
+            &current.position,
+            current.visual_affinity,
+            1,
             None,
         )
         .unwrap_or_else(|| panic!("vertical movement should find the next Align row"));
@@ -2129,6 +2146,23 @@ fn vertical_math_text_navigation_enters_an_empty_align_text_island() {
             &current.position,
             current.visual_affinity,
             1,
+            Some(f32::NAN),
+        )
+        .unwrap_or_else(|| panic!("non-finite preferred_x should fall back to current x"));
+    let crate::MathTextVerticalTarget::DifferentTextIsland(nan_next) = next else {
+        panic!("non-finite preferred_x should enter adjacent Align row: {next:?}");
+    };
+    assert!(matches!(
+        nan_next.host,
+        MathPositionHost::AlignCell { row_id, .. } if row_id == expected_next_row_id
+    ));
+    assert_eq!(nan_next.position.path.align_cell(), Some((1, 0)));
+    let next = snapshot
+        .move_math_text_vertical_target(
+            &current.target,
+            &current.position,
+            current.visual_affinity,
+            1,
             None,
         )
         .unwrap_or_else(|| panic!("vertical movement should enter empty Align text"));
@@ -2140,6 +2174,73 @@ fn vertical_math_text_navigation_enters_an_empty_align_text_island() {
         MathPositionHost::AlignCell { row_id, .. } if row_id == expected_next_row_id
     ));
     assert_eq!(next.position.path.align_cell(), Some((1, 0)));
+}
+
+#[test]
+fn vertical_math_text_navigation_filters_non_finite_preferred_x_in_multiline_island() {
+    let equation = caret_doc::Equation {
+        id: NodeId::generate(),
+        math_tree: caret_doc::MathTree {
+            schema_version: caret_doc::MATH_TREE_SCHEMA_VERSION,
+            root: caret_doc::MathFlow {
+                id: NodeId::generate(),
+                content: vec![
+                    caret_doc::MathContent::Text(caret_doc::TextFlow {
+                        runs: vec![caret_doc::Run {
+                            text: "line1".to_owned(),
+                            language: None,
+                            props: BTreeMap::new(),
+                        }],
+                    }),
+                    caret_doc::MathContent::SoftBreak(caret_doc::SoftBreak {}),
+                    caret_doc::MathContent::Text(caret_doc::TextFlow {
+                        runs: vec![caret_doc::Run {
+                            text: "line2".to_owned(),
+                            language: None,
+                            props: BTreeMap::new(),
+                        }],
+                    }),
+                ],
+            },
+        },
+    };
+    let mut document = Document::blank();
+    document.body.push(Block::Equation(equation.clone()).into());
+    let mut catalog = test_system_font_catalog();
+    let snapshot = DocumentLayoutService::new()
+        .layout(&document, 18, &mut catalog, &ShapingStyle::new(1200))
+        .unwrap_or_else(|error| panic!("multiline math text should layout: {error}"));
+    let page = &snapshot.pages[0];
+    let fragment = &page.layout.math_fragments[0];
+    let layout = &snapshot.math_blocks[&equation.id];
+    let sidecars = snapshot
+        .math_text_layouts_for_block(&equation.id)
+        .unwrap_or_else(|| panic!("equation sidecars should exist"));
+    let (x_pt, y_pt, _, _) = text_hit_point(
+        page.margin_left_pt + f64::from(fragment.x_offset_pt),
+        page.margin_top_pt + f64::from(fragment.y_offset_pt) + layout.ascent,
+        &layout.items,
+        sidecars,
+    );
+    let current = snapshot
+        .hit_test_math_text(0, x_pt, y_pt)
+        .unwrap_or_else(|| panic!("first line should be hittable"));
+    for bad_x in [f32::NAN, f32::INFINITY, f32::NEG_INFINITY] {
+        let next = snapshot.move_math_text_vertical_target(
+            &current.target,
+            &current.position,
+            current.visual_affinity,
+            1,
+            Some(bad_x),
+        );
+        assert!(
+            matches!(
+                next,
+                Some(crate::MathTextVerticalTarget::SameTextIsland { .. })
+            ),
+            "non-finite preferred_x ({bad_x}) must still move within the same multiline island: {next:?}"
+        );
+    }
 }
 
 #[test]

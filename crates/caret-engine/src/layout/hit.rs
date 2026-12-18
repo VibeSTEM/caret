@@ -6,7 +6,7 @@
 use super::items::{MathTextItemGeometry, hit_math_text_items, math_text_caret_in_items};
 use super::*;
 
-fn math_text_drag_caret_if_visible(
+fn resolved_math_text_drag_caret(
     projection: &MathPageProjection,
     geometry: &MathTextItemGeometry<'_>,
     sidecar: &MathTextSidecar,
@@ -16,30 +16,33 @@ fn math_text_drag_caret_if_visible(
     visual_affinity: VisualAffinity,
 ) -> Option<PageCaretGeometry> {
     let (mut caret, _) = math_text_caret_in_items(geometry, target, position, visual_affinity)?;
-    let Some([clip_left, clip_right]) = projection.clip_x_pt else {
-        return Some(caret);
-    };
-    if caret.x_pt >= clip_left && caret.x_pt <= clip_right {
-        return Some(caret);
+    if let Some([clip_left, clip_right]) = projection.clip_x_pt
+        && (caret.x_pt < clip_left || caret.x_pt > clip_right)
+    {
+        let cursor = sidecar.layout.cursor_at(order_utf8, visual_affinity)?;
+        let (bounds, line_index) = sidecar.layout.cursor_geometry_with_line(cursor, 0.0)?;
+        // 视觉相邻的两个停靠点围成边缘字素。同 x 的零宽停靠不共享其外侧范围。
+        let neighbor = sidecar.layout.move_visual(cursor, caret.x_pt < clip_left)?;
+        let (neighbor_bounds, neighbor_line) =
+            sidecar.layout.cursor_geometry_with_line(neighbor, 0.0)?;
+        if neighbor_line != line_index {
+            return None;
+        }
+        let nearest_x = caret.x_pt + (neighbor_bounds.x0 - bounds.x0);
+        let interval_left = caret.x_pt.min(nearest_x);
+        let interval_right = caret.x_pt.max(nearest_x);
+        if interval_left >= clip_right || interval_right <= clip_left {
+            return None;
+        }
     }
-
-    let cursor = sidecar.layout.cursor_at(order_utf8, visual_affinity)?;
-    let (bounds, line_index) = sidecar.layout.cursor_geometry_with_line(cursor, 0.0)?;
-    // 视觉相邻的两个停靠点围成边缘字素。同 x 的零宽停靠不共享其外侧范围。
-    let neighbor = sidecar.layout.move_visual(cursor, caret.x_pt < clip_left)?;
-    let (neighbor_bounds, neighbor_line) =
-        sidecar.layout.cursor_geometry_with_line(neighbor, 0.0)?;
-    if neighbor_line != line_index {
-        return None;
-    }
-    let nearest_x = caret.x_pt + (neighbor_bounds.x0 - bounds.x0);
-    let interval_left = caret.x_pt.min(nearest_x);
-    let interval_right = caret.x_pt.max(nearest_x);
-    if interval_left >= clip_right || interval_right <= clip_left {
-        return None;
-    }
-    caret = projection.clip_caret_x(caret);
-    Some(caret)
+    let (y0_pt, y1_pt) = projection.clip_range_for_row(
+        caret.y0_pt,
+        caret.y1_pt,
+        math_row_id_for_host(&sidecar.host),
+    )?;
+    caret.y0_pt = y0_pt;
+    caret.y1_pt = y1_pt;
+    Some(projection.clip_caret_x(caret))
 }
 
 impl DocumentLayoutSnapshot {
@@ -322,7 +325,7 @@ impl DocumentLayoutSnapshot {
                         else {
                             continue;
                         };
-                        let Some(mut caret) = math_text_drag_caret_if_visible(
+                        let Some(caret) = resolved_math_text_drag_caret(
                             projection,
                             &geometry,
                             sidecar,
@@ -333,16 +336,6 @@ impl DocumentLayoutSnapshot {
                         ) else {
                             continue;
                         };
-                        let Some((clip_top, clip_bottom)) = projection.clip_range_for_row(
-                            caret.y0_pt,
-                            caret.y1_pt,
-                            math_row_id_for_host(&sidecar.host),
-                        ) else {
-                            continue;
-                        };
-                        caret.y0_pt = clip_top;
-                        caret.y1_pt = clip_bottom;
-                        caret = projection.clip_caret_x(caret);
                         stops.push(PageMathTextDragStop {
                             token: *token,
                             order_utf8,
@@ -507,7 +500,7 @@ impl DocumentLayoutSnapshot {
                 items: &layout.items,
                 sidecars,
             };
-            let Some(caret) = math_text_drag_caret_if_visible(
+            let Some(caret) = resolved_math_text_drag_caret(
                 projection,
                 &geometry,
                 sidecar,
@@ -518,11 +511,6 @@ impl DocumentLayoutSnapshot {
             ) else {
                 continue;
             };
-            let (y0_pt, y1_pt) = projection.clip_range_for_row(
-                caret.y0_pt,
-                caret.y1_pt,
-                math_row_id_for_host(&sidecar.host),
-            )?;
             return Some(PageMathTextHit {
                 token,
                 session_id: self.session_id.clone(),
@@ -533,11 +521,7 @@ impl DocumentLayoutSnapshot {
                 position: position.clone(),
                 visual_affinity,
                 is_zero_width: sidecar.layout.metrics.advance_pt <= 0.0,
-                caret: PageCaretGeometry {
-                    y0_pt,
-                    y1_pt,
-                    ..projection.clip_caret_x(caret)
-                },
+                caret,
             });
         }
         None
@@ -617,26 +601,10 @@ impl DocumentLayoutSnapshot {
                 let Some(root) = self.math_scope_root(projection, &node.scope_id) else {
                     continue;
                 };
-                let (path, contents, environment_children) = if node.is_flow {
-                    let Some(flow) = math_flow_at_layout_path(root, &node.path) else {
-                        continue;
-                    };
-                    let Some(path) = math_sequence_path(&node.path, MathSequenceEnd::Content)
-                    else {
-                        continue;
-                    };
-                    (path, flow.content.as_slice(), false)
-                } else {
-                    let Some(environment) = math_environment_at_layout_path(root, &node.path)
-                    else {
-                        continue;
-                    };
-                    let Some(path) =
-                        math_sequence_path(&node.path, MathSequenceEnd::EnvironmentChildren)
-                    else {
-                        continue;
-                    };
-                    (path, environment.children.as_slice(), true)
+                let Some((path, contents, environment_children)) =
+                    math_node_sequence_target(root, node)
+                else {
+                    continue;
                 };
                 let y0_pt = projection.baseline_y_pt + node.y;
                 let height_pt = node.height;

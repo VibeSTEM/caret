@@ -8322,3 +8322,980 @@ fn math_text_range_visits_local_sibling_before_exiting_its_math_node()
     ));
     Ok(())
 }
+
+#[test]
+fn align_multicolumn_vertical_navigation_handles_varying_widths_and_empty_cells()
+-> Result<(), Box<dyn std::error::Error>> {
+    // 构造三行两列 Align：第二列含空 cell，列宽明显不同，验证同列跨行、空 cell 聚焦和 Shift+Down 拒绝。
+    let align = caret_doc::Align {
+        id: NodeId::generate(),
+        rows: vec![
+            caret_doc::MathAlignRow {
+                id: NodeId::generate(),
+                cells: vec![
+                    align_text_tree("a"),
+                    align_text_tree("very long right cell"),
+                ],
+            },
+            caret_doc::MathAlignRow {
+                id: NodeId::generate(),
+                cells: vec![align_text_tree("middle"), align_text_tree("")],
+            },
+            caret_doc::MathAlignRow {
+                id: NodeId::generate(),
+                cells: vec![align_text_tree("b"), align_text_tree("end")],
+            },
+        ],
+    };
+    let mut document = Document::blank();
+    document.body.push(Block::Align(align).into());
+    let mut runtime = DocumentViewRuntime::new(document)?;
+
+    // 从第一行第二列 (0, 1) 内部向下移动，应进入第二行空第二列 (1, 1) 并保持文本焦点。
+    place_caret_in_align_cell(&mut runtime, 0, 1, 10)?;
+    runtime.move_vertical_caret_json(1, true)?;
+    let shifted = runtime
+        .session
+        .math_text_input_context()
+        .ok_or("Shift+Down from non-first Align column should keep text focus")?;
+    assert_eq!(shifted.focus.path.align_cell(), Some((0, 1)));
+    assert_eq!(shifted.anchor, shifted.focus);
+
+    runtime.move_vertical_caret_json(1, false)?;
+    let empty_right_cell = runtime
+        .session
+        .math_text_input_context()
+        .ok_or("Down from column 1 should land in empty cell (1, 1)")?;
+    assert_eq!(empty_right_cell.focus.path.align_cell(), Some((1, 1)));
+    assert_eq!(empty_right_cell.surrounding_text, "");
+
+    runtime.move_vertical_caret_json(1, false)?;
+    let lower_right_cell = runtime
+        .session
+        .math_text_input_context()
+        .ok_or("Down from empty cell (1, 1) should land in cell (2, 1)")?;
+    assert_eq!(lower_right_cell.focus.path.align_cell(), Some((2, 1)));
+    assert_eq!(lower_right_cell.surrounding_text, "end");
+
+    // 从 `&` 接缝处的 (2, 1, 0) 向上移动应仍留在第二列（(1, 1) 与 (1, 0) 末尾 x 重合）。
+    runtime.move_vertical_caret_json(-1, false)?;
+    let up_empty_cell = runtime
+        .session
+        .math_text_input_context()
+        .ok_or("Up from column 1 seam should return to empty cell (1, 1)")?;
+    assert_eq!(up_empty_cell.focus.path.align_cell(), Some((1, 1)));
+    assert_eq!(up_empty_cell.surrounding_text, "");
+    Ok(())
+}
+
+#[test]
+fn set_selection_json_rejects_cross_host_and_stale_math_tree_drag_payloads()
+-> Result<(), Box<dyn std::error::Error>> {
+    // 文档包含一个普通段落（含 InlineMath）、一个 Equation、以及一个两行 Align。
+    let mut paragraph = Paragraph::empty(NodeId::generate());
+    let inline_frac = caret_doc::MathTree {
+        schema_version: caret_doc::MATH_TREE_SCHEMA_VERSION,
+        root: caret_doc::MathFlow {
+            id: NodeId::generate(),
+            content: vec![caret_doc::MathContent::Math(caret_doc::MathNode {
+                id: NodeId::generate(),
+                kind: caret_doc::MathNodeKind::Fraction,
+                text: None,
+                attributes: BTreeMap::from([("style".to_owned(), "frac".to_owned())]),
+                children: vec![
+                    caret_doc::MathFlow {
+                        id: NodeId::generate(),
+                        content: vec![caret_doc::MathContent::Text(caret_doc::TextFlow {
+                            runs: vec![Run {
+                                text: "in".to_owned(),
+                                language: None,
+                                props: BTreeMap::new(),
+                            }],
+                        })],
+                    },
+                    caret_doc::MathFlow {
+                        id: NodeId::generate(),
+                        content: vec![caret_doc::MathContent::Math(caret_doc::MathNode {
+                            id: NodeId::generate(),
+                            kind: caret_doc::MathNodeKind::Symbol,
+                            text: Some("x".to_owned()),
+                            attributes: BTreeMap::new(),
+                            children: Vec::new(),
+                        })],
+                    },
+                ],
+            })],
+        },
+    };
+    paragraph.inlines = vec![
+        ParagraphContent::Text(caret_doc::TextFlow {
+            runs: vec![Run {
+                text: "body".to_owned(),
+                language: None,
+                props: BTreeMap::new(),
+            }],
+        }),
+        ParagraphContent::Math(caret_doc::InlineMath {
+            id: NodeId::generate(),
+            math_tree: inline_frac,
+        }),
+    ];
+    let equation = caret_doc::Equation {
+        id: NodeId::generate(),
+        math_tree: align_text_tree("eq"),
+    };
+    let align = caret_doc::Align {
+        id: NodeId::generate(),
+        rows: vec![
+            caret_doc::MathAlignRow {
+                id: NodeId::generate(),
+                cells: vec![align_text_tree("r0")],
+            },
+            caret_doc::MathAlignRow {
+                id: NodeId::generate(),
+                cells: vec![align_text_tree("r1")],
+            },
+        ],
+    };
+    let mut document = Document::blank();
+    document.body = vec![
+        Block::Paragraph(paragraph).into(),
+        Block::Equation(equation).into(),
+        Block::Align(align).into(),
+    ];
+    let mut runtime = DocumentViewRuntime::new(document)?;
+    runtime.layout_snapshot_json()?;
+    let hit_map: Value = serde_json::from_str(&runtime.drag_hit_map_json(0)?)?;
+    let stops = hit_map["stops"]
+        .as_array()
+        .ok_or("drag map omitted stops")?;
+
+    let body_stop = stops
+        .iter()
+        .find(|stop| stop["position"]["kind"] == "body")
+        .ok_or("body stop missing")?["position"]
+        .clone();
+    let inline_math_stop = stops
+        .iter()
+        .find(|stop| {
+            stop["position"]["kind"] == "math" && stop["position"]["target"]["kind"] == "inline"
+        })
+        .ok_or("inline math stop missing")?["position"]
+        .clone();
+    let equation_math_stop = stops
+        .iter()
+        .find(|stop| {
+            stop["position"]["kind"] == "math"
+                && stop["position"]["target"]["kind"] == "block"
+                && stop["position"]["target"]["align"] == false
+        })
+        .ok_or("equation math stop missing")?["position"]
+        .clone();
+    let align_row0_stop = stops
+        .iter()
+        .find(|stop| {
+            stop["position"]["kind"] == "math"
+                && stop["position"]["target"]["kind"] == "block"
+                && stop["position"]["target"]["align"] == true
+                && stop["position"]["alignCell"][0] == 0
+        })
+        .ok_or("align row 0 stop missing")?["position"]
+        .clone();
+    let align_row1_stop = stops
+        .iter()
+        .find(|stop| {
+            stop["position"]["kind"] == "math"
+                && stop["position"]["target"]["kind"] == "block"
+                && stop["position"]["target"]["align"] == true
+                && stop["position"]["alignCell"][0] == 1
+        })
+        .ok_or("align row 1 stop missing")?["position"]
+        .clone();
+    let math_tree_stop = stops
+        .iter()
+        .find(|stop| stop["position"]["kind"] == "mathTree")
+        .ok_or("mathTree stop missing")?["position"]
+        .clone();
+
+    let mut stale_doc_tree_stop = math_tree_stop.clone();
+    stale_doc_tree_stop["documentGeneration"] =
+        serde_json::json!((runtime.document_generation().saturating_add(99)).to_string());
+    let current_font_gen = math_tree_stop["fontGeneration"]
+        .as_str()
+        .ok_or("mathTree stop missing fontGeneration")?
+        .parse::<u64>()?;
+    let mut stale_font_tree_stop = math_tree_stop.clone();
+    stale_font_tree_stop["fontGeneration"] =
+        serde_json::json!((current_font_gen.saturating_add(99)).to_string());
+
+    let before_doc = runtime.session.document().clone();
+    let before_selection = runtime.session.selection().clone();
+    let before_doc_gen = runtime.document_generation();
+
+    for (label, anchor, focus) in [
+        ("cross-align-cell", align_row0_stop, align_row1_stop),
+        ("equation-to-body", equation_math_stop.clone(), body_stop),
+        (
+            "equation-to-inline-math",
+            equation_math_stop,
+            inline_math_stop,
+        ),
+        (
+            "stale-doc-gen-math-tree",
+            stale_doc_tree_stop.clone(),
+            stale_doc_tree_stop,
+        ),
+        (
+            "stale-font-gen-math-tree",
+            stale_font_tree_stop.clone(),
+            stale_font_tree_stop,
+        ),
+    ] {
+        let payload = serde_json::json!({ "anchor": anchor, "focus": focus }).to_string();
+        assert!(
+            runtime.set_selection_json(&payload).is_err(),
+            "{label} drag selection should be rejected"
+        );
+        assert_eq!(
+            runtime.session.document(),
+            &before_doc,
+            "{label} mutated document"
+        );
+        assert_eq!(
+            runtime.session.selection(),
+            &before_selection,
+            "{label} mutated selection"
+        );
+        assert!(
+            runtime.session.math_edit().is_none(),
+            "{label} installed math_edit on rejection"
+        );
+        assert_eq!(
+            runtime.document_generation(),
+            before_doc_gen,
+            "{label} bumped document generation"
+        );
+    }
+    Ok(())
+}
+
+#[test]
+fn math_text_island_mixed_bidi_punctuation_nested_style_and_empty_island()
+-> Result<(), Box<dyn std::error::Error>> {
+    // 同一公式内包含混合 RTL/LTR + 标点 + 嵌套粗斜体文本岛，以及一个空文本岛。
+    let run = |text: &str| {
+        caret_doc::MathContent::Text(caret_doc::TextFlow {
+            runs: vec![Run {
+                text: text.to_owned(),
+                language: None,
+                props: BTreeMap::new(),
+            }],
+        })
+    };
+    let styled_rtl = caret_doc::MathContent::Environment(caret_doc::InlineEnvironment {
+        id: NodeId::generate(),
+        kind: caret_doc::InlineEnvironmentKind::Bold,
+        definition_id: None,
+        props: BTreeMap::new(),
+        children: vec![caret_doc::MathContent::Environment(
+            caret_doc::InlineEnvironment {
+                id: NodeId::generate(),
+                kind: caret_doc::InlineEnvironmentKind::Italic,
+                definition_id: None,
+                props: BTreeMap::new(),
+                children: vec![run("אב")],
+            },
+        )],
+    });
+    let mixed_tree = caret_doc::MathTree {
+        schema_version: caret_doc::MATH_TREE_SCHEMA_VERSION,
+        root: caret_doc::MathFlow {
+            id: NodeId::generate(),
+            content: vec![run("ab, "), styled_rtl, run(", z!")],
+        },
+    };
+    let align = caret_doc::Align {
+        id: NodeId::generate(),
+        rows: vec![
+            caret_doc::MathAlignRow {
+                id: NodeId::generate(),
+                cells: vec![mixed_tree],
+            },
+            caret_doc::MathAlignRow {
+                id: NodeId::generate(),
+                cells: vec![align_text_tree("")],
+            },
+        ],
+    };
+    let mut document = Document::blank();
+    document.body.push(Block::Align(align).into());
+    let mut runtime = DocumentViewRuntime::new(document)?;
+    runtime.layout_snapshot_json()?;
+
+    let hit_map: Value = serde_json::from_str(&runtime.drag_hit_map_json(0)?)?;
+    let stops = hit_map["stops"]
+        .as_array()
+        .ok_or("drag map omitted stops")?;
+    let row0_math_stops: Vec<&Value> = stops
+        .iter()
+        .filter(|stop| stop["position"]["kind"] == "math" && stop["position"]["alignCell"][0] == 0)
+        .collect();
+    assert!(
+        row0_math_stops.len() >= 4,
+        "mixed bidi + nested bold/italic math text island should expose multiple drag stops"
+    );
+    for stop in &row0_math_stops {
+        let x = stop["xPt"].as_f64().ok_or("stop missing xPt")?;
+        let y0 = stop["y0Pt"].as_f64().ok_or("stop missing y0Pt")?;
+        let y1 = stop["y1Pt"].as_f64().ok_or("stop missing y1Pt")?;
+        assert!(x.is_finite() && y0.is_finite() && y1.is_finite() && y1 > y0);
+    }
+
+    // 聚焦混合文本岛后向下移动，应能进入第二行空文本岛并保持合法文本焦点。
+    let first_stop = row0_math_stops[0]["position"].clone();
+    let last_stop = row0_math_stops[row0_math_stops.len() - 1]["position"].clone();
+    runtime.set_selection_json(
+        &serde_json::json!({"anchor": first_stop, "focus": last_stop}).to_string(),
+    )?;
+    let selected = runtime
+        .session
+        .math_text_input_context()
+        .ok_or("mixed bidi math selection should install text context")?;
+    assert_ne!(selected.anchor, selected.focus);
+    assert!(selected.surrounding_text.contains("אב"));
+    assert!(selected.surrounding_text.contains(','));
+
+    runtime.set_selection_json(
+        &serde_json::json!({"anchor": first_stop, "focus": first_stop}).to_string(),
+    )?;
+    runtime.move_vertical_caret_json(1, false)?;
+    let empty_row = runtime
+        .session
+        .math_text_input_context()
+        .ok_or("Down from mixed bidi island should enter empty text island")?;
+    assert_eq!(empty_row.focus.path.align_cell(), Some((1, 0)));
+    assert_eq!(empty_row.surrounding_text, "");
+    Ok(())
+}
+
+#[test]
+fn visual_arrows_leave_inline_environments_and_run_properties_at_paragraph_edges()
+-> Result<(), Box<dyn std::error::Error>> {
+    // 覆盖用户真实桌面路径（move_visual_caret_json）：右侧无文本/左侧无文本时均可通过统一
+    // HostCaretTransition 三态离开 Bold、Italic、Font 与 Run 属性下划线，且后续输入落在环境外。
+    for kind in [
+        caret_doc::InlineEnvironmentKind::Bold,
+        caret_doc::InlineEnvironmentKind::Italic,
+        caret_doc::InlineEnvironmentKind::Font,
+        caret_doc::InlineEnvironmentKind::Alignment,
+    ] {
+        let mut props = BTreeMap::new();
+        if kind == caret_doc::InlineEnvironmentKind::Font {
+            props.insert("fontFamily".to_owned(), serde_json::json!("serif"));
+        } else if kind == caret_doc::InlineEnvironmentKind::Alignment {
+            props.insert("alignment".to_owned(), serde_json::json!("right"));
+        }
+        let env_id = NodeId::generate();
+        let mut paragraph = Paragraph::empty(NodeId::generate());
+        paragraph.inlines = vec![ParagraphContent::Environment(
+            caret_doc::InlineEnvironment {
+                id: env_id.clone(),
+                kind,
+                definition_id: None,
+                props,
+                children: vec![ParagraphContent::Text(caret_doc::TextFlow {
+                    runs: vec![Run {
+                        text: "ab".to_owned(),
+                        language: None,
+                        props: BTreeMap::new(),
+                    }],
+                })],
+            },
+        )];
+        let paragraph_id = paragraph.id.clone();
+        let mut document = Document::blank();
+        document.body = vec![Block::Paragraph(paragraph).into()];
+        let mut runtime = DocumentViewRuntime::new(document)?;
+
+        // 右侧无文本：从环境内部末尾按 Right 应退出到 After，再输入落在环境外。
+        let inside_end = serde_json::json!({
+            "paragraphId": paragraph_id.to_string(),
+            "offsetUtf8": "2",
+            "affinity": "upstream",
+            "visualAffinity": "upstream",
+        });
+        runtime.set_selection_json(
+            &serde_json::json!({"anchor": inside_end.clone(), "focus": inside_end}).to_string(),
+        )?;
+        assert_eq!(
+            runtime
+                .session
+                .current_inline_environment()?
+                .map(|env| env.environment_id),
+            Some(env_id.clone())
+        );
+
+        runtime.move_visual_caret_json(true, false)?;
+        assert!(
+            runtime.session.current_inline_environment()?.is_none(),
+            "{kind:?}: Right at end without trailing text must leave the inline environment"
+        );
+        assert_eq!(
+            runtime.session.selection().focus.affinity,
+            caret_engine::Affinity::Downstream
+        );
+        assert!(
+            runtime
+                .session
+                .current_environment_view()?
+                .inline()
+                .is_empty()
+        );
+
+        runtime.insert_text_json("z".to_owned())?;
+        assert!(
+            runtime.session.current_inline_environment()?.is_none(),
+            "{kind:?}: typing after exiting the right edge must stay outside"
+        );
+        let Block::Paragraph(updated) = runtime.session.document().body[0].as_ref() else {
+            return Err("expected paragraph".into());
+        };
+        assert_eq!(updated.inlines.len(), 2);
+
+        // 左侧无文本：从环境内部起点按 Left 应退出到 Before，再输入落在环境外。
+        let inside_start = serde_json::json!({
+            "paragraphId": paragraph_id.to_string(),
+            "offsetUtf8": "0",
+            "affinity": "downstream",
+            "visualAffinity": "downstream",
+        });
+        runtime.set_selection_json(
+            &serde_json::json!({"anchor": inside_start.clone(), "focus": inside_start}).to_string(),
+        )?;
+        assert_eq!(
+            runtime
+                .session
+                .current_inline_environment()?
+                .map(|env| env.environment_id),
+            Some(env_id.clone())
+        );
+
+        runtime.move_visual_caret_json(false, false)?;
+        assert!(
+            runtime.session.current_inline_environment()?.is_none(),
+            "{kind:?}: Left at start without leading text must leave the inline environment"
+        );
+        assert_eq!(
+            runtime.session.selection().focus.affinity,
+            caret_engine::Affinity::Upstream
+        );
+        assert!(
+            runtime
+                .session
+                .current_environment_view()?
+                .inline()
+                .is_empty()
+        );
+
+        runtime.insert_text_json("p".to_owned())?;
+        assert!(
+            runtime.session.current_inline_environment()?.is_none(),
+            "{kind:?}: typing after exiting the left edge must stay outside"
+        );
+        let Block::Paragraph(updated) = runtime.session.document().body[0].as_ref() else {
+            return Err("expected paragraph".into());
+        };
+        assert_eq!(updated.inlines.len(), 3);
+    }
+
+    // Run 属性下划线也共用同一三态边界。
+    let mut paragraph = Paragraph::empty(NodeId::generate());
+    paragraph.inlines = vec![ParagraphContent::Text(caret_doc::TextFlow {
+        runs: vec![Run {
+            text: "u".to_owned(),
+            language: None,
+            props: BTreeMap::from([("underline".to_owned(), serde_json::json!(true))]),
+        }],
+    })];
+    let paragraph_id = paragraph.id.clone();
+    let mut document = Document::blank();
+    document.body = vec![Block::Paragraph(paragraph).into()];
+    let mut runtime = DocumentViewRuntime::new(document)?;
+    let inside_end = serde_json::json!({
+        "paragraphId": paragraph_id.to_string(),
+        "offsetUtf8": "1",
+        "affinity": "upstream",
+        "visualAffinity": "upstream",
+    });
+    runtime.set_selection_json(
+        &serde_json::json!({"anchor": inside_end.clone(), "focus": inside_end}).to_string(),
+    )?;
+    runtime.move_visual_caret_json(true, false)?;
+    assert_eq!(
+        runtime.session.selection().focus.affinity,
+        caret_engine::Affinity::Downstream
+    );
+    runtime.insert_text_json("r".to_owned())?;
+    let Block::Paragraph(updated) = runtime.session.document().body[0].as_ref() else {
+        return Err("expected paragraph".into());
+    };
+    let trailing_is_plain = matches!(
+        updated.inlines.first(),
+        Some(ParagraphContent::Text(flow))
+            if flow.runs.last().is_some_and(|run| run.text == "r" && !run.props.contains_key("underline"))
+    );
+    assert!(
+        trailing_is_plain,
+        "typing after exiting underline right edge must stay plain: {:?}",
+        updated.inlines
+    );
+
+    let inside_start = serde_json::json!({
+        "paragraphId": paragraph_id.to_string(),
+        "offsetUtf8": "0",
+        "affinity": "downstream",
+        "visualAffinity": "downstream",
+    });
+    runtime.set_selection_json(
+        &serde_json::json!({"anchor": inside_start.clone(), "focus": inside_start}).to_string(),
+    )?;
+    runtime.move_visual_caret_json(false, false)?;
+    assert_eq!(
+        runtime.session.selection().focus.affinity,
+        caret_engine::Affinity::Upstream
+    );
+    runtime.insert_text_json("l".to_owned())?;
+    let Block::Paragraph(updated) = runtime.session.document().body[0].as_ref() else {
+        return Err("expected paragraph".into());
+    };
+    let leading_is_plain = matches!(
+        updated.inlines.first(),
+        Some(ParagraphContent::Text(flow))
+            if flow.runs.first().is_some_and(|run| run.text == "l" && !run.props.contains_key("underline"))
+    );
+    assert!(
+        leading_is_plain,
+        "typing after exiting underline left edge must stay plain: {:?}",
+        updated.inlines
+    );
+    Ok(())
+}
+
+#[test]
+fn visual_right_exits_empty_inline_environment_before_crossing_to_next_paragraph()
+-> Result<(), Box<dyn std::error::Error>> {
+    let env_id = NodeId::generate();
+    let mut first = Paragraph::empty(NodeId::generate());
+    first.inlines = vec![ParagraphContent::Environment(
+        caret_doc::InlineEnvironment {
+            id: env_id.clone(),
+            kind: caret_doc::InlineEnvironmentKind::Bold,
+            definition_id: None,
+            props: BTreeMap::new(),
+            children: Vec::new(),
+        },
+    )];
+    let first_id = first.id.clone();
+    let mut second = Paragraph::empty(NodeId::generate());
+    second.inlines = vec![ParagraphContent::Text(caret_doc::TextFlow {
+        runs: vec![Run {
+            text: "next".to_owned(),
+            language: None,
+            props: BTreeMap::new(),
+        }],
+    })];
+    let second_id = second.id.clone();
+    let mut document = Document::blank();
+    document.body = vec![
+        Block::Paragraph(first).into(),
+        Block::Paragraph(second).into(),
+    ];
+    let mut runtime = DocumentViewRuntime::new(document)?;
+
+    // 从第一段空 Bold 的外前（Before）开始：第 1 次 Right 进入 Inside，第 2 次先退出到 After，第 3 次才跨入第二段。
+    let before_empty = serde_json::json!({
+        "paragraphId": first_id.to_string(),
+        "offsetUtf8": "0",
+        "affinity": "upstream",
+        "visualAffinity": "upstream",
+    });
+    runtime.set_selection_json(
+        &serde_json::json!({"anchor": before_empty.clone(), "focus": before_empty}).to_string(),
+    )?;
+    runtime.move_visual_caret_json(true, false)?;
+    assert_eq!(runtime.session.selection().focus.paragraph_id, first_id);
+    assert_eq!(
+        runtime
+            .session
+            .current_inline_environment()?
+            .map(|env| env.environment_id),
+        Some(env_id.clone())
+    );
+    // 第 2 次 Right 应先退出到 After（仍停在第一段），第 3 次 Right 才跨入第二段。
+    runtime.move_visual_caret_json(true, false)?;
+    assert_eq!(runtime.session.selection().focus.paragraph_id, first_id);
+    assert!(runtime.session.current_inline_environment()?.is_none());
+    assert_eq!(
+        runtime.session.selection().focus.affinity,
+        caret_engine::Affinity::Downstream
+    );
+    assert!(
+        runtime
+            .session
+            .current_environment_view()?
+            .inline()
+            .is_empty()
+    );
+    runtime.move_visual_caret_json(true, false)?;
+    assert_eq!(runtime.session.selection().focus.paragraph_id, second_id);
+    Ok(())
+}
+
+#[test]
+fn visual_arrows_leave_inline_environment_with_adjacent_text()
+-> Result<(), Box<dyn std::error::Error>> {
+    let env_id = NodeId::generate();
+    let mut paragraph = Paragraph::empty(NodeId::generate());
+    paragraph.inlines = vec![
+        ParagraphContent::Text(caret_doc::TextFlow {
+            runs: vec![Run {
+                text: "x".to_owned(),
+                language: None,
+                props: BTreeMap::new(),
+            }],
+        }),
+        ParagraphContent::Environment(caret_doc::InlineEnvironment {
+            id: env_id.clone(),
+            kind: caret_doc::InlineEnvironmentKind::Bold,
+            definition_id: None,
+            props: BTreeMap::new(),
+            children: vec![ParagraphContent::Text(caret_doc::TextFlow {
+                runs: vec![Run {
+                    text: "ab".to_owned(),
+                    language: None,
+                    props: BTreeMap::new(),
+                }],
+            })],
+        }),
+        ParagraphContent::Text(caret_doc::TextFlow {
+            runs: vec![Run {
+                text: "y".to_owned(),
+                language: None,
+                props: BTreeMap::new(),
+            }],
+        }),
+    ];
+    let paragraph_id = paragraph.id.clone();
+    let mut document = Document::blank();
+    document.body = vec![Block::Paragraph(paragraph).into()];
+    let mut runtime = DocumentViewRuntime::new(document)?;
+
+    // 从环境内部末尾 (offset 3, Upstream) 向右先退出到 (3, Downstream)，再向右到 offset 4。
+    let inside_end = serde_json::json!({
+        "paragraphId": paragraph_id.to_string(),
+        "offsetUtf8": "3",
+        "affinity": "upstream",
+        "visualAffinity": "upstream",
+    });
+    runtime.set_selection_json(
+        &serde_json::json!({"anchor": inside_end.clone(), "focus": inside_end}).to_string(),
+    )?;
+    assert_eq!(
+        runtime
+            .session
+            .current_inline_environment()?
+            .map(|env| env.environment_id),
+        Some(env_id.clone())
+    );
+    runtime.move_visual_caret_json(true, false)?;
+    assert_eq!(runtime.session.selection().focus.offset, 3);
+    assert_eq!(
+        runtime.session.selection().focus.affinity,
+        caret_engine::Affinity::Downstream
+    );
+    assert!(runtime.session.current_inline_environment()?.is_none());
+    runtime.move_visual_caret_json(true, false)?;
+    assert_eq!(runtime.session.selection().focus.offset, 4);
+
+    // 从环境内部起点 (offset 1, Downstream) 向左先退出到 (1, Upstream)，再向左到 offset 0。
+    let inside_start = serde_json::json!({
+        "paragraphId": paragraph_id.to_string(),
+        "offsetUtf8": "1",
+        "affinity": "downstream",
+        "visualAffinity": "downstream",
+    });
+    runtime.set_selection_json(
+        &serde_json::json!({"anchor": inside_start.clone(), "focus": inside_start}).to_string(),
+    )?;
+    assert_eq!(
+        runtime
+            .session
+            .current_inline_environment()?
+            .map(|env| env.environment_id),
+        Some(env_id)
+    );
+    runtime.move_visual_caret_json(false, false)?;
+    assert_eq!(runtime.session.selection().focus.offset, 1);
+    assert_eq!(
+        runtime.session.selection().focus.affinity,
+        caret_engine::Affinity::Upstream
+    );
+    assert!(runtime.session.current_inline_environment()?.is_none());
+    runtime.move_visual_caret_json(false, false)?;
+    assert_eq!(runtime.session.selection().focus.offset, 0);
+    Ok(())
+}
+
+#[test]
+fn visual_arrows_handle_adjacent_empty_inline_hosts_across_paragraph_boundary()
+-> Result<(), Box<dyn std::error::Error>> {
+    let first_env_id = NodeId::generate();
+    let second_env_id = NodeId::generate();
+    let mut first = Paragraph::empty(NodeId::generate());
+    first.inlines = vec![
+        ParagraphContent::Environment(caret_doc::InlineEnvironment {
+            id: first_env_id.clone(),
+            kind: caret_doc::InlineEnvironmentKind::Bold,
+            definition_id: None,
+            props: BTreeMap::new(),
+            children: Vec::new(),
+        }),
+        ParagraphContent::Environment(caret_doc::InlineEnvironment {
+            id: second_env_id.clone(),
+            kind: caret_doc::InlineEnvironmentKind::Italic,
+            definition_id: None,
+            props: BTreeMap::new(),
+            children: Vec::new(),
+        }),
+    ];
+    let first_id = first.id.clone();
+    let mut second = Paragraph::empty(NodeId::generate());
+    second.inlines = vec![ParagraphContent::Text(caret_doc::TextFlow {
+        runs: vec![Run {
+            text: "p2".to_owned(),
+            language: None,
+            props: BTreeMap::new(),
+        }],
+    })];
+    let second_id = second.id.clone();
+    let mut document = Document::blank();
+    document.body = vec![
+        Block::Paragraph(first).into(),
+        Block::Paragraph(second).into(),
+    ];
+    let mut runtime = DocumentViewRuntime::new(document)?;
+
+    // Before first -> Inside first -> After first -> Inside second -> After second -> p2。
+    let before_first = serde_json::json!({
+        "paragraphId": first_id.to_string(),
+        "offsetUtf8": "0",
+        "affinity": "upstream",
+        "visualAffinity": "upstream",
+    });
+    runtime.set_selection_json(
+        &serde_json::json!({"anchor": before_first.clone(), "focus": before_first}).to_string(),
+    )?;
+    runtime.move_visual_caret_json(true, false)?;
+    assert_eq!(
+        runtime
+            .session
+            .current_inline_environment()?
+            .map(|env| env.environment_id),
+        Some(first_env_id.clone())
+    );
+    runtime.move_visual_caret_json(true, false)?;
+    assert_eq!(runtime.session.selection().focus.paragraph_id, first_id);
+    assert!(runtime.session.current_inline_environment()?.is_none());
+    runtime.move_visual_caret_json(true, false)?;
+    assert_eq!(runtime.session.selection().focus.paragraph_id, first_id);
+    assert_eq!(
+        runtime
+            .session
+            .current_inline_environment()?
+            .map(|env| env.environment_id),
+        Some(second_env_id.clone())
+    );
+    runtime.move_visual_caret_json(true, false)?;
+    assert_eq!(runtime.session.selection().focus.paragraph_id, first_id);
+    assert!(runtime.session.current_inline_environment()?.is_none());
+    runtime.move_visual_caret_json(true, false)?;
+    assert_eq!(runtime.session.selection().focus.paragraph_id, second_id);
+
+    // 反向从第二段起点退回第一段末尾：先进入 second，再回到 first。
+    runtime.move_visual_caret_json(false, false)?;
+    assert_eq!(runtime.session.selection().focus.paragraph_id, first_id);
+    assert!(runtime.session.current_inline_environment()?.is_none());
+    runtime.move_visual_caret_json(false, false)?;
+    assert_eq!(
+        runtime
+            .session
+            .current_inline_environment()?
+            .map(|env| env.environment_id),
+        Some(second_env_id)
+    );
+    runtime.move_visual_caret_json(false, false)?;
+    assert!(runtime.session.current_inline_environment()?.is_none());
+    runtime.move_visual_caret_json(false, false)?;
+    assert_eq!(
+        runtime
+            .session
+            .current_inline_environment()?
+            .map(|env| env.environment_id),
+        Some(first_env_id)
+    );
+    Ok(())
+}
+
+#[test]
+fn visual_arrows_in_rtl_paragraph_use_logical_direction_for_inline_hosts()
+-> Result<(), Box<dyn std::error::Error>> {
+    // RTL 段内视觉 Left 才是逻辑前进（离开右边界/进入后继空宿主）。
+    let empty_id = NodeId::generate();
+    let mut first = Paragraph::empty(NodeId::generate());
+    first.inlines = vec![
+        ParagraphContent::Text(caret_doc::TextFlow {
+            runs: vec![Run {
+                text: "אב".to_owned(),
+                language: None,
+                props: BTreeMap::new(),
+            }],
+        }),
+        ParagraphContent::Environment(caret_doc::InlineEnvironment {
+            id: empty_id.clone(),
+            kind: caret_doc::InlineEnvironmentKind::Bold,
+            definition_id: None,
+            props: BTreeMap::new(),
+            children: Vec::new(),
+        }),
+    ];
+    let first_id = first.id.clone();
+    let mut second = Paragraph::empty(NodeId::generate());
+    second.inlines = vec![ParagraphContent::Text(caret_doc::TextFlow {
+        runs: vec![Run {
+            text: "גד".to_owned(),
+            language: None,
+            props: BTreeMap::new(),
+        }],
+    })];
+    let second_id = second.id.clone();
+    let mut document = Document::blank();
+    document.body = vec![
+        Block::Paragraph(first).into(),
+        Block::Paragraph(second).into(),
+    ];
+    let mut runtime = DocumentViewRuntime::new(document)?;
+
+    let end_offset = "אב".len();
+    let before_empty = serde_json::json!({
+        "paragraphId": first_id.to_string(),
+        "offsetUtf8": end_offset.to_string(),
+        "affinity": "upstream",
+        "visualAffinity": "upstream",
+    });
+    runtime.set_selection_json(
+        &serde_json::json!({"anchor": before_empty.clone(), "focus": before_empty}).to_string(),
+    )?;
+    // 在 RTL 段末尾，视觉 Left 沿逻辑正向跨向下一段前必须先进入空 Bold，再退出到 Downstream。
+    runtime.move_visual_caret_json(false, false)?;
+    assert_eq!(runtime.session.selection().focus.paragraph_id, first_id);
+    assert_eq!(
+        runtime
+            .session
+            .current_inline_environment()?
+            .map(|env| env.environment_id),
+        Some(empty_id)
+    );
+    runtime.move_visual_caret_json(false, false)?;
+    assert_eq!(runtime.session.selection().focus.paragraph_id, first_id);
+    assert!(runtime.session.current_inline_environment()?.is_none());
+    assert_eq!(
+        runtime.session.selection().focus.affinity,
+        caret_engine::Affinity::Downstream
+    );
+    // 再按一次视觉 Left 才真正进入下一段（而非反向退回 Upstream）。
+    runtime.move_visual_caret_json(false, false)?;
+    assert_eq!(runtime.session.selection().focus.paragraph_id, second_id);
+    Ok(())
+}
+
+#[test]
+fn visual_right_leaves_inline_environment_in_table_cell_before_moving_to_next_cell()
+-> Result<(), Box<dyn std::error::Error>> {
+    let env_id = NodeId::generate();
+    let mut cell0 = Paragraph::empty(NodeId::generate());
+    cell0.inlines = vec![ParagraphContent::Environment(
+        caret_doc::InlineEnvironment {
+            id: env_id.clone(),
+            kind: caret_doc::InlineEnvironmentKind::Bold,
+            definition_id: None,
+            props: BTreeMap::new(),
+            children: vec![ParagraphContent::Text(caret_doc::TextFlow {
+                runs: vec![Run {
+                    text: "ab".to_owned(),
+                    language: None,
+                    props: BTreeMap::new(),
+                }],
+            })],
+        },
+    )];
+    let cell0_id = cell0.id.clone();
+    let mut cell1 = Paragraph::empty(NodeId::generate());
+    cell1.inlines = vec![ParagraphContent::Text(caret_doc::TextFlow {
+        runs: vec![Run {
+            text: "cd".to_owned(),
+            language: None,
+            props: BTreeMap::new(),
+        }],
+    })];
+    let cell1_id = cell1.id.clone();
+    let table = caret_doc::Table {
+        id: NodeId::generate(),
+        alignment_ranges: Vec::new(),
+        rows: vec![caret_doc::TableRow {
+            id: NodeId::generate(),
+            cells: vec![
+                caret_doc::TableCell {
+                    id: NodeId::generate(),
+                    alignment: None,
+                    blocks: vec![Block::Paragraph(cell0).into()],
+                },
+                caret_doc::TableCell {
+                    id: NodeId::generate(),
+                    alignment: None,
+                    blocks: vec![Block::Paragraph(cell1).into()],
+                },
+            ],
+        }],
+    };
+    let mut document = Document::blank();
+    document.body = vec![Block::Table(table).into()];
+    let mut runtime = DocumentViewRuntime::new(document)?;
+
+    let inside_end = serde_json::json!({
+        "paragraphId": cell0_id.to_string(),
+        "offsetUtf8": "2",
+        "affinity": "upstream",
+        "visualAffinity": "upstream",
+    });
+    runtime.set_selection_json(
+        &serde_json::json!({"anchor": inside_end.clone(), "focus": inside_end}).to_string(),
+    )?;
+    assert_eq!(
+        runtime
+            .session
+            .current_inline_environment()?
+            .map(|env| env.environment_id),
+        Some(env_id)
+    );
+    // 第 1 次 Right 先退出单元格内 Bold，第 2 次 Right 才跳至下一单元格。
+    runtime.move_visual_caret_json(true, false)?;
+    assert_eq!(runtime.session.selection().focus.paragraph_id, cell0_id);
+    assert!(runtime.session.current_inline_environment()?.is_none());
+    assert_eq!(
+        runtime.session.selection().focus.affinity,
+        caret_engine::Affinity::Downstream
+    );
+    runtime.move_visual_caret_json(true, false)?;
+    assert_eq!(runtime.session.selection().focus.paragraph_id, cell1_id);
+    Ok(())
+}

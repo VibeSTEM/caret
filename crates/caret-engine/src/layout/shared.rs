@@ -64,6 +64,24 @@ pub(super) fn math_environment_at_layout_path<'a>(
     }
 }
 
+/// 解析布局节点对应的数学序列路径与子内容切片（flow 或环境子序列）。
+pub(super) fn math_node_sequence_target<'a>(
+    root: &'a MathFlow,
+    node: &caret_math::layout::MathNodeBox,
+) -> Option<(MathSequencePath, &'a [MathContent], bool)> {
+    if node.is_flow && !node.is_text_flow {
+        let flow = math_flow_at_layout_path(root, &node.path)?;
+        let path = math_sequence_path(&node.path, MathSequenceEnd::Content)?;
+        Some((path, flow.content.as_slice(), false))
+    } else if node.is_container {
+        let environment = math_environment_at_layout_path(root, &node.path)?;
+        let path = math_sequence_path(&node.path, MathSequenceEnd::EnvironmentChildren)?;
+        Some((path, environment.children.as_slice(), true))
+    } else {
+        None
+    }
+}
+
 pub(super) enum MathLayoutTarget<'a> {
     Flow(&'a MathFlow),
     Content(&'a MathContent),

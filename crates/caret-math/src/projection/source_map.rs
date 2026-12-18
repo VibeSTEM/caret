@@ -89,6 +89,11 @@ impl MathFlowSourceMap {
         self.range.extra()
     }
 
+    /// 返回当前流及其子树映射是否携带任何 `extra` 扩展元数据。
+    pub fn has_extra(&self) -> bool {
+        !self.range.extra().is_empty() || self.content.iter().any(MathContentSourceMap::has_extra)
+    }
+
     fn same_locations(&self, other: &Self) -> bool {
         self.range.same_location(&other.range)
             && self.content.len() == other.content.len()
@@ -147,6 +152,20 @@ impl MathContentSourceMap {
         match self {
             Self::Environment { children, .. } => Some(children),
             Self::Text(_) | Self::Math { .. } | Self::Other => None,
+        }
+    }
+
+    /// 返回当前内容项及其子树映射是否携带任何 `extra` 扩展元数据。
+    pub fn has_extra(&self) -> bool {
+        match self {
+            Self::Text(text) => text.has_extra(),
+            Self::Math {
+                range, operands, ..
+            } => !range.extra().is_empty() || operands.iter().any(MathFlowSourceMap::has_extra),
+            Self::Environment { range, children } => {
+                !range.extra().is_empty() || children.iter().any(Self::has_extra)
+            }
+            Self::Other => false,
         }
     }
 
@@ -239,6 +258,15 @@ impl MathTextSourceMap {
     /// 返回映射片段；保留解析树中的顺序，包括零宽扩展锚点。
     pub fn segments(&self) -> &[MathTextSourceSegment] {
         &self.segments
+    }
+
+    /// 返回当前文本流映射或其片段是否携带任何 `extra` 扩展元数据。
+    pub fn has_extra(&self) -> bool {
+        !self.range.extra().is_empty()
+            || self
+                .segments
+                .iter()
+                .any(|segment| !segment.extra().is_empty() || !segment.source_extra().is_empty())
     }
 
     fn same_locations(&self, other: &Self) -> bool {

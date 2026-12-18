@@ -601,15 +601,7 @@ impl Session {
             };
             let edit_source = edit.source_projection.as_deref()?;
             let body_start = edit_source.edit_range().start;
-            let cell_ranges = edit_source.align()?.cell_navigation_ranges();
-            let (row, cell) = cell_ranges.iter().enumerate().find_map(|(row, cells)| {
-                cells.iter().enumerate().find_map(|(cell, range)| {
-                    let local_start = range.start.checked_sub(body_start)?;
-                    let local_end = range.end.checked_sub(body_start)?;
-                    (local_start <= source_offset && source_offset <= local_end)
-                        .then_some((row, cell))
-                })
-            })?;
+            let (row, cell, _) = super::navigation::align_cell_at(edit_source, source_offset)?;
             let tree = align.rows.get(row)?.cells.get(cell)?;
             let semantic_range = edit_source.align()?.cell_range(row, cell)?;
             let source_offset = body_start

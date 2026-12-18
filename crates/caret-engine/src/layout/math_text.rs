@@ -351,7 +351,8 @@ impl DocumentLayoutSnapshot {
             return None;
         }
         let current_y = (current.y0_pt + current.y1_pt) / 2.0;
-        let mut best: Option<((usize, f64, f64), PageMathTextHit)> = None;
+        let current_align_cell = position.path.align_cell();
+        let mut best: Option<((usize, f64, f64, bool), PageMathTextHit)> = None;
         for projection in self.math_projections_for_target(target) {
             let Some((layout, sidecars)) = self.math_projection_items(projection) else {
                 continue;
@@ -372,6 +373,65 @@ impl DocumentLayoutSnapshot {
                 if &sidecar.target != target {
                     continue;
                 }
+                let mut consider_candidate =
+                    |next_position: MathTextPosition,
+                     next_visual_affinity: VisualAffinity,
+                     is_zero_width: bool,
+                     caret: PageCaretGeometry| {
+                        let Some((clip_top, clip_bottom)) = projection.clip_range_for_row(
+                            caret.y0_pt,
+                            caret.y1_pt,
+                            math_row_id_for_host(&sidecar.host),
+                        ) else {
+                            return;
+                        };
+                        let center_y = (clip_top + clip_bottom) / 2.0;
+                        let is_ahead = if line_delta > 0 {
+                            (projection.page_index, center_y) > (current.page_index, current_y)
+                        } else {
+                            (projection.page_index, center_y) < (current.page_index, current_y)
+                        };
+                        let different_align_col = math_navigation::different_align_column(
+                            current_align_cell,
+                            next_position.path.align_cell(),
+                        );
+                        let key = (
+                            projection.page_index.abs_diff(current.page_index),
+                            if projection.page_index == current.page_index {
+                                (center_y - current_y).abs()
+                            } else {
+                                0.0
+                            },
+                            (caret.x_pt - f64::from(preferred_x)).abs(),
+                            different_align_col,
+                        );
+                        if !is_ahead
+                            || &next_position == position
+                            || best.as_ref().is_some_and(|(best_key, _)| key >= *best_key)
+                        {
+                            return;
+                        }
+                        best = Some((
+                            key,
+                            PageMathTextHit {
+                                token: *token,
+                                session_id: self.session_id.clone(),
+                                document_generation: self.document_generation,
+                                font_generation: self.font_generation,
+                                target: target.clone(),
+                                host: sidecar.host.clone(),
+                                position: next_position,
+                                visual_affinity: next_visual_affinity,
+                                is_zero_width,
+                                caret: PageCaretGeometry {
+                                    page_index: projection.page_index,
+                                    x_pt: caret.x_pt,
+                                    y0_pt: clip_top,
+                                    y1_pt: clip_bottom,
+                                },
+                            },
+                        ));
+                    };
                 if sidecar.layout.text.is_empty() {
                     let Some(next_position) =
                         sidecar.position_at_offset(0, MathPositionAffinity::Downstream)
@@ -401,57 +461,7 @@ impl DocumentLayoutSnapshot {
                     ) else {
                         continue;
                     };
-                    let Some((clip_top, clip_bottom)) = projection.clip_range_for_row(
-                        caret.y0_pt,
-                        caret.y1_pt,
-                        math_row_id_for_host(&sidecar.host),
-                    ) else {
-                        continue;
-                    };
-                    let center_y = (clip_top + clip_bottom) / 2.0;
-                    let is_ahead = if line_delta > 0 {
-                        (projection.page_index, center_y) > (current.page_index, current_y)
-                    } else {
-                        (projection.page_index, center_y) < (current.page_index, current_y)
-                    };
-                    let key = (
-                        projection.page_index.abs_diff(current.page_index),
-                        if projection.page_index == current.page_index {
-                            (center_y - current_y).abs()
-                        } else {
-                            0.0
-                        },
-                        (caret.x_pt - f64::from(preferred_x)).abs(),
-                    );
-                    if !is_ahead
-                        || sidecar
-                            .position_at_offset(0, MathPositionAffinity::Downstream)
-                            .as_ref()
-                            == Some(position)
-                        || best.as_ref().is_some_and(|(best_key, _)| key >= *best_key)
-                    {
-                        continue;
-                    }
-                    best = Some((
-                        key,
-                        PageMathTextHit {
-                            token: *token,
-                            session_id: self.session_id.clone(),
-                            document_generation: self.document_generation,
-                            font_generation: self.font_generation,
-                            target: target.clone(),
-                            host: sidecar.host.clone(),
-                            position: next_position,
-                            visual_affinity,
-                            is_zero_width: true,
-                            caret: PageCaretGeometry {
-                                page_index: projection.page_index,
-                                x_pt: caret.x_pt,
-                                y0_pt: clip_top,
-                                y1_pt: clip_bottom,
-                            },
-                        },
-                    ));
+                    consider_candidate(next_position, visual_affinity, true, caret);
                     continue;
                 }
                 let Some(first_line) = sidecar.layout.layout.lines().next() else {
@@ -505,58 +515,12 @@ impl DocumentLayoutSnapshot {
                         island_metrics.ascent_pt,
                         island_metrics.descent_pt,
                     );
-                    let Some((clip_top, clip_bottom)) = projection.clip_range_for_row(
-                        caret.y0_pt,
-                        caret.y1_pt,
-                        math_row_id_for_host(&sidecar.host),
-                    ) else {
-                        continue;
-                    };
-                    let center_y = (clip_top + clip_bottom) / 2.0;
-                    let is_forward = line_delta > 0;
-                    let is_ahead = if is_forward {
-                        (projection.page_index, center_y) > (current.page_index, current_y)
-                    } else {
-                        (projection.page_index, center_y) < (current.page_index, current_y)
-                    };
-                    if !is_ahead {
-                        continue;
-                    }
-                    let key = (
-                        projection.page_index.abs_diff(current.page_index),
-                        if projection.page_index == current.page_index {
-                            (center_y - current_y).abs()
-                        } else {
-                            0.0
-                        },
-                        (caret.x_pt - f64::from(preferred_x)).abs(),
+                    consider_candidate(
+                        next_position,
+                        hit.cursor.affinity(),
+                        sidecar.layout.metrics.advance_pt <= 0.0,
+                        caret,
                     );
-                    if sidecar
-                        .position_at_offset(hit.cursor.byte_index(), logical_affinity)
-                        .as_ref()
-                        == Some(position)
-                        || best.as_ref().is_some_and(|(best_key, _)| key >= *best_key)
-                    {
-                        continue;
-                    }
-                    let candidate = PageMathTextHit {
-                        token: *token,
-                        session_id: self.session_id.clone(),
-                        document_generation: self.document_generation,
-                        font_generation: self.font_generation,
-                        target: target.clone(),
-                        host: sidecar.host.clone(),
-                        position: next_position,
-                        visual_affinity: hit.cursor.affinity(),
-                        is_zero_width: sidecar.layout.metrics.advance_pt <= 0.0,
-                        caret: PageCaretGeometry {
-                            page_index: projection.page_index,
-                            x_pt: caret.x_pt,
-                            y0_pt: clip_top,
-                            y1_pt: clip_bottom,
-                        },
-                    };
-                    best = Some((key, candidate));
                 }
             }
         }

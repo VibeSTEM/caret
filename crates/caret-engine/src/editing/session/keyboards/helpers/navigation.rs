@@ -4,13 +4,219 @@
 // 署名：Yuki Lu
 
 use super::super::super::Session;
+use crate::editing::paragraph_ops::compare_positions;
 use crate::editing::{
-    Command, Direction, DocumentRangeEndpoint, EditError, Effect, MathEditBranch, MathTextPosition,
-    NavigationCandidate, NavigationGeneration, NavigationIntent, Pos, Selection,
+    Command, Direction, DocumentRangeEndpoint, EditError, Effect, HostCaretKind, HostCaretPosition,
+    MathEditBranch, MathTextPosition, NavigationCandidate, NavigationGeneration, NavigationIntent,
+    Pos, Selection,
 };
 use caret_layout::VisualAffinity;
 
 impl Session {
+    /// 左右方向键共享分派入口：统一经过空/非空行内宿主三态边界与块边界仲裁。
+    pub(in crate::editing::session::keyboards) fn handle_horizontal_arrow(
+        &mut self,
+        direction: Direction,
+        candidate: Option<NavigationCandidate>,
+        extend: bool,
+    ) -> Result<Effect, EditError> {
+        if self.composition.is_some() {
+            return Ok(Effect::default());
+        }
+        self.ensure_math_edit_revision_current()?;
+        if self.command_line.is_some() {
+            return self.run(Command::MoveCommandLineCursor(direction));
+        }
+        if let Some(edit) = self.math_edit.as_ref() {
+            return match &edit.branch {
+                MathEditBranch::Text { .. } => match candidate {
+                    Some(NavigationCandidate::MathText {
+                        focus,
+                        visual_affinity,
+                        generation,
+                    }) => self.commit_math_text_navigation_candidate(
+                        focus,
+                        visual_affinity,
+                        generation,
+                        extend,
+                    ),
+                    None => {
+                        let context = self
+                            .math_text_input_context()
+                            .ok_or(EditError::InvalidPosition)?;
+                        let at_edge = match direction {
+                            Direction::Backward => context.focus_utf16 == 0,
+                            Direction::Forward => {
+                                context.focus_utf16
+                                    == context.surrounding_text.encode_utf16().count()
+                            }
+                        };
+                        if !at_edge {
+                            return Ok(Effect::default());
+                        }
+                        if !extend {
+                            self.run(Command::MoveCaret(direction))
+                        } else {
+                            // 文本岛内没有同方向后续：与 Tree 分支一致，离开当前层即转为
+                            // 整个公式宿主选区，不在光标处静默丢失已累积的锚点。
+                            self.convert_math_host_to_document_selection(direction)
+                        }
+                    }
+                    Some(_) => Err(EditError::InvalidPosition),
+                },
+                MathEditBranch::Tree { .. } | MathEditBranch::Source => {
+                    if let Some(candidate) = candidate {
+                        match candidate {
+                            NavigationCandidate::Document { generation, .. } => {
+                                self.validate_navigation_generation(&generation)?;
+                            }
+                            NavigationCandidate::BlockEdge { .. }
+                            | NavigationCandidate::MathText { .. }
+                            | NavigationCandidate::InlineMathRangeEdge { .. }
+                            | NavigationCandidate::MathTextHit { .. }
+                            | NavigationCandidate::MathTreeHit { .. } => {
+                                return Err(EditError::InvalidPosition);
+                            }
+                        }
+                    }
+                    match &edit.branch {
+                        MathEditBranch::Tree { .. } if extend => {
+                            self.extend_math_tree_selection(direction)
+                        }
+                        MathEditBranch::Tree { .. } => self.run(Command::MoveCaret(direction)),
+                        // 源码分支没有本地选区；扩选沿用非扩选的光标移动（已知限制）。
+                        MathEditBranch::Source => self.run(Command::MoveCaret(direction)),
+                        // 文本分支已由外层处理；FFI 路径不制造 panic，改为可恢复错误。
+                        MathEditBranch::Text { .. } => Err(EditError::InvalidPosition),
+                    }
+                }
+            };
+        }
+        // 结构范围是文档级选区：普通方向键先折叠到范围对应边缘并消费按键，不能沿用
+        // 折叠在焦点端的文本光标继续移动一个步长。
+        if extend {
+            return self.extend_inline_selection(direction, candidate.as_ref());
+        }
+        if self.has_structure_selection() {
+            return self.collapse_structure_selection(direction);
+        }
+        if let Some(effect) =
+            self.step_inline_host_horizontal_boundary(direction, candidate.as_ref())?
+        {
+            return Ok(effect);
+        }
+        if let Some(effect) = self.step_table_horizontally(direction, candidate.as_ref())? {
+            return Ok(effect);
+        }
+        if candidate.is_none()
+            && matches!(
+                self.host_caret_position.as_ref(),
+                Some(
+                    HostCaretPosition::Before {
+                        kind: HostCaretKind::Inline,
+                        ..
+                    } | HostCaretPosition::After {
+                        kind: HostCaretKind::Inline,
+                        ..
+                    }
+                )
+            )
+        {
+            return self.run(Command::MoveCaret(direction));
+        }
+        match candidate {
+            Some(NavigationCandidate::Document {
+                focus,
+                visual_affinity,
+                generation,
+            }) => self.commit_document_navigation_candidate(
+                focus,
+                visual_affinity,
+                generation,
+                NavigationIntent::Horizontal,
+                Some(direction),
+                extend,
+            ),
+            Some(
+                NavigationCandidate::BlockEdge { .. }
+                | NavigationCandidate::MathText { .. }
+                | NavigationCandidate::InlineMathRangeEdge { .. }
+                | NavigationCandidate::MathTextHit { .. }
+                | NavigationCandidate::MathTreeHit { .. },
+            ) => Err(EditError::InvalidPosition),
+            None => self.complete_horizontal_document_edge(direction, extend),
+        }
+    }
+
+    /// 统一处理空 `InlineEnvironment` 与非空行内宿主（`InlineEnvironment` / Run 属性范围）的水平边界进出。
+    fn step_inline_host_horizontal_boundary(
+        &mut self,
+        direction: Direction,
+        candidate: Option<&NavigationCandidate>,
+    ) -> Result<Option<Effect>, EditError> {
+        if self.selection.anchor != self.selection.focus || self.block_boundary_exit().is_some() {
+            return Ok(None);
+        }
+        // 纯视觉亲和性切换候选交由 commit_document_navigation_candidate 处理，避免先翻转逻辑亲和性。
+        if let Some(NavigationCandidate::Document {
+            focus,
+            visual_affinity,
+            generation,
+        }) = candidate
+        {
+            self.validate_navigation_generation(generation)?;
+            if focus == &self.selection.focus && *visual_affinity != self.selection_visual_affinity
+            {
+                return Ok(None);
+            }
+        }
+        let logical_direction = match candidate {
+            None => direction,
+            Some(NavigationCandidate::Document {
+                focus, generation, ..
+            }) => {
+                self.validate_navigation_generation(generation)?;
+                let current = self.selection.focus.clone();
+                if focus.paragraph_id == current.paragraph_id && focus.story == current.story {
+                    if focus.offset > current.offset {
+                        Direction::Forward
+                    } else if focus.offset < current.offset {
+                        Direction::Backward
+                    } else {
+                        direction
+                    }
+                } else {
+                    match compare_positions(
+                        &self.document.body,
+                        &self.paragraph_index,
+                        &current,
+                        focus,
+                    ) {
+                        Ok(std::cmp::Ordering::Less) => Direction::Forward,
+                        Ok(std::cmp::Ordering::Greater) => Direction::Backward,
+                        _ => direction,
+                    }
+                }
+            }
+            Some(_) => return Ok(None),
+        };
+        if self.empty_inline_boundary_candidate_matches(logical_direction, candidate)?
+            && let Some(effect) = self.move_empty_inline_host_boundary(logical_direction)?
+        {
+            return Ok(Some(effect));
+        }
+        if matches!(
+            self.host_caret_position.as_ref(),
+            Some(HostCaretPosition::Inside {
+                kind: HostCaretKind::Inline,
+                ..
+            })
+        ) {
+            return Ok(None);
+        }
+        self.step_nonempty_inline_host_boundary(logical_direction)
+    }
+
     /// Inline 扩展的共享入口：InlineMath adapter 可提供局部树坐标，普通文本与
     /// InlineEnvironment 沿用 TextMap 候选；生成的范围交给共享 Session 仲裁。
     pub(in crate::editing::session::keyboards) fn extend_inline_selection(
@@ -52,9 +258,10 @@ impl Session {
         Ok(())
     }
 
-    /// 仅在布局候选确实停留于当前逻辑/视觉边界时运行空行内宿主迁移。
+    /// 仅在布局候选停留于当前边界、或跨段前仍需完成空行内宿主进出迁移时返回 `true`。
     pub(in crate::editing::session::keyboards) fn empty_inline_boundary_candidate_matches(
         &mut self,
+        direction: Direction,
         candidate: Option<&NavigationCandidate>,
     ) -> Result<bool, EditError> {
         match candidate {
@@ -72,7 +279,77 @@ impl Session {
                 if focus.paragraph_id != current_focus.paragraph_id
                     || focus.story != current_focus.story
                 {
-                    return Ok(false);
+                    let forward = match compare_positions(
+                        &self.document.body,
+                        &self.paragraph_index,
+                        &current_focus,
+                        focus,
+                    ) {
+                        Ok(std::cmp::Ordering::Less) => true,
+                        Ok(std::cmp::Ordering::Greater) => false,
+                        _ => direction == Direction::Forward,
+                    };
+                    let host_position = self.host_caret_position.clone();
+                    let current_map = self.text_map_for(&current_focus)?;
+                    let host_edge = match host_position.as_ref() {
+                        Some(position)
+                            if position.kind() == HostCaretKind::Inline
+                                && current_map.is_empty_inline_environment(
+                                    current_focus.offset,
+                                    position.host_id(),
+                                ) =>
+                        {
+                            let transition = position.horizontal_transition(forward, true, true);
+                            if matches!(
+                                transition,
+                                crate::editing::HostCaretTransition::MoveOutside
+                            ) && current_map
+                                .adjacent_empty_inline_environment(
+                                    current_focus.offset,
+                                    position.host_id(),
+                                    forward,
+                                )
+                                .is_some()
+                            {
+                                return Ok(true);
+                            }
+                            Some(transition)
+                        }
+                        None => current_map
+                            .empty_inline_environment_stack_at(
+                                current_focus.offset,
+                                current_focus.affinity,
+                            )
+                            .last()
+                            .and_then(|span| span.id.clone())
+                            .map(|host_id| {
+                                let edge = match current_focus.affinity {
+                                    crate::editing::Affinity::Upstream => {
+                                        HostCaretPosition::<Pos>::Before {
+                                            host_id,
+                                            kind: HostCaretKind::Inline,
+                                        }
+                                    }
+                                    crate::editing::Affinity::Downstream => {
+                                        HostCaretPosition::<Pos>::After {
+                                            host_id,
+                                            kind: HostCaretKind::Inline,
+                                        }
+                                    }
+                                };
+                                edge.horizontal_transition(forward, true, true)
+                            }),
+                        _ => None,
+                    };
+                    return Ok(matches!(
+                        host_edge,
+                        Some(
+                            crate::editing::HostCaretTransition::EnterStart
+                                | crate::editing::HostCaretTransition::EnterEnd
+                                | crate::editing::HostCaretTransition::LeaveBefore
+                                | crate::editing::HostCaretTransition::LeaveAfter
+                        )
+                    ));
                 }
                 Ok(if focus.offset == current_focus.offset {
                     *visual_affinity == current_visual_affinity

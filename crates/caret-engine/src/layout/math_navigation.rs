@@ -3,9 +3,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // 署名：Yuki Lu
 
-use super::shared::{
-    MathSequenceEnd, math_environment_at_layout_path, math_flow_at_layout_path, math_sequence_path,
-};
+use super::shared::math_node_sequence_target;
 use super::{
     DocumentLayoutSnapshot, MathTextVerticalTarget, MathTreeVerticalTarget, PageCaretGeometry,
     PageMathStructureHit,
@@ -124,6 +122,7 @@ impl DocumentLayoutSnapshot {
         line_delta: isize,
         preferred_x: Option<f32>,
     ) -> Option<MathTextVerticalTarget> {
+        let preferred_x = preferred_x.filter(|value| value.is_finite());
         if let Some((position, visual_affinity, preferred_x_pt)) =
             self.move_math_text_vertical(target, position, visual_affinity, line_delta, preferred_x)
         {
@@ -157,10 +156,18 @@ impl DocumentLayoutSnapshot {
             },
         );
         let text_key = text_hit.and_then(|hit| {
-            vertical_caret_key(current, hit.caret, line_delta, preferred_x).map(|key| (key, hit))
+            let key = vertical_caret_key(current, hit.caret, line_delta, preferred_x)?;
+            let different_col =
+                different_align_column(position.path.align_cell(), hit.position.path.align_cell());
+            Some(((key.0, key.1, key.2, different_col), hit))
         });
         let structure_key = structure_hit.and_then(|hit| {
-            vertical_caret_key(current, hit.caret, line_delta, preferred_x).map(|key| (key, hit))
+            let key = vertical_caret_key(current, hit.caret, line_delta, preferred_x)?;
+            let different_col = different_align_column(
+                position.path.align_cell(),
+                self.align_cell_for_math_host(target, &hit.position.host),
+            );
+            Some(((key.0, key.1, key.2, different_col), hit))
         });
         match (text_key, structure_key) {
             (Some((text_key, text)), Some((structure_key, structure))) => {
@@ -178,12 +185,33 @@ impl DocumentLayoutSnapshot {
         }
     }
 
+    fn align_cell_for_math_host(
+        &self,
+        target: &MathEditTarget,
+        host: &MathPositionHost,
+    ) -> Option<(usize, usize)> {
+        let MathEditTarget::Block {
+            block_id,
+            align: true,
+        } = target
+        else {
+            return None;
+        };
+        let MathPositionHost::AlignCell { cell_id, .. } = host else {
+            return None;
+        };
+        self.math_host(block_id)?.for_scope(cell_id)?.align_cell
+    }
+
     fn nearest_math_tree_structure_hit(
         &self,
         target: &MathEditTarget,
         search: MathTreeSearch<'_>,
     ) -> Option<PageMathStructureHit> {
-        let mut best: Option<((usize, f64, f64), PageMathStructureHit)> = None;
+        let mut best: Option<((usize, f64, f64, bool), PageMathStructureHit)> = None;
+        let current_align_cell = search
+            .host
+            .and_then(|host| self.align_cell_for_math_host(target, host));
         for projection in self.math_projections_for_target(target) {
             let Some((layout, _)) = self.math_projection_items(projection) else {
                 continue;
@@ -199,25 +227,10 @@ impl DocumentLayoutSnapshot {
                 {
                     continue;
                 }
-                let Some((path, contents)) = (|| {
-                    if node.is_flow && !node.is_text_flow {
-                        let root = self.math_scope_root(projection, &node.scope_id)?;
-                        let flow = math_flow_at_layout_path(root, &node.path)?;
-                        Some((
-                            math_sequence_path(&node.path, MathSequenceEnd::Content)?,
-                            flow.content.as_slice(),
-                        ))
-                    } else if node.is_container {
-                        let root = self.math_scope_root(projection, &node.scope_id)?;
-                        let environment = math_environment_at_layout_path(root, &node.path)?;
-                        Some((
-                            math_sequence_path(&node.path, MathSequenceEnd::EnvironmentChildren)?,
-                            environment.children.as_slice(),
-                        ))
-                    } else {
-                        None
-                    }
-                })() else {
+                let Some(root) = self.math_scope_root(projection, &node.scope_id) else {
+                    continue;
+                };
+                let Some((path, contents, _)) = math_node_sequence_target(root, node) else {
                     continue;
                 };
                 let Some(scope_host) = host.for_scope(&node.scope_id) else {
@@ -268,6 +281,12 @@ impl DocumentLayoutSnapshot {
                     ) else {
                         continue;
                     };
+                    let key = (
+                        key.0,
+                        key.1,
+                        key.2,
+                        different_align_column(current_align_cell, scope_host.align_cell),
+                    );
                     if best.as_ref().is_none_or(|(best_key, _)| key < *best_key) {
                         best = Some((
                             key,
@@ -286,6 +305,15 @@ impl DocumentLayoutSnapshot {
         }
         best.map(|(_, hit)| hit)
     }
+}
+
+/// 仅在多列 Align 的 `&` 接缝处距离完全相等时优先保持在同一列。
+pub(super) fn different_align_column(
+    from: Option<(usize, usize)>,
+    to: Option<(usize, usize)>,
+) -> bool {
+    from.zip(to)
+        .is_some_and(|((_, from_col), (_, to_col))| from_col != to_col)
 }
 
 /// 对齐格宿主之间的垂直相邻性裁决。

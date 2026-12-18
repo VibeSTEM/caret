@@ -47,8 +47,8 @@ fn preserve_display_math_metadata_inner(
                 return false;
             };
             let (Some(old_edit), Some(new_edit)) = (
-                edit_range_in_source(previous_source, old_edit),
-                edit_range_in_source(updated_source, new_edit),
+                super::symbol_input::absolute_source_edit(previous_source, old_edit),
+                super::symbol_input::absolute_source_edit(updated_source, new_edit),
             ) else {
                 return false;
             };
@@ -62,10 +62,14 @@ fn preserve_display_math_metadata_inner(
             )
         }
         (Block::Align(original), Block::Align(updated)) => {
-            let Some(old_full_edit) = edit_range_in_source(previous_source, old_edit) else {
+            let Some(old_full_edit) =
+                super::symbol_input::absolute_source_edit(previous_source, old_edit)
+            else {
                 return false;
             };
-            let Some(new_full_edit) = edit_range_in_source(updated_source, new_edit) else {
+            let Some(new_full_edit) =
+                super::symbol_input::absolute_source_edit(updated_source, new_edit)
+            else {
                 return false;
             };
             preserve_align_metadata(
@@ -123,13 +127,13 @@ fn preserve_align_metadata_inner(
         row.cells.iter().enumerate().any(|(cell_index, _)| {
             previous_align_map
                 .cell_tree(row_index, cell_index)
-                .is_none_or(|map| flow_map_has_extra(map.root()))
+                .is_none_or(|map| map.root().has_extra())
         })
     }) || updated.rows.iter().enumerate().any(|(row_index, row)| {
         row.cells.iter().enumerate().any(|(cell_index, _)| {
             updated_align_map
                 .cell_tree(row_index, cell_index)
-                .is_none_or(|map| flow_map_has_extra(map.root()))
+                .is_none_or(|map| map.root().has_extra())
         })
     }) {
         return false;
@@ -396,19 +400,6 @@ fn shift_cell_ranges(cells: &mut [Vec<std::ops::Range<usize>>], base: usize) -> 
     })
 }
 
-fn edit_range_in_source(
-    source: &MathSourceMap<'_>,
-    edit: &std::ops::Range<usize>,
-) -> Option<std::ops::Range<usize>> {
-    if edit.start > edit.end || edit.end > source.edit_source().len() {
-        return None;
-    }
-    Some(
-        source.edit_range().start.checked_add(edit.start)?
-            ..source.edit_range().start.checked_add(edit.end)?,
-    )
-}
-
 fn offset_range(range: &std::ops::Range<usize>, base: usize) -> Option<std::ops::Range<usize>> {
     Some(base.checked_add(range.start)?..base.checked_add(range.end)?)
 }
@@ -560,8 +551,8 @@ pub(super) fn preserve_math_tree_metadata_for_edit(
 ) -> bool {
     if old_edit.start > old_edit.end
         || new_edit.start > new_edit.end
-        || flow_map_has_extra(previous_map.root())
-        || flow_map_has_extra(updated_map.root())
+        || previous_map.root().has_extra()
+        || updated_map.root().has_extra()
     {
         return false;
     }
@@ -831,28 +822,6 @@ fn map_tree_range(
         }
     };
     Some((translate(range.start)?, translate(range.end)?))
-}
-
-fn flow_map_has_extra(flow: &MathFlowSourceMap) -> bool {
-    !flow.range_extra().is_empty() || flow.content().iter().any(content_map_has_extra)
-}
-
-fn content_map_has_extra(content: &MathContentSourceMap) -> bool {
-    match content {
-        MathContentSourceMap::Text(text) => {
-            !text.range_extra().is_empty()
-                || text.segments().iter().any(|segment| {
-                    !segment.extra().is_empty() || !segment.source_extra().is_empty()
-                })
-        }
-        MathContentSourceMap::Math {
-            range, operands, ..
-        } => !range.extra().is_empty() || operands.iter().any(flow_map_has_extra),
-        MathContentSourceMap::Environment { range, children } => {
-            !range.extra().is_empty() || children.iter().any(content_map_has_extra)
-        }
-        MathContentSourceMap::Other => false,
-    }
 }
 
 fn content_kind_matches(left: &MathContent, right: &MathContent) -> bool {

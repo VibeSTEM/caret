@@ -1,9 +1,9 @@
 # 069 — 数学交互与跨平台验收
 
-- 状态：planned
+- 状态：in-progress
 - 依赖：043、044、071、072、074、075、083
 - 优先级：P2
-- 创建 / 更新：2026-11-08 / 2026-11-10
+- 创建 / 更新：2026-11-08 / 2026-12-19
 
 ## 目标与背景
 
@@ -53,7 +53,7 @@
 
 | 日期 | 环境 / 命令 | 预期 | 实际结果 |
 | --- | --- | --- | --- |
-| — | Rust 数学/布局/导航行为测试 | 成功、边界和拒绝路径通过 | 未执行 |
+| 2026-12-19 | macOS arm64：`cargo test --locked --offline -p caret-math -p caret-engine -p caret-app`（初轮）及修复后定向复跑 | 冗余清理、坐标校验修复与新增 069 回归通过 | 初轮 `caret-app` 435/0（1 忽略）、`caret-engine` 1029/0 + 1、`caret-math` 179/0；终审修复后复跑 `layout::tests::vertical_math_text_navigation`（3/0）与 `align_multicolumn` / `math_text_island_mixed_bidi`（2/0）通过；`cargo clippy --locked --offline -p caret-math -p caret-engine -p caret-app --all-targets -- -D warnings`、`cargo fmt --all -- --check`、`cargo lint layering --no-build --check` 通过。 |
 | — | Qt Quick / 原生输入行为测试 | 输入、焦点和选择几何稳定 | 未执行 |
 | — | macOS / Windows / Linux 桌面检查 | 结果与步骤可复现 | 未执行 |
 
@@ -73,3 +73,8 @@
 未完成。按本任务标准完成交互行为和三平台验收后更新状态及 011。
 
 - 2026-11-12：PR #136 桌面测试新增 4 项发现并分流：公式内部 Shift 选区无蓝色高亮、InlineMath 上下键 no-op 属 083 补漏，已在当前 PR 修复并补回归；紧邻 InlineMath 被粉色误高亮（行内对象边界选区几何）由 [086](086-inline-box-selection-geometry.md) 跟踪；空 InlineMath 额外间隙与聚焦高亮不一致由 [087](087-empty-inline-math-advance-and-highlight.md) 跟踪。本任务继续负责三平台真实桌面复验，不复制上述实现。
+- 2026-12-19：分支 `yuki/task-069-math-cleanup-and-acceptance` 完成首轮数学栈冗余清理（`caret-math` 移除零调用 `bind_*_after_validated_edit` 过渡封装与 `serialize.rs` 不可达分支，新增 `has_extra()` 统一 4 处递归检查；`caret-engine` 复用 `absolute_source_edit`、`validate_math_hit_preconditions`、`apply_math_focus_selection`、`math_position_host_for_target`、`align_cell_at`、`math_node_sequence_target`、`resolved_math_text_drag_caret`，收敛 `adjacent_math_text_hit`，跳过 `source_commit.rs` 无变更时的二次 `bind_display_projection`），并修复 3 项真实交互缺陷：
+  1. `endpoint.rs` 的 `math` / `mathTree` / `blockEdge` 统一要求有限 `xPt`/`yPt`（不再把缺失/`NaN`/`Inf` 静默改为 `0.0`）；
+  2. `math_navigation.rs` 的 `move_math_text_vertical_target` 在同岛移动前过滤非有限 `preferred_x`，防止多行文本岛跳过同岛垂直移动；
+  3. `math_navigation::different_align_column` 统一用于 `adjacent_math_text_hit`、`nearest_math_tree_structure_hit` 与 `text`/`structure` 排序，在多列 Align `&` 接缝 `x` 完全重合时优先保持同列。
+- 2026-12-19：分领域只读审查与独立终审发现并闭环了 `preferred_x` 过滤顺序、多列 Align 树/文本决胜一致性及测试提示文案问题；剩余待办为三平台真实桌面验收、跨平台证据回填，以及后续剩余较大冗余（如三处文本分组比较器合并、`math_validation` 与 `caret-math::reconcile` 的重复占位检查、以及 `078` 数学输入源拉丁字符等效输出）。

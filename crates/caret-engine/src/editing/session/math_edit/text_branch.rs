@@ -234,13 +234,7 @@ pub(super) fn snap_text_cursor(text: &str, offset: usize, forward: bool) -> Opti
 fn validate_text_flow_edit(
     source_map: Option<&caret_math::MathTextSourceMap>,
 ) -> Result<(), EditError> {
-    if source_map.is_some_and(|map| {
-        !map.range_extra().is_empty()
-            || map
-                .segments()
-                .iter()
-                .any(|segment| !segment.extra().is_empty() || !segment.source_extra().is_empty())
-    }) {
+    if source_map.is_some_and(caret_math::MathTextSourceMap::has_extra) {
         return Err(EditError::UnsupportedOpaqueContent);
     }
 
