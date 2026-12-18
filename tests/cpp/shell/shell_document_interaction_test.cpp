@@ -2,7 +2,6 @@
 #include "shell_document_interaction_test.hpp"
 
 #include "document_canvas.hpp"
-#include "document_canvas/latin_key_translation.hpp"
 #include "icon_provider.hpp"
 #include "keyboard_modifier_policy.hpp"
 #include "layout_view_model.hpp"
@@ -15,6 +14,9 @@
 #include "document_runtime_bridge.hpp"
 #include "layout_view_model_support.hpp"
 #include "theme_catalog.hpp"
+#endif
+#if defined(Q_OS_MACOS)
+#include "document_canvas/latin_key_translation.hpp"
 #endif
 #include <QByteArray>
 #include <QChar>
