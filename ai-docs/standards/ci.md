@@ -26,8 +26,8 @@
 - 格式检查覆盖 Rust、C++ / CXX、CMake、QML 和 `.pa`。只更改 Qt 性能基准的 C++ 源码或头文件时，增量 CI 执行格式检查，性能基准继续由 Nightly 运行。
 - `caret-tests` 的调度自测通过 Qt 基准单文件输入核对 `format=true`，并检查从 `changed-paths` action、`changes` 任务输出到 `format` 任务条件和实际执行步骤的转发。仅修改 CI 路由时也会运行这条自测。
 - 夜间任务（错峰 cron `23 17 * * *`）在 macOS、Ubuntu 和 Windows 上运行 `cargo test --locked --workspace`，TSan 等完整 sanitizer 矩阵仍在夜间运行。Rust（全局 85% 及逐 crate 基线门槛，已纳入 `caret-build`）和 native C++ 覆盖率都在夜间按门槛阻断，具体范围和门槛见[测试规范](testing.md)。Rust CPU 性能基准分为 3 个分片并行执行并收集 `new/*.json` artifact，不设失败阈值。
-- 代码变更在 Windows 2022 运行 `cargo build --locked --package caret-launcher`，验证 Windows SDK、Qt 与 Rust FFI 能链接成 `caret.exe`。Windows 和 macOS 的完整构建与测试由 Nightly 负责。手动桌面打包和 SDK 生产发布仍是三平台矩阵。
-- Miri 烟测作业在 CI 摘要中显示 `main` 最新 Nightly 的状态和运行链接。最新运行失败、取消、尚未完成或无法查询时，作业发出 warning。完整检查以 Nightly 中各分片的结论为准。
+- `windows-desktop-link` 在 Windows 2022 运行 `cargo build --locked --package caret-launcher`（单次约 6–9 分钟 Windows runner 时间），验证 Windows SDK、Qt 与 Rust FFI 能链接成 `caret.exe`。为控制日常 PR 成本，PR 仅在 `changes.outputs.native == 'true'`（涉及 native / CMake / QML / FFI / launcher 或全量回退路径）时触发，`main` push 在代码变更时始终运行。由于 `caret_ffi` 的 CMake INTERFACE 链接属性统一向桌面程序与 `caret_shell_load_test.exe` 传播 `ws2_32`、`userenv`、`ntdll` 与 `synchronization`，日常检查不再重复构建测试可执行文件；Windows 和 macOS 的完整测试构建与执行继续由 Nightly 负责。手动桌面打包和 SDK 生产发布仍是三平台矩阵。
+- Miri 烟测作业在 CI 摘要中显示 `main` 最新 Nightly 的状态和运行链接。最新运行失败、取消、尚未完成或无法查询时，作业发出 warning。完整检查以 Nightly 中定向 Miri 作业的结论为准。
 - Linux job 安装 QML 运行所需的系统库。工具、Qt 和 GoogleTest 仍经 Cargo 供给到 `.toolchain/`，不装成系统包，也不写入 `target/`。
 
 ## 桌面包与独立 SDK

@@ -188,5 +188,6 @@
 | 154 | 架构 | [Caret 拆分 `caret-xtask`、接入 `vibestem-xtask` 并将 DSL 切换为 `.vs`](task/154-xtask-reuse-and-vs-dsl.md) | P1 | 153 | M | done |
 | 155 | 架构 | [Caret 接入 yuki-kit 并升级至优化后的 vibestem-kit](task/155-adopt-yuki-kit-and-update-vibestem-kit.md) | P1 | 154 | S | done |
 | 156 | CI/测试 | [深度优化 Rust 与原生测试并规范 GoogleTest / GoogleMock / QtTest](task/156-deep-test-optimization-and-gmock.md) | P1 | 155 | M | done |
+| 157 | CI/测试 | [处理开放 CI 与测试治理 Issue（#246、#247、#248、#249）](task/157-ci-and-test-hygiene-issues.md) | P1 | 156 | S | done |
 
 分类描述任务主题；里程碑和实施边界写在对应任务中。任务拆分、状态变更及执行记录以各任务文档为准。

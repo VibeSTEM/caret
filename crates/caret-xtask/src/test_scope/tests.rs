@@ -1188,8 +1188,6 @@ fn conditional_miri_and_sanitize_asan_follow_affected_domains() -> Result<(), Bo
         "crates/caret-app/src/document_storage.rs",
         "crates/caret-doc/src/lib.rs",
         "crates/caret-xtask/src/miri.rs",
-        "crates/caret-xtask/src/miri/report.rs",
-        "crates/caret-xtask/src/miri_test_weights.tsv",
     ] {
         let plan = make_plan(&[path.into()], &root)?;
         assert!(plan.miri, "{path}: 应触发条件 Miri: {plan:?}");
