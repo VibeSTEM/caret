@@ -144,5 +144,5 @@ fn run_ctest(labels: Option<&str>) -> Result<(), Box<dyn Error>> {
 
 /// 受控 CTest 并行度：默认常规最多 4 并发、sanitizer/覆盖率最多 2 并发，支持 `CARET_CTEST_JOBS` 覆盖。
 fn ctest_parallel_jobs(conservative: bool) -> usize {
-    vibestem_xtask::command::parallel_jobs("CARET_CTEST_JOBS", if conservative { 2 } else { 4 })
+    yuki_xtask::command::parallel_jobs("CARET_CTEST_JOBS", if conservative { 2 } else { 4 })
 }

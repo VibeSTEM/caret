@@ -15,7 +15,7 @@ caret-build.workspace = true
 caret-build.workspace = true
 serde_json.workspace = true
 vibestem-dsl-core.workspace = true
-vibestem-xtask.workspace = true
+yuki-xtask.workspace = true
 
 [dev-dependencies]
 yaml-rust2 = { version = "0.13", default-features = false }

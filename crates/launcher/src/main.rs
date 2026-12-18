@@ -98,7 +98,7 @@ fn prepared_qt_path(qt_bin: &Path, inherited: Option<OsString>) -> Result<OsStri
 
 /// 平台退出码取低 8 位。信号终止映射为 128+信号号。
 fn exit_code_of(status: &std::process::ExitStatus) -> ExitCode {
-    vibestem_platform::process::forwarded_exit_code(status, ExitCode::from(EXIT_SIGNAL_FALLBACK))
+    yuki_platform::process::forwarded_exit_code(status, ExitCode::from(EXIT_SIGNAL_FALLBACK))
 }
 
 #[cfg(test)]

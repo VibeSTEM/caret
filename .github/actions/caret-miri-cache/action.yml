@@ -1,0 +1,64 @@
+# 缓存固定 nightly 的 Miri 工具链与 sysroot，避免每次 PR 冒烟与 Nightly 12 分片重复下载与重编 sysroot。
+name: Cache pinned Miri toolchain and sysroot
+description: 按固定 MIRI_NIGHTLY 恢复或保存 Miri 工具链与 sysroot 缓存
+inputs:
+  mode:
+    description: restore 或 save；仅 main 的受信 workflow 可保存
+    required: false
+    default: restore
+  cache-hit:
+    description: restore 返回的精确命中状态；为 true 时跳过 save
+    required: false
+    default: "false"
+outputs:
+  cache-hit:
+    description: 是否精确命中 Miri 缓存
+    value: ${{ steps.restore.outputs.cache-hit }}
+runs:
+  using: composite
+  steps:
+    - id: identity
+      shell: bash
+      env:
+        MODE: ${{ inputs.mode }}
+      run: |
+        set -euo pipefail
+        case "$MODE" in
+          restore|save) ;;
+          *) printf 'Unsupported cache mode: %s\n' "$MODE" >&2; exit 1 ;;
+        esac
+        nightly="$(awk -F'"' '/^const MIRI_NIGHTLY:/ { print $2 }' crates/caret-xtask/src/miri.rs)"
+        [[ "$nightly" =~ ^nightly-[0-9]{4}-[0-9]{2}-[0-9]{2}$ ]] || { printf 'Invalid MIRI_NIGHTLY: %s\n' "$nightly" >&2; exit 1; }
+        host="$(rustc -vV | awk '/^host: / { print $2 }' | tr -d '\r')"
+        [[ -n "$host" ]] || { echo 'Missing rustc host' >&2; exit 1; }
+        toolchain_dir="${RUSTUP_HOME:-$HOME/.rustup}/toolchains/${nightly}-${host}"
+        sysroot_dir="${XDG_CACHE_HOME:-$HOME/.cache}/miri"
+        ready=false
+        if [[ "$MODE" == save && -d "$toolchain_dir" && -d "$sysroot_dir/lib" ]] \
+          && rustup run "$nightly" cargo miri --version >/dev/null 2>&1; then
+          ready=true
+        fi
+        {
+          printf 'key=caret-miri-v1-%s-%s-%s\n' "$RUNNER_OS" "$RUNNER_ARCH" "$nightly"
+          printf 'toolchain_dir=%s\n' "$toolchain_dir"
+          printf 'sysroot_dir=%s\n' "$sysroot_dir"
+          printf 'ready=%s\n' "$ready"
+        } >> "$GITHUB_OUTPUT"
+
+    - id: restore
+      if: inputs.mode == 'restore'
+      uses: actions/cache/restore@v4
+      with:
+        path: |
+          ${{ steps.identity.outputs.toolchain_dir }}
+          ${{ steps.identity.outputs.sysroot_dir }}
+        key: ${{ steps.identity.outputs.key }}
+
+    - if: inputs.mode == 'save' && inputs.cache-hit != 'true' && steps.identity.outputs.ready == 'true' && github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'schedule' || github.event_name == 'workflow_dispatch')
+      continue-on-error: true
+      uses: actions/cache/save@v4
+      with:
+        path: |
+          ${{ steps.identity.outputs.toolchain_dir }}
+          ${{ steps.identity.outputs.sysroot_dir }}
+        key: ${{ steps.identity.outputs.key }}

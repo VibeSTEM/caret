@@ -1,7 +1,7 @@
 # 质量与构建门禁（任务 006）。公共步骤封装在
-# .github/actions/*：changed-paths（路径分类门控）、caret-toolchain、
-# linux-gl-prereqs、caret-cache-restore / caret-cache-save（cargo-home 与 SDK 缓存，
-# 仅 check 在 main push 保存）、caret-cargo-tool-cache（质量工具独立缓存）。
+# .github/actions/*：changed-paths（路径分类门控）、linux-gl-prereqs、
+# caret-cache-restore / caret-cache-save（cargo-home 与 SDK 缓存，仅 check 在 main push 保存）、
+# caret-miri-cache；工具链与 Cargo 工具缓存复用 yuki-kit 共享 Action。
 # - changes：按变更路径拆分触发，未知路径一律保守触发全量检查并输出测试闭包；
 # - check：Ubuntu 执行 check/build/工具核验和受影响测试；
 # - lint：Ubuntu 合并 native/QML/layering 检查进 lint-native（共享单次构建且独立报错），另含 lint-machete；
@@ -81,15 +81,9 @@ jobs:
         with:
           fetch-depth: 0
 
-      - uses: ./.github/actions/caret-toolchain
-
-      # caret-tests 选择器依赖 caret-app，Ubuntu 的 Fontique 构建需要 Fontconfig。
-      - uses: ./.github/actions/linux-gl-prereqs
-
-      - uses: ./.github/actions/caret-cache-restore
+      - uses: Yuki-Nagori/yuki-kit/.github/actions/project-toolchain@e286e61151b27d71b84fc888aee8e7a72a40de90
         with:
-          cargo_home: "false"
-          tools_deps: "false"
+          restore-downloads: "false"
 
       - uses: ./.github/actions/caret-rust-cache
         with:
@@ -108,28 +102,33 @@ jobs:
     steps:
       - uses: actions/checkout@v7
 
-      - uses: ./.github/actions/caret-toolchain
-
-      - if: runner.os == 'Linux'
-        uses: ./.github/actions/linux-gl-prereqs
+      - uses: Yuki-Nagori/yuki-kit/.github/actions/project-toolchain@e286e61151b27d71b84fc888aee8e7a72a40de90
+        with:
+          restore-downloads: "false"
 
       - uses: ./.github/actions/caret-cache-restore
         with:
           tools_deps: "false"
 
-      - uses: ./.github/actions/caret-cargo-tool-cache
+      - id: tool-cache
+        uses: Yuki-Nagori/yuki-kit/.github/actions/cargo-tool-cache@e286e61151b27d71b84fc888aee8e7a72a40de90
         with:
           tool: cargo-deny
+          lock-file: crates/caret-xtask/src/command.rs
+          version-constant: CARGO_DENY_VERSION
 
       - name: Dependency and license audit
         shell: bash
         run: cargo audit
 
-      - uses: ./.github/actions/caret-cargo-tool-cache
+      - uses: Yuki-Nagori/yuki-kit/.github/actions/cargo-tool-cache@e286e61151b27d71b84fc888aee8e7a72a40de90
         if: always()
         with:
           tool: cargo-deny
+          lock-file: crates/caret-xtask/src/command.rs
+          version-constant: CARGO_DENY_VERSION
           mode: save
+          cache-hit: ${{ steps.tool-cache.outputs.cache-hit }}
 
   lint-clippy:
     name: cargo lint (clippy, ubuntu)
@@ -140,8 +139,9 @@ jobs:
     steps:
       - uses: actions/checkout@v7
 
-      - uses: ./.github/actions/caret-toolchain
+      - uses: Yuki-Nagori/yuki-kit/.github/actions/project-toolchain@e286e61151b27d71b84fc888aee8e7a72a40de90
         with:
+          restore-downloads: "false"
           components: "rustfmt,clippy"
 
       - if: runner.os == 'Linux'
@@ -175,8 +175,9 @@ jobs:
     steps:
       - uses: actions/checkout@v7
 
-      - uses: ./.github/actions/caret-toolchain
+      - uses: Yuki-Nagori/yuki-kit/.github/actions/project-toolchain@e286e61151b27d71b84fc888aee8e7a72a40de90
         with:
+          restore-downloads: "false"
           components: "rustfmt,clippy"
 
       # 这些工具都经由 launcher 构建脚本触发 native 配置；供给 Qt 的
@@ -260,28 +261,33 @@ jobs:
     steps:
       - uses: actions/checkout@v7
 
-      - uses: ./.github/actions/caret-toolchain
-
-      - if: runner.os == 'Linux'
-        uses: ./.github/actions/linux-gl-prereqs
+      - uses: Yuki-Nagori/yuki-kit/.github/actions/project-toolchain@e286e61151b27d71b84fc888aee8e7a72a40de90
+        with:
+          restore-downloads: "false"
 
       - uses: ./.github/actions/caret-cache-restore
         with:
           tools_deps: "false"
 
-      - uses: ./.github/actions/caret-cargo-tool-cache
+      - id: tool-cache
+        uses: Yuki-Nagori/yuki-kit/.github/actions/cargo-tool-cache@e286e61151b27d71b84fc888aee8e7a72a40de90
         with:
           tool: cargo-machete
+          lock-file: crates/caret-xtask/src/command.rs
+          version-constant: CARGO_MACHETE_VERSION
 
       - name: Run cargo machete
         shell: bash
         run: cargo lint machete --check
 
-      - uses: ./.github/actions/caret-cargo-tool-cache
+      - uses: Yuki-Nagori/yuki-kit/.github/actions/cargo-tool-cache@e286e61151b27d71b84fc888aee8e7a72a40de90
         if: always()
         with:
           tool: cargo-machete
+          lock-file: crates/caret-xtask/src/command.rs
+          version-constant: CARGO_MACHETE_VERSION
           mode: save
+          cache-hit: ${{ steps.tool-cache.outputs.cache-hit }}
 
   # cmake-lint 只检查 native CMake 文件：按 native 域触发。
   lint-cmake:
@@ -293,10 +299,9 @@ jobs:
     steps:
       - uses: actions/checkout@v7
 
-      - uses: ./.github/actions/caret-toolchain
-
-      - if: runner.os == 'Linux'
-        uses: ./.github/actions/linux-gl-prereqs
+      - uses: Yuki-Nagori/yuki-kit/.github/actions/project-toolchain@e286e61151b27d71b84fc888aee8e7a72a40de90
+        with:
+          restore-downloads: "false"
 
       - uses: ./.github/actions/caret-cache-restore
 
@@ -316,12 +321,10 @@ jobs:
     steps:
       - uses: actions/checkout@v7
 
-      - uses: ./.github/actions/caret-toolchain
+      - uses: Yuki-Nagori/yuki-kit/.github/actions/project-toolchain@e286e61151b27d71b84fc888aee8e7a72a40de90
         with:
+          restore-downloads: "false"
           components: "rustfmt"
-
-      - if: runner.os == 'Linux'
-        uses: ./.github/actions/linux-gl-prereqs
 
       - uses: ./.github/actions/caret-cache-restore
         with:
@@ -348,15 +351,9 @@ jobs:
     steps:
       - uses: actions/checkout@v7
 
-      - uses: ./.github/actions/caret-toolchain
-
-      - if: runner.os == 'Linux'
-        uses: ./.github/actions/linux-gl-prereqs
-
-      - uses: ./.github/actions/caret-cache-restore
+      - uses: Yuki-Nagori/yuki-kit/.github/actions/project-toolchain@e286e61151b27d71b84fc888aee8e7a72a40de90
         with:
-          cargo_home: "false"
-          tools_deps: "false"
+          restore-downloads: "false"
 
       - uses: ./.github/actions/caret-rust-cache
         with:
@@ -376,16 +373,13 @@ jobs:
     steps:
       - uses: actions/checkout@v7
 
-      - uses: ./.github/actions/caret-toolchain
+      - uses: Yuki-Nagori/yuki-kit/.github/actions/project-toolchain@e286e61151b27d71b84fc888aee8e7a72a40de90
+        with:
+          restore-downloads: "false"
 
       # caret-layout 的 Fontique 系统字体后端需要 Fontconfig。
       - if: runner.os == 'Linux'
         uses: ./.github/actions/linux-gl-prereqs
-
-      - uses: ./.github/actions/caret-cache-restore
-        with:
-          cargo_home: "false"
-          tools_deps: "false"
 
       - uses: ./.github/actions/caret-rust-cache
         with:
@@ -407,14 +401,16 @@ jobs:
     steps:
       - uses: actions/checkout@v7
 
-      - uses: ./.github/actions/caret-toolchain
+      - uses: Yuki-Nagori/yuki-kit/.github/actions/project-toolchain@e286e61151b27d71b84fc888aee8e7a72a40de90
         with:
+          restore-downloads: "false"
           components: "rustfmt,clippy"
 
       - if: runner.os == 'Linux'
         uses: ./.github/actions/linux-gl-prereqs
 
-      - uses: ./.github/actions/caret-cache-restore
+      - id: cache
+        uses: ./.github/actions/caret-cache-restore
         with:
           cargo_home: "false"
 
@@ -426,9 +422,11 @@ jobs:
         with:
           profile: ci-native
 
-      - uses: ./.github/actions/caret-cargo-tool-cache
+      - uses: Yuki-Nagori/yuki-kit/.github/actions/cargo-tool-cache@e286e61151b27d71b84fc888aee8e7a72a40de90
         with:
           tool: cargo-nextest
+          lock-file: crates/caret-xtask/src/command.rs
+          version-constant: CARGO_NEXTEST_VERSION
 
       - name: Check affected Rust benches
         if: needs.changes.outputs.rust == 'true'
@@ -510,6 +508,7 @@ jobs:
       - uses: ./.github/actions/caret-cache-save
         with:
           cargo_home: "false"
+          tools_deps_hit: ${{ steps.cache.outputs.tools_deps_hit }}
 
   windows-desktop-link:
     name: Windows desktop link (windows-2022)
@@ -522,9 +521,12 @@ jobs:
     steps:
       - uses: actions/checkout@v7
 
-      - uses: ./.github/actions/caret-toolchain
+      - uses: Yuki-Nagori/yuki-kit/.github/actions/project-toolchain@e286e61151b27d71b84fc888aee8e7a72a40de90
+        with:
+          restore-downloads: "false"
 
-      - uses: ./.github/actions/caret-cache-restore
+      - id: cache
+        uses: ./.github/actions/caret-cache-restore
         with:
           cargo_home: "false"
 
@@ -543,6 +545,7 @@ jobs:
       - uses: ./.github/actions/caret-cache-save
         with:
           cargo_home: "false"
+          tools_deps_hit: ${{ steps.cache.outputs.tools_deps_hit }}
 
   miri:
     name: cargo ub-check (miri, ubuntu)
@@ -576,15 +579,26 @@ jobs:
 
       - uses: actions/checkout@v7
 
-      - uses: ./.github/actions/caret-toolchain
+      - uses: Yuki-Nagori/yuki-kit/.github/actions/project-toolchain@e286e61151b27d71b84fc888aee8e7a72a40de90
+        with:
+          restore-downloads: "false"
 
       - uses: ./.github/actions/caret-cache-restore
         with:
           tools_deps: "false"
 
+      - id: miri-cache
+        uses: ./.github/actions/caret-miri-cache
+
       - name: Run Miri UB smoke checks
         shell: bash
         run: cargo ub-check --smoke
+
+      - uses: ./.github/actions/caret-miri-cache
+        if: ${{ !cancelled() }}
+        with:
+          mode: save
+          cache-hit: ${{ steps.miri-cache.outputs.cache-hit }}
 
   sanitize-asan:
     name: cargo sanitize (asan-ubsan, ubuntu)
@@ -597,7 +611,9 @@ jobs:
     steps:
       - uses: actions/checkout@v7
 
-      - uses: ./.github/actions/caret-toolchain
+      - uses: Yuki-Nagori/yuki-kit/.github/actions/project-toolchain@e286e61151b27d71b84fc888aee8e7a72a40de90
+        with:
+          restore-downloads: "false"
 
       - uses: ./.github/actions/linux-gl-prereqs
 
@@ -626,7 +642,9 @@ jobs:
     steps:
       - uses: actions/checkout@v7
 
-      - uses: ./.github/actions/caret-toolchain
+      - uses: Yuki-Nagori/yuki-kit/.github/actions/project-toolchain@e286e61151b27d71b84fc888aee8e7a72a40de90
+        with:
+          restore-downloads: "false"
 
       - uses: ./.github/actions/linux-gl-prereqs
 
@@ -639,16 +657,22 @@ jobs:
           profile: ci-check
           read_only: "true"
 
-      - uses: ./.github/actions/caret-cargo-tool-cache
+      - id: tool-cache
+        uses: Yuki-Nagori/yuki-kit/.github/actions/cargo-tool-cache@e286e61151b27d71b84fc888aee8e7a72a40de90
         with:
           tool: cargo-nextest
+          lock-file: crates/caret-xtask/src/command.rs
+          version-constant: CARGO_NEXTEST_VERSION
 
       - name: Run full workspace Rust nextest suite on main push
         shell: bash
         run: cargo run --locked --package caret-xtask -- test-rust --workspace
 
-      - uses: ./.github/actions/caret-cargo-tool-cache
+      - uses: Yuki-Nagori/yuki-kit/.github/actions/cargo-tool-cache@e286e61151b27d71b84fc888aee8e7a72a40de90
         if: always()
         with:
           tool: cargo-nextest
+          lock-file: crates/caret-xtask/src/command.rs
+          version-constant: CARGO_NEXTEST_VERSION
           mode: save
+          cache-hit: ${{ steps.tool-cache.outputs.cache-hit }}

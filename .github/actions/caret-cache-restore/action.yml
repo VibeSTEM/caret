@@ -1,7 +1,8 @@
-# 恢复 Cargo home 与托管工具/依赖缓存（任务 006）。全部 job 只恢复；
+# 恢复 Cargo home 与托管工具/依赖缓存（任务 006 / 155）。全部 job 只恢复；
 # 保存由日常 check 和 nightly full-tests 的可信 main 事件执行。Cargo 扩展成品由
-# caret-cargo-tool-cache 单独缓存；不恢复 cargo-build 临时编译树。键的定义以
-# caret-cache-save 为单一来源，改键时两处必须同步。
+# caret-cargo-tool-cache 单独缓存；不恢复 cargo-build 临时编译树。
+# tools_deps 键只哈希真正决定 LLVM / Qt / SDK 版本的供给文件，避免 Cargo.lock 或
+# 普通 CMakeLists.txt 变更误击穿数 GB 托管工具链缓存。键的定义与 caret-cache-save 保持一致。
 name: Restore caret caches
 description: 按 scope 恢复 cargo-home 与 tools/deps 缓存
 inputs:
@@ -13,10 +14,18 @@ inputs:
     description: 是否恢复 .toolchain/ 下已安装的工具、Qt 与 SDK
     required: false
     default: "true"
+outputs:
+  cargo_home_hit:
+    description: cargo-home 是否精确命中缓存
+    value: ${{ steps.cargo_home.outputs.cache-hit }}
+  tools_deps_hit:
+    description: tools/deps 是否精确命中缓存
+    value: ${{ steps.tools_deps.outputs.cache-hit }}
 runs:
   using: composite
   steps:
-    - if: inputs.cargo_home == 'true'
+    - id: cargo_home
+      if: inputs.cargo_home == 'true'
       uses: actions/cache/restore@v4
       with:
         path: |
@@ -28,7 +37,8 @@ runs:
         restore-keys: |
           cargo-home-${{ runner.os }}-${{ runner.arch }}-
 
-    - if: inputs.tools_deps == 'true'
+    - id: tools_deps
+      if: inputs.tools_deps == 'true'
       uses: actions/cache/restore@v4
       with:
         path: |
@@ -36,6 +46,6 @@ runs:
           .toolchain/qt
           .toolchain/sdk
           !.toolchain/tools/cargo-*
-        key: caret-toolchain-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('Cargo.lock', 'rust-toolchain.toml', 'crates/caret-build/Cargo.toml', 'crates/caret-build/src/*.rs', 'native/CMakeLists.txt', 'native/cmake/*.cmake', 'native/cmake/**/*.cmake', 'native/cmake/*.json') }}
+        key: caret-toolchain-v2-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('crates/caret-build/src/assets.rs', 'crates/caret-build/src/install.rs', 'crates/caret-build/src/python.rs', 'pyproject.toml', 'uv.lock', 'native/cmake/qt-provision.cmake', 'native/cmake/sdk-provision.cmake', 'native/cmake/googletest-sha256.json') }}
         restore-keys: |
-          caret-toolchain-v1-${{ runner.os }}-${{ runner.arch }}-
+          caret-toolchain-v2-${{ runner.os }}-${{ runner.arch }}-

@@ -29,12 +29,15 @@ jobs:
     steps:
       - uses: actions/checkout@v7
 
-      - uses: ./.github/actions/caret-toolchain
+      - uses: Yuki-Nagori/yuki-kit/.github/actions/project-toolchain@e286e61151b27d71b84fc888aee8e7a72a40de90
+        with:
+          restore-downloads: "false"
 
       - if: runner.os == 'Linux'
         uses: ./.github/actions/linux-gl-prereqs
 
-      - uses: ./.github/actions/caret-cache-restore
+      - id: cache
+        uses: ./.github/actions/caret-cache-restore
         with:
           cargo_home: "false"
 
@@ -53,6 +56,7 @@ jobs:
       - uses: ./.github/actions/caret-cache-save
         with:
           cargo_home: "false"
+          tools_deps_hit: ${{ steps.cache.outputs.tools_deps_hit }}
 
   full-lint:
     name: full quality checks (ubuntu)
@@ -63,8 +67,9 @@ jobs:
     steps:
       - uses: actions/checkout@v7
 
-      - uses: ./.github/actions/caret-toolchain
+      - uses: Yuki-Nagori/yuki-kit/.github/actions/project-toolchain@e286e61151b27d71b84fc888aee8e7a72a40de90
         with:
+          restore-downloads: "false"
           components: "rustfmt,clippy"
 
       - uses: ./.github/actions/linux-gl-prereqs
@@ -86,13 +91,19 @@ jobs:
           profile: linux
           mode: restore
 
-      - uses: ./.github/actions/caret-cargo-tool-cache
+      - id: machete-cache
+        uses: Yuki-Nagori/yuki-kit/.github/actions/cargo-tool-cache@e286e61151b27d71b84fc888aee8e7a72a40de90
         with:
           tool: cargo-machete
+          lock-file: crates/caret-xtask/src/command.rs
+          version-constant: CARGO_MACHETE_VERSION
 
-      - uses: ./.github/actions/caret-cargo-tool-cache
+      - id: deny-cache
+        uses: Yuki-Nagori/yuki-kit/.github/actions/cargo-tool-cache@e286e61151b27d71b84fc888aee8e7a72a40de90
         with:
           tool: cargo-deny
+          lock-file: crates/caret-xtask/src/command.rs
+          version-constant: CARGO_DENY_VERSION
 
       - name: Run full format, lint and dependency audit
         shell: bash
@@ -101,17 +112,23 @@ jobs:
           cargo lint --check
           cargo audit
 
-      - uses: ./.github/actions/caret-cargo-tool-cache
+      - uses: Yuki-Nagori/yuki-kit/.github/actions/cargo-tool-cache@e286e61151b27d71b84fc888aee8e7a72a40de90
         if: always()
         with:
           tool: cargo-machete
+          lock-file: crates/caret-xtask/src/command.rs
+          version-constant: CARGO_MACHETE_VERSION
           mode: save
+          cache-hit: ${{ steps.machete-cache.outputs.cache-hit }}
 
-      - uses: ./.github/actions/caret-cargo-tool-cache
+      - uses: Yuki-Nagori/yuki-kit/.github/actions/cargo-tool-cache@e286e61151b27d71b84fc888aee8e7a72a40de90
         if: always()
         with:
           tool: cargo-deny
+          lock-file: crates/caret-xtask/src/command.rs
+          version-constant: CARGO_DENY_VERSION
           mode: save
+          cache-hit: ${{ steps.deny-cache.outputs.cache-hit }}
 
       - uses: ./.github/actions/caret-clang-tidy-cache
         if: ${{ !cancelled() }}
@@ -128,7 +145,9 @@ jobs:
     steps:
       - uses: actions/checkout@v7
 
-      - uses: ./.github/actions/caret-toolchain
+      - uses: Yuki-Nagori/yuki-kit/.github/actions/project-toolchain@e286e61151b27d71b84fc888aee8e7a72a40de90
+        with:
+          restore-downloads: "false"
 
       - uses: ./.github/actions/caret-cache-restore
         with:
@@ -166,8 +185,9 @@ jobs:
     steps:
       - uses: actions/checkout@v7
 
-      - uses: ./.github/actions/caret-toolchain
+      - uses: Yuki-Nagori/yuki-kit/.github/actions/project-toolchain@e286e61151b27d71b84fc888aee8e7a72a40de90
         with:
+          restore-downloads: "false"
           components: "llvm-tools-preview"
 
       - uses: ./.github/actions/linux-gl-prereqs
@@ -180,19 +200,25 @@ jobs:
         with:
           profile: nightly-rust-coverage
 
-      - uses: ./.github/actions/caret-cargo-tool-cache
+      - id: llvm-cov-cache
+        uses: Yuki-Nagori/yuki-kit/.github/actions/cargo-tool-cache@e286e61151b27d71b84fc888aee8e7a72a40de90
         with:
           tool: cargo-llvm-cov
+          lock-file: crates/caret-xtask/src/coverage.rs
+          version-constant: CARGO_LLVM_COV_VERSION
 
       - name: Run Rust coverage gate
         shell: bash
         run: cargo coverage
 
-      - uses: ./.github/actions/caret-cargo-tool-cache
+      - uses: Yuki-Nagori/yuki-kit/.github/actions/cargo-tool-cache@e286e61151b27d71b84fc888aee8e7a72a40de90
         if: always()
         with:
           tool: cargo-llvm-cov
+          lock-file: crates/caret-xtask/src/coverage.rs
+          version-constant: CARGO_LLVM_COV_VERSION
           mode: save
+          cache-hit: ${{ steps.llvm-cov-cache.outputs.cache-hit }}
 
       - name: Upload Rust coverage reports
         if: always()
@@ -212,7 +238,9 @@ jobs:
     steps:
       - uses: actions/checkout@v7
 
-      - uses: ./.github/actions/caret-toolchain
+      - uses: Yuki-Nagori/yuki-kit/.github/actions/project-toolchain@e286e61151b27d71b84fc888aee8e7a72a40de90
+        with:
+          restore-downloads: "false"
 
       - uses: ./.github/actions/linux-gl-prereqs
 
@@ -258,7 +286,16 @@ jobs:
     steps:
       - uses: actions/checkout@v7
 
-      - uses: ./.github/actions/caret-toolchain
+      - uses: Yuki-Nagori/yuki-kit/.github/actions/project-toolchain@e286e61151b27d71b84fc888aee8e7a72a40de90
+        with:
+          restore-downloads: "false"
+
+      - uses: ./.github/actions/caret-cache-restore
+        with:
+          tools_deps: "false"
+
+      - id: miri-cache
+        uses: ./.github/actions/caret-miri-cache
 
       - name: Run Miri on pure Rust crates
         shell: bash
@@ -266,6 +303,12 @@ jobs:
           cargo ub-check --shard ${{ matrix.shard }}/12
           --report target/miri-reports/shard-${{ matrix.shard }}.tsv
           --report-set "$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+
+      - if: ${{ !cancelled() && matrix.shard == 1 }}
+        uses: ./.github/actions/caret-miri-cache
+        with:
+          mode: save
+          cache-hit: ${{ steps.miri-cache.outputs.cache-hit }}
 
       - name: Save successful shard timings
         uses: actions/upload-artifact@v4
@@ -288,7 +331,9 @@ jobs:
     steps:
       - uses: actions/checkout@v7
 
-      - uses: ./.github/actions/caret-toolchain
+      - uses: Yuki-Nagori/yuki-kit/.github/actions/project-toolchain@e286e61151b27d71b84fc888aee8e7a72a40de90
+        with:
+          restore-downloads: "false"
 
       - if: runner.os == 'Linux'
         uses: ./.github/actions/linux-gl-prereqs
@@ -331,7 +376,9 @@ jobs:
     steps:
       - uses: actions/checkout@v7
 
-      - uses: ./.github/actions/caret-toolchain
+      - uses: Yuki-Nagori/yuki-kit/.github/actions/project-toolchain@e286e61151b27d71b84fc888aee8e7a72a40de90
+        with:
+          restore-downloads: "false"
 
       - uses: ./.github/actions/linux-gl-prereqs
 
@@ -401,7 +448,9 @@ jobs:
     steps:
       - uses: actions/checkout@v7
 
-      - uses: ./.github/actions/caret-toolchain
+      - uses: Yuki-Nagori/yuki-kit/.github/actions/project-toolchain@e286e61151b27d71b84fc888aee8e7a72a40de90
+        with:
+          restore-downloads: "false"
 
       - uses: ./.github/actions/linux-gl-prereqs
 
@@ -456,7 +505,9 @@ jobs:
     steps:
       - uses: actions/checkout@v7
 
-      - uses: ./.github/actions/caret-toolchain
+      - uses: Yuki-Nagori/yuki-kit/.github/actions/project-toolchain@e286e61151b27d71b84fc888aee8e7a72a40de90
+        with:
+          restore-downloads: "false"
 
       - uses: ./.github/actions/linux-gl-prereqs
 

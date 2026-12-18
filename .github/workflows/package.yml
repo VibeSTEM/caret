@@ -33,7 +33,9 @@ jobs:
       ARCHIVE_DIR: target/package/archive
     steps:
       - uses: actions/checkout@v7
-      - uses: ./.github/actions/caret-toolchain
+      - uses: Yuki-Nagori/yuki-kit/.github/actions/project-toolchain@e286e61151b27d71b84fc888aee8e7a72a40de90
+        with:
+          restore-downloads: "false"
       - if: runner.os == 'Linux'
         uses: ./.github/actions/linux-gl-prereqs
       - uses: ./.github/actions/caret-cache-restore

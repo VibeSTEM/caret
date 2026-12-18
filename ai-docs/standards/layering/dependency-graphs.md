@@ -1,6 +1,6 @@
 # 依赖图
 
-更新日期：2026-12-17。本文集中展示 Rust crate、上游 `vibestem-kit` 与 native 目标的允许依赖方向；层级规则和边界要求见[分层索引](../layering.md)和[Rust crate 分级](rust.md)。
+更新日期：2026-12-18。本文集中展示 Rust crate、上游 `yuki-kit`、`vibestem-kit` 与 native 目标的允许依赖方向；层级规则和边界要求见[分层索引](../layering.md)和[Rust crate 分级](rust.md)。
 
 ```mermaid
 flowchart TB
@@ -28,8 +28,10 @@ flowchart TB
     build["caret-build"]
     fontroles["caret-font-roles"]
   end
+  subgraph YUKI["上游 yuki-kit（yuki-* 不得依赖 caret-*）"]
+    platform["yuki-platform"]
+  end
   subgraph KIT["上游 vibestem-kit（vibestem-* 不得依赖 caret-*）"]
-    platform["vibestem-platform"]
     grid["vibestem-grid-layout"]
     dslcore["vibestem-dsl-core"]
   end

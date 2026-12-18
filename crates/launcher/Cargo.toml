@@ -19,7 +19,7 @@ ignored = ["caret-ffi"]
 
 [dependencies]
 caret-ffi.workspace = true
-vibestem-platform.workspace = true
+yuki-platform.workspace = true
 
 # 构建脚本调度 CMake、生成 TS，并读取已经产出的 staticlib。不从这里再启动 Cargo。
 [build-dependencies]
