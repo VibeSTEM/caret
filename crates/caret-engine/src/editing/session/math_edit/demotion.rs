@@ -492,10 +492,8 @@ fn tree_position_source_boundary(
 }
 
 fn flows_correspond_for_position_mapping(previous: &MathFlow, projected: &MathFlow) -> bool {
-    crate::math_validation::empty_tree_flow_matches_parsed_placeholder(
-        &previous.content,
-        &projected.content,
-    ) || content_sequences_correspond_for_position_mapping(&previous.content, &projected.content)
+    caret_math::empty_flow_matches_parsed_placeholder(&previous.content, &projected.content)
+        || content_sequences_correspond_for_position_mapping(&previous.content, &projected.content)
 }
 
 fn content_sequences_correspond_for_position_mapping(
@@ -508,8 +506,8 @@ fn content_sequences_correspond_for_position_mapping(
         if matches!(previous[previous_index], MathContent::Text(_))
             && matches!(projected[projected_index], MathContent::Text(_))
         {
-            let previous_end = crate::math_validation::text_group_end(previous, previous_index);
-            let projected_end = crate::math_validation::text_group_end(projected, projected_index);
+            let previous_end = text_group_end(previous, previous_index);
+            let projected_end = text_group_end(projected, projected_index);
             if !text_groups_correspond(
                 &previous[previous_index..previous_end],
                 &projected[projected_index..projected_end],
@@ -592,8 +590,8 @@ fn map_text_position_in_contents(
         if matches!(previous[previous_index], MathContent::Text(_))
             && matches!(projected[projected_index], MathContent::Text(_))
         {
-            let previous_end = crate::math_validation::text_group_end(previous, previous_index);
-            let projected_end = crate::math_validation::text_group_end(projected, projected_index);
+            let previous_end = text_group_end(previous, previous_index);
+            let projected_end = text_group_end(projected, projected_index);
             if let Some(display_position) = text_group_source_to_display(
                 &previous[previous_index..previous_end],
                 &previous_maps[previous_index..previous_end],

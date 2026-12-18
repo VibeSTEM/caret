@@ -15,6 +15,9 @@
 #include "layout_view_model_support.hpp"
 #include "theme_catalog.hpp"
 #endif
+#if defined(Q_OS_MACOS)
+#include "document_canvas/latin_key_translation.hpp"
+#endif
 #include <QByteArray>
 #include <QChar>
 #include <QClipboard>
@@ -355,8 +358,9 @@ void ShellDocumentInteractionTest::environmentHighlightSnapshotSelectsAndClearsA
         {QStringLiteral("documentGeneration"), inline_view_model.documentGeneration()},
         {QStringLiteral("fontGeneration"), inline_view_model.fontGeneration()},
         {QStringLiteral("selectionRects"), QJsonArray{}},
-        {QStringLiteral("inputMethodContext"),
-         QJsonObject{{QStringLiteral("enabled"), true}, {QStringLiteral("preferLatin"), false}}},
+        {QStringLiteral("inputMethodContext"), QJsonObject{{QStringLiteral("enabled"), true},
+                                                           {QStringLiteral("preferLatin"), false},
+                                                           {QStringLiteral("latinOnly"), false}}},
         {QStringLiteral("caretGeometry"), QJsonObject{{QStringLiteral("pageIndex"), 0},
                                                       {QStringLiteral("xPt"), 0.0},
                                                       {QStringLiteral("y0Pt"), 0.0},
@@ -400,7 +404,8 @@ void ShellDocumentInteractionTest::environmentHighlightSnapshotSelectsAndClearsA
         {QStringLiteral("cursorPosition"), 0},
         {QStringLiteral("anchorPosition"), 0},
         {QStringLiteral("enabled"), true},
-        {QStringLiteral("preferLatin"), QStringLiteral("true")}};
+        {QStringLiteral("preferLatin"), QStringLiteral("true")},
+        {QStringLiteral("latinOnly"), false}};
     QJsonObject invalid_prefer_latin_interaction{
         {QStringLiteral("documentGeneration"), inline_view_model.documentGeneration()},
         {QStringLiteral("fontGeneration"), inline_view_model.fontGeneration()},
@@ -414,6 +419,27 @@ void ShellDocumentInteractionTest::environmentHighlightSnapshotSelectsAndClearsA
                                                                  invalid_prefer_latin_interaction));
     QCOMPARE(inline_view_model.blockHighlightRects(), visible_block_rects);
     QCOMPARE(inline_view_model.inlineHighlightRects(), visible_inline_rects);
+    QCOMPARE(inline_view_model.inputMethodContext(), previous_input_method_context);
+    QCOMPARE(interaction_changed.size(), 0);
+
+    QJsonObject invalid_latin_only_context = invalid_prefer_latin_context;
+    invalid_latin_only_context.insert(QStringLiteral("preferLatin"), false);
+    invalid_latin_only_context.insert(QStringLiteral("latinOnly"), QStringLiteral("true"));
+    QJsonObject invalid_latin_only_interaction = invalid_prefer_latin_interaction;
+    invalid_latin_only_interaction.insert(QStringLiteral("inputMethodContext"),
+                                          invalid_latin_only_context);
+    QVERIFY(!caret::LayoutViewModelTestProbe::installInteraction(inline_view_model,
+                                                                 invalid_latin_only_interaction));
+    QCOMPARE(inline_view_model.inputMethodContext(), previous_input_method_context);
+    QCOMPARE(interaction_changed.size(), 0);
+
+    QJsonObject missing_latin_only_context = invalid_latin_only_context;
+    missing_latin_only_context.remove(QStringLiteral("latinOnly"));
+    QJsonObject missing_latin_only_interaction = invalid_prefer_latin_interaction;
+    missing_latin_only_interaction.insert(QStringLiteral("inputMethodContext"),
+                                          missing_latin_only_context);
+    QVERIFY(!caret::LayoutViewModelTestProbe::installInteraction(inline_view_model,
+                                                                 missing_latin_only_interaction));
     QCOMPARE(inline_view_model.inputMethodContext(), previous_input_method_context);
     QCOMPARE(interaction_changed.size(), 0);
 
@@ -638,11 +664,17 @@ void ShellDocumentInteractionTest::inputMethodContextFlowsFromViewModelToCanvas(
     QJsonObject input_context = root_json.value(QStringLiteral("inputMethodContext")).toObject();
     QVERIFY(input_context.contains(QStringLiteral("enabled")));
     QVERIFY(input_context.contains(QStringLiteral("preferLatin")));
+    QVERIFY(input_context.contains(QStringLiteral("latinOnly")));
 
-    const QList<QPair<bool, bool>> contexts{{true, true}, {false, false}};
-    for (const auto& [enabled, prefer_latin] : contexts) {
+    const QList<std::tuple<bool, bool, bool>> contexts{
+        {true, true, false},
+        {false, false, true},
+        {true, false, false},
+    };
+    for (const auto& [enabled, prefer_latin, latin_only] : contexts) {
         input_context.insert(QStringLiteral("enabled"), enabled);
         input_context.insert(QStringLiteral("preferLatin"), prefer_latin);
+        input_context.insert(QStringLiteral("latinOnly"), latin_only);
         root_json.insert(QStringLiteral("inputMethodContext"), input_context);
         QVariantMap expected_context = input_context.toVariantMap();
         if (!expected_context.contains(QStringLiteral("surroundingText"))) {
@@ -655,14 +687,53 @@ void ShellDocumentInteractionTest::inputMethodContextFlowsFromViewModelToCanvas(
         QVERIFY(caret::LayoutViewModelTestProbe::installInteraction(*view_model, root_json));
         QTRY_COMPARE_WITH_TIMEOUT(canvas->inputMethodContext(), expected_context, 3000);
         QCOMPARE(canvas->inputMethodQuery(Qt::ImEnabled).toBool(), enabled);
-        QCOMPARE(canvas->inputMethodQuery(Qt::ImHints)
-                     .value<Qt::InputMethodHints>()
-                     .testFlag(Qt::ImhPreferLatin),
-                 prefer_latin);
+        const Qt::InputMethodHints hints =
+            canvas->inputMethodQuery(Qt::ImHints).value<Qt::InputMethodHints>();
+        QCOMPARE(hints.testFlag(Qt::ImhPreferLatin), prefer_latin);
+        QCOMPARE(hints.testFlag(Qt::ImhLatinOnly), latin_only);
         QTRY_VERIFY_WITH_TIMEOUT(context_changed.size() > context_notifications, 3000);
         QVERIFY(interaction_changed.size() > interaction_notifications);
     }
     delete root;
+}
+
+void ShellDocumentInteractionTest::latinKeyTranslationPreservesNonUsLayouts() {
+#if defined(Q_OS_MACOS)
+    constexpr quint32 kCocoaCapsLockFlag = 1u << 16;
+    constexpr quint32 kCocoaShiftFlag = 1u << 17;
+    constexpr quint32 kCocoaOptionFlag = 1u << 19;
+    // 验证不同真实系统键盘布局下同一硬件键码的输出；不切换用户当前输入源，也不硬编码 US 键位。
+    QCOMPARE(caret::latinTextForMacLayoutId(QStringLiteral("com.apple.keylayout.US"), 0x2Au, 0u),
+             QStringLiteral("\\"));
+    QCOMPARE(caret::latinTextForMacLayoutId(QStringLiteral("com.apple.keylayout.US"), 0x14u,
+                                            kCocoaShiftFlag),
+             QStringLiteral("#"));
+    QCOMPARE(
+        caret::latinTextForMacLayoutId(QStringLiteral("com.apple.keylayout.British"), 0x2Au, 0u),
+        QStringLiteral("\\"));
+    QCOMPARE(caret::latinTextForMacLayoutId(QStringLiteral("com.apple.keylayout.British"), 0x14u,
+                                            kCocoaShiftFlag),
+             QStringLiteral("£"));
+    QCOMPARE(
+        caret::latinTextForMacLayoutId(QStringLiteral("com.apple.keylayout.German"), 0x2Au, 0u),
+        QStringLiteral("#"));
+    QCOMPARE(
+        caret::latinTextForMacLayoutId(QStringLiteral("com.apple.keylayout.German"), 0x06u, 0u),
+        QStringLiteral("y"));
+    QCOMPARE(
+        caret::latinTextForMacLayoutId(QStringLiteral("com.apple.keylayout.German"), 0x10u, 0u),
+        QStringLiteral("z"));
+    QCOMPARE(caret::latinTextForMacLayoutId(QStringLiteral("com.apple.keylayout.German"), 0x1Au,
+                                            kCocoaOptionFlag | kCocoaShiftFlag),
+             QStringLiteral("\\"));
+    QCOMPARE(caret::latinTextForMacLayoutId(QStringLiteral("com.apple.keylayout.US"), 0x00u,
+                                            kCocoaCapsLockFlag),
+             QStringLiteral("A"));
+    constexpr quint32 kCocoaCommandFlag = 1u << 20;
+    QVERIFY(caret::latinTextForKey(0x2Au, kCocoaCommandFlag).isEmpty());
+#else
+    QSKIP("macOS layout translation test only runs on macOS");
+#endif
 }
 
 void ShellDocumentInteractionTest::cancelledInputMethodStateAllowsTheNextCommit() {
@@ -716,6 +787,7 @@ void ShellDocumentInteractionTest::documentCanvasRoutesCommandKeysAndKeepsNormal
         {QStringLiteral("anchorPosition"), 0},
         {QStringLiteral("enabled"), true},
         {QStringLiteral("preferLatin"), true},
+        {QStringLiteral("latinOnly"), false},
     };
     canvas->setInputMethodContext(input_method_context);
     QCOMPARE(canvas->inputMethodContext(), input_method_context);
@@ -723,9 +795,10 @@ void ShellDocumentInteractionTest::documentCanvasRoutesCommandKeysAndKeepsNormal
     QCOMPARE(canvas->inputMethodQuery(Qt::ImCursorPosition).toInt(), 5);
     QCOMPARE(canvas->inputMethodQuery(Qt::ImAnchorPosition).toInt(), 0);
     QCOMPARE(canvas->inputMethodQuery(Qt::ImCurrentSelection).toString(), QStringLiteral("caret"));
-    QVERIFY(canvas->inputMethodQuery(Qt::ImHints)
-                .value<Qt::InputMethodHints>()
-                .testFlag(Qt::ImhPreferLatin));
+    const Qt::InputMethodHints hints =
+        canvas->inputMethodQuery(Qt::ImHints).value<Qt::InputMethodHints>();
+    QVERIFY(hints.testFlag(Qt::ImhPreferLatin));
+    QVERIFY(!hints.testFlag(Qt::ImhLatinOnly));
 
     canvas->setCommandMode(true);
     QTest::keyClick(&window, Qt::Key_A);

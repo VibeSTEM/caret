@@ -3,7 +3,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // 署名：Yuki Lu
 
-use caret_doc::{Align, MathContent, MathFlow, MathNode, MathNodeKind, MathTree};
+use caret_doc::{Align, MathContent, MathFlow, MathNode, MathTree};
 #[cfg(test)]
 use caret_doc::{Block, Document, FlowContent, InlineEnvironment, ParagraphContent};
 use caret_math::MathInputKind;
@@ -109,7 +109,6 @@ pub(crate) fn project_align_for_edit(
 }
 
 /// 为历史源码重建独立位置 sidecar，并要求持久化树可完整映射。
-#[cfg(test)]
 pub(crate) fn tree_for_history_projection(
     tree: &MathTree,
     source: &str,
@@ -465,26 +464,8 @@ fn same_flow_semantics(left: &MathFlow, right: &MathFlow) -> bool {
 }
 
 fn same_flow_structure(left: &MathFlow, right: &MathFlow) -> bool {
-    empty_tree_flow_matches_parsed_placeholder(&left.content, &right.content)
+    caret_math::empty_flow_matches_parsed_placeholder(&left.content, &right.content)
         || same_content_sequence_projection(&left.content, &right.content)
-}
-
-pub(crate) fn empty_tree_flow_matches_parsed_placeholder(
-    left: &[MathContent],
-    right: &[MathContent],
-) -> bool {
-    fn is_plain_placeholder(content: &[MathContent]) -> bool {
-        matches!(
-            content,
-            [MathContent::Math(node)]
-                if node.kind == MathNodeKind::Placeholder
-                    && node.text.is_none()
-                    && node.attributes.is_empty()
-                    && node.children.is_empty()
-        )
-    }
-
-    left.is_empty() && is_plain_placeholder(right)
 }
 
 fn same_content_sequence_projection(left: &[MathContent], right: &[MathContent]) -> bool {

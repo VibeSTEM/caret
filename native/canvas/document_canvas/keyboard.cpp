@@ -5,6 +5,7 @@
 
 #include "document_canvas.hpp"
 #include "keyboard_modifier_policy.hpp"
+#include "latin_key_translation.hpp"
 #include <QChar>
 #include <QKeyEvent>
 #include <QQuickItem>
@@ -177,7 +178,17 @@ void DocumentCanvas::keyPressEvent(QKeyEvent* event) {
         modifiers.testFlag(Qt::MetaModifier) ||
         (modifiers.testFlag(Qt::ControlModifier) && !group_switch && !altgr_text);
     if (!has_command_modifier && !text.isEmpty() && !contains_control_character) {
-        emit textInputRequested(text);
+        QString output_text = text;
+        if (!m_input_method_context.value(QStringLiteral("enabled")).toBool() &&
+            m_input_method_context.value(QStringLiteral("latinOnly")).toBool() &&
+            event->spontaneous() && !modifiers.testFlag(Qt::KeypadModifier)) {
+            const QString latin_text =
+                latinTextForKey(event->nativeVirtualKey(), event->nativeModifiers());
+            if (!latin_text.isEmpty()) {
+                output_text = latin_text;
+            }
+        }
+        emit textInputRequested(output_text);
         event->accept();
         return;
     }
