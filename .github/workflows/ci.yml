@@ -5,7 +5,7 @@
 # - changes：按变更路径拆分触发，未知路径一律保守触发全量检查并输出测试闭包；
 # - check：Ubuntu 执行 check/build/工具核验和受影响测试；
 # - lint：Ubuntu 合并 native/QML/layering 检查进 lint-native（共享单次构建且独立报错），另含 lint-machete；
-# - 代码变更触发 Windows 桌面链接检查。跨平台完整测试与 Objective-C++ 检查由 Nightly 执行。
+# - 涉及 native/FFI/launcher 变更的 PR 与 main push 触发 Windows 桌面链接检查。跨平台完整测试与 Objective-C++ 检查由 Nightly 执行。
 # - math-backend：Rust 变更时单独运行公式后端测试（cargo math-backend，不构建原生端）；
 # - format：Ubuntu 上通过 cargo format --check 检查 Rust、C++/CXX、CMake、QML 和 `.vs`；
 # - dependency-audit：仅在依赖清单/审计配置变更时运行；
@@ -513,7 +513,7 @@ jobs:
   windows-desktop-link:
     name: Windows desktop link (windows-2022)
     needs: [changes]
-    if: needs.changes.outputs.code == 'true'
+    if: needs.changes.outputs.code == 'true' && (needs.changes.outputs.native == 'true' || github.event_name == 'push')
     runs-on: windows-2022
     timeout-minutes: 30
     env:

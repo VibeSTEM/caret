@@ -594,6 +594,79 @@ mod tests {
         Ok(())
     }
 
+    #[test]
+    fn repeated_edits_within_quiet_window_do_not_restart_worker_per_edit()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let bytes = multipage_open_fixture()?;
+        let path = std::path::Path::new("multipage-burst.cdoc");
+        let (mut session, first) =
+            crate::document_session::DocumentSessionService::prepare_open_frames(&bytes, path, 2)?;
+        assert!(first.has_more_pages);
+        let view = session.view_mut();
+        let initial_generation = view
+            .pending_open_layout
+            .as_ref()
+            .ok_or("expected initial open layout worker")?
+            .generation;
+        let initial_cancellation = Arc::clone(
+            &view
+                .pending_open_layout
+                .as_ref()
+                .ok_or("expected initial open layout worker")?
+                .cancellation
+                .0,
+        );
+
+        // 先用首轮编辑取消初始后台任务并等待其退出，使后续连贯编辑确定性命中静默窗口分支，
+        // 避免高负载 CI 下 wait_for_worker 本身跨越静默窗口造成竞态。
+        view.insert_text_json("x".to_owned())?;
+        assert!(initial_cancellation.load(Ordering::Relaxed));
+        wait_for_worker(view)?;
+
+        let mut restarts = 0usize;
+        let mut last_generation = initial_generation;
+        for _ in 0..7 {
+            view.insert_text_json("x".to_owned())?;
+            assert!(matches!(view.poll_open_layout()?, OpenLayoutPoll::Pending));
+            if let Some(pending) = view.pending_open_layout.as_ref()
+                && pending.generation != last_generation
+            {
+                restarts += 1;
+                last_generation = pending.generation;
+            }
+        }
+        assert_eq!(
+            restarts, 0,
+            "continuous edits within the quiet window must not restart background layout per edit"
+        );
+        assert_eq!(
+            view.pending_open_layout
+                .as_ref()
+                .map(|pending| pending.generation),
+            Some(initial_generation)
+        );
+
+        std::thread::sleep(OPEN_LAYOUT_QUIET_WINDOW + std::time::Duration::from_millis(5));
+        assert!(matches!(view.poll_open_layout()?, OpenLayoutPoll::Pending));
+        let restarted_generation = view
+            .pending_open_layout
+            .as_ref()
+            .ok_or("expected single restarted worker after quiet window")?
+            .generation;
+        assert_eq!(restarted_generation, view.document_generation());
+        assert_ne!(restarted_generation, initial_generation);
+
+        wait_for_worker(view)?;
+        let OpenLayoutPoll::Complete(frames) = view.poll_open_layout()? else {
+            panic!("final generation must complete after single restart");
+        };
+        assert!(frames.pages.len() > first.pages.len());
+        let snapshot = view.layout_snapshot_value(None)?;
+        assert_eq!(snapshot["paragraphs"][0]["text"], "xxxxxxxx");
+        assert!(matches!(view.poll_open_layout()?, OpenLayoutPoll::Idle));
+        Ok(())
+    }
+
     // 实机样例使用约 51 万字符测量交互墙钟。Miri 运行上面的确定性代际回归。
     #[cfg(not(miri))]
     #[test]

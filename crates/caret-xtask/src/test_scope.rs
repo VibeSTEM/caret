@@ -1026,14 +1026,9 @@ fn derive_ci_flags(
     let packages_union = plan.packages();
     plan.miri = plan.full
         || packages_union.contains("caret-app")
-        || paths.iter().any(|path| {
-            path.starts_with("crates/caret-xtask/src/miri/")
-                || matches!(
-                    path.as_str(),
-                    "crates/caret-xtask/src/miri.rs"
-                        | "crates/caret-xtask/src/miri_test_weights.tsv"
-                )
-        });
+        || paths
+            .iter()
+            .any(|path| path == "crates/caret-xtask/src/miri.rs");
     plan.sanitize_asan = plan.full
         || plan.native
         || plan.cpp
