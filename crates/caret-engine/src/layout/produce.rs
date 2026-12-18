@@ -913,6 +913,30 @@ impl DocumentLayoutRuntime {
         Ok(Self::with_catalog(FontCatalog::system()?))
     }
 
+    #[cfg(test)]
+    pub(crate) fn test_system_font_catalog() -> FontCatalog {
+        #[cfg(not(miri))]
+        {
+            static TEST_CATALOG: std::sync::OnceLock<FontCatalog> = std::sync::OnceLock::new();
+            TEST_CATALOG
+                .get_or_init(|| {
+                    FontCatalog::system()
+                        .unwrap_or_else(|error| panic!("system font catalog failed: {error}"))
+                })
+                .clone()
+        }
+        #[cfg(miri)]
+        {
+            FontCatalog::system()
+                .unwrap_or_else(|error| panic!("system font catalog failed: {error}"))
+        }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn new_system_for_test() -> Self {
+        Self::with_catalog(Self::test_system_font_catalog())
+    }
+
     /// 使用调用方提供的字体目录构造运行时，不扫描或补充操作系统字体集合；运行时持有该目录。
     pub fn with_catalog(catalog: FontCatalog) -> Self {
         Self {

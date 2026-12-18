@@ -52,11 +52,11 @@ Qt 放在 `.toolchain/qt/staging`（或 `$CARET_TOOLCHAIN_ROOT/qt/staging`），
 
 ## GoogleTest 生产与消费
 
-Caret 的[独立 SDK 管线](ci.md#桌面包与独立-sdk)生产[技术基线](baseline.md)中锁定版本的 GoogleTest 静态包，默认下载位置为当前仓库 Release。三平台已发布资产经下载复算后固定在 [GoogleTest 摘要清单](../../native/cmake/googletest-sha256.json)，供给不在运行时下载校验文件充当信任来源。升级时逐一核验并更新清单，不使用本机临时归档的摘要。
+GoogleTest 与 GoogleMock 1.18.0 静态 SDK 由 [yuki-kit](https://github.com/Yuki-Nagori/yuki-kit) 的 `sdk-googletest-1.18.0` Release 统一生产和发布，提供 `GTest::gtest`、`GTest::gtest_main`、`GTest::gmock` 与 `GTest::gmock_main` 四个目标。三平台已发布资产经下载复算后固定在 [GoogleTest 摘要清单](../../native/cmake/googletest-sha256.json)，供给不在运行时下载校验文件充当信任来源。升级时逐一核验并更新清单，不使用本机临时归档的摘要。
 
-`native/cmake/sdk-provision.cmake` 只有在真实测试消费者调用 `caret_require_googletest()` 且 `BUILD_TESTING=ON` 时才供给 SDK。`include` 本身不下载。消费端通过 `GTest::gtest` / `GTest::gtest_main` 链接，使用 `gtest_discover_tests` 注册；当前 Qt 加载与翻译测试仍使用 Qt Test。
+`native/cmake/sdk-provision.cmake` 只有在真实测试消费者调用 `caret_require_googletest()` 且 `BUILD_TESTING=ON` 时才供给 SDK。`include` 本身不下载。消费端按[原生测试设计规范](gtest.md)链接 `GTest::gtest` / `GTest::gtest_main` / `GTest::gmock` / `GTest::gmock_main`，QtTest 目标亦可链接 `GTest::gmock` 使用纯匹配器。
 
-本地可显式设置 `CARET_GTEST_ROOT` 指向已生产的 SDK 安装树。默认归档消费使用清单内的平台摘要，URL 指向 `VibeSTEM/caret` 的 `sdk-googletest-1.18.0`。用 `CARET_GTEST_URL` 指定其他 HTTPS 或本地 `file:` 归档时，必须同时提供固定的 `CARET_GTEST_SHA256`；不隐式沿用另一来源的校验文件。这些值经 launcher 传给 CMake，下载校验后安装至 `.toolchain/sdk/googletest/1.18.0/<sdk-triple>/`，限定 CONFIG 搜索，不回退系统 GTest。SDK triple 为 `macos-arm64`、`linux-x86_64`、`windows-x86_64`，由 Cargo 目标映射；版本、平台和 ABI 不符时拒绝。
+本地可显式设置 `CARET_GTEST_ROOT` 指向已生产的 SDK 安装树。默认归档消费使用清单内的平台摘要，URL 指向 `Yuki-Nagori/yuki-kit` 的 `sdk-googletest-1.18.0`。用 `CARET_GTEST_URL` 指定其他 HTTPS 或本地 `file:` 归档时，必须同时提供固定的 `CARET_GTEST_SHA256`；不隐式沿用另一来源的校验文件。这些值经 launcher 传给 CMake，下载校验后安装至 `.toolchain/sdk/googletest/1.18.0/<sdk-triple>/`，校核 `yuki-sdk.json` 与四个目标，限定 CONFIG 搜索，不回退系统 GTest。SDK triple 为 `macos-arm64`、`linux-x86_64`、`windows-x86_64`，由 Cargo 目标映射；版本、平台和 ABI 不符时拒绝。
 
 ## 下载预算
 

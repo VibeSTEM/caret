@@ -20,7 +20,7 @@ use std::collections::BTreeMap;
 use super::{DocumentLayoutError, DocumentLayoutService};
 
 fn test_system_font_catalog() -> FontCatalog {
-    FontCatalog::system().unwrap_or_else(|error| panic!("system font catalog failed: {error}"))
+    crate::DocumentLayoutRuntime::test_system_font_catalog()
 }
 
 #[test]

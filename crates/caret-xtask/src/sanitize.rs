@@ -138,7 +138,7 @@ fn sanitize_profile(profile: SanitizerProfile) -> Result<(), Box<dyn Error>> {
 /// 44665955367 的 job 136055176276 报 9 个 Qml.Close 失败 / 17 个测试。
 ///
 /// 会初始化 QML 引擎或创建窗口的 `caret_shell_load_test` 用例统一带
-/// `qt-qml-runtime` label（Qml.ShellLoad、Qml.MathTextDrag 和 9 个 Qml.Close*），
+/// `qt-qml-runtime` label（按测试类拆分的 12 个 Qml.*、Qml.MathTextDrag 和 9 个 Qml.Close*），
 /// 这里按 label 排除，新增同类 QML 测试只需加 label，不必再扩展排除表。
 /// `Qml.PreferencesWithoutRuntime` 只构造 ViewModel、不创建引擎，保持运行；
 /// `Qml.FormatCheck` 同样保持运行。App.HeadlessWindowLoads 不经过

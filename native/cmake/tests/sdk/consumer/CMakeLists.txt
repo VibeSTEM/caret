@@ -13,8 +13,13 @@ endif()
 include("${CMAKE_CURRENT_LIST_DIR}/../../../sdk-provision.cmake")
 if(CARET_FIXTURE_REQUEST_GTEST)
   caret_require_googletest()
-  if(BUILD_TESTING AND (NOT TARGET GTest::gtest OR NOT TARGET GTest::gtest_main))
-    message(FATAL_ERROR "真实测试消费者未得到 GoogleTest targets")
+  if(BUILD_TESTING
+     AND (NOT TARGET GTest::gtest
+          OR NOT TARGET GTest::gtest_main
+          OR NOT TARGET GTest::gmock
+          OR NOT TARGET GTest::gmock_main
+         ))
+    message(FATAL_ERROR "真实测试消费者未得到完整的 GoogleTest/GoogleMock targets")
   endif()
   # 同一 configure 内重复请求必须复用同一 SDK，不能产生第二份 target。
   caret_require_googletest()

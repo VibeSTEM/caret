@@ -1,11 +1,11 @@
-# GoogleTest 1.18.0 消费入口。SDK 由 Caret 自己的手动工作流生产，普通构建不编译第三方。
+# GoogleTest / GoogleMock 1.18.0 消费入口。SDK 由 yuki-kit 发布，普通构建不编译第三方。
 # include 本文件不供给任何资产；真实测试消费者显式调用 caret_require_googletest()。
 include_guard(GLOBAL)
 
 function(_caret_gtest_validate_root root triple)
-  set(_metadata "${root}/caret-sdk.json")
+  set(_metadata "${root}/yuki-sdk.json")
   if(NOT EXISTS "${_metadata}")
-    message(FATAL_ERROR "GoogleTest SDK 缺少 caret-sdk.json：${root}")
+    message(FATAL_ERROR "GoogleTest SDK 缺少 yuki-sdk.json：${root}")
   endif()
   file(READ "${_metadata}" _json)
   foreach(
@@ -13,10 +13,12 @@ function(_caret_gtest_validate_root root triple)
     name
     version
     triple
-    llvm
+    build_type
     cxx_standard
     shared
-    windows_shared_crt)
+    windows_shared_crt
+    cmake_package
+    license_file)
     string(
       JSON
       _value
@@ -33,11 +35,16 @@ function(_caret_gtest_validate_root root triple)
   if(NOT _name STREQUAL "googletest"
      OR NOT _version STREQUAL "1.18.0"
      OR NOT _triple STREQUAL "${triple}"
-     OR NOT _llvm STREQUAL "22.1.7"
-     OR NOT _cxx_standard STREQUAL "20"
+     OR NOT _build_type STREQUAL "Release"
+     OR NOT _cxx_standard STREQUAL "17"
      OR _shared
-     OR NOT _windows_shared_crt)
+     OR NOT _windows_shared_crt
+     OR NOT _cmake_package STREQUAL "lib/cmake/GTest/GTestConfig.cmake"
+     OR NOT _license_file STREQUAL "share/licenses/GoogleTest/LICENSE")
     message(FATAL_ERROR "GoogleTest SDK 版本、平台或 ABI 与基线不符：${_metadata}")
+  endif()
+  if(NOT EXISTS "${root}/${_license_file}")
+    message(FATAL_ERROR "GoogleTest SDK 缺少许可证文件：${root}/${_license_file}")
   endif()
   if(NOT EXISTS "${root}/lib/cmake/GTest/GTestConfig.cmake"
      AND NOT EXISTS "${root}/lib64/cmake/GTest/GTestConfig.cmake")
@@ -140,7 +147,7 @@ function(caret_require_googletest)
       set(_url "${CARET_GTEST_URL}")
     else()
       set(_url
-          "https://github.com/VibeSTEM/caret/releases/download/sdk-googletest-1.18.0/googletest-1.18.0-${_sdk_triple}.tar.gz"
+          "https://github.com/Yuki-Nagori/yuki-kit/releases/download/sdk-googletest-1.18.0/googletest-1.18.0-${_sdk_triple}.tar.gz"
       )
     endif()
     if(NOT _url MATCHES "^(https|file)://")
@@ -223,7 +230,10 @@ function(caret_require_googletest)
     _caret_gtest_validate_root("${_root}" "${_sdk_triple}")
   endif()
 
-  if(TARGET GTest::gtest OR TARGET GTest::gtest_main)
+  if(TARGET GTest::gtest
+     OR TARGET GTest::gtest_main
+     OR TARGET GTest::gmock
+     OR TARGET GTest::gmock_main)
     get_property(_previous_root GLOBAL PROPERTY CARET_GTEST_RESOLVED_ROOT)
     if(NOT _previous_root STREQUAL _root)
       message(FATAL_ERROR "拒绝复用未由 Caret SDK 供给的 GoogleTest targets")
@@ -246,8 +256,10 @@ function(caret_require_googletest)
     PATHS
     "${_config}"
     NO_DEFAULT_PATH)
-  if(NOT TARGET GTest::gtest OR NOT TARGET GTest::gtest_main)
-    message(FATAL_ERROR "GoogleTest SDK CONFIG 未提供 GTest::gtest 和 GTest::gtest_main")
-  endif()
+  foreach(_target IN ITEMS GTest::gtest GTest::gtest_main GTest::gmock GTest::gmock_main)
+    if(NOT TARGET "${_target}")
+      message(FATAL_ERROR "GoogleTest SDK CONFIG 缺少必需 target：${_target}")
+    endif()
+  endforeach()
   set_property(GLOBAL PROPERTY CARET_GTEST_RESOLVED_ROOT "${_root}")
 endfunction()

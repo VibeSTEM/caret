@@ -137,7 +137,7 @@ impl Plan {
     }
 }
 
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 struct Package {
     manifest: PathBuf,
     targets: Vec<PathBuf>,
@@ -1098,6 +1098,22 @@ fn package_path_requires_native_tests(package: &str, path: &str) -> bool {
 }
 
 fn cargo_packages(root: &Path) -> Result<Packages, Box<dyn Error>> {
+    #[cfg(test)]
+    if let Ok(repo_root) = crate::paths::repository_root()
+        && root == repo_root
+    {
+        static REPO_PACKAGES: std::sync::OnceLock<Packages> = std::sync::OnceLock::new();
+        if let Some(cached) = REPO_PACKAGES.get() {
+            return Ok(cached.clone());
+        }
+        let loaded = load_cargo_packages(root)?;
+        let _ = REPO_PACKAGES.set(loaded.clone());
+        return Ok(loaded);
+    }
+    load_cargo_packages(root)
+}
+
+fn load_cargo_packages(root: &Path) -> Result<Packages, Box<dyn Error>> {
     let output = Command::new("cargo")
         .args(["metadata", "--locked", "--format-version", "1", "--no-deps"])
         .current_dir(root)

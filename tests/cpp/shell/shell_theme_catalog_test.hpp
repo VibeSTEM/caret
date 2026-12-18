@@ -8,6 +8,8 @@ class ShellThemeCatalogTest final : public ShellTestBase {
 
   private slots:
 #ifdef CARET_ENABLE_APP
-    void themeCatalogInstallsTypedTokensAndRejectsInvalidSnapshotsAtomically();
+    void themeCatalogInstallsTypedTokensAndRejectsStructuredFailureAtomically();
+    void rejectsInvalidThemeSnapshotsAtomically_data();
+    void rejectsInvalidThemeSnapshotsAtomically();
 #endif
 };

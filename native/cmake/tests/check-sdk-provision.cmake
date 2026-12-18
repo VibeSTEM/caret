@@ -9,14 +9,15 @@ set(_triple "macos-arm64")
 
 # CONFIG 查找夹具只验证供给边界；真实静态链接另由 SDK 生产自检覆盖。
 set(_sdk "${_root}/local-sdk")
-file(MAKE_DIRECTORY "${_sdk}/lib/cmake/GTest")
+file(MAKE_DIRECTORY "${_sdk}/lib/cmake/GTest" "${_sdk}/share/licenses/GoogleTest")
 file(
-  WRITE "${_sdk}/caret-sdk.json"
-  "{\"name\":\"googletest\",\"version\":\"1.18.0\",\"triple\":\"${_triple}\",\"llvm\":\"22.1.7\",\"cxx_standard\":20,\"shared\":false,\"windows_shared_crt\":true}"
+  WRITE "${_sdk}/yuki-sdk.json"
+  "{\"name\":\"googletest\",\"version\":\"1.18.0\",\"triple\":\"${_triple}\",\"build_type\":\"Release\",\"cxx_standard\":17,\"shared\":false,\"windows_shared_crt\":true,\"cmake_package\":\"lib/cmake/GTest/GTestConfig.cmake\",\"license_file\":\"share/licenses/GoogleTest/LICENSE\"}"
 )
+file(WRITE "${_sdk}/share/licenses/GoogleTest/LICENSE" "BSD-3-Clause fixture\n")
 file(
   WRITE "${_sdk}/lib/cmake/GTest/GTestConfig.cmake"
-  "add_library(GTest::gtest INTERFACE IMPORTED)\nadd_library(GTest::gtest_main INTERFACE IMPORTED)\n"
+  "add_library(GTest::gtest INTERFACE IMPORTED)\nadd_library(GTest::gtest_main INTERFACE IMPORTED)\nadd_library(GTest::gmock INTERFACE IMPORTED)\nadd_library(GTest::gmock_main INTERFACE IMPORTED)\n"
 )
 file(
   WRITE "${_sdk}/lib/cmake/GTest/GTestConfigVersion.cmake"
@@ -53,8 +54,10 @@ foreach(_case disabled unrequested)
 endforeach()
 check_case(unpinned FALSE "尚无已固定的资产摘要" -DCARET_GTEST_URL=https://invalid.invalid/override)
 check_case(local TRUE "" "-DCARET_GTEST_ROOT=${_sdk}" -DGTest_DIR=/nonexistent-system-bypass)
-file(MAKE_DIRECTORY "${_root}/missing-config")
-file(COPY "${_sdk}/caret-sdk.json" DESTINATION "${_root}/missing-config")
+file(MAKE_DIRECTORY "${_root}/missing-config/share/licenses/GoogleTest")
+file(COPY "${_sdk}/yuki-sdk.json" DESTINATION "${_root}/missing-config")
+file(COPY "${_sdk}/share/licenses/GoogleTest/LICENSE"
+     DESTINATION "${_root}/missing-config/share/licenses/GoogleTest")
 check_case(missing-config FALSE "缺少 GTestConfig.cmake" "-DCARET_GTEST_ROOT=${_root}/missing-config")
 check_case(wrong-platform FALSE "版本、平台或 ABI" "-DCARET_GTEST_ROOT=${_sdk}"
            -DCARET_TARGET_TRIPLE=x86_64-unknown-linux-gnu)
@@ -87,8 +90,10 @@ foreach(_bad_case missing-target wrong-config-version)
   set(_bad_sdk "${_root}/${_bad_case}-sdk")
   file(COPY "${_sdk}/" DESTINATION "${_bad_sdk}")
   if(_bad_case STREQUAL "missing-target")
-    file(WRITE "${_bad_sdk}/lib/cmake/GTest/GTestConfig.cmake"
-         "add_library(GTest::gtest INTERFACE IMPORTED)\n")
+    file(
+      WRITE "${_bad_sdk}/lib/cmake/GTest/GTestConfig.cmake"
+      "add_library(GTest::gtest INTERFACE IMPORTED)\nadd_library(GTest::gtest_main INTERFACE IMPORTED)\n"
+    )
   else()
     file(WRITE "${_bad_sdk}/lib/cmake/GTest/GTestConfigVersion.cmake"
          "set(PACKAGE_VERSION 1.17.0)\nset(PACKAGE_VERSION_COMPATIBLE FALSE)\n")
