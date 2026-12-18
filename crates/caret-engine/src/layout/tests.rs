@@ -6821,3 +6821,113 @@ fn paragraph_after_table_keeps_its_page_fragment_and_caret() {
         .unwrap_or_else(|| panic!("hit after table must resolve"));
     assert_eq!(hit.position.paragraph_id, after_id);
 }
+
+#[test]
+fn parallel_paragraph_shaping_matches_serial_output_for_multilingual_math_and_tables()
+-> Result<(), Box<dyn std::error::Error>> {
+    use std::sync::Arc;
+    use std::sync::atomic::AtomicBool;
+
+    let samples = [
+        ("zh-Hans", "中文排版段落测试，包含标点与混排 English 123。"),
+        (
+            "en-US",
+            "English paragraph shaping with punctuation and 👩‍🔬 emoji.",
+        ),
+        ("ja-JP", "日本語の段落レイアウトと改行の検証テキスト。"),
+        ("ar", "العربية اختبار تشكيل الفقرات وتقسيم الأسطر."),
+        (
+            "ru-RU",
+            "Кириллица проверка многопоточного формирования абзацев.",
+        ),
+        ("el-GR", "Ελληνικά δοκιμή παράλληλης διάταξης παραγράφων."),
+    ];
+    let mut document = Document::blank();
+    document.body.clear();
+    for index in 0..120 {
+        if index == 25 || index == 85 {
+            let cell_a = paragraph(&format!("Table cell A-{index} 中文"));
+            let cell_b = paragraph(&format!("Table cell B-{index} English"));
+            document.body.push(Arc::new(Block::Table(Table {
+                id: NodeId::generate(),
+                alignment_ranges: Vec::new(),
+                rows: vec![TableRow {
+                    id: NodeId::generate(),
+                    cells: vec![
+                        TableCell {
+                            id: NodeId::generate(),
+                            alignment: None,
+                            blocks: vec![Arc::new(Block::Paragraph(cell_a))],
+                        },
+                        TableCell {
+                            id: NodeId::generate(),
+                            alignment: None,
+                            blocks: vec![Arc::new(Block::Paragraph(cell_b))],
+                        },
+                    ],
+                }],
+            })));
+            continue;
+        }
+        if index == 50 {
+            document.body.push(Arc::new(Block::Equation(Equation {
+                id: NodeId::generate(),
+                math_tree: empty_math_tree(),
+            })));
+            continue;
+        }
+        let (lang, text) = samples[index % samples.len()];
+        let mut p = paragraph(&format!("{index}: {text}"));
+        p.language = Some(lang.to_owned());
+        if index == 40 || index == 95 {
+            p.inlines.push(ParagraphContent::Math(InlineMath {
+                id: NodeId::generate(),
+                math_tree: empty_math_tree(),
+            }));
+        }
+        document.body.push(Arc::new(Block::Paragraph(p)));
+    }
+
+    let base_catalog = test_system_font_catalog();
+    let style = ShapingStyle::new(1200);
+    let mut serial_service = DocumentLayoutService::new();
+    let mut serial_catalog = base_catalog.clone();
+    let serial =
+        serial_service.layout_with_workers(&document, 1, &mut serial_catalog, &style, 1, None)?;
+    let serial_json = serde_json::to_string(&crate::DocumentLayoutView::from(&serial))?;
+
+    for workers in [2usize, 4] {
+        let mut parallel_service = DocumentLayoutService::new();
+        let mut parallel_catalog = base_catalog.clone();
+        let parallel = parallel_service.layout_with_workers(
+            &document,
+            1,
+            &mut parallel_catalog,
+            &style,
+            workers,
+            None,
+        )?;
+        let parallel_json = serde_json::to_string(&crate::DocumentLayoutView::from(&parallel))?;
+        assert_eq!(
+            parallel_json, serial_json,
+            "parallel layout with {workers} workers must match serial output byte-for-byte"
+        );
+    }
+
+    // 预取消标志应使并行路径立即返回 Cancelled，不遗留后台线程。
+    let cancelled = AtomicBool::new(true);
+    let mut cancel_service = DocumentLayoutService::new();
+    let mut cancel_catalog = base_catalog;
+    assert!(matches!(
+        cancel_service.layout_with_workers(
+            &document,
+            1,
+            &mut cancel_catalog,
+            &style,
+            4,
+            Some(&cancelled),
+        ),
+        Err(DocumentLayoutError::Cancelled)
+    ));
+    Ok(())
+}

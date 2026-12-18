@@ -114,6 +114,19 @@ pub struct DocumentLayoutService {
     pub(super) layouter: ParagraphLayouter,
     line_grid_metrics_cache: Option<LineGridMetricsCache>,
     pub(super) math_layout_engine: Option<caret_math::layout::MathLayoutEngine>,
+    layout_workers: Option<usize>,
+}
+
+impl DocumentLayoutService {
+    /// 设置整篇排版工作线程数覆盖：`None` 表示使用宿主 CPU 预设的 Auto 模式。
+    pub fn set_layout_workers(&mut self, workers: Option<usize>) {
+        self.layout_workers = workers;
+    }
+
+    /// 返回当前生效的整篇排版工作线程数（受进程预算与宿主预设约束）。
+    pub fn effective_layout_workers(&self) -> usize {
+        super::cpu_presets::resolve_layout_workers(self.layout_workers)
+    }
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -124,6 +137,7 @@ struct LineGridMetricsCache {
     metrics: caret_layout::FontLineMetrics,
 }
 
+#[derive(Clone, Copy)]
 pub(super) struct ParagraphShapingSettings<'a> {
     pub(super) base_style: &'a ShapingStyle,
     pub(super) text_settings: &'a ResolvedDocumentTextSettings,
@@ -339,12 +353,49 @@ impl DocumentLayoutService {
         )
     }
 
+    #[cfg(test)]
+    pub(crate) fn layout_with_workers(
+        &mut self,
+        document: &Document,
+        document_generation: u64,
+        catalog: &mut FontCatalog,
+        base_style: &ShapingStyle,
+        workers: usize,
+        cancelled: Option<&std::sync::atomic::AtomicBool>,
+    ) -> Result<DocumentLayoutSnapshot, DocumentLayoutError> {
+        self.layout_with_reuse_and_workers(
+            document,
+            catalog,
+            base_style,
+            LayoutReuseOptions {
+                document_generation,
+                reuse: None,
+                validate_document: true,
+                cancelled,
+                open_prefix: false,
+            },
+            workers,
+        )
+    }
+
     fn layout_with_reuse(
         &mut self,
         document: &Document,
         catalog: &mut FontCatalog,
         base_style: &ShapingStyle,
         options: LayoutReuseOptions<'_>,
+    ) -> Result<DocumentLayoutSnapshot, DocumentLayoutError> {
+        let workers = self.effective_layout_workers();
+        self.layout_with_reuse_and_workers(document, catalog, base_style, options, workers)
+    }
+
+    fn layout_with_reuse_and_workers(
+        &mut self,
+        document: &Document,
+        catalog: &mut FontCatalog,
+        base_style: &ShapingStyle,
+        options: LayoutReuseOptions<'_>,
+        workers: usize,
     ) -> Result<DocumentLayoutSnapshot, DocumentLayoutError> {
         let LayoutReuseOptions {
             cancelled,
@@ -415,7 +466,7 @@ impl DocumentLayoutService {
         )?;
         check_layout_cancelled(cancelled)?;
 
-        let (mut paragraphs, resolved_styles, shaped_tables) = self.shape_paragraphs(
+        let (mut paragraphs, resolved_styles, shaped_tables) = self.shape_paragraphs_with_workers(
             document,
             &ordered_inputs,
             reuse,
@@ -426,6 +477,8 @@ impl DocumentLayoutService {
                 content_width_pt: content_width_pt as f32,
             },
             cancelled,
+            workers,
+            contains_math,
         )?;
         check_layout_cancelled(cancelled)?;
 
@@ -945,12 +998,24 @@ impl DocumentLayoutRuntime {
         }
     }
 
-    /// 使用同一字体代际创建后台布局运行时，各自维护塑形状态。
+    /// 使用同一字体代际与线程配置创建后台布局运行时，各自维护塑形状态。
     pub fn clone_for_worker(&self) -> Self {
+        let mut service = DocumentLayoutService::new();
+        service.set_layout_workers(self.service.layout_workers);
         Self {
             catalog: self.catalog.clone(),
-            service: DocumentLayoutService::new(),
+            service,
         }
+    }
+
+    /// 设置整篇排版工作线程覆盖：`None` 表示使用宿主 CPU 预设的 Auto 档位。
+    pub fn set_layout_workers(&mut self, workers: Option<usize>) {
+        self.service.set_layout_workers(workers);
+    }
+
+    /// 返回当前生效的整篇排版工作线程数。
+    pub fn effective_layout_workers(&self) -> usize {
+        self.service.effective_layout_workers()
     }
 
     /// 使用当前文档和字体代际生成布局快照。

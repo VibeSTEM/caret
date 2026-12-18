@@ -158,6 +158,28 @@ fn benchmark_novel_document_layout(criterion: &mut Criterion) {
         bencher.iter(|| black_box(baseline.selection_geometry(black_box(&selection))));
     });
     group.finish();
+
+    let mut scaling = criterion.benchmark_group("rust/novel_1m_parallel_scaling");
+    scaling.throughput(criterion::Throughput::Elements(NOVEL_CHARACTERS as u64));
+    for workers in [1usize, 2, 4, 6, 8] {
+        scaling.bench_with_input(
+            criterion::BenchmarkId::new("full_document_layout", workers),
+            &workers,
+            |bencher, &workers| {
+                let mut worker_service = DocumentLayoutService::new();
+                worker_service.set_layout_workers(Some(workers));
+                bencher.iter(|| {
+                    let snapshot = worker_service
+                        .layout(black_box(&document), 1, &mut catalog, &base_style)
+                        .unwrap_or_else(|error| {
+                            panic!("百万字长篇 {workers} 线程排版失败：{error}")
+                        });
+                    black_box((snapshot.paragraphs.len(), snapshot.pages.len()))
+                });
+            },
+        );
+    }
+    scaling.finish();
 }
 
 criterion_group!(benches, benchmark_novel_document_layout);
