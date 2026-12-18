@@ -176,23 +176,19 @@ endfunction()
 # Windows 无控制台时 QtTest 默认写调试输出；强制 stderr 使 CTest 能展示断言。
 # 普通 QML 测试超时为 20s；sanitizer 下放宽到 120s，防止工具或平台
 # 挂起拖垮整个 CI。实际超时和失败证据记录在 Caret 的对应任务中。
-# 第三个参数是额外的 label 列表（分号分隔，缺省只有 qml），第四个参数（可选）
-# 是测试函数实参；label 去重后再写入测试属性，其他调用方保持原行为。
-function(caret_add_qml_test name target)
+# 第三个参数 `labels` 为额外 label 列表（分号分隔，传空串时仅保留 qml），
+# 其后任意附加参数透传为被测可执行文件的命令行实参；label 去重后再写入测试属性。
+function(caret_add_qml_test name target labels)
   set(_caret_qml_timeout 20)
   if(_caret_sanitizers)
     set(_caret_qml_timeout 120)
   endif()
   set(_caret_qml_labels qml)
-  if(ARGC GREATER 2)
-    list(APPEND _caret_qml_labels "${ARGV2}")
+  if(NOT "${labels}" STREQUAL "")
+    list(APPEND _caret_qml_labels ${labels})
     list(REMOVE_DUPLICATES _caret_qml_labels)
   endif()
-  set(_caret_qml_arguments)
-  if(ARGC GREATER 3)
-    list(APPEND _caret_qml_arguments ${ARGV3})
-  endif()
-  add_test(NAME ${name} COMMAND ${target} ${_caret_qml_arguments})
+  add_test(NAME ${name} COMMAND ${target} ${ARGN})
   set_tests_properties(
     ${name}
     PROPERTIES

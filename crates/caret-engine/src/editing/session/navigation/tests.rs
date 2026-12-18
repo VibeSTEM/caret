@@ -1344,8 +1344,7 @@ fn down_with_real_layout_candidate_completes_nested_environment_before_crossing_
         })))
         .unwrap_or_else(|error| panic!("nested environment caret setup failed: {error}"));
 
-    let mut layout = crate::DocumentLayoutRuntime::new_system()
-        .unwrap_or_else(|error| panic!("system layout runtime failed: {error}"));
+    let mut layout = crate::DocumentLayoutRuntime::new_system_for_test();
     let snapshot = layout
         .layout_session(&session)
         .unwrap_or_else(|error| panic!("nested table layout failed: {error}"));

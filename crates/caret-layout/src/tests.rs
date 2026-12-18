@@ -32,13 +32,27 @@ fn paragraph(text: &str, language: Option<&str>) -> Paragraph {
 }
 
 fn font_catalog() -> FontCatalog {
-    FontCatalog::system().unwrap_or_else(|error| panic!("font catalog failed: {error}"))
+    #[cfg(not(miri))]
+    {
+        static SYSTEM_CATALOG: std::sync::OnceLock<FontCatalog> = std::sync::OnceLock::new();
+        SYSTEM_CATALOG
+            .get_or_init(|| {
+                FontCatalog::system().unwrap_or_else(|error| panic!("font catalog failed: {error}"))
+            })
+            .clone()
+    }
+    #[cfg(miri)]
+    {
+        FontCatalog::system().unwrap_or_else(|error| panic!("font catalog failed: {error}"))
+    }
 }
 
 #[test]
 fn font_catalog_generations_are_unique_across_instances() {
-    let first = font_catalog();
-    let second = font_catalog();
+    let first =
+        FontCatalog::system().unwrap_or_else(|error| panic!("font catalog failed: {error}"));
+    let second =
+        FontCatalog::system().unwrap_or_else(|error| panic!("font catalog failed: {error}"));
     assert_ne!(first.generation(), second.generation());
 }
 
@@ -55,8 +69,7 @@ fn font_catalog_includes_the_embedded_code_font() {
 
 #[test]
 fn font_catalog_includes_the_embedded_math_font() {
-    let catalog = FontCatalog::system()
-        .unwrap_or_else(|error| panic!("system font catalog unavailable: {error}"));
+    let catalog = font_catalog();
     assert!(catalog.families().iter().any(|family| {
         family
             .name

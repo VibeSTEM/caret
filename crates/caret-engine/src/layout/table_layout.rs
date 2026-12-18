@@ -563,7 +563,7 @@ mod tests {
         InlineEnvironmentKind, NodeId, Paragraph, ParagraphContent, Run, Table, TableAlignmentAxis,
         TableAlignmentRange, TableCell, TableRow, TextFlow,
     };
-    use caret_layout::{FontCatalog, PositionedGlyphLayoutItem, ShapingStyle};
+    use caret_layout::{PositionedGlyphLayoutItem, ShapingStyle};
 
     use super::super::{DocumentLayoutService, DocumentLayoutSnapshot};
 
@@ -763,8 +763,7 @@ mod tests {
             .into(),
         );
         let mut service = DocumentLayoutService::new();
-        let mut catalog = FontCatalog::system()
-            .unwrap_or_else(|error| panic!("system font catalog failed: {error}"));
+        let mut catalog = crate::DocumentLayoutRuntime::test_system_font_catalog();
         let snapshot = service
             .layout(&document, 1, &mut catalog, &ShapingStyle::new(1200))
             .unwrap_or_else(|error| panic!("table alignment layout failed: {error}"));

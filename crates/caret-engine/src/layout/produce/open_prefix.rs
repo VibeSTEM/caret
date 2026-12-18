@@ -195,7 +195,7 @@ mod tests {
             (0..160).map(|_| Arc::new(Block::Paragraph(Paragraph::empty(NodeId::generate())))),
         );
         let session = Session::new(document)?;
-        let mut runtime = DocumentLayoutRuntime::new_system()?;
+        let mut runtime = DocumentLayoutRuntime::new_system_for_test();
         assert!(runtime.layout_open_prefix(&session)?.is_none());
         assert!(runtime.layout_session(&session)?.pages.len() > 1);
         Ok(())
@@ -257,7 +257,7 @@ mod tests {
             .body
             .extend((0..160).map(|_| Arc::new(Block::Paragraph(empty()))));
         let session = Session::new(document)?;
-        let mut runtime = DocumentLayoutRuntime::new_system()?;
+        let mut runtime = DocumentLayoutRuntime::new_system_for_test();
         let prefix = runtime
             .layout_open_prefix(&session)?
             .ok_or("需要稳定的首屏")?;

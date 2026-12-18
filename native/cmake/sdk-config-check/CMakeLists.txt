@@ -25,6 +25,8 @@ find_package(
   PATHS
   "${GTest_DIR}"
   NO_DEFAULT_PATH)
-if(NOT TARGET GTest::gtest OR NOT TARGET GTest::gtest_main)
-  message(FATAL_ERROR "GoogleTest SDK CONFIG 未提供 GTest::gtest 和 GTest::gtest_main")
-endif()
+foreach(_target IN ITEMS GTest::gtest GTest::gtest_main GTest::gmock GTest::gmock_main)
+  if(NOT TARGET "${_target}")
+    message(FATAL_ERROR "GoogleTest SDK CONFIG 缺少必需 target：${_target}")
+  endif()
+endforeach()

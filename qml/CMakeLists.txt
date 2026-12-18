@@ -107,6 +107,7 @@ qt_add_resources(caret_shell "caret_shell_icons" PREFIX "/qt/qml/Caret/Shell" FI
                  ${CARET_SHELL_ICON_FILES})
 
 if(BUILD_TESTING)
+  caret_require_googletest()
   add_executable(
     caret_code_font_failure_test
     ../native/adapters/fonts/code.cpp ../native/adapters/fonts/code.hpp
@@ -185,7 +186,8 @@ if(BUILD_TESTING)
             Qt6::Qml
             Qt6::Quick
             Qt6::QuickControls2
-            Qt6::Test)
+            Qt6::Test
+            GTest::gmock)
   if(CARET_ENABLE_APP)
     target_compile_definitions(caret_shell_load_test PRIVATE CARET_ENABLE_APP=1)
     target_include_directories(caret_shell_load_test PRIVATE "${CARET_FFI_INCLUDE_DIR}")
@@ -194,16 +196,38 @@ if(BUILD_TESTING)
       target_link_libraries(caret_shell_load_test PRIVATE caret_i18n)
     endif()
   endif()
-  # 下列 caret_shell_load_test 用例会初始化 QML 引擎或创建窗口；qt-qml-runtime
-  # label 供 Linux TSan 按类排除（见 tests/src/sanitize.rs）。PreferencesWithoutRuntime
-  # 只构造 PreferencesViewModel、不创建引擎，保持运行，不加该 label。
-  caret_add_qml_test(Qml.ShellLoad caret_shell_load_test "qml;qt-qml-runtime")
+  # 下列 caret_shell_load_test 用例按测试类拆分为独立并行 CTest 项（对应
+  # tests/cpp/shell/main.cpp 中的 0..11 索引）。会初始化 QML 引擎或创建窗口的项
+  # 统一带 qt-qml-runtime label 供 Linux TSan 按类排除（见 crates/caret-xtask/src/sanitize.rs）。
+  # PreferencesWithoutRuntime 只构造 PreferencesViewModel、不创建引擎，保持运行，不加该 label。
+  caret_add_qml_test(Qml.ShellLoad caret_shell_load_test "qml;qt-qml-runtime" --caret-test-class 0)
+  caret_add_qml_test(Qml.DocumentPath caret_shell_load_test "qml;qt-qml-runtime" --caret-test-class
+                     1)
+  caret_add_qml_test(Qml.WindowChrome caret_shell_load_test "qml;qt-qml-runtime" --caret-test-class
+                     2)
+  caret_add_qml_test(Qml.DocumentCanvas caret_shell_load_test "qml;qt-qml-runtime"
+                     --caret-test-class 3)
+  caret_add_qml_test(Qml.DocumentInteraction caret_shell_load_test "qml;qt-qml-runtime"
+                     --caret-test-class 4)
+  caret_add_qml_test(Qml.DocumentFile caret_shell_load_test "qml;qt-qml-runtime" --caret-test-class
+                     5)
+  caret_add_qml_test(Qml.DocumentClose caret_shell_load_test "qml;qt-qml-runtime"
+                     --caret-test-class 6)
+  caret_add_qml_test(Qml.DocumentNavigation caret_shell_load_test "qml;qt-qml-runtime"
+                     --caret-test-class 7)
+  caret_add_qml_test(Qml.LayoutSnapshotValidation caret_shell_load_test "qml;qt-qml-runtime"
+                     --caret-test-class 8)
+  caret_add_qml_test(Qml.DocumentAutoSave caret_shell_load_test "qml;qt-qml-runtime"
+                     --caret-test-class 9)
+  caret_add_qml_test(Qml.DocumentRecovery caret_shell_load_test "qml;qt-qml-runtime"
+                     --caret-test-class 10)
+  caret_add_qml_test(Qml.ThemeCatalog caret_shell_load_test "qml;qt-qml-runtime" --caret-test-class
+                     11)
   caret_add_qml_test(Qml.MathTextDrag caret_shell_load_test "qml;qt-qml-runtime"
                      mathTextDragUsesSharedPreviewAndCommitProtocol)
-  # 该聚合测试在 Ubuntu CI 超过通用 20 秒阈值；按 21 个窗口 fixture 的独立重放
-  # 留出余量（本地 macOS 约 12s，CI 余量按 60s 设置）。
+  # 交互测试包含大量窗口与输入法重放；在 CI 慢速 runner 上留出 60s 余量。
   if(NOT _caret_sanitizers)
-    set_tests_properties(Qml.ShellLoad PROPERTIES TIMEOUT 60)
+    set_tests_properties(Qml.DocumentInteraction PROPERTIES TIMEOUT 60)
   endif()
   if(CARET_ENABLE_APP)
     caret_add_qml_test(Qml.PreferencesWithoutRuntime caret_shell_load_test qml

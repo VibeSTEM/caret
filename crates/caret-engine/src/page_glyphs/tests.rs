@@ -5,7 +5,7 @@ use caret_doc::{
     InlineEnvironmentKind, InlineMath, NodeId, Paragraph, ParagraphContent, ParagraphLineSpacing,
     Run, Table, TableCell, TableRow, TextFlow,
 };
-use caret_layout::{FontCatalog, PositionedGlyphLayoutItem, ShapingStyle};
+use caret_layout::{PositionedGlyphLayoutItem, ShapingStyle};
 use std::sync::Arc;
 
 use crate::{DocumentLayoutService, DocumentLayoutSnapshot};
@@ -45,8 +45,7 @@ fn document_with_multilingual_paragraphs() -> Document {
 }
 
 fn layout(document: &Document) -> DocumentLayoutSnapshot {
-    let mut catalog =
-        FontCatalog::system().unwrap_or_else(|error| panic!("font catalog failed: {error}"));
+    let mut catalog = crate::DocumentLayoutRuntime::test_system_font_catalog();
     DocumentLayoutService::new()
         .layout(document, 17, &mut catalog, &ShapingStyle::new(1200))
         .unwrap_or_else(|error| panic!("document layout failed: {error}"))

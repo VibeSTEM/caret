@@ -90,6 +90,18 @@ impl DocumentViewRuntime {
     }
 
     pub(crate) fn new(document: Document) -> Result<Self, String> {
+        #[cfg(all(test, not(miri)))]
+        let layout = {
+            static TEST_LAYOUT_TEMPLATE: std::sync::OnceLock<DocumentLayoutRuntime> =
+                std::sync::OnceLock::new();
+            TEST_LAYOUT_TEMPLATE
+                .get_or_init(|| {
+                    DocumentLayoutRuntime::new_system()
+                        .unwrap_or_else(|error| panic!("system font catalog failed: {error}"))
+                })
+                .clone_for_worker()
+        };
+        #[cfg(not(all(test, not(miri))))]
         let layout = DocumentLayoutRuntime::new_system().map_err(|error| error.to_string())?;
         Self::with_layout(document, layout)
     }
