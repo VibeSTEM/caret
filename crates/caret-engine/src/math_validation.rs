@@ -520,7 +520,7 @@ fn same_content_sequence_projection(left: &[MathContent], right: &[MathContent])
     left_index == left.len() && right_index == right.len()
 }
 
-fn text_group_end(contents: &[MathContent], start: usize) -> usize {
+pub(crate) fn text_group_end(contents: &[MathContent], start: usize) -> usize {
     start
         + contents[start..]
             .iter()
@@ -528,23 +528,24 @@ fn text_group_end(contents: &[MathContent], start: usize) -> usize {
             .count()
 }
 
+pub(crate) fn text_group_text(contents: &[MathContent]) -> String {
+    contents
+        .iter()
+        .filter_map(|content| match content {
+            MathContent::Text(flow) => Some(
+                flow.runs
+                    .iter()
+                    .map(|run| run.text.as_str())
+                    .collect::<String>(),
+            ),
+            _ => None,
+        })
+        .collect()
+}
+
 fn same_text_group(left: &[MathContent], right: &[MathContent]) -> bool {
     // 源码形状比较只核对可见文本；Run 元数据仍在持久树上，降级资格由宿主适配器单独检查。
-    let text = |contents: &[MathContent]| {
-        contents
-            .iter()
-            .filter_map(|content| match content {
-                MathContent::Text(flow) => Some(
-                    flow.runs
-                        .iter()
-                        .flat_map(|run| run.text.chars())
-                        .collect::<String>(),
-                ),
-                _ => None,
-            })
-            .collect::<String>()
-    };
-    text(left) == text(right)
+    text_group_text(left) == text_group_text(right)
 }
 
 fn same_content_projection(left: &MathContent, right: &MathContent) -> bool {

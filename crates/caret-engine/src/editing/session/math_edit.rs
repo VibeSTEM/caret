@@ -79,10 +79,7 @@ pub(super) fn math_text_flow_display_len(
     tree: &MathTree,
     path: &MathTextFlowPath,
 ) -> Option<usize> {
-    path.resolve_structurally(tree)?
-        .runs
-        .iter()
-        .try_fold(0usize, |length, run| length.checked_add(run.text.len()))
+    path::text_flow_display_len(path.resolve_structurally(tree)?)
 }
 
 pub(super) fn math_text_flow_boundary_is_shared(
@@ -1075,11 +1072,7 @@ fn parked_position_for_math_target(
                 offset: 0,
                 affinity: Affinity::Downstream,
             };
-            let start = inline_math_slots(session.paragraph_for(&probe)?)?
-                .into_iter()
-                .find(|(_, id)| id == math_id)
-                .map(|(start, _)| start)
-                .ok_or(EditError::InvalidPosition)?;
+            let start = inline_math_slot_start(session.paragraph_for(&probe)?, math_id)?;
             Ok(Some(Pos {
                 offset: start + OBJECT_REPLACEMENT.len_utf8(),
                 affinity: Affinity::Upstream,
@@ -1338,6 +1331,18 @@ impl Session {
     }
 }
 
+/// 查找段落内指定行内公式的起始 UTF-8 偏移。
+pub(crate) fn inline_math_slot_start(
+    paragraph: &Paragraph,
+    math_id: &NodeId,
+) -> Result<usize, EditError> {
+    inline_math_slots(paragraph)?
+        .into_iter()
+        .find(|(_, id)| id == math_id)
+        .map(|(start, _)| start)
+        .ok_or(EditError::InvalidPosition)
+}
+
 /// 段落内每个行内公式的起始 UTF-8 偏移与节点 ID，按文档顺序。
 pub(crate) fn inline_math_slots(paragraph: &Paragraph) -> Result<Vec<(usize, NodeId)>, EditError> {
     fn visit(
@@ -1364,16 +1369,7 @@ pub(crate) fn inline_math_slots(paragraph: &Paragraph) -> Result<Vec<(usize, Nod
     Ok(output)
 }
 
-pub(super) fn find_inline_math<'a>(
-    nodes: &'a [ParagraphContent],
-    id: &NodeId,
-) -> Option<&'a InlineMath> {
-    nodes.iter().find_map(|node| match node {
-        ParagraphContent::Math(math) if &math.id == id => Some(math),
-        ParagraphContent::Environment(environment) => find_inline_math(&environment.children, id),
-        _ => None,
-    })
-}
+pub(super) use crate::layout::find_inline_math_by_id as find_inline_math;
 
 pub(super) fn find_inline_math_mut<'a>(
     nodes: &'a mut [ParagraphContent],

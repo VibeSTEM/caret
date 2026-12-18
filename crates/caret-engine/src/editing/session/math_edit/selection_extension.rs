@@ -9,7 +9,7 @@ use super::super::{
     StructureSelection,
 };
 use super::tree_position::{MathTreeCaretMove, advance_math_tree_selection_position};
-use super::{MathEdit, MathEditBranch, MathEditTarget, inline_math_slots};
+use super::{MathEdit, MathEditBranch, MathEditTarget, inline_math_slot_start};
 use crate::editing::paragraph_ops::paragraph_at_location;
 use caret_doc::NodeId;
 use caret_structure::find_document_node;
@@ -205,11 +205,7 @@ pub(in crate::editing::session) fn slot_bounds(
     story: &crate::StoryId,
     math_id: &NodeId,
 ) -> Result<(Pos, Pos), EditError> {
-    let start = inline_math_slots(paragraph)?
-        .into_iter()
-        .find(|(_, id)| id == math_id)
-        .map(|(start, _)| start)
-        .ok_or(EditError::InvalidPosition)?;
+    let start = inline_math_slot_start(paragraph, math_id)?;
     let end = start
         .checked_add(crate::editing::text_map::OBJECT_REPLACEMENT.len_utf8())
         .ok_or(EditError::InvalidPosition)?;
