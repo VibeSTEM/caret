@@ -6,6 +6,7 @@
 | --- | --- | --- |
 | 文档树与页面结构 | [文档树与结构](document-model/document-structure.md) | 当前 DTO、块/行内节点、页面角色和实现边界 |
 | 内容目标链路 | [Block、正文与公式内容](document-model/content-code-path.md) | Block、ParagraphContent、MathFlow、编辑映射、适配与布局职责 |
+| 调用现状与蓝图 | [Inline / Block 调用链](document-model/inline-block-call-blueprint.md) | Bold/Font、Section/Equation 的分派、事务和布局汇合 |
 | Block 交互协议 | [块宿主交互](document-model/block-interaction.md) | Paragraph 基线、共享位置/选区/删除协议及 Block 扩展 |
 | 行内与块级环境视图 | [环境视图](document-model/environment-views.md) | 活动候选、载体映射、环境操作能力与高亮来源 |
 | 块环境语义 | [块环境模型](document-model/document-environments.md) | 内置/自定义块环境、标题、编号与编辑规则 |
