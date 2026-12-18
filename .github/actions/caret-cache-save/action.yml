@@ -1,9 +1,6 @@
-# 保存托管缓存（任务 006）。由日常 Ubuntu check 和 nightly 三平台 full-tests 调用；
-# PR 只恢复不保存，避免条目按 PR 数量膨胀。缓存瘦身在供给层完成：
-# caret-build 安装归档发布即删并按白名单裁剪 LLVM，Qt/SDK CMake 供给发布
-# 即删归档；cargo-home 键不缓存 registry src/ 解包副本。改键时与
-# caret-cache-restore 两处必须同步。Cargo 扩展由 caret-cargo-tool-cache
-# 按工具独立保存；不缓存其 cargo-build 临时编译树。
+# 保存托管缓存（任务 006 / 155）。由日常 Ubuntu check 和 nightly 三平台 full-tests 调用；
+# PR 只恢复不保存，避免条目按 PR 数量膨胀。精确命中时跳过上传。键的定义与
+# caret-cache-restore 保持一致。Cargo 扩展由 caret-cargo-tool-cache 按工具独立保存。
 name: Save caret caches
 description: 输出缓存体积并按 scope 保存 cargo-home 与 tools/deps 缓存
 inputs:
@@ -15,6 +12,14 @@ inputs:
     description: 是否保存 .toolchain/ 下已安装的工具、Qt 与 SDK
     required: false
     default: "true"
+  cargo_home_hit:
+    description: caret-cache-restore 返回的 cargo-home 精确命中状态
+    required: false
+    default: "false"
+  tools_deps_hit:
+    description: caret-cache-restore 返回的 tools/deps 精确命中状态
+    required: false
+    default: "false"
 runs:
   using: composite
   steps:
@@ -22,7 +27,7 @@ runs:
       run: |
         du -sh .toolchain/tools .toolchain/qt .toolchain/sdk ~/.cargo/registry 2>/dev/null || true
 
-    - if: inputs.cargo_home == 'true' && github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'schedule' || github.event_name == 'workflow_dispatch')
+    - if: inputs.cargo_home == 'true' && inputs.cargo_home_hit != 'true' && github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'schedule' || github.event_name == 'workflow_dispatch')
       continue-on-error: true
       uses: actions/cache/save@v4
       with:
@@ -33,7 +38,7 @@ runs:
           ~/.cargo/git/checkouts
         key: cargo-home-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('Cargo.lock', 'rust-toolchain.toml') }}
 
-    - if: inputs.tools_deps == 'true' && github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'schedule' || github.event_name == 'workflow_dispatch')
+    - if: inputs.tools_deps == 'true' && inputs.tools_deps_hit != 'true' && github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'schedule' || github.event_name == 'workflow_dispatch')
       continue-on-error: true
       uses: actions/cache/save@v4
       with:
@@ -42,4 +47,4 @@ runs:
           .toolchain/qt
           .toolchain/sdk
           !.toolchain/tools/cargo-*
-        key: caret-toolchain-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('Cargo.lock', 'rust-toolchain.toml', 'crates/caret-build/Cargo.toml', 'crates/caret-build/src/*.rs', 'native/CMakeLists.txt', 'native/cmake/*.cmake', 'native/cmake/**/*.cmake', 'native/cmake/*.json') }}
+        key: caret-toolchain-v2-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('crates/caret-build/src/assets.rs', 'crates/caret-build/src/install.rs', 'crates/caret-build/src/python.rs', 'pyproject.toml', 'uv.lock', 'native/cmake/qt-provision.cmake', 'native/cmake/sdk-provision.cmake', 'native/cmake/googletest-sha256.json') }}

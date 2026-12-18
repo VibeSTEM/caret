@@ -186,5 +186,6 @@
 | 152 | 工程规范 | [统一委派职责与独立评审条件](task/152-review-routing.md) | P2 | 无 | S | done |
 | 153 | 架构 | [接入独立 vibestem-kit 并迁移平台、网格与 DSL crate](task/153-vibestem-kit-migration.md) | P1 | — | M | done |
 | 154 | 架构 | [Caret 拆分 `caret-xtask`、接入 `vibestem-xtask` 并将 DSL 切换为 `.vs`](task/154-xtask-reuse-and-vs-dsl.md) | P1 | 153 | M | done |
+| 155 | 架构 | [Caret 接入 yuki-kit 并升级至优化后的 vibestem-kit](task/155-adopt-yuki-kit-and-update-vibestem-kit.md) | P1 | 154 | S | done |
 
 分类描述任务主题；里程碑和实施边界写在对应任务中。任务拆分、状态变更及执行记录以各任务文档为准。

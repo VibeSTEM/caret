@@ -42,7 +42,7 @@ pub fn use_system_tools() -> bool {
 pub fn windows_sdk_env(
     target: &str,
 ) -> Result<Vec<(std::ffi::OsString, std::ffi::OsString)>, String> {
-    vibestem_platform::sdk::msvc_environment(target)
+    yuki_platform::sdk::msvc_environment(target)
 }
 
 /// 将目录前置到环境变量列表的 PATH（大小写不敏感识别既有 PATH；列表缺失
@@ -146,7 +146,7 @@ fn env_key_eq(key: &std::ffi::OsStr, expected: &str) -> bool {
 
 /// 官方 LLVM 不替代 Apple SDK；显式 sysroot 保证 CXX 和 CMake 使用同一套平台头文件。
 pub fn macos_sdk() -> Result<Option<PathBuf>, String> {
-    vibestem_platform::sdk::macos_sdk_path()
+    yuki_platform::sdk::macos_sdk_path()
 }
 
 /// 从 build script 的 `OUT_DIR` 解析 Cargo target 根。build-dir 布局由 Cargo

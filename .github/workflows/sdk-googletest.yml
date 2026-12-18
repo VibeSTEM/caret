@@ -35,7 +35,9 @@ jobs:
       CMAKE_GENERATOR: Ninja
     steps:
       - uses: actions/checkout@v7
-      - uses: ./.github/actions/caret-toolchain
+      - uses: Yuki-Nagori/yuki-kit/.github/actions/project-toolchain@e286e61151b27d71b84fc888aee8e7a72a40de90
+        with:
+          restore-downloads: "false"
       - uses: ./.github/actions/caret-cache-restore
       - name: Set macOS SDK deployment target
         if: runner.os == 'macOS'

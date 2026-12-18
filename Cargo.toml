@@ -38,10 +38,10 @@ caret-math = { path = "crates/caret-math", version = "0.1.0" }
 caret-structure = { path = "crates/caret-structure", version = "0.1.0" }
 caret-ffi = { path = "crates/caret-ffi", version = "0.1.0" }
 caret-font-roles = { path = "crates/caret-font-roles", version = "0.1.0" }
-vibestem-platform = { version = "0.1.0", git = "https://github.com/VibeSTEM/vibestem-kit", rev = "2714994ae3860997a53b6eae03571227acf53904" }
-vibestem-grid-layout = { version = "0.1.0", git = "https://github.com/VibeSTEM/vibestem-kit", rev = "2714994ae3860997a53b6eae03571227acf53904" }
-vibestem-dsl-core = { version = "0.1.0", git = "https://github.com/VibeSTEM/vibestem-kit", rev = "2714994ae3860997a53b6eae03571227acf53904" }
-vibestem-xtask = { version = "0.1.0", git = "https://github.com/VibeSTEM/vibestem-kit", rev = "2714994ae3860997a53b6eae03571227acf53904" }
+yuki-platform = { version = "0.1.0", git = "https://github.com/Yuki-Nagori/yuki-kit", rev = "e286e61151b27d71b84fc888aee8e7a72a40de90" }
+yuki-xtask = { version = "0.1.0", git = "https://github.com/Yuki-Nagori/yuki-kit", rev = "e286e61151b27d71b84fc888aee8e7a72a40de90" }
+vibestem-grid-layout = { version = "0.1.0", git = "https://github.com/VibeSTEM/vibestem-kit", rev = "e64b692ac7a6a53792524f147f7f6d4db9e54e82" }
+vibestem-dsl-core = { version = "0.1.0", git = "https://github.com/VibeSTEM/vibestem-kit", rev = "e64b692ac7a6a53792524f147f7f6d4db9e54e82" }
 cxx = "=1.0.202"
 cxx-build = "=1.0.202"
 serde_json = "1.0"
@@ -66,7 +66,7 @@ serde = { version = "1.0", features = ["derive"] }
 sha2 = "0.10"
 
 [workspace.lints.rust]
-# 默认拒绝 unsafe；进程崩溃处理器已迁入上游 vibestem-platform::crash。
+# 默认拒绝 unsafe；进程崩溃处理器已迁入上游 yuki-platform::crash。
 # 手写 unsafe 必须逐块写 // SAFETY:。
 unsafe_code = "deny"
 

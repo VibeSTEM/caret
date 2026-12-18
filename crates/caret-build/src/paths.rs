@@ -8,7 +8,7 @@ use std::path::{Component, Path, PathBuf};
 
 /// 平台可执行名；测试运行器与本 crate 的工具定位共用同一后缀规则。
 pub fn exe_name(name: &str) -> String {
-    vibestem_platform::host::executable_name(name)
+    yuki_platform::host::executable_name(name)
 }
 
 /// 工具、Qt、SDK、归档和锁的根。`CARET_TOOLCHAIN_ROOT` 优先；未设置时是仓库根

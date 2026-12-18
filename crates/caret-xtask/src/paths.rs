@@ -20,6 +20,6 @@ pub(super) fn repository_root() -> Result<&'static Path, Box<dyn Error>> {
         .ok_or_else(|| "caret-xtask package 必须位于 crates/caret-xtask 下".into())
 }
 
-pub(super) fn project() -> Result<vibestem_xtask::paths::Project, Box<dyn Error>> {
-    vibestem_xtask::paths::Project::from_root(repository_root()?.to_path_buf())
+pub(super) fn project() -> Result<yuki_xtask::paths::Project, Box<dyn Error>> {
+    yuki_xtask::paths::Project::from_root(repository_root()?.to_path_buf())
 }

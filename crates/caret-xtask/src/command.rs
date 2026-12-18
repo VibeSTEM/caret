@@ -82,7 +82,7 @@ pub(super) fn cargo_command(
 
 /// 扫描类工具的静默运行：通过时零输出，失败时原样转发全部捕获输出。
 pub(super) fn run_scanner(description: &str, mut command: Command) -> Result<(), Box<dyn Error>> {
-    match vibestem_xtask::command::output_named(&mut command, description) {
+    match yuki_xtask::command::output_named(&mut command, description) {
         Ok(_) => Ok(()),
         Err(error) => Err(format_command_error(description, error)),
     }
@@ -119,14 +119,14 @@ pub(super) fn ensure_cargo_tool(name: &str, version: &str) -> Result<PathBuf, Bo
 }
 
 pub(super) fn run(description: &str, mut command: Command) -> Result<(), Box<dyn Error>> {
-    match vibestem_xtask::command::run_named(&mut command, description) {
+    match yuki_xtask::command::run_named(&mut command, description) {
         Ok(()) => Ok(()),
         Err(error) => Err(format_command_error(description, error)),
     }
 }
 
 fn format_command_error(description: &str, error: Box<dyn Error>) -> Box<dyn Error> {
-    if let Some(failure) = error.downcast_ref::<vibestem_xtask::command::Failure>() {
+    if let Some(failure) = error.downcast_ref::<yuki_xtask::command::Failure>() {
         if let Some(output) = failure.captured_output() {
             let stdout = String::from_utf8_lossy(&output.stdout);
             let stderr = String::from_utf8_lossy(&output.stderr);

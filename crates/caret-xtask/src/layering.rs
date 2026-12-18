@@ -1,4 +1,4 @@
-//! Rust 与 CMake 仓库内依赖边及上游 `vibestem-kit` 来源/版本一致性的架构 lint。
+//! Rust 与 CMake 仓库内依赖边及上游 `vibestem-kit` / `yuki-kit` 来源/版本一致性的架构 lint。
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::error::Error;
@@ -10,10 +10,11 @@ use crate::build::build_launcher;
 use crate::command::run;
 use crate::paths::{project, repository_root, target_root};
 
-const KIT_GIT_SOURCE_PREFIX: &str = "git+https://github.com/VibeSTEM/vibestem-kit";
+const VIBESTEM_KIT_GIT_SOURCE_PREFIX: &str = "git+https://github.com/VibeSTEM/vibestem-kit";
+const YUKI_KIT_GIT_SOURCE_PREFIX: &str = "git+https://github.com/Yuki-Nagori/yuki-kit";
 
 const ALLOWED_RUST_EDGES: &[(&str, &[&str])] = &[
-    ("caret-build", &["vibestem-platform"]),
+    ("caret-build", &["yuki-platform"]),
     ("caret-font-roles", &[]),
     ("caret-doc", &[]),
     // caret-math 解析与布局都直接读写 caret-doc 的数学树。
@@ -48,20 +49,17 @@ const ALLOWED_RUST_EDGES: &[(&str, &[&str])] = &[
     ("caret-tests", &["caret-app", "caret-build", "caret-doc"]),
     (
         "caret-xtask",
-        &["caret-build", "vibestem-dsl-core", "vibestem-xtask"],
+        &["caret-build", "vibestem-dsl-core", "yuki-xtask"],
     ),
-    // 运行时依赖 vibestem-platform 安装进程崩溃处理器；build script 使用 caret-build 定位托管 Clang。
-    (
-        "caret-ffi",
-        &["caret-app", "caret-build", "vibestem-platform"],
-    ),
+    // 运行时依赖 yuki-platform 安装进程崩溃处理器；build script 使用 caret-build 定位托管 Clang。
+    ("caret-ffi", &["caret-app", "caret-build", "yuki-platform"]),
     (
         "caret-launcher",
         &[
             "caret-ffi",
             "caret-build",
             "vibestem-dsl-core",
-            "vibestem-platform",
+            "yuki-platform",
         ],
     ),
 ];
@@ -80,7 +78,7 @@ pub(super) fn check() -> Result<(), Box<dyn Error>> {
 
 pub(super) fn check_cargo_graph() -> Result<(), Box<dyn Error>> {
     let project = project()?;
-    let metadata = vibestem_xtask::metadata::load_resolved_locked(&project)?;
+    let metadata = yuki_xtask::metadata::load_resolved_locked(&project)?;
     let edges = validate_cargo_metadata(&metadata)
         .map_err(|error| format!("Cargo 分层检查失败：{error}"))?;
     for (source, dependency) in edges {
@@ -107,7 +105,8 @@ fn validate_cargo_metadata(metadata: &Value) -> Result<BTreeSet<(String, String)
         .ok_or_else(|| "metadata 缺少 packages 数组".to_owned())?;
 
     let mut package_names = BTreeMap::new();
-    let mut kit_revs: Vec<(String, String)> = Vec::new();
+    let mut vibestem_revs: Vec<(String, String)> = Vec::new();
+    let mut yuki_revs: Vec<(String, String)> = Vec::new();
 
     for package in packages {
         let id = required_string(package, "id")?;
@@ -116,7 +115,23 @@ fn validate_cargo_metadata(metadata: &Value) -> Result<BTreeSet<(String, String)
             package_names.insert(id.to_owned(), name.to_owned());
         }
         if name.starts_with("vibestem-") {
-            validate_vibestem_package(package, name, &member_ids, &mut kit_revs)?;
+            validate_kit_package(
+                package,
+                name,
+                "vibestem-*",
+                VIBESTEM_KIT_GIT_SOURCE_PREFIX,
+                &member_ids,
+                &mut vibestem_revs,
+            )?;
+        } else if name.starts_with("yuki-") {
+            validate_kit_package(
+                package,
+                name,
+                "yuki-*",
+                YUKI_KIT_GIT_SOURCE_PREFIX,
+                &member_ids,
+                &mut yuki_revs,
+            )?;
         }
     }
 
@@ -127,17 +142,8 @@ fn validate_cargo_metadata(metadata: &Value) -> Result<BTreeSet<(String, String)
         return Err(format!("workspace member 在 packages 中缺失：{missing}"));
     }
 
-    let unique_revs: BTreeSet<&str> = kit_revs.iter().map(|(_, rev)| rev.as_str()).collect();
-    if unique_revs.len() > 1 {
-        let details = kit_revs
-            .iter()
-            .map(|(pkg, rev)| format!("{pkg}@{rev}"))
-            .collect::<Vec<_>>()
-            .join(", ");
-        return Err(format!(
-            "所有 vibestem-* 包必须锁定到同一个 vibestem-kit rev：{details}"
-        ));
-    }
+    ensure_single_kit_rev("vibestem-*", "vibestem-kit", &vibestem_revs)?;
+    ensure_single_kit_rev("yuki-*", "yuki-kit", &yuki_revs)?;
 
     let workspace_names = package_names.values().cloned().collect::<BTreeSet<_>>();
     let mut edges = BTreeSet::new();
@@ -157,8 +163,9 @@ fn validate_cargo_metadata(metadata: &Value) -> Result<BTreeSet<(String, String)
             .ok_or_else(|| format!("{source} 缺少 dependencies 数组"))?;
         for dependency in dependencies {
             let destination = required_string(dependency, "name")?;
-            let is_checked_target =
-                workspace_names.contains(destination) || destination.starts_with("vibestem-");
+            let is_checked_target = workspace_names.contains(destination)
+                || destination.starts_with("vibestem-")
+                || destination.starts_with("yuki-");
             if !is_checked_target {
                 continue;
             }
@@ -178,9 +185,30 @@ fn validate_cargo_metadata(metadata: &Value) -> Result<BTreeSet<(String, String)
     Ok(edges)
 }
 
-fn validate_vibestem_package(
+fn ensure_single_kit_rev(
+    prefix_label: &str,
+    repo_label: &str,
+    kit_revs: &[(String, String)],
+) -> Result<(), String> {
+    let unique_revs: BTreeSet<&str> = kit_revs.iter().map(|(_, rev)| rev.as_str()).collect();
+    if unique_revs.len() > 1 {
+        let details = kit_revs
+            .iter()
+            .map(|(pkg, rev)| format!("{pkg}@{rev}"))
+            .collect::<Vec<_>>()
+            .join(", ");
+        return Err(format!(
+            "所有 {prefix_label} 包必须锁定到同一个 {repo_label} rev：{details}"
+        ));
+    }
+    Ok(())
+}
+
+fn validate_kit_package(
     package: &Value,
     name: &str,
+    prefix_label: &str,
+    source_prefix: &str,
     member_ids: &BTreeSet<String>,
     kit_revs: &mut Vec<(String, String)>,
 ) -> Result<(), String> {
@@ -210,7 +238,7 @@ fn validate_vibestem_package(
                 .map(|value| format!(", rename = {value}"))
                 .unwrap_or_default();
             return Err(format!(
-                "vibestem-* 禁止反向依赖 caret-*：{name} -> {destination}（{kind}{target}{rename}）"
+                "{prefix_label} 禁止反向依赖 caret-*：{name} -> {destination}（{kind}{target}{rename}）"
             ));
         }
     }
@@ -219,10 +247,10 @@ fn validate_vibestem_package(
         let source = package
             .get("source")
             .and_then(Value::as_str)
-            .ok_or_else(|| format!("外部 vibestem-* 包缺少 source：{name}"))?;
-        let Some(rev) = extract_kit_git_rev(source) else {
+            .ok_or_else(|| format!("外部 {prefix_label} 包缺少 source：{name}"))?;
+        let Some(rev) = extract_kit_git_rev(source, source_prefix) else {
             return Err(format!(
-                "vibestem-* 包来源必须为 {KIT_GIT_SOURCE_PREFIX} 固定 rev：{name}（实际：{source}）"
+                "{prefix_label} 包来源必须为 {source_prefix} 固定 rev：{name}（实际：{source}）"
             ));
         };
         kit_revs.push((name.to_owned(), rev.to_owned()));
@@ -230,8 +258,8 @@ fn validate_vibestem_package(
     Ok(())
 }
 
-fn extract_kit_git_rev(source: &str) -> Option<&str> {
-    let rest = source.strip_prefix(KIT_GIT_SOURCE_PREFIX)?;
+fn extract_kit_git_rev<'a>(source: &'a str, source_prefix: &str) -> Option<&'a str> {
+    let rest = source.strip_prefix(source_prefix)?;
     let rest = rest.strip_prefix(".git").unwrap_or(rest);
     let rest = rest.strip_prefix("?rev=")?;
     let (query_rev, resolved_rev) = rest.split_once('#')?;
@@ -359,18 +387,24 @@ mod tests {
         assert!(error.contains("target = cfg(unix)"), "{error}");
     }
 
+    fn yuki_source(rev: &str) -> String {
+        format!("git+https://github.com/Yuki-Nagori/yuki-kit?rev={rev}#{rev}")
+    }
+
     #[test]
     fn rejects_mismatched_kit_revs_and_unknown_kit_sources() {
         let mismatched = json!({
-            "workspace_members": ["launcher-id"],
+            "workspace_members": ["app-id", "math-id"],
             "packages": [
-                {"id": "launcher-id", "name": "caret-launcher", "dependencies": [
-                    {"name": "vibestem-platform", "kind": null},
-                    {"name": "vibestem-dsl-core", "kind": "build"}
+                {"id": "app-id", "name": "caret-app", "dependencies": [
+                    {"name": "vibestem-dsl-core", "kind": null}
+                ]},
+                {"id": "math-id", "name": "caret-math", "dependencies": [
+                    {"name": "vibestem-grid-layout", "kind": null}
                 ]},
                 {
-                    "id": "plat-id",
-                    "name": "vibestem-platform",
+                    "id": "grid-id",
+                    "name": "vibestem-grid-layout",
                     "source": kit_source(SAMPLE_REV),
                     "dependencies": []
                 },
@@ -386,6 +420,34 @@ mod tests {
             .err()
             .unwrap_or_default();
         assert!(error.contains("同一个 vibestem-kit rev"), "{error}");
+
+        let mismatched_yuki = json!({
+            "workspace_members": ["build-id", "xtask-id"],
+            "packages": [
+                {"id": "build-id", "name": "caret-build", "dependencies": [
+                    {"name": "yuki-platform", "kind": null}
+                ]},
+                {"id": "xtask-id", "name": "caret-xtask", "dependencies": [
+                    {"name": "yuki-xtask", "kind": null}
+                ]},
+                {
+                    "id": "plat-id",
+                    "name": "yuki-platform",
+                    "source": yuki_source(SAMPLE_REV),
+                    "dependencies": []
+                },
+                {
+                    "id": "xtask-dep-id",
+                    "name": "yuki-xtask",
+                    "source": yuki_source("2222222222222222222222222222222222222222"),
+                    "dependencies": []
+                }
+            ]
+        });
+        let error = validate_cargo_metadata(&mismatched_yuki)
+            .err()
+            .unwrap_or_default();
+        assert!(error.contains("同一个 yuki-kit rev"), "{error}");
 
         let bad_source = json!({
             "workspace_members": ["app-id"],

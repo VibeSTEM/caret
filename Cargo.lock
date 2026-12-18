@@ -122,7 +122,7 @@ dependencies = [
  "serde_json",
  "sha2",
  "shlex",
- "vibestem-platform",
+ "yuki-platform",
 ]
 
 [[package]]
@@ -160,7 +160,7 @@ dependencies = [
  "cxx",
  "cxx-build",
  "serde_json",
- "vibestem-platform",
+ "yuki-platform",
 ]
 
 [[package]]
@@ -174,7 +174,7 @@ dependencies = [
  "caret-build",
  "caret-ffi",
  "vibestem-dsl-core",
- "vibestem-platform",
+ "yuki-platform",
 ]
 
 [[package]]
@@ -238,8 +238,8 @@ dependencies = [
  "caret-build",
  "serde_json",
  "vibestem-dsl-core",
- "vibestem-xtask",
  "yaml-rust2",
+ "yuki-xtask",
 ]
 
 [[package]]
@@ -1541,7 +1541,7 @@ checksum = "0b928f33d975fc6ad9f86c8f283853ad26bdd5b10b7f1542aa2fa15e2289105a"
 [[package]]
 name = "vibestem-dsl-core"
 version = "0.1.0"
-source = "git+https://github.com/VibeSTEM/vibestem-kit?rev=2714994ae3860997a53b6eae03571227acf53904#2714994ae3860997a53b6eae03571227acf53904"
+source = "git+https://github.com/VibeSTEM/vibestem-kit?rev=e64b692ac7a6a53792524f147f7f6d4db9e54e82#e64b692ac7a6a53792524f147f7f6d4db9e54e82"
 dependencies = [
  "pest",
  "pest_derive",
@@ -1553,26 +1553,7 @@ dependencies = [
 [[package]]
 name = "vibestem-grid-layout"
 version = "0.1.0"
-source = "git+https://github.com/VibeSTEM/vibestem-kit?rev=2714994ae3860997a53b6eae03571227acf53904#2714994ae3860997a53b6eae03571227acf53904"
-
-[[package]]
-name = "vibestem-platform"
-version = "0.1.0"
-source = "git+https://github.com/VibeSTEM/vibestem-kit?rev=2714994ae3860997a53b6eae03571227acf53904#2714994ae3860997a53b6eae03571227acf53904"
-dependencies = [
- "cc",
- "libc",
-]
-
-[[package]]
-name = "vibestem-xtask"
-version = "0.1.0"
-source = "git+https://github.com/VibeSTEM/vibestem-kit?rev=2714994ae3860997a53b6eae03571227acf53904#2714994ae3860997a53b6eae03571227acf53904"
-dependencies = [
- "serde",
- "serde_json",
- "vibestem-platform",
-]
+source = "git+https://github.com/VibeSTEM/vibestem-kit?rev=e64b692ac7a6a53792524f147f7f6d4db9e54e82#e64b692ac7a6a53792524f147f7f6d4db9e54e82"
 
 [[package]]
 name = "walkdir"
@@ -1782,6 +1763,25 @@ dependencies = [
  "quote",
  "syn 3.0.9",
  "synstructure",
+]
+
+[[package]]
+name = "yuki-platform"
+version = "0.1.0"
+source = "git+https://github.com/Yuki-Nagori/yuki-kit?rev=e286e61151b27d71b84fc888aee8e7a72a40de90#e286e61151b27d71b84fc888aee8e7a72a40de90"
+dependencies = [
+ "cc",
+ "libc",
+]
+
+[[package]]
+name = "yuki-xtask"
+version = "0.1.0"
+source = "git+https://github.com/Yuki-Nagori/yuki-kit?rev=e286e61151b27d71b84fc888aee8e7a72a40de90#e286e61151b27d71b84fc888aee8e7a72a40de90"
+dependencies = [
+ "serde",
+ "serde_json",
+ "yuki-platform",
 ]
 
 [[package]]
