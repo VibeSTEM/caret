@@ -187,6 +187,11 @@ fn database_round_trip_and_malformed_command_errors() -> Result<(), String> {
         ]
     );
     assert!(split_command_tokens(r#""C:\unterminated"#, true).is_err());
+    assert!(split_command_tokens("clang++ a\0b", true).is_err());
+    assert_eq!(
+        split_command_tokens(r#"clang++ -DMSG="a""b"#, true)?,
+        vec!["clang++", r#"-DMSG=a"b"#]
+    );
     assert!(is_compiler_launcher(r"C:\Tools\CCACHE.EXE"));
 
     let mut win_entry = CompileCommand {

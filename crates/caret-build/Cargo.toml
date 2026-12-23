@@ -12,6 +12,8 @@ sha2.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 yuki-platform = { workspace = true, features = ["sdk-discovery"] }
+
+[target.'cfg(not(windows))'.dependencies]
 shlex = "=2.0.1"
 
 [lints]
