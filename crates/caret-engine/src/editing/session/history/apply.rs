@@ -72,11 +72,14 @@ impl SessionHistoryEdit {
         before: SessionHistoryState,
         after: SessionHistoryState,
     ) -> Self {
-        Self {
+        let mut edit = Self {
             patch,
             before,
             after,
-        }
+            cached_base_bytes: 0,
+        };
+        edit.refresh_cached_base_bytes();
+        edit
     }
 
     fn before_transition(&self) -> HistoryTransition {
@@ -179,6 +182,7 @@ impl Edit for SessionHistoryEdit {
         };
         *current_after = next_after;
         self.after = other.after;
+        self.refresh_cached_base_bytes();
         Merged::Yes
     }
 }

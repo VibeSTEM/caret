@@ -209,3 +209,36 @@ impl HistoryState {
         self.edits.branches().next().is_some()
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::super::Session;
+    use crate::editing::Command;
+
+    #[test]
+    fn cached_history_estimate_matches_uncached_across_merge_undo_and_branch() {
+        let mut session = Session::new(caret_doc::Document::blank())
+            .unwrap_or_else(|error| panic!("blank session failed: {error}"));
+        assert_eq!(session.history.estimated_bytes(), 0);
+        for text in ["a", "b", "c"] {
+            session
+                .run(Command::InsertText(text.to_owned()))
+                .unwrap_or_else(|error| panic!("insert failed: {error}"));
+            assert_eq!(
+                session.history.estimated_bytes(),
+                super::history::estimated_history_bytes_uncached(&session.history.edits)
+            );
+        }
+        session
+            .run(Command::Undo)
+            .unwrap_or_else(|error| panic!("undo failed: {error}"));
+        session
+            .run(Command::InsertText("x".to_owned()))
+            .unwrap_or_else(|error| panic!("branch insert failed: {error}"));
+        assert!(session.history.has_branches());
+        assert_eq!(
+            session.history.estimated_bytes(),
+            super::history::estimated_history_bytes_uncached(&session.history.edits)
+        );
+    }
+}
