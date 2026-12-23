@@ -1478,6 +1478,87 @@ fn reuse_math_block(
     ))
 }
 
+/// 正文与表格单元格共用的只读块遍历投影；不合并分页、裁切或类型拒绝策略。
+pub(super) enum LayoutBlockItem<'a> {
+    Paragraph {
+        paragraph: &'a Paragraph,
+        story: StoryId,
+        container: BlockContainerPath,
+        inherited_alignment: Option<caret_doc::BlockAlignment>,
+    },
+    Equation(&'a caret_doc::Equation),
+    Align(&'a caret_doc::Align),
+    ExplicitBreak(&'a caret_doc::ExplicitBreak),
+    Table {
+        table: &'a caret_doc::Table,
+        inherited_alignment: Option<caret_doc::BlockAlignment>,
+    },
+    Opaque,
+}
+
+pub(super) fn visit_layout_blocks<'a>(
+    blocks: &'a [Arc<Block>],
+    container: &mut BlockContainerPath,
+    default_story: &StoryId,
+    inherited_alignment: Option<caret_doc::BlockAlignment>,
+    visitor: &mut impl FnMut(
+        LayoutBlockItem<'a>,
+        &BlockContainerPath,
+    ) -> Result<(), DocumentLayoutError>,
+) -> Result<(), DocumentLayoutError> {
+    for shared_block in blocks {
+        let block = shared_block.as_ref();
+        match block {
+            Block::Paragraph(paragraph) => visitor(
+                LayoutBlockItem::Paragraph {
+                    paragraph,
+                    story: default_story.clone(),
+                    container: container.clone(),
+                    inherited_alignment,
+                },
+                container,
+            )?,
+            Block::Environment(environment) => {
+                let inherited_alignment = environment.alignment.or(inherited_alignment);
+                container.push(ContainerStep::Environment(environment.id.clone()));
+                if let Some(title) = &environment.title {
+                    visitor(
+                        LayoutBlockItem::Paragraph {
+                            paragraph: title,
+                            story: StoryId::EnvironmentTitle(environment.id.clone()),
+                            container: container.clone(),
+                            inherited_alignment,
+                        },
+                        container,
+                    )?;
+                }
+                visit_layout_blocks(
+                    &environment.children,
+                    container,
+                    default_story,
+                    inherited_alignment,
+                    visitor,
+                )?;
+                container.pop();
+            }
+            Block::Equation(equation) => visitor(LayoutBlockItem::Equation(equation), container)?,
+            Block::Align(align) => visitor(LayoutBlockItem::Align(align), container)?,
+            Block::ExplicitBreak(page_break) => {
+                visitor(LayoutBlockItem::ExplicitBreak(page_break), container)?
+            }
+            Block::Table(table) => visitor(
+                LayoutBlockItem::Table {
+                    table,
+                    inherited_alignment,
+                },
+                container,
+            )?,
+            Block::Opaque(_) => visitor(LayoutBlockItem::Opaque, container)?,
+        }
+    }
+    Ok(())
+}
+
 fn collect_blocks<'a>(
     blocks: &'a [Arc<Block>],
     ordered: &mut Vec<LayoutInput<'a>>,
@@ -1487,83 +1568,73 @@ fn collect_blocks<'a>(
     previous: Option<&DocumentLayoutSnapshot>,
     cancelled: Option<&std::sync::atomic::AtomicBool>,
 ) -> Result<(), DocumentLayoutError> {
-    for shared_block in blocks {
-        check_layout_cancelled(cancelled)?;
-        let block = shared_block.as_ref();
-        match block {
-            Block::Paragraph(paragraph) => ordered.push(LayoutInput::Paragraph {
-                paragraph,
-                story: StoryId::Body,
-                container: container.clone(),
-                width_pt: context.content_width_pt,
-                inherited_alignment,
-            }),
-            Block::Environment(environment) => {
-                let inherited_alignment = environment.alignment.or(inherited_alignment);
-                container.push(ContainerStep::Environment(environment.id.clone()));
-                if let Some(title) = &environment.title {
-                    ordered.push(LayoutInput::Paragraph {
-                        paragraph: title,
-                        story: StoryId::EnvironmentTitle(environment.id.clone()),
-                        container: container.clone(),
-                        width_pt: context.content_width_pt,
-                        inherited_alignment,
-                    });
-                }
-                collect_blocks(
-                    &environment.children,
-                    ordered,
+    visit_layout_blocks(
+        blocks,
+        container,
+        &StoryId::Body,
+        inherited_alignment,
+        &mut |item, current_container| {
+            check_layout_cancelled(cancelled)?;
+            match item {
+                LayoutBlockItem::Paragraph {
+                    paragraph,
+                    story,
                     container,
                     inherited_alignment,
-                    context,
-                    previous,
-                    cancelled,
-                )?;
-                container.pop();
-            }
-            Block::ExplicitBreak(page_break) => {
-                if !page_break.is_page() {
-                    return Err(DocumentLayoutError::UnknownBreakKind(
-                        page_break.kind.clone(),
-                    ));
+                } => ordered.push(LayoutInput::Paragraph {
+                    paragraph,
+                    story,
+                    container,
+                    width_pt: context.content_width_pt,
+                    inherited_alignment,
+                }),
+                LayoutBlockItem::ExplicitBreak(page_break) => {
+                    if !page_break.is_page() {
+                        return Err(DocumentLayoutError::UnknownBreakKind(
+                            page_break.kind.clone(),
+                        ));
+                    }
+                    ordered.push(LayoutInput::ExplicitBreak);
                 }
-                ordered.push(LayoutInput::ExplicitBreak);
+                LayoutBlockItem::Equation(equation) => {
+                    let source = MathBlockSource::Equation(equation.clone());
+                    let (layout, text_layouts) = measure_math_block(&source, context, previous)?;
+                    push_math_block(
+                        ordered,
+                        source,
+                        layout,
+                        text_layouts,
+                        current_container.environment_ids(),
+                        context,
+                    )?;
+                }
+                LayoutBlockItem::Align(align) => {
+                    let source = MathBlockSource::Align(align.clone());
+                    let (layout, text_layouts) = measure_math_block(&source, context, previous)?;
+                    push_math_block(
+                        ordered,
+                        source,
+                        layout,
+                        text_layouts,
+                        current_container.environment_ids(),
+                        context,
+                    )?;
+                }
+                LayoutBlockItem::Table {
+                    table,
+                    inherited_alignment,
+                } => ordered.push(LayoutInput::Table {
+                    table,
+                    container: current_container.clone(),
+                    inherited_alignment,
+                    space_before_pt: context.space_before_pt,
+                    space_after_pt: context.space_after_pt,
+                }),
+                LayoutBlockItem::Opaque => return Err(DocumentLayoutError::UnsupportedContent),
             }
-            Block::Equation(equation) => {
-                let source = MathBlockSource::Equation(equation.clone());
-                let (layout, text_layouts) = measure_math_block(&source, context, previous)?;
-                push_math_block(
-                    ordered,
-                    source,
-                    layout,
-                    text_layouts,
-                    container.environment_ids(),
-                    context,
-                )?;
-            }
-            Block::Align(align) => {
-                let source = MathBlockSource::Align(align.clone());
-                let (layout, text_layouts) = measure_math_block(&source, context, previous)?;
-                push_math_block(
-                    ordered,
-                    source,
-                    layout,
-                    text_layouts,
-                    container.environment_ids(),
-                    context,
-                )?;
-            }
-            Block::Table(table) => ordered.push(LayoutInput::Table {
-                table,
-                container: container.clone(),
-                inherited_alignment,
-                space_before_pt: context.space_before_pt,
-                space_after_pt: context.space_after_pt,
-            }),
-            Block::Opaque(_) => return Err(DocumentLayoutError::UnsupportedContent),
-        }
-    }
-    Ok(())
+            Ok(())
+        },
+    )
 }
 
 /// 测量显示公式（Equation/Align）；正文与单元格共用同一塑形/复用路径。
