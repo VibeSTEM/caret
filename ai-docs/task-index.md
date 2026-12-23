@@ -193,5 +193,6 @@
 | 159 | 质量清理 | [串行评估并修复开放 Issue（存储、恢复、复制、历史估算与 Block/Layout 收敛）](task/159-open-issues-storage-and-engine-fixes.md) | P1 | 158 | M | in-progress |
 | 160 | CI/测试 | [CI/测试/Lint 缓存治理、按需触发重构与自建 GoogleTest SDK 清理](task/160-ci-cache-architecture-and-sdk-cleanup.md) | P1 | 155、156、157 | M | done |
 | 161 | 性能 | [消除表格单元格纵向块流布局中的重复临时分配](task/161-table-cell-flow-zero-alloc.md) | P2 | 160 | S | done |
+| 162 | 架构 | [收敛 Inline 格式范围编排与段落提交协议](task/162-inline-formatting-convergence.md) | P1 | 159 | S | in-progress |
 
 分类描述任务主题；里程碑和实施边界写在对应任务中。任务拆分、状态变更及执行记录以各任务文档为准。
