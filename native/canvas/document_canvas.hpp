@@ -15,6 +15,8 @@
 #include <QVariantMap>
 #include <QVector>
 #include <QtQml/qqmlregistration.h>
+#include <memory>
+#include <vector>
 
 class QSGNode;
 class QEvent;
@@ -22,6 +24,10 @@ class QKeyEvent;
 class QInputMethodEvent;
 
 namespace caret {
+
+namespace glyph_frame_wire {
+struct GlyphFrame;
+}
 
 /// 将页面物理点坐标映射到画布逻辑像素；DPR 只由 Qt 绘制后端处理。
 class DocumentCanvas : public QQuickItem {
@@ -239,6 +245,7 @@ class DocumentCanvas : public QQuickItem {
     bool m_preedit_cancellation_in_progress = false;
     int m_preedit_cursor_position = 0;
     QVariantList m_glyph_frames;
+    std::vector<std::shared_ptr<const glyph_frame_wire::GlyphFrame>> m_parsed_glyph_frames;
     int m_first_visible_page = 0;
     int m_page_end_visible = -1;
     QVariantList m_selection_rects;
@@ -246,6 +253,7 @@ class DocumentCanvas : public QQuickItem {
     QVariantList m_block_highlight_rects;
     QVariantList m_table_guidelines;
     QVariantList m_inline_highlight_rects;
+    quint64 m_page_background_revision = 0;
     quint64 m_highlight_revision = 0;
     quint64 m_table_guideline_revision = 0;
     quint64 m_glyph_frame_revision = 0;
