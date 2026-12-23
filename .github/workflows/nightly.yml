@@ -112,7 +112,6 @@ jobs:
     timeout-minutes: 120
     env:
       CMAKE_GENERATOR: Ninja
-      CARET_CLANG_TIDY_CACHE_DIR: ${{ runner.temp }}/caret-clang-tidy-cache
     steps:
       - uses: actions/checkout@v7
 
@@ -139,6 +138,10 @@ jobs:
           profile: ci-native
           toolchain-hash: ${{ hashFiles('crates/caret-build/src/assets.rs', 'native/cmake/qt-provision.cmake', 'native/cmake/build-policy.cmake') }}
           sources-hash: ${{ hashFiles('native/**', 'tests/cpp/**', 'crates/caret-ffi/src/**', 'crates/caret-ffi/include/**', 'crates/caret-ffi/build.rs', 'crates/launcher/build.rs') }}
+
+      - name: Configure clang-tidy cache directory
+        shell: bash
+        run: printf 'CARET_CLANG_TIDY_CACHE_DIR=%s/caret-clang-tidy-cache\n' "$RUNNER_TEMP" >> "$GITHUB_ENV"
 
       - id: tidy-cache
         uses: Yuki-Nagori/yuki-kit/.github/actions/path-cache@68cf9869e3d59fe74c8d3a3da5dca7ac5ece9ed1
@@ -193,7 +196,6 @@ jobs:
     timeout-minutes: 60
     env:
       CMAKE_GENERATOR: Ninja
-      CARET_CLANG_TIDY_CACHE_DIR: ${{ runner.temp }}/caret-clang-tidy-cache
     steps:
       - uses: actions/checkout@v7
 
@@ -215,6 +217,10 @@ jobs:
           profile: ci-native
           toolchain-hash: ${{ hashFiles('crates/caret-build/src/assets.rs', 'native/cmake/qt-provision.cmake', 'native/cmake/build-policy.cmake') }}
           sources-hash: ${{ hashFiles('native/**', 'tests/cpp/**', 'crates/caret-ffi/src/**', 'crates/caret-ffi/include/**', 'crates/caret-ffi/build.rs', 'crates/launcher/build.rs') }}
+
+      - name: Configure clang-tidy cache directory
+        shell: bash
+        run: printf 'CARET_CLANG_TIDY_CACHE_DIR=%s/caret-clang-tidy-cache\n' "$RUNNER_TEMP" >> "$GITHUB_ENV"
 
       - id: tidy-cache
         uses: Yuki-Nagori/yuki-kit/.github/actions/path-cache@68cf9869e3d59fe74c8d3a3da5dca7ac5ece9ed1
