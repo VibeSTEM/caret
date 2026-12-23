@@ -64,6 +64,9 @@
 | 2026-12-19 | `cargo fmt --all -- --check`、`cargo format --check`、`cargo clippy --locked --offline -p caret-math -p caret-engine -p caret-app --all-targets -- -D warnings`、`cargo lint layering --no-build --check` | 格式、静态检查与分层无违规 | 全部通过 |
 | 2026-12-19 | `cargo test --locked --offline -p caret-math -p caret-engine -p caret-app` | 数学、引擎及应用单测全部通过 | `caret-math` 179/0、`caret-engine` 1032/0 + 1、`caret-app` 441/0（1 ignored） |
 | 2026-12-19 | `cargo build --locked --offline -p caret-launcher` 与 `ctest --test-dir target/native/debug` | 验证 `latinOnly` 契约、`Qt::ImhLatinOnly` / `Qt::ImhPreferLatin`、macOS 多布局翻译及 `\text` IME | `Qml.DocumentCanvas`、`Qml.DocumentInteraction`（含 `latinKeyTranslationPreservesNonUsLayouts` 验证 US/British/German）、`Qml.LayoutSnapshotValidation`、`Qml.MathTextDrag` 全部通过；`App.HeadlessWindowLoads` 在沙箱内返回 `69`（`AppConfigLocation` 不可写，待非沙箱环境复核） |
+| 2026-12-23 | macOS 27.2.1 (26B131)：`cargo lint clang-tidy --objcxx-only --check`、`cargo lint includes --objcxx-only --check`、`ctest --test-dir target/native/debug -R '^Qml\.DocumentInteraction$' --output-on-failure` | #303 的 Objective-C++ lint 与布局翻译回归 | 两项 lint 各 2/2 单元通过；`Qml.DocumentInteraction` 通过。自动化结果不替代真实输入法窗口验收。 |
+| 2026-12-23 | macOS 27.2.1 / Qt 6.12.0，沙箱内 `cargo sanitize --profile asan-ubsan` | 检查 #303 的 sanitizer 现象 | 5/31 CTest 通过；26 项失败，包含 LSan 报告，外部 symbolizer 启动失败。使用同一 profile 的构建与 LSan 配置定向运行 `Qml.DocumentInteraction`，测试函数 55/55 通过但 LSan 报 979571 bytes / 1041 allocations；该沙箱结果不能确定泄漏归属，也不能代替 Nightly runner 复现。 |
+| 2026-12-23 | 同机沙箱外，使用上述 profile 的构建与 LSan 配置定向运行 `Qml.DocumentInteraction` | 排除沙箱符号化限制 | 测试函数 55/55 通过，LSan 报 1152 bytes / 2 allocations：1128 bytes 的 CoreFoundation TLS / SkyLight 设备回调栈与 Nightly 一项相似，另 24 bytes 来自 CoreGraphics 字形绘制路径。仅一次运行，尚无独立最小复现或所有权结论。 |
 | — | macOS、Windows、Linux 桌面实机手测 | 比对各自相同键盘布局的 Latin 与非 Latin 输入源输出 | 待实机验收（macOS 交互窗口、Windows、Linux 均未完成） |
 
 ## 风险与回退
@@ -72,6 +75,7 @@
 
 ## 决策与工作记录
 
+- 2026-12-23：针对 #303 移除布局翻译局部返回值的 `const`，消除 clang-tidy 的 `performance-no-automatic-move`，保留空值与控制字符检查。分领域只读检查和独立终审未发现行为问题；两位评审代理的模型与推理强度无法确认。sanitizer 和三平台 Nightly 验收仍独立跟踪。
 - 2026-11-09：从 076 拆出跨平台验收与数学标点 Latin 等效输出。用户确认中文输入源下数学内容应输出相应拉丁输入源字符；此前 macOS 字母输入通过，但 `\` 仍输出 `、`。
 - 2026-12-19：在 macOS 27.2.1 / Qt 6.12.0 上检查 `libqcocoa.dylib` 未引用 `allowedInputSourceLocales`、`TISCopyCurrentASCIICapableKeyboardLayoutInputSource` 或 `UCKeyTranslate`（不执行 ASCII 键盘布局回译）。引入 `inputMethodContext.latinOnly`（`!enabled`），在 `DocumentCanvas::inputMethodQuery(Qt::ImHints)` 报告 `Qt::ImhLatinOnly`（保留 MathText 的 `Qt::ImhPreferLatin` 与 IME 组合），并在 macOS 画布路径新增 `native/canvas/document_canvas/latin_key_translation_mac.mm`：仅在 `enabled=false && latinOnly=true`、原生自发按键、非命令修饰键（含显式拦截 Command 掩码）、非小键盘、非控制字符且当前输入源非 ASCII 兼容时，通过 `TISCopyCurrentKeyboardLayoutInputSource`（回退 `TISCopyCurrentASCIICapableKeyboardLayoutInputSource`）与 `UCKeyTranslate` 解析等效字符。不切换系统输入源、不硬编码 US 键位表、不替换 Unicode 标点值。实机验收时需额外留意非 US 死键布局（如德语 `^`/`´`）若 Qt 将 `event->text()` 送为空字符串，当前路径会跳过 `latinTextForKey`；Windows/Linux 与桌面实机交互验收待补齐。
 

@@ -98,8 +98,8 @@ using ScopedCfRef = std::unique_ptr<const void, CfReleaser>;
         return {};
     }
 
-    const QString result = QString::fromUtf16(reinterpret_cast<const char16_t*>(buffer.data()),
-                                              static_cast<qsizetype>(actual_length));
+    QString result = QString::fromUtf16(reinterpret_cast<const char16_t*>(buffer.data()),
+                                        static_cast<qsizetype>(actual_length));
     if (result.isEmpty() || containsControlCharacter(result)) {
         return {};
     }
