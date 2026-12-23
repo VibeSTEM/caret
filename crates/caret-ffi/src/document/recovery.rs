@@ -279,11 +279,16 @@ pub(crate) fn prepare_recovery_document(
     id: String,
     expected_session_generation: u64,
     expected_document_generation: u64,
+    layout_threads: u32,
 ) -> bridge::DocumentOpenResult {
     let result = (|| {
         let storage = configured_recovery_storage()?;
-        let prepared_recovery =
-            RECOVERY_COORDINATOR.prepare_recovery(&storage, &id, expected_session_generation)?;
+        let prepared_recovery = RECOVERY_COORDINATOR.prepare_recovery(
+            &storage,
+            &id,
+            expected_session_generation,
+            (layout_threads != 0).then_some(layout_threads as usize),
+        )?;
         let prepared = caret_app::document_recovery::PreparedDocument::recovered(
             prepared_recovery,
             storage,

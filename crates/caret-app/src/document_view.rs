@@ -141,6 +141,20 @@ impl DocumentViewRuntime {
         Self::with_layout(document, layout)
     }
 
+    /// 设置后续布局使用的工作线程覆盖值；已启动任务保留其原快照。
+    pub fn set_layout_threads(&mut self, threads: Option<usize>) {
+        self.layout.set_layout_workers(threads);
+    }
+
+    pub fn layout_threads(&self) -> Option<usize> {
+        self.layout.layout_workers()
+    }
+
+    #[cfg(test)]
+    pub(crate) fn effective_layout_threads(&self) -> usize {
+        self.layout.effective_layout_workers()
+    }
+
     /// 当前文档内容修订代际；导航与绘制状态变化不推进此值。
     pub fn document_generation(&self) -> u64 {
         self.session.document_generation()

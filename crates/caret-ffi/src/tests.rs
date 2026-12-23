@@ -93,6 +93,19 @@ fn ffi_settings_runtime_round_trips_preferences_and_reports_constraints() -> std
     assert!(defaults.warning.is_empty());
     assert!(settings_load_warning(&mut runtime).is_empty());
     let constraints = settings_constraints();
+    assert!(constraints.max_layout_threads >= 1);
+    assert_eq!(
+        constraints.auto_layout_threads,
+        caret_app::settings::preferences::auto_layout_threads()
+    );
+    assert_eq!(
+        constraints.layout_cpu_profile,
+        caret_app::settings::preferences::layout_cpu_profile()
+    );
+    assert_eq!(
+        constraints.max_layout_threads,
+        caret_app::settings::preferences::max_layout_threads()
+    );
     assert!(defaults.window_width >= constraints.minimum_window_width);
     assert!(defaults.window_height >= constraints.minimum_window_height);
 
@@ -162,20 +175,46 @@ fn ffi_settings_selection_commits_a_supported_locale_and_rejects_an_unknown_them
         serde_json::from_str(&settings_language_catalog(&mut settings).json)?;
     assert!(languages.iter().any(|language| language["locale"] == "ja"));
 
-    let applied = set_ui_selection(&mut settings, "dark".into(), "ja".into(), false, false);
+    let applied = set_ui_selection(&mut settings, "dark".into(), "ja".into(), false, false, 4);
     assert!(applied.status.code.is_empty());
     assert_eq!(applied.theme_id, "dark");
     assert_eq!(applied.language, "ja");
+    assert_eq!(applied.layout_threads, 4);
 
-    let rejected = set_ui_selection(&mut settings, "unsupported".into(), "en".into(), true, true);
+    let rejected = set_ui_selection(
+        &mut settings,
+        "unsupported".into(),
+        "en".into(),
+        true,
+        true,
+        4,
+    );
     assert!(!rejected.status.code.is_empty());
     assert_eq!(rejected.theme_id, "dark");
     assert_eq!(rejected.language, "ja");
     assert!(!rejected.caret_blink_enabled);
     assert!(!rejected.command_suggestions_enabled);
-    let stored = settings_snapshot(&mut new_settings_runtime(path));
+    assert_eq!(rejected.layout_threads, 4);
+    let stored = settings_snapshot(&mut new_settings_runtime(path.clone()));
     assert_eq!(stored.theme_id, "dark");
     assert_eq!(stored.language, "ja");
+    assert_eq!(stored.layout_threads, 4);
+    for threads in [1, 2, 0] {
+        let snapshot = set_ui_selection(
+            &mut settings,
+            "dark".into(),
+            "ja".into(),
+            false,
+            false,
+            threads,
+        );
+        assert!(snapshot.status.code.is_empty());
+        assert_eq!(snapshot.layout_threads, threads);
+    }
+    assert_eq!(
+        settings_snapshot(&mut new_settings_runtime(path)).layout_threads,
+        0
+    );
     Ok(())
 }
 
@@ -714,7 +753,7 @@ fn ffi_document_file_round_trip_preserves_edits_and_only_marks_written_revisions
     );
 
     let mut reopened_runtime = new_blank_document_runtime();
-    let opened = prepare_document_file(path.clone(), 1, 0);
+    let opened = prepare_document_file(path.clone(), 1, 0, 0);
     assert!(opened.status.code.is_empty());
     assert!(opened.snapshot_json.contains("Hello 世界"));
     assert!(
@@ -731,7 +770,7 @@ fn ffi_document_file_round_trip_preserves_edits_and_only_marks_written_revisions
     assert!(status.contains("\"dirty\":false"));
 
     let mut stale_runtime = new_blank_document_runtime();
-    let stale_open = prepare_document_file(path.clone(), 1, 0);
+    let stale_open = prepare_document_file(path.clone(), 1, 0, 0);
     assert!(stale_open.status.code.is_empty());
     assert!(!insert_text_json(&mut stale_runtime, "new edit".to_owned()).starts_with("error:"));
     assert_eq!(
@@ -762,7 +801,7 @@ fn ffi_document_file_round_trip_preserves_edits_and_only_marks_written_revisions
         .code,
         "document.stale_save_completion"
     );
-    let exhausted = prepare_document_file(path.clone(), u64::MAX, 0);
+    let exhausted = prepare_document_file(path.clone(), u64::MAX, 0, 0);
     assert_eq!(
         exhausted.status.code,
         "document.session_generation_exhausted"
@@ -803,18 +842,18 @@ fn ffi_binary_open_preserves_the_ticket_and_publishes_ordered_pages()
     std::fs::write(&path, serde_json::to_vec(&file)?)?;
     let path = path.to_string_lossy().into_owned();
 
-    let missing = prepare_document_file_frames(format!("{path}.missing"), 1, 0);
+    let missing = prepare_document_file_frames(format!("{path}.missing"), 1, 0, 0);
     assert!(!missing.status.code.is_empty());
     assert_eq!(missing.ticket, 0);
     assert!(missing.pages.is_empty());
-    let exhausted = prepare_document_file_frames(path.clone(), u64::MAX, 0);
+    let exhausted = prepare_document_file_frames(path.clone(), u64::MAX, 0, 0);
     assert_eq!(
         exhausted.status.code,
         "document.session_generation_exhausted"
     );
 
     let mut runtime = new_blank_document_runtime();
-    let first = prepare_document_file_frames(path, 1, 0);
+    let first = prepare_document_file_frames(path, 1, 0, 0);
     assert!(first.status.code.is_empty(), "{}", first.status.code);
     assert!(first.layout_pending);
     assert!(!first.metadata.is_empty());
@@ -901,8 +940,12 @@ fn ffi_recovery_ticket_cancel_stale_and_install_preserve_source_and_session_life
     let document_generation = document_save_snapshot(&mut runtime).document_generation;
 
     // 准备只产生 ticket 和候选 fork，不替换当前的 dirty 会话。
-    let cancelled =
-        prepare_recovery_document(source_id.clone(), session_generation, document_generation);
+    let cancelled = prepare_recovery_document(
+        source_id.clone(),
+        session_generation,
+        document_generation,
+        0,
+    );
     assert!(
         cancelled.status.code.is_empty(),
         "{}",
@@ -937,8 +980,12 @@ fn ffi_recovery_ticket_cancel_stale_and_install_preserve_source_and_session_life
     );
 
     // 准备后编辑会话使票据过期。失败只回滚候选条目，来源仍可再次恢复。
-    let stale =
-        prepare_recovery_document(source_id.clone(), session_generation, document_generation);
+    let stale = prepare_recovery_document(
+        source_id.clone(),
+        session_generation,
+        document_generation,
+        0,
+    );
     assert!(stale.status.code.is_empty(), "{}", stale.status.code);
     assert!(!insert_text_json(&mut runtime, " after prepare".to_owned()).starts_with("error:"));
     let edited = document_save_snapshot(&mut runtime);
@@ -956,8 +1003,12 @@ fn ffi_recovery_ticket_cancel_stale_and_install_preserve_source_and_session_life
     // 安装后删除来源，未命名的未保存会话接管候选条目租约。
     let session_generation = document_session_generation(&runtime);
     let document_generation = document_save_snapshot(&mut runtime).document_generation;
-    let prepared =
-        prepare_recovery_document(source_id.clone(), session_generation, document_generation);
+    let prepared = prepare_recovery_document(
+        source_id.clone(),
+        session_generation,
+        document_generation,
+        0,
+    );
     assert!(prepared.status.code.is_empty(), "{}", prepared.status.code);
     assert!(!prepared.snapshot_json.is_empty());
     assert!(

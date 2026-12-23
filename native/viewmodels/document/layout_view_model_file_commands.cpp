@@ -10,6 +10,7 @@
 #include "document_runtime_bridge.hpp"
 #include "layout_snapshot_codec.hpp"
 #include "layout_view_model_support.hpp"
+#include "settings_runtime_bridge.hpp"
 #endif
 
 #include <QCborError>
@@ -128,6 +129,16 @@ QVariantMap LayoutViewModel::beginPreparedDocumentInstall(PreparedDocumentSource
                 {QStringLiteral("error"), QStringLiteral("document.invalid_revision")}};
     }
 
+    std::uint32_t layout_threads = 0;
+    if (auto* settings = settings_runtime()) {
+        const ffi::SettingsSnapshot snapshot = ffi::settings_snapshot(*settings);
+        if (!snapshot.status.code.empty()) {
+            return {{QStringLiteral("valid"), false},
+                    {QStringLiteral("error"), settings_status_message(snapshot.status)}};
+        }
+        layout_threads = snapshot.layout_threads;
+    }
+
     if (restoring_recovery) {
         m_recovery_operation_busy = true;
     } else {
@@ -213,48 +224,48 @@ QVariantMap LayoutViewModel::beginPreparedDocumentInstall(PreparedDocumentSource
                 QTimer::singleShot(30, this, [this, generation] { pollOpenLayout(generation); });
             }
         });
-    watcher->setFuture(QtConcurrent::run(&m_document_io_pool, [source, source_id,
-                                                               expected_session_generation,
-                                                               expected_document_generation] {
-        DocumentOpenTaskResult result;
-        result.snapshot = std::make_shared<layout_snapshot::ParsedLayoutSnapshot>();
-        bool valid_snapshot = false;
-        if (source == PreparedDocumentSource::RecoveryEntry) {
-            const auto prepared = ffi::prepare_recovery_document(
-                layout_view_model_support::to_rust_string(source_id), expected_session_generation,
-                expected_document_generation);
-            result.ticket = prepared.ticket;
-            if (prepared.status.code.empty()) {
-                const QByteArray snapshot_json =
-                    QByteArray::fromRawData(prepared.snapshot_json.data(),
-                                            static_cast<qsizetype>(prepared.snapshot_json.size()));
-                valid_snapshot =
-                    layout_snapshot::parse(snapshot_json, *result.snapshot, result.error);
+    watcher->setFuture(
+        QtConcurrent::run(&m_document_io_pool, [source, source_id, expected_session_generation,
+                                                expected_document_generation, layout_threads] {
+            DocumentOpenTaskResult result;
+            result.snapshot = std::make_shared<layout_snapshot::ParsedLayoutSnapshot>();
+            bool valid_snapshot = false;
+            if (source == PreparedDocumentSource::RecoveryEntry) {
+                const auto prepared = ffi::prepare_recovery_document(
+                    layout_view_model_support::to_rust_string(source_id),
+                    expected_session_generation, expected_document_generation, layout_threads);
+                result.ticket = prepared.ticket;
+                if (prepared.status.code.empty()) {
+                    const QByteArray snapshot_json = QByteArray::fromRawData(
+                        prepared.snapshot_json.data(),
+                        static_cast<qsizetype>(prepared.snapshot_json.size()));
+                    valid_snapshot =
+                        layout_snapshot::parse(snapshot_json, *result.snapshot, result.error);
+                } else {
+                    result.error = layout_view_model_support::status_message(prepared.status);
+                }
             } else {
-                result.error = layout_view_model_support::status_message(prepared.status);
+                const auto prepared = ffi::prepare_document_file_frames(
+                    layout_view_model_support::to_rust_string(source_id),
+                    expected_session_generation, expected_document_generation, layout_threads);
+                result.ticket = prepared.ticket;
+                result.layout_pending = prepared.layout_pending;
+                if (prepared.status.code.empty()) {
+                    valid_snapshot = parsePreparedFrames(prepared, *result.snapshot, result.error);
+                } else {
+                    result.error = layout_view_model_support::status_message(prepared.status);
+                }
             }
-        } else {
-            const auto prepared = ffi::prepare_document_file_frames(
-                layout_view_model_support::to_rust_string(source_id), expected_session_generation,
-                expected_document_generation);
-            result.ticket = prepared.ticket;
-            result.layout_pending = prepared.layout_pending;
-            if (prepared.status.code.empty()) {
-                valid_snapshot = parsePreparedFrames(prepared, *result.snapshot, result.error);
-            } else {
-                result.error = layout_view_model_support::status_message(prepared.status);
+            if (!valid_snapshot) {
+                ffi::cancel_prepared_document(result.ticket);
+                result.ticket = 0;
+                result.snapshot.reset();
+                return result;
             }
-        }
-        if (!valid_snapshot) {
-            ffi::cancel_prepared_document(result.ticket);
-            result.ticket = 0;
-            result.snapshot.reset();
+            result.ticket_owner = std::make_shared<DocumentOpenTicketOwner>();
+            result.ticket_owner->ticket = result.ticket;
             return result;
-        }
-        result.ticket_owner = std::make_shared<DocumentOpenTicketOwner>();
-        result.ticket_owner->ticket = result.ticket;
-        return result;
-    }));
+        }));
     return {{QStringLiteral("valid"), true}, {QStringLiteral("pending"), true}};
 #else
     Q_UNUSED(source)

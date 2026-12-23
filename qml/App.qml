@@ -155,6 +155,8 @@ Window {
         objectName: "settingsDialog"
         ownerWindow: rootWindow
         controller: settingsController
+        preferences: PreferencesViewModel
+        maxLayoutThreads: PreferencesViewModel.maxLayoutThreads
         pages: [
             {
                 routeId: "preferences",
@@ -183,10 +185,20 @@ Window {
         PreferencesSettingsPage {
             caretBlinkEnabled: settingsController.draftCaretBlinkEnabled
             commandSuggestionsEnabled: settingsController.draftCommandSuggestionsEnabled
-            errorText: settingsController.error.length > 0 ? LayoutViewModel.documentOperationMessage(settingsController.error) : ""
+            layoutThreads: settingsController.draftLayoutThreads
+            savedLayoutThreads: PreferencesViewModel.layoutThreads
+            maxLayoutThreads: PreferencesViewModel.maxLayoutThreads
+            autoLayoutThreads: PreferencesViewModel.autoLayoutThreads
+            layoutCpuProfile: PreferencesViewModel.layoutCpuProfile
+            threadSelectionInvalid: settingsDialog.threadSelectionInvalid
+            errorText: settingsDialog.settingsRefreshFailed ? LayoutViewModel.documentOperationMessage(PreferencesViewModel.error) : settingsController.error.length > 0 ? LayoutViewModel.documentOperationMessage(settingsController.error) : ""
             enabled: !settingsController.busy
             onCaretBlinkEnabledEdited: enabled => settingsController.editCaretBlinkEnabled(enabled)
             onCommandSuggestionsEnabledEdited: enabled => settingsController.editCommandSuggestionsEnabled(enabled)
+            onLayoutThreadsEdited: threads => {
+                settingsDialog.threadSelectionInvalid = false;
+                settingsController.editLayoutThreads(threads);
+            }
         }
     }
 

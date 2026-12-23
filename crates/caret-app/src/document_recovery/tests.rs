@@ -297,6 +297,7 @@ fn failed_restore_preparation_leaves_original_recovery_item_available()
             "/documents/draft.cdoc".to_owned(),
             None,
             1,
+            None
         )
         .is_err()
     );
@@ -327,7 +328,7 @@ fn coordinator_rolls_back_only_the_new_fork_when_recovery_payload_is_invalid()
         b"invalid payload",
     )?;
 
-    let error = match DocumentRecoveryCoordinator.prepare_recovery(&storage, &id, 0) {
+    let error = match DocumentRecoveryCoordinator.prepare_recovery(&storage, &id, 0, None) {
         Ok(prepared) => {
             DocumentRecoveryCoordinator.remove_leased_entry(&storage, &prepared.session_lease)?;
             return Err("invalid cdoc payload unexpectedly prepared a session".into());
@@ -374,6 +375,7 @@ fn prepared_recovery_cancel_stale_and_install_keep_recovery_lifecycle_owned_by_a
             &storage,
             &source_id,
             expected_session_generation,
+            None,
         )?;
         Ok(PreparedDocument::recovered(
             recovery,

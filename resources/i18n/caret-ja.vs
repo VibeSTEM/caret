@@ -5,6 +5,11 @@ language: ja
 sourcelanguage: en
 
 [App]
+message_saved_projection_failed:
+  src: Settings were saved, but the theme or language could not be applied. Try again.
+  tr: 設定は保存されましたが、テーマまたは言語を適用できませんでした。もう一度お試しください。
+  st: finished
+
 message_001:
   src: Open document
   tr: 文書を開く
@@ -223,6 +228,46 @@ message_032:
 message_033:
   src: Show command suggestions
   tr: コマンド候補を表示する
+  st: finished
+
+message_layout_threads:
+  src: Layout threads
+  tr: レイアウトのスレッド数
+  st: finished
+
+message_layout_threads_auto:
+  src: Automatic
+  tr: 自動
+  st: finished
+
+message_layout_threads_saved:
+  src: Saved %1 (effective %2)
+  tr: 保存値 %1（実際は %2）
+  st: finished
+
+message_layout_platform_other:
+  src: Other
+  tr: その他
+  st: finished
+
+message_layout_platform_info:
+  src: Platform: %1
+  tr: プラットフォーム：%1
+  st: finished
+
+message_layout_platform_threads:
+  src: Automatic: %1 threads (at most %2). The maximum is CPU threads available to this process minus 1, at least 1.
+  tr: 自動：%1 スレッド（上限 %2）。上限は現在のプロセスが使用できる CPU スレッド数から 1 を引いた値で、最低 1 です。
+  st: finished
+
+message_layout_threads_selection_error:
+  src: Choose automatic or a thread count from 1 to %1.
+  tr: 自動、または 1 から %1 のスレッド数を選択してください。
+  st: finished
+
+message_layout_threads_unsaved:
+  src: Not saved: %1 exceeds the maximum %2
+  tr: 未保存：%1 は上限 %2 を超えています
   st: finished
 
 [RecoveryDialog]

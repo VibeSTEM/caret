@@ -120,11 +120,21 @@ pub(crate) fn new_blank_document_runtime() -> Box<DocumentRuntime> {
     })
 }
 
+/// 设置当前文档后续布局的线程覆盖；0 表示 Auto。
+pub(crate) fn set_document_layout_threads(runtime: &mut DocumentRuntime, layout_threads: u32) {
+    if let Ok(session) = runtime.runtime.as_mut() {
+        session
+            .view_mut()
+            .set_layout_threads((layout_threads != 0).then_some(layout_threads as usize));
+    }
+}
+
 /// 在 worker 中读取并准备文档会话；安装由调用方校验 generation 后完成。
 pub(crate) fn prepare_document_file(
     path: String,
     expected_session_generation: u64,
     expected_document_generation: u64,
+    layout_threads: u32,
 ) -> bridge::DocumentOpenResult {
     let result = (|| {
         let bytes = DocumentStorage
@@ -133,8 +143,12 @@ pub(crate) fn prepare_document_file(
         let next_generation = expected_session_generation
             .checked_add(1)
             .ok_or_else(|| "document.session_generation_exhausted".to_owned())?;
-        let (session, layout_snapshot) =
-            DocumentSessionService::prepare_open(&bytes, Path::new(&path), next_generation)?;
+        let (session, layout_snapshot) = DocumentSessionService::prepare_open(
+            &bytes,
+            Path::new(&path),
+            next_generation,
+            (layout_threads != 0).then_some(layout_threads as usize),
+        )?;
         let prepared = PreparedDocument::plain(
             session,
             layout_snapshot,
@@ -162,6 +176,7 @@ pub(crate) fn prepare_document_file_frames(
     path: String,
     expected_session_generation: u64,
     expected_document_generation: u64,
+    layout_threads: u32,
 ) -> bridge::PreparedDocumentFrames {
     let result = (|| {
         let bytes = DocumentStorage
@@ -170,8 +185,12 @@ pub(crate) fn prepare_document_file_frames(
         let next_generation = expected_session_generation
             .checked_add(1)
             .ok_or_else(|| "document.session_generation_exhausted".to_owned())?;
-        let (session, frames) =
-            DocumentSessionService::prepare_open_frames(&bytes, Path::new(&path), next_generation)?;
+        let (session, frames) = DocumentSessionService::prepare_open_frames(
+            &bytes,
+            Path::new(&path),
+            next_generation,
+            (layout_threads != 0).then_some(layout_threads as usize),
+        )?;
         let prepared = PreparedDocument::plain(
             session,
             String::new(),
@@ -1023,5 +1042,16 @@ mod tests {
         assert_eq!(frame.page_index, 2);
         assert!(frame.images.is_empty());
         assert!(frame.placements.is_empty());
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn document_thread_preference_reaches_active_runtime() {
+    let mut runtime = new_blank_document_runtime();
+    for (wire, expected) in [(1, Some(1)), (4, Some(4)), (0, None)] {
+        set_document_layout_threads(&mut runtime, wire);
+        let session = runtime.runtime.as_mut().unwrap_or_else(|e| panic!("{e}"));
+        assert_eq!(session.view_mut().layout_threads(), expected);
     }
 }

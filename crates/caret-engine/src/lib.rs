@@ -34,8 +34,8 @@ pub use layout::{
     DocumentLayoutSnapshot, FontCatalog, FragmentHost, LaidOutParagraph, MathTextVerticalTarget,
     MathTreeVerticalTarget, PageCaretGeometry, PageCellHitRegion, PageEnvironmentRange, PageHit,
     PageLayoutSnapshot, PageMathStructureHit, PageMathTextDragStop, PageMathTextHit,
-    PageMathTreeDragStop, PageSelectionRect, TextLayoutDiagnostic, cpu_thread_preset,
-    process_layout_worker_budget, resolve_layout_workers,
+    PageMathTreeDragStop, PageSelectionRect, TextLayoutDiagnostic, cpu_layout_profile,
+    cpu_thread_preset, process_layout_worker_budget, resolve_layout_workers,
 };
 pub use layout_view::{
     DocumentLayoutDeltaView, DocumentLayoutView, DocumentPositionView, EnvironmentRangeView,

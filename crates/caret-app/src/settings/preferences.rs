@@ -18,6 +18,21 @@ pub const MAX_WINDOW_DIMENSION: u32 = 16_384;
 pub const MAX_RECENT_PROJECTS: usize = 10;
 const MAX_PATH_BYTES: usize = 32 * 1024;
 
+/// 工作线程选择上限由布局引擎的设备预算决定。
+pub fn max_layout_threads() -> u32 {
+    u32::try_from(caret_engine::process_layout_worker_budget()).unwrap_or(u32::MAX)
+}
+
+/// 当前设备使用的布局 Auto 预设类别。
+pub fn layout_cpu_profile() -> &'static str {
+    caret_engine::cpu_layout_profile()
+}
+
+/// 受预算裁剪后的 Auto 工作线程数。
+pub fn auto_layout_threads() -> u32 {
+    u32::try_from(caret_engine::resolve_layout_workers(None)).unwrap_or(u32::MAX)
+}
+
 /// 持久化的用户偏好；不包含主题定义或应用语言服务状态。
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -255,6 +270,21 @@ mod tests {
             ))
         );
         Ok(())
+    }
+
+    #[test]
+    fn layout_thread_limit_matches_engine_budget() {
+        let limit = super::max_layout_threads();
+        assert!(limit >= 1);
+        assert_eq!(
+            super::auto_layout_threads() as usize,
+            caret_engine::resolve_layout_workers(None)
+        );
+        assert_eq!(
+            super::layout_cpu_profile(),
+            caret_engine::cpu_layout_profile()
+        );
+        assert_eq!(limit as usize, caret_engine::process_layout_worker_budget());
     }
 
     #[test]

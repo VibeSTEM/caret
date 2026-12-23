@@ -59,6 +59,7 @@ pub(crate) fn settings_snapshot(runtime: &mut SettingsRuntime) -> bridge::Settin
             caret_blink_enabled: snapshot.preferences.caret_blink_enabled,
             command_suggestions_enabled: snapshot.preferences.command_suggestions_enabled,
             auto_save_enabled: snapshot.preferences.auto_save_enabled,
+            layout_threads: snapshot.preferences.layout_threads.unwrap_or(0),
             window_width: snapshot.preferences.window_width,
             window_height: snapshot.preferences.window_height,
             theme_id: snapshot.theme_id,
@@ -74,6 +75,7 @@ pub(crate) fn settings_snapshot(runtime: &mut SettingsRuntime) -> bridge::Settin
             caret_blink_enabled: true,
             command_suggestions_enabled: true,
             auto_save_enabled: false,
+            layout_threads: 0,
             window_width: 0,
             window_height: 0,
             theme_id: String::new(),
@@ -94,6 +96,9 @@ pub(crate) fn settings_language_catalog(runtime: &mut SettingsRuntime) -> bridge
 
 pub(crate) fn settings_constraints() -> bridge::SettingsConstraints {
     bridge::SettingsConstraints {
+        layout_cpu_profile: caret_app::settings::preferences::layout_cpu_profile().to_owned(),
+        auto_layout_threads: caret_app::settings::preferences::auto_layout_threads(),
+        max_layout_threads: caret_app::settings::preferences::max_layout_threads(),
         minimum_window_width: caret_app::settings::preferences::MINIMUM_WINDOW_WIDTH,
         minimum_window_height: caret_app::settings::preferences::MINIMUM_WINDOW_HEIGHT,
     }
@@ -137,12 +142,14 @@ pub(crate) fn set_ui_selection(
     language: String,
     caret_blink_enabled: bool,
     command_suggestions_enabled: bool,
+    layout_threads: u32,
 ) -> bridge::SettingsSnapshot {
     if let Err(error) = runtime.runtime.set_ui_selection(
         &theme_id,
         &language,
         caret_blink_enabled,
         command_suggestions_enabled,
+        (layout_threads != 0).then_some(layout_threads),
     ) {
         let mut snapshot = settings_snapshot(runtime);
         snapshot.status = status_error(error);

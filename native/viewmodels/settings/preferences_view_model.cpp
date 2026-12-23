@@ -49,9 +49,14 @@ PreferencesViewModel::PreferencesViewModel(QObject* parent) : QObject(parent) {
     log_persistence_warning(snapshot);
     installSnapshot(
         snapshot.caret_blink_enabled, snapshot.command_suggestions_enabled,
-        snapshot.auto_save_enabled,
+        snapshot.auto_save_enabled, snapshot.layout_threads,
         QSize(static_cast<int>(snapshot.window_width), static_cast<int>(snapshot.window_height)));
     const ffi::SettingsConstraints constraints = ffi::settings_constraints();
+    m_max_layout_threads = constraints.max_layout_threads;
+    m_auto_layout_threads = constraints.auto_layout_threads;
+    m_layout_cpu_profile =
+        QString::fromUtf8(constraints.layout_cpu_profile.data(),
+                          static_cast<qsizetype>(constraints.layout_cpu_profile.size()));
     m_minimum_window_width = static_cast<int>(constraints.minimum_window_width);
     m_minimum_window_height = static_cast<int>(constraints.minimum_window_height);
     const rust::String warning = ffi::settings_load_warning(*settings_runtime());
@@ -76,7 +81,7 @@ bool PreferencesViewModel::setCaretBlinkEnabled(bool enabled) {
     log_persistence_warning(snapshot);
     installSnapshot(
         snapshot.caret_blink_enabled, snapshot.command_suggestions_enabled,
-        snapshot.auto_save_enabled,
+        snapshot.auto_save_enabled, snapshot.layout_threads,
         QSize(static_cast<int>(snapshot.window_width), static_cast<int>(snapshot.window_height)));
     setError({});
     emit snapshotChanged();
@@ -101,8 +106,14 @@ bool PreferencesViewModel::refresh() {
     }
     installSnapshot(
         snapshot.caret_blink_enabled, snapshot.command_suggestions_enabled,
-        snapshot.auto_save_enabled,
+        snapshot.auto_save_enabled, snapshot.layout_threads,
         QSize(static_cast<int>(snapshot.window_width), static_cast<int>(snapshot.window_height)));
+    const ffi::SettingsConstraints constraints = ffi::settings_constraints();
+    m_max_layout_threads = constraints.max_layout_threads;
+    m_auto_layout_threads = constraints.auto_layout_threads;
+    m_layout_cpu_profile =
+        QString::fromUtf8(constraints.layout_cpu_profile.data(),
+                          static_cast<qsizetype>(constraints.layout_cpu_profile.size()));
     setError({});
     emit snapshotChanged();
     return true;
@@ -126,7 +137,7 @@ bool PreferencesViewModel::setAutoSaveEnabled(bool enabled) {
     log_persistence_warning(snapshot);
     installSnapshot(
         snapshot.caret_blink_enabled, snapshot.command_suggestions_enabled,
-        snapshot.auto_save_enabled,
+        snapshot.auto_save_enabled, snapshot.layout_threads,
         QSize(static_cast<int>(snapshot.window_width), static_cast<int>(snapshot.window_height)));
     setError({});
     emit snapshotChanged();
@@ -140,10 +151,11 @@ bool PreferencesViewModel::setAutoSaveEnabled(bool enabled) {
 
 void PreferencesViewModel::installSnapshot(bool caret_blink_enabled,
                                            bool command_suggestions_enabled, bool auto_save_enabled,
-                                           QSize window_size) {
+                                           quint32 layout_threads, QSize window_size) {
     m_caret_blink_enabled = caret_blink_enabled;
     m_command_suggestions_enabled = command_suggestions_enabled;
     m_auto_save_enabled = auto_save_enabled;
+    m_layout_threads = layout_threads;
     m_window_width = window_size.width();
     m_window_height = window_size.height();
 }

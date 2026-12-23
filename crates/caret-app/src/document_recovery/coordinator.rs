@@ -435,6 +435,7 @@ impl DocumentRecoveryCoordinator {
         storage: &DocumentRecoveryStorage,
         id: &str,
         expected_session_generation: u64,
+        layout_threads: Option<usize>,
     ) -> Result<PreparedRecoveryDocument, String> {
         let (envelope, payload, source_lease) = storage
             .load_for_restore(id)
@@ -453,6 +454,7 @@ impl DocumentRecoveryCoordinator {
                 envelope.original_path.clone(),
                 envelope.baseline_digest.clone(),
                 next_generation,
+                layout_threads,
             )?;
             let binding_generation = storage
                 .bind_session(

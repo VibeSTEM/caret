@@ -972,7 +972,7 @@ fn failed_recovery_rebind_retries_and_blocks_conflicting_writes() {
     assert!(storage.remove(&conflict_id).is_ok());
 
     assert!(
-        !prepare_recovery_document("missing-entry".to_owned(), 0, 0)
+        !prepare_recovery_document("missing-entry".to_owned(), 0, 0, 0)
             .status
             .code
             .is_empty()

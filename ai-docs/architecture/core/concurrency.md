@@ -20,7 +20,7 @@
   - `apple.json`（Apple Silicon）：`full_layout_workers = 4`
   - `amd.json`（AMD / 默认非 Apple）：`full_layout_workers = 6`
   - `intel.json`（Intel）：`full_layout_workers = 6`
-- **用户自定义覆盖**：`UserPreferences.layout_threads`（`None` 表示 Auto，取 `min(preset, budget)`；`Some(n)` 经校验非零后裁剪至 `1..=budget`）与引擎入口 `DocumentLayoutService::set_layout_workers` / `DocumentLayoutRuntime::set_layout_workers` 均已就绪；Settings 界面控件与运行时透传作为后续界面任务接入。
+- **用户自定义覆盖**：`UserPreferences.layout_threads`（`None` 表示 Auto，取 `min(preset, budget)`；`Some(n)` 经校验非零后裁剪至 `1..=budget`）由 Settings 界面原子保存，并传入活动布局及后台打开/恢复候选；在途布局可完成于捕获的旧设置，安装候选时保留当前设置。界面按设备预算限制新选值，历史超预算值保留并标示实际裁剪。该预算是每次布局的上限，不是跨文档全局信号量，也不控制 I/O 池。
 
 ## 整篇并行约束
 

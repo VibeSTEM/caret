@@ -118,6 +118,11 @@ QString LayoutViewModel::documentOperationMessage(const QString& error) const {
         return QCoreApplication::translate("App",
                                            "The clipboard operation could not be completed.");
     }
+    if (code == QStringLiteral("settings.saved_projection_failed")) {
+        return QCoreApplication::translate(
+            "App",
+            "Settings were saved, but the theme or language could not be applied. Try again.");
+    }
     if (code.startsWith(QStringLiteral("preferences.")) ||
         code.startsWith(QStringLiteral("settings.")) ||
         code.startsWith(QStringLiteral("language."))) {

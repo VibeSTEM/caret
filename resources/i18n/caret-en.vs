@@ -5,6 +5,11 @@ language: en
 sourcelanguage: en
 
 [App]
+message_saved_projection_failed:
+  src: Settings were saved, but the theme or language could not be applied. Try again.
+  tr: Settings were saved, but the theme or language could not be applied. Try again.
+  st: finished
+
 message_001:
   src: Open document
   tr: Open document
@@ -223,6 +228,46 @@ message_032:
 message_033:
   src: Show command suggestions
   tr: Show command suggestions
+  st: finished
+
+message_layout_threads:
+  src: Layout threads
+  tr: Layout threads
+  st: finished
+
+message_layout_threads_auto:
+  src: Automatic
+  tr: Automatic
+  st: finished
+
+message_layout_threads_saved:
+  src: Saved %1 (effective %2)
+  tr: Saved %1 (effective %2)
+  st: finished
+
+message_layout_platform_other:
+  src: Other
+  tr: Other
+  st: finished
+
+message_layout_platform_info:
+  src: Platform: %1
+  tr: Platform: %1
+  st: finished
+
+message_layout_platform_threads:
+  src: Automatic: %1 threads (at most %2). The maximum is CPU threads available to this process minus 1, at least 1.
+  tr: Automatic: %1 threads (at most %2). The maximum is CPU threads available to this process minus 1, at least 1.
+  st: finished
+
+message_layout_threads_selection_error:
+  src: Choose automatic or a thread count from 1 to %1.
+  tr: Choose automatic or a thread count from 1 to %1.
+  st: finished
+
+message_layout_threads_unsaved:
+  src: Not saved: %1 exceeds the maximum %2
+  tr: Not saved: %1 exceeds the maximum %2
   st: finished
 
 [RecoveryDialog]

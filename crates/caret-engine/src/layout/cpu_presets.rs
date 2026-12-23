@@ -22,17 +22,37 @@ const APPLE: &str = include_str!("cpu_presets/apple.json");
 pub fn cpu_thread_preset() -> &'static CpuThreadPreset {
     static PRESET: OnceLock<CpuThreadPreset> = OnceLock::new();
     PRESET.get_or_init(|| {
-        // Miri 不支持 CPUID 内联汇编，沿用非 Apple 默认预设。
-        let raw = if cfg!(all(target_vendor = "apple", target_arch = "aarch64")) {
-            APPLE
-        } else if !cfg!(miri) && intel_cpu() {
-            INTEL
-        } else {
-            AMD
+        let raw = match cpu_layout_profile() {
+            "apple_silicon" => APPLE,
+            "intel" => INTEL,
+            _ => AMD,
         };
         serde_json::from_str(raw)
             .unwrap_or_else(|error| panic!("invalid built-in CPU thread preset: {error}"))
     })
+}
+
+fn select_cpu_profile(apple: bool, miri: bool, intel: bool, amd: bool) -> &'static str {
+    if apple {
+        "apple_silicon"
+    } else if miri {
+        "generic"
+    } else if intel {
+        "intel"
+    } else if amd {
+        "amd"
+    } else {
+        "generic"
+    }
+}
+
+/// 返回 Auto 预设所使用的宿主类别；未知硬件使用 generic 默认档。
+pub fn cpu_layout_profile() -> &'static str {
+    let apple = cfg!(all(target_vendor = "apple", target_arch = "aarch64"));
+    if apple || cfg!(miri) {
+        return select_cpu_profile(apple, cfg!(miri), false, false);
+    }
+    select_cpu_profile(false, false, intel_cpu(), amd_cpu())
 }
 
 /// 进程内可用于整篇排版的逻辑 CPU 预算：`max(1, N - 1)`，为 GUI 线程保留至少 1 核；WASM 固定为 1。
@@ -82,9 +102,35 @@ fn intel_cpu() -> bool {
     }
 }
 
+fn amd_cpu() -> bool {
+    #[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
+    {
+        let vendor = __cpuid(0);
+        vendor.ebx.to_le_bytes() == *b"Auth"
+            && vendor.edx.to_le_bytes() == *b"enti"
+            && vendor.ecx.to_le_bytes() == *b"cAMD"
+    }
+    #[cfg(not(any(target_arch = "x86", target_arch = "x86_64")))]
+    {
+        false
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn cpu_profile_unknown_and_miri_use_generic() {
+        assert_eq!(select_cpu_profile(false, false, false, false), "generic");
+        assert_eq!(select_cpu_profile(false, true, true, true), "generic");
+        assert_eq!(select_cpu_profile(false, false, false, true), "amd");
+        assert_eq!(select_cpu_profile(false, false, true, false), "intel");
+        assert_eq!(
+            select_cpu_profile(true, true, false, false),
+            "apple_silicon"
+        );
+    }
 
     #[cfg(all(target_vendor = "apple", target_arch = "aarch64"))]
     #[test]

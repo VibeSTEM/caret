@@ -193,13 +193,15 @@ impl DocumentSessionService {
         true
     }
 
-    /// 在 worker 中构造、解析并排版候选文档，不修改活动会话。
+    /// 使用捕获的线程偏好准备首次 JSON 布局。
     pub fn prepare_open(
         bytes: &[u8],
         path: &Path,
         next_session_generation: u64,
+        layout_threads: Option<usize>,
     ) -> Result<(Self, String), String> {
         let mut candidate = Self::prepare_open_session(bytes, path, next_session_generation)?;
+        candidate.view.set_layout_threads(layout_threads);
         let snapshot = candidate.view.layout_snapshot_json()?;
         Ok((candidate, snapshot))
     }
@@ -209,8 +211,10 @@ impl DocumentSessionService {
         bytes: &[u8],
         path: &Path,
         next_session_generation: u64,
+        layout_threads: Option<usize>,
     ) -> Result<(Self, PreparedLayoutFrames), String> {
         let mut candidate = Self::prepare_open_session(bytes, path, next_session_generation)?;
+        candidate.view.set_layout_threads(layout_threads);
         let pending = candidate.view.prepare_open_prefix()?;
         let mut frames = candidate.view.open_layout_frames()?;
         frames.has_more_pages = pending;
@@ -283,12 +287,14 @@ impl DocumentSessionService {
         recovery_original_path: String,
         recovery_baseline_digest: Option<String>,
         next_session_generation: u64,
+        layout_threads: Option<usize>,
     ) -> Result<(Self, String), String> {
         let OpenedDocument::Editable(file) = open(bytes).map_err(|error| error.to_string())? else {
             return Err("cdoc.safe_preview_read_only".to_owned());
         };
         let (file, document) = file.into_parts();
         let mut view = DocumentViewRuntime::from_document(document)?;
+        view.set_layout_threads(layout_threads);
         let history_state_id = view.history_state_id();
         let layout_snapshot = view.layout_snapshot_json()?;
         Ok((
@@ -328,7 +334,7 @@ impl DocumentSessionService {
     /// 仅安装后台准备好的候选会话；快照可由调用方另行异步解析。
     pub fn install_prepared_session(
         &mut self,
-        candidate: Self,
+        mut candidate: Self,
         expected_session_generation: u64,
         expected_document_generation: u64,
     ) -> Result<(), String> {
@@ -340,6 +346,9 @@ impl DocumentSessionService {
         {
             return Err("document.open_stale_session".to_owned());
         }
+        candidate
+            .view
+            .set_layout_threads(self.view.layout_threads());
         *self = candidate;
         Ok(())
     }
@@ -362,7 +371,8 @@ impl DocumentSessionService {
             .session_generation
             .checked_add(1)
             .ok_or_else(|| "document.session_generation_exhausted".to_owned())?;
-        let (candidate, snapshot) = Self::prepare_open(bytes, path, next_generation)?;
+        let (candidate, snapshot) =
+            Self::prepare_open(bytes, path, next_generation, self.view.layout_threads())?;
         self.install_prepared(
             candidate,
             snapshot,

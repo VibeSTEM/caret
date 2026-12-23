@@ -23,6 +23,7 @@ class ShellLoadTest final : public ShellTestBase {
 #ifdef CARET_ENABLE_APP
     void preferencesWithoutRuntimeRejectChangesAndKeepDefaults();
     void settingsDialogCommitsPreferencesThroughRust();
+    void settingsDialogSelectsThreadsOnMouseApply();
     void settingsDialogRetriesAfterPersistenceFailure();
     void preferencesPersistAndRefreshUserFacingSwitches();
     void preferencesKeepTheLastSnapshotWhenPersistenceIsUnavailable();
