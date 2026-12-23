@@ -26,7 +26,6 @@
 #include <QString>
 #include <QTimer>
 #include <QtConcurrent/qtconcurrentrun.h>
-#include <cstddef>
 #include <cstdint>
 #include <memory>
 #include <optional>
