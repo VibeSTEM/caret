@@ -1,6 +1,6 @@
 # `.cdoc` 存储格式
 
-更新日期：2026-12-03。本文是原生文件信封、兼容和原子写入语义的权威定义。持久化节点结构见[文档树与结构](document-structure.md)。文档范围和任务状态见[架构总览](../../README.md)与[任务索引](../../../task-index.md)。
+更新日期：2026-12-23。本文是原生文件信封、兼容和原子写入语义的权威定义。持久化节点结构见[文档树与结构](document-structure.md)。文档范围和任务状态见[架构总览](../../README.md)与[任务索引](../../../task-index.md)。
 
 `requiredFeatures` 使用稳定的 `caret.` 命名空间。下表定义各能力的语义与声明规则；已发布的能力 ID 语义不可变。
 
@@ -77,9 +77,9 @@ Page 与 Inline 自定义环境分别使用 scope 专属的必需能力标识；
 ```
 
 - `format` 必须是 `caret`，否则拒绝。
-- `version` 是正整数。只有不兼容变化才加一：删字段、改语义、增加旧程序无法跳过的枚举。新增可选字段不加版本。
+- `version` 是正整数。只有不兼容变化才加一：删字段、改语义、增加旧程序无法跳过的枚举，或**在已冻结的已知对象上新增字段且要求旧读取器返回明确版本错误而非字段错误**。同版本仅可在不破坏旧读取器契约（例如尚未对外发布的内部演进）或仅使用预留扩展位时演进，不为预留而开放全局未知字段，也不空升版本。
 - 版本更高：拒绝打开，提示更新程序，不猜测内容。
-- 已发布的较低版本：在内存里逐级迁移，保存时写成当前版本。未发布的早期开发格式不承诺迁移；043 的临时 inline、字符串 `TextContent` 与带持久 TeX/sourceMap 的双表示 MathTree 属于已知废弃格式，按上一节拒绝打开，不转换也不进入不透明预览。
+- 已发布的较低版本：在内存里逐级迁移，保存时写成当前版本（当前有效主版本为 `1`，尚无已发布的历史正式主版本）。未发布的早期开发格式不承诺迁移；043 的临时 inline、字符串 `TextContent` 与带持久 TeX/sourceMap 的双表示 MathTree 属于已知废弃格式，按上一节拒绝打开，不转换也不进入不透明预览。
 - 每个主题快照另有主题格式版本。所有版本都按已知主题结构严格解码，未知字段按格式错误拒绝。未知版本或缺失迁移器进入只读安全预览；已知字段与值保留。仅对已有完整迁移器的快照执行迁移，在临时副本上校验所有引用，成功后才替换内存快照。
 - `requiredFeatures` 是可选的顶层字符串数组，缺省为空。编码器始终声明 `caret.paragraph.content-flow.v1`、`caret.paragraph.layout-settings` 与 `caret.text.default-font-size`，其他已知能力按文档内容推导；当前程序不认识其中任一项时不得宣称文档已被正确打开：若能可靠定位未知数据，则进入标注清晰的只读安全预览，未知内容原样保留并占位；若未知能力可能改变解析边界且无法可靠定位，则拒绝预览。安全预览禁用保存和会遗漏不透明内容的复制/导出。能力标识及其语义的唯一登记表由本文维护；节点语义见[文档树与结构](document-structure.md)和[环境模型](document-environments.md)。
 - 已知信封与文档结构严格按当前 schema 解码；遇到未知字段即报格式错误，不提供同版本向前兼容，也不通过 `extra` 或 `flatten` 保留。`MathTree.schemaVersion` 与当前版本不匹配（含更高版本）同样按格式错误拒绝，不做向前兼容，不进入 Opaque 或只读安全预览。未知节点类型（无法解释的 `type`、`kind`、`scope` 等结构变体）仍按文档结构契约作为 Opaque 原样保留；版本与节点检查只沿当前已知结构路径进行，Opaque 载荷内部不递归解释。未知必需能力仍按本节规则进入只读安全预览。早期开发格式不构成兼容承诺。
@@ -92,6 +92,38 @@ Page 与 Inline 自定义环境分别使用 scope 专属的必需能力标识；
 1. **未提交（替换前失败）**：写临时文件、文件同步或 `rename` 失败时清理临时文件，原文件保持不变；不推进内存 clean 状态或保存批次摘要，也保留现有恢复副本。
 2. **已提交且按平台已完成同步**：`rename` 成功且平台目录同步（Unix 下对父目录执行 `sync_all`；非 Unix 平台当前不执行父目录同步）返回成功。推进内存 clean 状态与批次摘要，并按现有规则清理对应恢复副本。
 3. **已提交但持久性未确认**：`rename` 已成功，但随后的父目录同步失败。仍按“已提交”处理（返回 `DocumentWriteOutcome { durability_warning: Some(...) }`），推进批次摘要与 clean 状态，不改报未保存或自动重写；如需向用户提示崩溃持久性风险，应使用非阻塞警告而非失败对话框。
+
+### v1 演进规则、版本轴与兼容矩阵
+
+`.cdoc` 同时存在四条独立演进的版本轴，禁止混用：
+
+| 版本轴 | 字段 | 当前值 | 变更触发条件 |
+| --- | --- | --- | --- |
+| 文档格式版本 | 顶层 `version` | `1` | 信封或已知对象发生不兼容变更，或需要在已冻结已知对象上新增字段并让旧读取器给出明确版本错误 |
+| 主题快照版本 | `document.globalSettings.theme.formatVersion` | `1` | 内嵌主题快照结构或语义变更；未知版本仍严格校验已知字段，进入 `SafePreview` |
+| 能力声明 | 顶层 `requiredFeatures` | `caret.*` 集合 | 标识已有结构/语义组合的使用；已发布能力 ID 语义不可变，不能单独绕过已知对象的严格字段检查 |
+| 数学树版本 | `MathTree.schemaVersion` | `3` | 数学树结构或编码变更；不匹配（含更高版本）直接 `Reject` |
+
+> **关键边界**：`open_raw` 在进入 `SafePreview` 判定之前，先将整份文档反序列化为严格拒绝未知字段的 `CdocFile`。因此，**给已冻结的 v1 已知对象新增“可选字段”，即使作者同时写入了新的 `requiredFeatures`，旧 v1 读取器仍会将其 `Reject` 而不会自动保留或预览**。可安全隔离的同版本向前扩展仅限于**预留扩展位**（未知的 `type`、`kind`、`scope` 节点变体，或不含已知对象未知字段的新 `requiredFeatures`）。
+
+| 场景 | 打开结果 | 原因 / 说明 |
+| --- | --- | --- |
+| 同版本（v1）且全部已知能力与节点 | `Editable` | 正常编辑与保存；`required_features` 由文档派生 |
+| 同版本 + 未知 `requiredFeatures`（无未知字段） | `SafePreview` | `PreviewReason::UnsupportedRequiredFeature` |
+| 同版本 + 已知对象未知字段（无论是否可选或声明未知能力） | `Reject` | `DocumentError::InvalidDocument`（严格字段校验先于 `SafePreview`） |
+| 同版本 + 未知顶层块 / 未知行内节点（可隔离） | `SafePreview` | `PreviewReason::UnsupportedNodeKind`，保留为 `Opaque`（载荷内部不参与 ID 登记） |
+| 同版本 + 已知数学宿主（Equation/Align/InlineMath）内含未知节点 | `SafePreview` | 宿主整体保留为 `Opaque`（宿主及其已知结构路径参与 ID 唯一性检查） |
+| 未来文档版本（`version > 1`） | `Reject` | `DocumentError::UnsupportedDocumentVersion(v)` |
+| 历史开发格式或更低版本（`version < 1`、退役数学能力、`MathTree.schemaVersion != 3`） | `Reject` | `UnsupportedDocumentVersion` 或 `InvalidDocument` |
+| 未知主题快照版本（`theme.formatVersion != 1`） | `SafePreview` | `PreviewReason::UnsupportedThemeVersion`（已知字段仍严格校验） |
+
+桌面端安全预览 UI 落地仍沿用任务 032，本文只定义格式与打开边界语义。
+
+### 重复 JSON 成员与 `Opaque` 保留语义
+
+- **重复 JSON 成员（当前现状）**：读取边界通过 `serde_json::Value::deserialize` 解析输入。`serde_json` 的对象映射在 `Value` 阶段按出现顺序合并同名键（last-wins），后续类型与严格字段校验无法发现重复成员。若后续需要严格拒绝歧义对象成员，应在 `Value` 物化前引入流式 `serde::de::Visitor` 并统一覆盖浅/深读取路径。
+- **`Opaque` 保留语义**：`OpaqueNode` 通过 `serde_json::Value` 保留 JSON **语义值**（键集合、数组顺序与值类型），**不承诺保留原始字节**（对象键顺序、空白缩进、数字字面量写法与 Unicode 转义序列）。
+- **读取只读与写入规范化分离**：`open()` 是纯内存只读操作，打开后（无论 `Editable` 还是 `SafePreview`）绝不会自动覆盖原文件；“规范化往返断言”（`requiredFeatures` 按字节序去重排序、`open → write → open` 语义一致）仅适用于显式写入路径。
 
 畸形 JSON 返回错误，不 panic。
 

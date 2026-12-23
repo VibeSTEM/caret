@@ -196,6 +196,7 @@
 | 162 | 架构 | [收敛 Inline 格式范围编排与段落提交协议](task/162-inline-formatting-convergence.md) | P1 | 159 | S | done |
 | 163 | 性能 | [Canvas 复用已验证字形帧并消除光标闪烁时的整页检查](task/163-canvas-reuse-parsed-frames-and-blink-skip.md) | P1 | 159 | S | done |
 | 164 | 性能 | [内部受信保存快照路径（跳过重复 `open(bytes)` 与摘要重算）](task/164-trusted-save-snapshot-path.md) | P1 | 159 | S | done |
-| 165 | 性能 | [跨 FFI 与桌面保存路径切换至不透明受信快照句柄](task/165-ffi-trusted-save-snapshot.md) | P1 | 164 | S | in-progress |
+| 165 | 性能 | [跨 FFI 与桌面保存路径切换至不透明受信快照句柄](task/165-ffi-trusted-save-snapshot.md) | P1 | 164 | S | done |
+| 166 | 文档存储 | [收口 CDoc v1 格式演进规则、兼容矩阵与合成夹具测试](task/166-cdoc-evolution-matrix.md) | P1 | 159 | S | in-progress |
 
 分类描述任务主题；里程碑和实施边界写在对应任务中。任务拆分、状态变更及执行记录以各任务文档为准。

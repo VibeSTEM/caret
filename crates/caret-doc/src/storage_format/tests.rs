@@ -2697,3 +2697,206 @@ fn underline_false_normalizes_away_and_non_boolean_values_are_rejected()
     }
     Ok(())
 }
+
+#[test]
+fn cdoc_v1_compatibility_matrix_matches_spec() -> Result<(), Box<dyn std::error::Error>> {
+    // 1. 同版本且全部已知能力与节点 -> Editable
+    let base = blank_envelope()?;
+    assert!(matches!(
+        open(base.to_string().as_bytes())?,
+        OpenedDocument::Editable(_)
+    ));
+
+    // 2. 同版本 + 未知 requiredFeatures（无未知字段） -> SafePreview
+    let mut unknown_feature = base.clone();
+    unknown_feature["requiredFeatures"]
+        .as_array_mut()
+        .ok_or("requiredFeatures should be an array")?
+        .push(json!("vendor.future.capability"));
+    let OpenedDocument::SafePreview(feature_preview) =
+        open(unknown_feature.to_string().as_bytes())?
+    else {
+        panic!("unknown required feature without unknown fields must open as SafePreview");
+    };
+    assert!(
+        feature_preview
+            .reasons
+            .contains(&PreviewReason::UnsupportedRequiredFeature(
+                "vendor.future.capability".to_owned()
+            ))
+    );
+
+    // 3. 同版本 + 已知对象未知字段（即使同时声明未知能力） -> Reject
+    let mut unknown_field = unknown_feature.clone();
+    unknown_field["futureOptionalField"] = json!(true);
+    assert!(matches!(
+        open(unknown_field.to_string().as_bytes()),
+        Err(DocumentError::InvalidDocument(_))
+    ));
+
+    // 4. 同版本 + 未知顶层块（可隔离） -> SafePreview
+    let mut unknown_block = base.clone();
+    unknown_block["document"]["body"] = json!([{
+        "type": "futureBlock",
+        "id": "opaque-block",
+        "payload": {"nested": [1, 2, 3]}
+    }]);
+    let OpenedDocument::SafePreview(block_preview) = open(unknown_block.to_string().as_bytes())?
+    else {
+        panic!("unknown top-level block should open as SafePreview");
+    };
+    assert!(
+        block_preview
+            .reasons
+            .contains(&PreviewReason::UnsupportedNodeKind)
+    );
+
+    // 5. 同版本 + 已知数学宿主内含未知节点 -> SafePreview
+    let mut unknown_math_node = base.clone();
+    unknown_math_node["document"]["body"] = json!([{
+        "type": "equation",
+        "id": "eq-future",
+        "mathTree": {
+            "schemaVersion": 3,
+            "root": {
+                "id": "eq-root",
+                "content": [{
+                    "type": "math",
+                    "id": "future-math",
+                    "kind": "futureMathKind",
+                    "attributes": {},
+                    "children": []
+                }]
+            }
+        }
+    }]);
+    unknown_math_node["requiredFeatures"] = json!([
+        "caret.math.content-flow.v2",
+        "caret.math.equation",
+        "caret.math.syntax.v1",
+        "caret.paragraph.content-flow.v1",
+        "caret.paragraph.layout-settings",
+        "caret.text.default-font-size"
+    ]);
+    let OpenedDocument::SafePreview(math_preview) = open(unknown_math_node.to_string().as_bytes())?
+    else {
+        panic!("known math host with unknown math node kind should open as SafePreview");
+    };
+    assert!(
+        math_preview
+            .reasons
+            .contains(&PreviewReason::UnsupportedNodeKind)
+    );
+
+    // 6. 未来文档版本 -> Reject (UnsupportedDocumentVersion)
+    let mut future_version = base.clone();
+    future_version["version"] = json!(2);
+    assert!(matches!(
+        open(future_version.to_string().as_bytes()),
+        Err(DocumentError::UnsupportedDocumentVersion(2))
+    ));
+
+    // 7. 历史/退役数学能力或旧 MathTree 版本 -> Reject
+    let mut retired_feature = base.clone();
+    retired_feature["requiredFeatures"] = json!([
+        "caret.math.content-flow.v1",
+        "caret.paragraph.content-flow.v1",
+        "caret.paragraph.layout-settings",
+        "caret.text.default-font-size"
+    ]);
+    let retired_result = open(retired_feature.to_string().as_bytes());
+    assert!(
+        matches!(retired_result, Err(DocumentError::InvalidDocument(_))),
+        "unexpected retired feature result: {retired_result:?}"
+    );
+
+    let mut old_math_version = unknown_math_node.clone();
+    old_math_version["document"]["body"][0]["mathTree"]["schemaVersion"] = json!(2);
+    assert!(matches!(
+        open(old_math_version.to_string().as_bytes()),
+        Err(DocumentError::InvalidDocument(_))
+    ));
+
+    // 8. 未知主题快照版本 -> SafePreview
+    let mut future_theme = base;
+    future_theme["document"]["globalSettings"]["theme"] = json!({
+        "formatVersion": 99,
+        "namedStyles": {},
+        "environmentTemplates": {},
+        "defaultInlineEnvironmentTemplates": {}
+    });
+    future_theme["requiredFeatures"]
+        .as_array_mut()
+        .ok_or("requiredFeatures should be an array")?
+        .push(json!("caret.theme.snapshot"));
+    let OpenedDocument::SafePreview(theme_preview) = open(future_theme.to_string().as_bytes())?
+    else {
+        panic!("unknown theme formatVersion should open as SafePreview");
+    };
+    assert!(
+        theme_preview
+            .reasons
+            .contains(&PreviewReason::UnsupportedThemeVersion(99))
+    );
+
+    Ok(())
+}
+
+#[test]
+fn duplicate_json_members_and_opaque_semantics_are_explicit()
+-> Result<(), Box<dyn std::error::Error>> {
+    let page_sections = serde_json::to_string(&blank_envelope()?["document"]["pageSections"])?;
+    // 当前 Value 反序列化阶段对重复键采用 last-wins 合并；此处固化现状以便未来升级时显式变更。
+    let duplicate_version = format!(
+        r#"{{
+        "format": "caret",
+        "version": 99,
+        "version": 1,
+        "requiredFeatures": [
+            "caret.paragraph.content-flow.v1",
+            "caret.paragraph.layout-settings",
+            "caret.text.default-font-size"
+        ],
+        "media": [],
+        "document": {{"pageSections": {page_sections}, "body": [], "globalSettings": {{}}}}
+    }}"#
+    );
+    assert!(matches!(
+        open(duplicate_version.as_bytes())?,
+        OpenedDocument::Editable(_)
+    ));
+
+    // Opaque 节点保留 JSON 语义值，不承诺保留原始字节（空白、键顺序、转义）。
+    let opaque_raw = format!(
+        r#"{{
+        "format": "caret",
+        "version": 1,
+        "requiredFeatures": [
+            "caret.paragraph.content-flow.v1",
+            "caret.paragraph.layout-settings",
+            "caret.text.default-font-size"
+        ],
+        "media": [],
+        "document": {{
+            "pageSections": {page_sections},
+            "body": [{{
+                "type": "futureOpaqueBlock",
+                "z": "\u0041",
+                "a":   1
+            }}],
+            "globalSettings": {{}}
+        }}
+    }}"#
+    );
+    let OpenedDocument::SafePreview(preview) = open(opaque_raw.as_bytes())? else {
+        panic!("opaque block should open as SafePreview");
+    };
+    let expected: Value = json!({
+        "type": "futureOpaqueBlock",
+        "a": 1,
+        "z": "A"
+    });
+    let serialized = serde_json::to_value(&preview.file.document.body[0])?;
+    assert_eq!(serialized, expected);
+    Ok(())
+}
