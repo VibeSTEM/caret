@@ -2301,3 +2301,64 @@ fn block_paste_across_nested_containers_preserves_siblings_and_history_state() {
         ]
     );
 }
+
+#[test]
+fn cross_paragraph_copy_skips_outer_formula_tables_and_keeps_inner_ones() {
+    let mut blocks = Vec::new();
+    let mut outer_table_ids = Vec::new();
+    for _ in 0..8 {
+        let (table, table_id, _, _) = table_block(vec![vec![vec![equation_block("z")]]]);
+        outer_table_ids.push(table_id);
+        blocks.push(table);
+    }
+
+    let first_id = NodeId::generate();
+    let last_id = NodeId::generate();
+    blocks.push(paragraph_with(first_id.clone(), "alpha"));
+    let (inner_table, inner_table_id, _, _) = table_block(vec![vec![vec![equation_block("x")]]]);
+    blocks.push(inner_table);
+    blocks.push(paragraph_with(last_id.clone(), "omega"));
+
+    for _ in 0..8 {
+        let (table, table_id, _, _) = table_block(vec![vec![vec![equation_block("y")]]]);
+        outer_table_ids.push(table_id);
+        blocks.push(table);
+    }
+
+    let mut session = session_with_body(blocks);
+    for id in &outer_table_ids {
+        let entry = session
+            .structure_index
+            .get(id)
+            .unwrap_or_else(|| panic!("outer formula table must be indexed"));
+        assert_eq!(
+            entry.range.paragraph_ordinals.start,
+            entry.range.paragraph_ordinals.end
+        );
+    }
+    let inner_entry = session
+        .structure_index
+        .get(&inner_table_id)
+        .unwrap_or_else(|| panic!("inner formula table must be indexed"));
+    assert_eq!(
+        inner_entry.range.paragraph_ordinals.start,
+        inner_entry.range.paragraph_ordinals.end
+    );
+
+    session
+        .run(Command::SetSelection(Some(Selection {
+            anchor: pos(&first_id, 0),
+            focus: pos(&last_id, 5),
+        })))
+        .unwrap_or_else(|error| panic!("selection should succeed: {error}"));
+    let copy = session
+        .copy_clipboard_fragment()
+        .unwrap_or_else(|error| panic!("copy should succeed: {error}"))
+        .unwrap_or_else(|| panic!("range should produce a fragment"));
+    assert_eq!(copy.fragment.shape, ClipboardFragmentShape::Blocks);
+    assert_eq!(copy.fragment.blocks.len(), 3);
+    assert!(matches!(copy.fragment.blocks[0], Block::Paragraph(_)));
+    assert!(matches!(copy.fragment.blocks[1], Block::Table(_)));
+    assert!(matches!(copy.fragment.blocks[2], Block::Paragraph(_)));
+    assert_eq!(copy.plain_text, "alpha\n\\[x\\]\nomega");
+}
