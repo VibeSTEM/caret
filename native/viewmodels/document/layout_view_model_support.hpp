@@ -78,6 +78,12 @@ inline ffi::DocumentSaveRecoveryBinding take_recovery_binding(ffi::DocumentSaveS
             std::move(snapshot.recovery_baseline_digest), snapshot.recovery_binding_generation};
 }
 
+inline ffi::DocumentSaveRecoveryBinding
+take_recovery_binding(ffi::DocumentTrustedSaveSnapshot& snapshot) {
+    return {std::move(snapshot.recovery_id), std::move(snapshot.recovery_original_path),
+            std::move(snapshot.recovery_baseline_digest), snapshot.recovery_binding_generation};
+}
+
 inline bool current_session(ffi::DocumentRuntime* runtime, quint64 generation) {
     return runtime != nullptr && ffi::document_session_generation(*runtime) == generation;
 }

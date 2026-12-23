@@ -9,7 +9,9 @@ mod autosave;
 mod recovery;
 pub(crate) use autosave::*;
 use caret_app::document_recovery::PreparedDocument;
-use caret_app::document_session::{DocumentSaveSnapshot, DocumentSessionService};
+use caret_app::document_session::{
+    DocumentSaveSnapshot, DocumentSessionService, PreparedSaveSnapshot,
+};
 use caret_app::document_storage::DocumentStorage;
 use caret_app::document_view::DocumentViewRuntime;
 pub(crate) use recovery::*;
@@ -18,6 +20,9 @@ use std::path::Path;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Instant;
+
+/// 跨 FFI 传递的不透明受信保存载荷；`None` 仅用于失败或过期快照占位。
+pub struct TrustedSavePayload(pub(crate) Option<caret_app::document_storage::TrustedSavePayload>);
 
 pub(crate) fn status_ok() -> bridge::FfiStatus {
     bridge::FfiStatus {
@@ -297,6 +302,25 @@ pub(crate) fn document_save_snapshot(
     snapshot
 }
 
+/// 捕获带不透明受信载荷的保存快照，不向 C++ 拷贝文档字节。
+pub(crate) fn document_save_trusted_snapshot(
+    runtime: &mut DocumentRuntime,
+) -> bridge::DocumentTrustedSaveSnapshot {
+    let mut snapshot = match &mut runtime.runtime {
+        Ok(runtime) => match runtime.prepare_save_snapshot() {
+            Ok(snapshot) => to_bridge_trusted_snapshot(snapshot),
+            Err(error) => empty_trusted_save_snapshot(status_error(error)),
+        },
+        Err(error) => empty_trusted_save_snapshot(status_error(error)),
+    };
+    snapshot.recovery_binding_generation = runtime.recovery_binding_generation;
+    snapshot.recovery_rebind_pending = runtime
+        .recovery_update_gate
+        .as_ref()
+        .is_some_and(|gate| gate.is_rebind_pending());
+    snapshot
+}
+
 /// 轻量读取活动会话代际，供 Qt 拒绝过期 worker 回调。
 pub(crate) fn document_session_generation(runtime: &DocumentRuntime) -> u64 {
     runtime
@@ -345,6 +369,63 @@ pub(super) fn empty_save_snapshot(status: bridge::FfiStatus) -> bridge::Document
 
 pub(super) fn stale_deadline_snapshot() -> bridge::DocumentSaveSnapshot {
     let mut snapshot = empty_save_snapshot(status_ok());
+    snapshot.stale_deadline = true;
+    snapshot
+}
+
+fn to_bridge_trusted_snapshot(
+    snapshot: PreparedSaveSnapshot,
+) -> bridge::DocumentTrustedSaveSnapshot {
+    let session_generation = snapshot.session_generation;
+    let document_generation = snapshot.document_generation;
+    let history_state_id = snapshot.history_state_id;
+    let content_digest = snapshot.content_digest().to_owned();
+    let baseline_digest = snapshot.baseline_digest.clone().unwrap_or_default();
+    let recovery_id = snapshot.recovery_id.clone().unwrap_or_default();
+    let recovery_original_path = snapshot.recovery_original_path.clone().unwrap_or_default();
+    let recovery_baseline_digest = snapshot
+        .recovery_baseline_digest
+        .clone()
+        .unwrap_or_default();
+    bridge::DocumentTrustedSaveSnapshot {
+        stale_deadline: false,
+        session_generation,
+        document_generation,
+        recovery_binding_generation: 0,
+        recovery_rebind_pending: false,
+        history_state_id,
+        trusted_payload: Box::new(TrustedSavePayload(Some(snapshot.into_payload()))),
+        content_digest,
+        baseline_digest,
+        recovery_id,
+        recovery_original_path,
+        recovery_baseline_digest,
+        status: status_ok(),
+    }
+}
+
+pub(super) fn empty_trusted_save_snapshot(
+    status: bridge::FfiStatus,
+) -> bridge::DocumentTrustedSaveSnapshot {
+    bridge::DocumentTrustedSaveSnapshot {
+        stale_deadline: false,
+        session_generation: 0,
+        document_generation: 0,
+        recovery_binding_generation: 0,
+        recovery_rebind_pending: false,
+        history_state_id: 0,
+        trusted_payload: Box::new(TrustedSavePayload(None)),
+        content_digest: String::new(),
+        baseline_digest: String::new(),
+        recovery_id: String::new(),
+        recovery_original_path: String::new(),
+        recovery_baseline_digest: String::new(),
+        status,
+    }
+}
+
+pub(super) fn stale_deadline_trusted_snapshot() -> bridge::DocumentTrustedSaveSnapshot {
+    let mut snapshot = empty_trusted_save_snapshot(status_ok());
     snapshot.stale_deadline = true;
     snapshot
 }

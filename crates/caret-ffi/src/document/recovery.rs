@@ -312,7 +312,7 @@ pub(crate) fn write_document_file_checked_in_batch(
     path: String,
     bytes: Vec<u8>,
     baseline_digest: String,
-    mut recovery_binding: bridge::DocumentSaveRecoveryBinding,
+    recovery_binding: bridge::DocumentSaveRecoveryBinding,
     document_generation: u64,
 ) -> bridge::DocumentWriteResult {
     let target = Path::new(&path);
@@ -339,6 +339,60 @@ pub(crate) fn write_document_file_checked_in_batch(
             document_revision: document_generation,
         },
     );
+    finish_write_document_result(path, baseline_digest, recovery_binding, outcome)
+}
+
+/// 使用内部受信载荷在 Rust 持有的串行批次中条件保存，跳过重复 `open(bytes)` 与摘要重算。
+pub(crate) fn write_document_trusted_checked_in_batch(
+    batch: &DocumentWriteBatch,
+    path: String,
+    payload: &super::TrustedSavePayload,
+    baseline_digest: String,
+    recovery_binding: bridge::DocumentSaveRecoveryBinding,
+    document_generation: u64,
+) -> bridge::DocumentWriteResult {
+    let Some(trusted_payload) = payload.0.as_ref() else {
+        return bridge::DocumentWriteResult {
+            conflict: false,
+            replace_allowed: false,
+            recovery_binding,
+            recovery_created: false,
+            status: status_error("document.invalid_trusted_snapshot"),
+        };
+    };
+    let target = Path::new(&path);
+    let recovery_original_path = if recovery_binding.original_path.is_empty() {
+        target
+    } else {
+        Path::new(&recovery_binding.original_path)
+    };
+    let recovery_baseline_digest = (!recovery_binding.baseline_digest.is_empty())
+        .then_some(recovery_binding.baseline_digest.as_str());
+    let recovery_storage = configured_recovery_storage().ok();
+    let outcome = RECOVERY_COORDINATOR.save_checked_trusted(
+        &DocumentStorage,
+        recovery_storage.as_ref(),
+        caret_app::document_recovery::CheckedTrustedRecoverySave {
+            target,
+            payload: trusted_payload,
+            baseline_digest: &baseline_digest,
+            recovery_original_path,
+            recovery_baseline_digest,
+            batch: &batch.storage,
+            recovery_id: (!recovery_binding.id.is_empty()).then_some(recovery_binding.id.as_str()),
+            binding_generation: recovery_binding.generation,
+            document_revision: document_generation,
+        },
+    );
+    finish_write_document_result(path, baseline_digest, recovery_binding, outcome)
+}
+
+fn finish_write_document_result(
+    path: String,
+    baseline_digest: String,
+    mut recovery_binding: bridge::DocumentSaveRecoveryBinding,
+    outcome: caret_app::document_recovery::CheckedRecoverySaveOutcome,
+) -> bridge::DocumentWriteResult {
     let recovery_id = outcome.recovery_id.unwrap_or_default();
     if outcome.recovery_created && !recovery_id.is_empty() {
         recovery_binding.original_path = path;
@@ -362,6 +416,25 @@ pub(crate) fn write_document_file_in_batch(
 ) -> bridge::FfiStatus {
     DocumentStorage
         .save_snapshot_unconditionally_in_batch(&batch.storage, Path::new(&path), &bytes)
+        .err()
+        .map_or_else(status_ok, |error| status_error(error.to_string()))
+}
+
+/// 使用内部受信载荷执行显式 Save As 覆盖，复用预计算摘要更新批次基线。
+pub(crate) fn write_document_trusted_in_batch(
+    batch: &DocumentWriteBatch,
+    path: String,
+    payload: &super::TrustedSavePayload,
+) -> bridge::FfiStatus {
+    let Some(trusted_payload) = payload.0.as_ref() else {
+        return status_error("document.invalid_trusted_snapshot");
+    };
+    DocumentStorage
+        .save_trusted_snapshot_unconditionally_in_batch(
+            &batch.storage,
+            Path::new(&path),
+            trusted_payload,
+        )
         .err()
         .map_or_else(status_ok, |error| status_error(error.to_string()))
 }
@@ -426,6 +499,29 @@ pub(crate) fn write_document_file_replace_external(
             storage.as_ref(),
             target,
             &bytes,
+        )
+        .err()
+        .map_or_else(status_ok, status_error)
+}
+
+/// 使用内部受信载荷覆盖外部冲突文件，先备份外部原始字节。
+pub(crate) fn write_document_trusted_replace_external(
+    batch: &DocumentWriteBatch,
+    path: String,
+    payload: &super::TrustedSavePayload,
+) -> bridge::FfiStatus {
+    let Some(trusted_payload) = payload.0.as_ref() else {
+        return status_error("document.invalid_trusted_snapshot");
+    };
+    let target = Path::new(&path);
+    let storage = configured_recovery_storage().ok();
+    RECOVERY_COORDINATOR
+        .replace_external_trusted(
+            &DocumentStorage,
+            &batch.storage,
+            storage.as_ref(),
+            target,
+            trusted_payload,
         )
         .err()
         .map_or_else(status_ok, status_error)

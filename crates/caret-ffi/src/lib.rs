@@ -37,14 +37,15 @@ fn install_crash_handler(log_dir: &str) -> Result<String, String> {
 #[allow(unsafe_code, clippy::all)]
 mod generated {
     use crate::document::{
-        DocumentRuntime, DocumentWriteBatch, auto_save_deadline_fired, auto_save_deadline_json,
-        auto_save_write_finished, cancel_pending_recovery_lease, cancel_prepared_document,
-        clear_selection_json, clipboard_copy_json, clipboard_paste_json, command_line_command_json,
+        DocumentRuntime, DocumentWriteBatch, TrustedSavePayload, auto_save_deadline_fired,
+        auto_save_deadline_fired_trusted, auto_save_deadline_json, auto_save_write_finished,
+        cancel_pending_recovery_lease, cancel_prepared_document, clear_selection_json,
+        clipboard_copy_json, clipboard_paste_json, command_line_command_json,
         configure_document_recovery, current_caret_json, delete_backward_json,
         discard_document_recovery, discard_recovery, document_hit_test_json,
-        document_save_snapshot, document_session_generation, document_status_json,
-        drag_hit_map_json, drag_start_domain_json, export_recovery, handle_editor_key_json,
-        input_method_event_json, insert_soft_break_json, insert_text_json,
+        document_save_snapshot, document_save_trusted_snapshot, document_session_generation,
+        document_status_json, drag_hit_map_json, drag_start_domain_json, export_recovery,
+        handle_editor_key_json, input_method_event_json, insert_soft_break_json, insert_text_json,
         install_prepared_document, interaction_state_json, layout_snapshot_json,
         mark_document_saved_json, move_structure_json, move_to_visual_line_edge_json,
         move_vertical_caret_json, move_visual_caret_json, new_blank_document_runtime,
@@ -55,7 +56,8 @@ mod generated {
         selected_text_json, set_document_auto_save_enabled, set_document_recovery_id,
         set_selection_json, split_paragraph_json, undo_json, update_recovery_document_for_snapshot,
         write_document_file_checked_in_batch, write_document_file_in_batch,
-        write_document_file_replace_external,
+        write_document_file_replace_external, write_document_trusted_checked_in_batch,
+        write_document_trusted_in_batch, write_document_trusted_replace_external,
     };
     use crate::document::{
         auto_save_can_flush, auto_save_preference, begin_auto_save_path, finish_auto_save_path,
@@ -233,6 +235,22 @@ mod generated {
             status: FfiStatus,
         }
 
+        struct DocumentTrustedSaveSnapshot {
+            stale_deadline: bool,
+            session_generation: u64,
+            document_generation: u64,
+            recovery_binding_generation: u64,
+            recovery_rebind_pending: bool,
+            history_state_id: u64,
+            trusted_payload: Box<TrustedSavePayload>,
+            content_digest: String,
+            baseline_digest: String,
+            recovery_id: String,
+            recovery_original_path: String,
+            recovery_baseline_digest: String,
+            status: FfiStatus,
+        }
+
         struct RecoveryUpdateResult {
             binding_generation: u64,
             superseded: bool,
@@ -275,6 +293,7 @@ mod generated {
         extern "Rust" {
             type DocumentRuntime;
             type DocumentWriteBatch;
+            type TrustedSavePayload;
             type SettingsRuntime;
 
             fn version() -> String;
@@ -315,11 +334,26 @@ mod generated {
                 recovery_binding: DocumentSaveRecoveryBinding,
                 document_generation: u64,
             ) -> DocumentWriteResult;
+            /// 使用内部受信载荷在当前批次中条件保存，跳过重复 `open(bytes)` 与摘要重算。
+            fn write_document_trusted_checked_in_batch(
+                batch: &DocumentWriteBatch,
+                path: String,
+                payload: &TrustedSavePayload,
+                baseline_digest: String,
+                recovery_binding: DocumentSaveRecoveryBinding,
+                document_generation: u64,
+            ) -> DocumentWriteResult;
             /// 执行显式 Save As 覆盖并记录成功快照，供同批后续保存校验。
             fn write_document_file_in_batch(
                 batch: &DocumentWriteBatch,
                 path: String,
                 bytes: Vec<u8>,
+            ) -> FfiStatus;
+            /// 使用内部受信载荷执行显式 Save As 覆盖并记录预计算摘要。
+            fn write_document_trusted_in_batch(
+                batch: &DocumentWriteBatch,
+                path: String,
+                payload: &TrustedSavePayload,
             ) -> FfiStatus;
             /// 释放未领取的新恢复租约，保留恢复条目。
             fn cancel_pending_recovery_lease(id: String);
@@ -338,6 +372,12 @@ mod generated {
                 batch: &DocumentWriteBatch,
                 path: String,
                 bytes: Vec<u8>,
+            ) -> FfiStatus;
+            /// 使用内部受信载荷覆盖外部冲突文件，先备份外部原始字节。
+            fn write_document_trusted_replace_external(
+                batch: &DocumentWriteBatch,
+                path: String,
+                payload: &TrustedSavePayload,
             ) -> FfiStatus;
             /// 配置由 Qt 提供的本机应用数据目录。
             fn configure_document_recovery(root: String) -> FfiStatus;
@@ -383,6 +423,10 @@ mod generated {
             ) -> JsonResult;
             /// 捕获不可变文档字节和会话/文档代际。
             fn document_save_snapshot(runtime: &mut DocumentRuntime) -> DocumentSaveSnapshot;
+            /// 捕获带不透明受信载荷的保存快照，供桌面后台写入跳过重复校验与摘要重算。
+            fn document_save_trusted_snapshot(
+                runtime: &mut DocumentRuntime,
+            ) -> DocumentTrustedSaveSnapshot;
             /// 轻量读取当前会话代际，避免仅校验回调时序列化整份文档。
             fn document_session_generation(runtime: &DocumentRuntime) -> u64;
             /// 设置当前会话 AutoSave 运行状态；持久化由 Preferences 服务负责。
@@ -409,6 +453,12 @@ mod generated {
                 session_generation: u64,
                 generation: u64,
             ) -> DocumentSaveSnapshot;
+            /// 校验 Qt 单次唤醒并捕获带不透明受信载荷的自动保存快照。
+            fn auto_save_deadline_fired_trusted(
+                runtime: &mut DocumentRuntime,
+                session_generation: u64,
+                generation: u64,
+            ) -> DocumentTrustedSaveSnapshot;
             /// 报告自动保存结果并校验快照对应的保存点。
             fn auto_save_write_finished(
                 runtime: &mut DocumentRuntime,

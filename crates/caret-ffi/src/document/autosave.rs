@@ -5,8 +5,9 @@
 
 use super::recovery::{DocumentWriteResult, document_write_finished};
 use super::{
-    DocumentRuntime, bridge, document_save_snapshot, empty_save_snapshot, json_result,
-    stale_deadline_snapshot, status_error, status_ok,
+    DocumentRuntime, bridge, document_save_snapshot, document_save_trusted_snapshot,
+    empty_save_snapshot, empty_trusted_save_snapshot, json_result, stale_deadline_snapshot,
+    stale_deadline_trusted_snapshot, status_error, status_ok,
 };
 use crate::settings::SettingsRuntime;
 use caret_app::document_lifecycle::{
@@ -256,6 +257,32 @@ pub(crate) fn auto_save_deadline_fired(
     } else {
         let _ = runtime.lifecycle.auto_save_finished(revision, false, now);
         empty_save_snapshot(if snapshot.status.code.is_empty() {
+            status_error("autosave.stale_revision")
+        } else {
+            snapshot.status
+        })
+    }
+}
+
+/// 校验 Qt 单次唤醒并捕获带不透明受信载荷的自动保存快照。
+pub(crate) fn auto_save_deadline_fired_trusted(
+    runtime: &mut DocumentRuntime,
+    session_generation: u64,
+    generation: u64,
+) -> bridge::DocumentTrustedSaveSnapshot {
+    let now = runtime.monotonic_origin.elapsed();
+    let revision = runtime
+        .lifecycle
+        .auto_save_deadline_fired(session_generation, generation, now);
+    let Some(revision) = revision else {
+        return stale_deadline_trusted_snapshot();
+    };
+    let snapshot = document_save_trusted_snapshot(runtime);
+    if snapshot.status.code.is_empty() && snapshot.document_generation == revision {
+        snapshot
+    } else {
+        let _ = runtime.lifecycle.auto_save_finished(revision, false, now);
+        empty_trusted_save_snapshot(if snapshot.status.code.is_empty() {
             status_error("autosave.stale_revision")
         } else {
             snapshot.status

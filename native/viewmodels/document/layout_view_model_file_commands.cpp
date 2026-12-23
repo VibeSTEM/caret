@@ -440,14 +440,15 @@ QVariantMap LayoutViewModel::saveDocument(const QString& requested_path,
         return {{QStringLiteral("valid"), false}, {QStringLiteral("needsSaveAs"), true}};
     }
 
-    ffi::DocumentSaveSnapshot snapshot = ffi::document_save_snapshot(*runtime);
+    ffi::DocumentTrustedSaveSnapshot snapshot = ffi::document_save_trusted_snapshot(*runtime);
     if (!snapshot.status.code.empty()) {
         const QString error = layout_view_model_support::status_message(snapshot.status);
         emit documentSaveFinished(false);
         reportFileOperation(FileSave, false, error);
         return {{QStringLiteral("valid"), false}, {QStringLiteral("error"), error}};
     }
-    auto payload = std::make_shared<rust::Vec<std::uint8_t>>(std::move(snapshot.bytes));
+    auto payload =
+        std::make_shared<rust::Box<ffi::TrustedSavePayload>>(std::move(snapshot.trusted_payload));
     const quint64 session_generation = snapshot.session_generation;
     const quint64 document_generation = snapshot.document_generation;
     const quint64 history_state_id = snapshot.history_state_id;
@@ -524,15 +525,13 @@ QVariantMap LayoutViewModel::saveDocument(const QString& requested_path,
          document_generation]() mutable {
             if (checked_target) {
                 return layout_view_model_support::from_write_result(
-                    ffi::write_document_file_checked_in_batch(
+                    ffi::write_document_trusted_checked_in_batch(
                         *save_batch->handle, layout_view_model_support::to_rust_string(path),
-                        std::move(*payload),
-                        layout_view_model_support::to_rust_string(baseline_digest),
+                        **payload, layout_view_model_support::to_rust_string(baseline_digest),
                         std::move(recovery), document_generation));
             }
-            const ffi::FfiStatus status = ffi::write_document_file_in_batch(
-                *save_batch->handle, layout_view_model_support::to_rust_string(path),
-                std::move(*payload));
+            const ffi::FfiStatus status = ffi::write_document_trusted_in_batch(
+                *save_batch->handle, layout_view_model_support::to_rust_string(path), **payload);
             auto result = std::make_shared<layout_view_model_support::DocumentWriteResult>();
             result->error = layout_view_model_support::status_message(status);
             return result;
@@ -642,14 +641,15 @@ QVariantMap LayoutViewModel::replaceExternalVersion() {
         return {{QStringLiteral("valid"), false},
                 {QStringLiteral("error"), QStringLiteral("document.no_pending_conflict")}};
     }
-    ffi::DocumentSaveSnapshot snapshot = ffi::document_save_snapshot(*runtime);
+    ffi::DocumentTrustedSaveSnapshot snapshot = ffi::document_save_trusted_snapshot(*runtime);
     if (!snapshot.status.code.empty() ||
         snapshot.session_generation != m_conflict_session_generation) {
         emit documentSaveFinished(false);
         return {{QStringLiteral("valid"), false},
                 {QStringLiteral("error"), QStringLiteral("document.stale_conflict")}};
     }
-    auto payload = std::make_shared<rust::Vec<std::uint8_t>>(std::move(snapshot.bytes));
+    auto payload =
+        std::make_shared<rust::Box<ffi::TrustedSavePayload>>(std::move(snapshot.trusted_payload));
     const QString path = m_conflict_path;
     const QString digest = QString::fromUtf8(
         snapshot.content_digest.data(), static_cast<qsizetype>(snapshot.content_digest.size()));
@@ -677,9 +677,8 @@ QVariantMap LayoutViewModel::replaceExternalVersion() {
         });
     watcher->setFuture(
         QtConcurrent::run(&m_document_io_pool, [save_batch, path, payload = std::move(payload)] {
-            const ffi::FfiStatus result = ffi::write_document_file_replace_external(
-                *save_batch->handle, layout_view_model_support::to_rust_string(path),
-                std::move(*payload));
+            const ffi::FfiStatus result = ffi::write_document_trusted_replace_external(
+                *save_batch->handle, layout_view_model_support::to_rust_string(path), **payload);
             return result;
         }));
     return {{QStringLiteral("valid"), true}, {QStringLiteral("pending"), true}};

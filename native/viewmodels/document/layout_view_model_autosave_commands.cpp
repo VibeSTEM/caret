@@ -206,34 +206,24 @@ void LayoutViewModel::runAutoSaveDeadline() {
                                                  QStringLiteral("autosave.runtime_unavailable"))) {
         return;
     }
-    ffi::DocumentSaveSnapshot snapshot =
-        m_recovery_update_deadline
-            ? ffi::recovery_update_deadline_fired(*runtime, m_auto_save_session_generation,
-                                                  m_auto_save_deadline_generation)
-            : ffi::auto_save_deadline_fired(*runtime, m_auto_save_session_generation,
-                                            m_auto_save_deadline_generation);
-    if (snapshot.stale_deadline) {
-        refreshAutoSaveDeadline();
-        return;
-    }
-    if (!snapshot.status.code.empty()) {
-        const QString error = layout_view_model_support::status_message(snapshot.status);
-        qWarning().noquote() << QStringLiteral("autosave.deadline_failed:") << error;
-        reportFileOperation(m_recovery_update_deadline ? RecoveryUpdate : FileAutoSave, false,
-                            error);
-        refreshAutoSaveDeadline();
-        return;
-    }
-    auto payload = std::make_shared<rust::Vec<std::uint8_t>>(std::move(snapshot.bytes));
-    const quint64 session_generation = snapshot.session_generation;
-    const quint64 document_generation = snapshot.document_generation;
-    const quint64 recovery_binding_generation = snapshot.recovery_binding_generation;
-    const quint64 history_state_id = snapshot.history_state_id;
-    const QString content_digest = QString::fromUtf8(
-        snapshot.content_digest.data(), static_cast<qsizetype>(snapshot.content_digest.size()));
-    const QString baseline_digest = QString::fromUtf8(
-        snapshot.baseline_digest.data(), static_cast<qsizetype>(snapshot.baseline_digest.size()));
     if (m_recovery_update_deadline) {
+        ffi::DocumentSaveSnapshot snapshot = ffi::recovery_update_deadline_fired(
+            *runtime, m_auto_save_session_generation, m_auto_save_deadline_generation);
+        if (snapshot.stale_deadline) {
+            refreshAutoSaveDeadline();
+            return;
+        }
+        if (!snapshot.status.code.empty()) {
+            const QString error = layout_view_model_support::status_message(snapshot.status);
+            qWarning().noquote() << QStringLiteral("autosave.deadline_failed:") << error;
+            reportFileOperation(RecoveryUpdate, false, error);
+            refreshAutoSaveDeadline();
+            return;
+        }
+        auto payload = std::make_shared<rust::Vec<std::uint8_t>>(std::move(snapshot.bytes));
+        const quint64 session_generation = snapshot.session_generation;
+        const quint64 document_generation = snapshot.document_generation;
+        const quint64 recovery_binding_generation = snapshot.recovery_binding_generation;
         const QString recovery_id = QString::fromUtf8(
             snapshot.recovery_id.data(), static_cast<qsizetype>(snapshot.recovery_id.size()));
         const QString original_path =
@@ -302,6 +292,28 @@ void LayoutViewModel::runAutoSaveDeadline() {
             }));
         return;
     }
+    ffi::DocumentTrustedSaveSnapshot snapshot = ffi::auto_save_deadline_fired_trusted(
+        *runtime, m_auto_save_session_generation, m_auto_save_deadline_generation);
+    if (snapshot.stale_deadline) {
+        refreshAutoSaveDeadline();
+        return;
+    }
+    if (!snapshot.status.code.empty()) {
+        const QString error = layout_view_model_support::status_message(snapshot.status);
+        qWarning().noquote() << QStringLiteral("autosave.deadline_failed:") << error;
+        reportFileOperation(FileAutoSave, false, error);
+        refreshAutoSaveDeadline();
+        return;
+    }
+    auto payload =
+        std::make_shared<rust::Box<ffi::TrustedSavePayload>>(std::move(snapshot.trusted_payload));
+    const quint64 session_generation = snapshot.session_generation;
+    const quint64 document_generation = snapshot.document_generation;
+    const quint64 history_state_id = snapshot.history_state_id;
+    const QString content_digest = QString::fromUtf8(
+        snapshot.content_digest.data(), static_cast<qsizetype>(snapshot.content_digest.size()));
+    const QString baseline_digest = QString::fromUtf8(
+        snapshot.baseline_digest.data(), static_cast<qsizetype>(snapshot.baseline_digest.size()));
     if (m_document_path.isEmpty()) {
         (void)ffi::auto_save_write_finished(
             *runtime, session_generation, document_generation, history_state_id,
@@ -369,10 +381,10 @@ void LayoutViewModel::runAutoSaveDeadline() {
                               recovery = layout_view_model_support::take_recovery_binding(snapshot),
                               document_generation]() mutable {
             return layout_view_model_support::from_write_result(
-                ffi::write_document_file_checked_in_batch(
-                    *save_batch->handle, layout_view_model_support::to_rust_string(path),
-                    std::move(*payload), layout_view_model_support::to_rust_string(baseline_digest),
-                    std::move(recovery), document_generation));
+                ffi::write_document_trusted_checked_in_batch(
+                    *save_batch->handle, layout_view_model_support::to_rust_string(path), **payload,
+                    layout_view_model_support::to_rust_string(baseline_digest), std::move(recovery),
+                    document_generation));
         }));
 #endif
 }

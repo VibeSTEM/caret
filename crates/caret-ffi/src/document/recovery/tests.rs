@@ -979,3 +979,81 @@ fn failed_recovery_rebind_retries_and_blocks_conflicting_writes() {
     );
     cancel_pending_recovery_lease("missing-entry".to_owned());
 }
+
+#[test]
+fn trusted_save_ffi_entries_reject_empty_payload_and_write_valid_snapshots() {
+    use super::{
+        write_document_trusted_checked_in_batch, write_document_trusted_in_batch,
+        write_document_trusted_replace_external,
+    };
+
+    let root = std::env::temp_dir().join(format!("caret-ffi-trusted-save-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    let _ = std::fs::create_dir_all(&root);
+    let path = root.join("document.cdoc");
+    let path_str = path.to_string_lossy().into_owned();
+    let batch = new_document_write_batch();
+    let empty_payload = crate::document::TrustedSavePayload(None);
+
+    let binding = bridge::DocumentSaveRecoveryBinding {
+        id: "rec-id".to_owned(),
+        original_path: path_str.clone(),
+        baseline_digest: "base".to_owned(),
+        generation: 1,
+    };
+    let checked_err = write_document_trusted_checked_in_batch(
+        &batch,
+        path_str.clone(),
+        &empty_payload,
+        "base".to_owned(),
+        binding,
+        1,
+    );
+    assert_eq!(checked_err.status.code, "document.invalid_trusted_snapshot");
+    assert!(!checked_err.conflict);
+    assert!(!checked_err.replace_allowed);
+    assert!(!checked_err.recovery_created);
+    assert_eq!(checked_err.recovery_binding.id, "rec-id");
+
+    let save_as_err = write_document_trusted_in_batch(&batch, path_str.clone(), &empty_payload);
+    assert_eq!(save_as_err.code, "document.invalid_trusted_snapshot");
+
+    let replace_err =
+        write_document_trusted_replace_external(&batch, path_str.clone(), &empty_payload);
+    assert_eq!(replace_err.code, "document.invalid_trusted_snapshot");
+    assert!(!path.exists());
+
+    // 有效受信快照可经 Save As 与 checked 路径正常落盘并检测外部冲突。
+    let mut runtime = crate::document::new_blank_document_runtime();
+    let first = crate::document::document_save_trusted_snapshot(&mut runtime);
+    assert!(first.status.code.is_empty());
+    let first_digest = first.content_digest.clone();
+    assert!(
+        write_document_trusted_in_batch(&batch, path_str.clone(), &first.trusted_payload)
+            .code
+            .is_empty()
+    );
+    assert!(path.exists());
+
+    let _ = insert_text_json(&mut runtime, "edited".to_owned());
+    let second = crate::document::document_save_trusted_snapshot(&mut runtime);
+    assert!(second.status.code.is_empty());
+    assert_ne!(second.content_digest, first_digest);
+    let ok = write_document_trusted_checked_in_batch(
+        &batch,
+        path_str.clone(),
+        &second.trusted_payload,
+        first_digest,
+        bridge::DocumentSaveRecoveryBinding {
+            id: String::new(),
+            original_path: String::new(),
+            baseline_digest: String::new(),
+            generation: 0,
+        },
+        second.document_generation,
+    );
+    assert!(ok.status.code.is_empty());
+    assert!(!ok.conflict);
+
+    let _ = std::fs::remove_dir_all(root);
+}
