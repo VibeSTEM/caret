@@ -192,5 +192,6 @@
 | 158 | 性能 | [归档性能基准目录、分粒度剖析并实施 #255 第一阶段段落级并行](task/158-benchmark-and-parallel-paragraph-shaping.md) | P1 | 157 | M | done |
 | 159 | 质量清理 | [串行评估并修复开放 Issue（存储、恢复、复制、历史估算与 Block/Layout 收敛）](task/159-open-issues-storage-and-engine-fixes.md) | P1 | 158 | M | in-progress |
 | 160 | CI/测试 | [CI/测试/Lint 缓存治理、按需触发重构与自建 GoogleTest SDK 清理](task/160-ci-cache-architecture-and-sdk-cleanup.md) | P1 | 155、156、157 | M | done |
+| 161 | 性能 | [消除表格单元格纵向块流布局中的重复临时分配](task/161-table-cell-flow-zero-alloc.md) | P2 | 160 | S | done |
 
 分类描述任务主题；里程碑和实施边界写在对应任务中。任务拆分、状态变更及执行记录以各任务文档为准。
