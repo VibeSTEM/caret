@@ -27,6 +27,8 @@ struct CopyContext<'a> {
     end: Option<&'a Pos>,
     start_ordinal: Option<usize>,
     end_ordinal: Option<usize>,
+    start_path: Option<&'a [usize]>,
+    end_path: Option<&'a [usize]>,
     environments: Vec<NodeId>,
     atomic_blocks: Vec<NodeId>,
     preserve_empty_text_edges: bool,
@@ -35,6 +37,17 @@ struct CopyContext<'a> {
 impl CopyContext<'_> {
     fn has_text_bounds(&self) -> bool {
         self.start.is_some() && self.end.is_some()
+    }
+
+    /// 若 `path` 及其整个子树都严格位于选区起点之前，则可以跳过。
+    fn path_strictly_before_range(&self, path: &[usize]) -> bool {
+        self.start_path
+            .is_some_and(|start| path < start && !start.starts_with(path))
+    }
+
+    /// 若 `path` 严格位于选区终点之后，则同层后续兄弟都位于选区之外。
+    fn path_strictly_after_range(&self, path: &[usize]) -> bool {
+        self.end_path.is_some_and(|end| path > end)
     }
 }
 
@@ -62,6 +75,14 @@ impl Session {
             .structure_index
             .paragraph_ordinal(&end.paragraph_id)
             .ok_or(EditError::InvalidPosition)?;
+        let start_path = self
+            .paragraph_index
+            .get(&start.paragraph_id)
+            .map(|location| location.document_path.as_slice());
+        let end_path = self
+            .paragraph_index
+            .get(&end.paragraph_id)
+            .map(|location| location.document_path.as_slice());
         let (environments, atomic_blocks) = self.covered_block_nodes_for_text_pair(&start, &end)?;
         let preserve_empty_text_edges = environments.is_empty() && atomic_blocks.is_empty();
         let context = CopyContext {
@@ -69,6 +90,8 @@ impl Session {
             end: Some(&end),
             start_ordinal: Some(start_ordinal),
             end_ordinal: Some(end_ordinal),
+            start_path,
+            end_path,
             environments,
             atomic_blocks,
             preserve_empty_text_edges,
@@ -96,6 +119,9 @@ impl Session {
             end: end.as_ref(),
             start_ordinal,
             end_ordinal,
+            // 结构选区可能包含不含正文段的公式表格或原子块，暂保持原遍历路径。
+            start_path: None,
+            end_path: None,
             environments,
             atomic_blocks,
             preserve_empty_text_edges: false,
@@ -239,6 +265,15 @@ impl Session {
         let mut units = Vec::new();
         for (index, block) in blocks.iter().enumerate() {
             path.push(index);
+            // 仅在有文本端点边界时按物理路径裁剪；结构选区保持原路径遍历。
+            if context.path_strictly_before_range(path) {
+                path.pop();
+                continue;
+            }
+            if context.path_strictly_after_range(path) {
+                path.pop();
+                break;
+            }
             match block.as_ref() {
                 Block::Table(table) => {
                     if context.atomic_blocks.contains(&table.id) {
