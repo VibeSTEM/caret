@@ -9,7 +9,7 @@
 - **待验**：未执行或无可核实回执。**部分**：已有特定版本/场景的证据，仍有未验子项。**通过**：指定提交、平台、场景与预期完整匹配。**失败**：有可复现失败日志；附问题单和解除条件。**不适用**：明确记录原因。
 - 分离三类证据：A = 自动化（Rust、C++、QML、offscreen、sanitizer）；B = 已构建/已打包产物的实际启动；C = 有真实桌面、实际键盘/系统输入法及跨进程交互的验收。A/B 通过不自动意味着 C 通过；Linux 的 X11 与 Wayland 互不替代，Windows 原生与 Wine 互不替代。
 - 每行回执标明 build SHA、OS/版本/架构、Qt/工具链、构建类型、显示后端/QPA、DPR/缩放、键盘布局与输入法（如适用）、步骤、预期、实际及日志或裁剪截图。版本不同不得伪造当前通过。实际只测过一个平台时保持其他列待验。
-- 只在测试失败、明确需要实现变更或缺少平台能力时建立/更新独立 issue；纯等待机器、采证、复跑继续维护本页。平台差异先采证，后设计适配。修复后回到对应行验证；具备完整验收回执再更新 task 和 task-index 状态并关闭原 issue。
+- 平台差异先采证，再决定是否需要适配；测试失败和实现缺口关联相应 issue。完成验证后，将证据回链相关 task 与 issue，并按其验收条件更新状态。
 
 ## 2. 已有自动化与打包证据（不要重复把历史绿勾当作最新验收）
 
@@ -52,7 +52,7 @@ cargo run --locked
 
 1. 使用固定字体，创建正文（含 InlineMath）、Equation、两行多列 Align（含空 cell/不同宽度）、表格内 InlineMath/Equation/Align、嵌套分式和混合 RTL/LTR 的数学 TextFlow。空宿主单独检查。
 2. 用物理键和鼠标先走宿主进入/离开、横纵导航、Shift 扩选、跨 Align 的 `&`、目标 x、拖选跨宿主及复制粘贴；检查光标/选区/绘制的一致几何，失败的跨槽位编辑必须原子拒绝。
-3. 中文与相应拉丁输入源，在同一布局比较字母/数字/标点/反斜线；US + 至少一个非 US（British/German），检查德语刻音/死键、AltGr/Option/Command、空 event text。区分平台真实布局映射与美式硬编码，不能仅凭 ImHints 查询通过。MathTree/Source 不接受预编辑，MathText `\\text{...}` 与正文可组合和提交 Unicode；验证候选窗、取消、焦点返回。Unicode 数学符号通过允许的命令/粘贴，缺字诊断后恢复。
+3. 中文与相应拉丁输入源，在同一布局比较字母/数字/标点/反斜线；US + 至少一个非 US（British/German），检查德语刻音/死键、AltGr/Option/Command、空 event text。区分平台真实布局映射与美式硬编码，不能仅凭 ImHints 查询通过。MathTree/Source 不接受预编辑，MathText `\text{...}` 与正文可组合和提交 Unicode；验证候选窗、取消、焦点返回。Unicode 数学符号通过允许的命令/粘贴，缺字诊断后恢复。
 4. 输入非法 TeX 草稿、切换文档、验证旧 generation 结果不能提交；撤销一次、重开、核对有效树内容及焦点/历史。检查既有 [#126](https://github.com/VibeSTEM/caret/issues/126) Linux 报告（069 中标为未复现）而非假定当前仍存在。
 5. 桌面 bug 先记录稳定步骤、预期/实际和平台差异；能确定复现则加领域/Qt 回归。平台无问题时仅回填证据，不额外添加平台实现。
 
@@ -74,7 +74,7 @@ cargo run --locked
 | --- | --- | --- |
 | [#269](https://github.com/VibeSTEM/caret/issues/269) | 主要是外部真实窗口/输入法验收 | 使用 CP-02/03/04/05 中当前已实现能力；三平台实窗以及任务 069/078 明确回执后再闭环。macOS 定向通过不等于完整手测；不要仅凭 Linux CI/Windows 链接关单 |
 | [#263](https://github.com/VibeSTEM/caret/issues/263) | 实现与基准路线图 | 第一阶段剩余线程偏好接线，第二阶段帧编码/后台打开及后续阶段按实测热点推进；不是纯平台验收。源码 `crates/caret-app/src/settings/preferences.rs` 仅校验 `layout_threads`；`crates/caret-engine/src/layout/produce.rs` 提供 setter 但没有 app/FFI/native/QML 调用；[concurrency](architecture/core/concurrency.md) 明确透传及设置控件待后续。先将有效偏好贯通完整布局及 background 服务，确认 1/2/4/Auto 实际 worker count、预算裁剪、选择保存/重开、小文档/单段快路、稳定顺序；不再重做段落并行本体 |
-| [#271](https://github.com/VibeSTEM/caret/issues/271) | 新功能与 schema 决策 | [math](architecture/editor/math.md) 明确当前只支持无编号公式；[166](task/166-cdoc-evolution-matrix.md) 已冻结兼容规则。先确定单式 Equation 的稳定目标身份、编号/抑制、label/ref、重名/未解析和版本策略，再实现正文引用和撤销/重排/持久化。Align 行级、TeX 对应语义后续另分阶段，不把当前未实现形式标记为验收通过 |
+| [#271](https://github.com/VibeSTEM/caret/issues/271) | 新功能与 schema 决策 | [math](architecture/editor/math.md) 明确当前只支持无编号公式；[166](task/166-cdoc-evolution-matrix.md) 已冻结兼容规则。前置为 M1 独立视觉门槛与 M3 互操作契约；先确定单式 Equation 的稳定目标身份、编号/抑制、label/ref、重名/未解析和版本策略，前置满足后再更改 schema 并实现正文引用和撤销/重排/持久化。Align 行级、TeX 对应语义后续另分阶段，不把当前未实现形式标记为验收通过 |
 | [#303](https://github.com/VibeSTEM/caret/issues/303) | 实际 CI 阻塞 | 修复当前源中 const QString return 的 clang-tidy；对 Qml.DocumentInteraction 的系统栈 LSan 报告做定向重复/最小复现、核实所有权，不能直接全局 suppression；新 Nightly 实际通过后关闭。与 #269 真实输入法门槛独立 |
 
 补充核查：#268 已关闭的是独立数学度量测试基础，不代表 LaTeX 视觉完全对齐。任务 [168](task/168-math-lualatex-baseline.md) 的 13 个固定字体样本有 11 个达目标容差；`matrix_pmatrix` ΔW=-0.592em、`cases_piecewise` ΔW=+2.388em、ΔH=ΔD=-0.561em 是显式 `knownGap` 护栏，属于布局算法后续验证，不是 Windows/Linux 验收。不要提高正常容差或删掉已知缺口来消掉问题。也不要把已关闭的 #273/#275/#277–#283 重新作为无条件外部堵塞；若后续复测发现独立新缺陷，提供最新 commit 和可重现证据另行跟进。
@@ -87,6 +87,6 @@ cargo run --locked
 | 待执行 | CP-02 / CP-03 — Linux X11 / Wayland 分开 | — | — | C | — | — | 待验 |
 | 待执行 | CP-02 / CP-03 — macOS 完整物理键与 IME | — | — | C | — | — | 待验 |
 
-每轮先填回执，再更新矩阵；同一日志只链接一次，保留原提交证据。将通过/失败证据回链原 task、issue；纯验收缺口集中到本文件且不重复分任务。若环境不可用只记待验，不标 blocked 的实现工作；真正失败的行有对应 issue 和可操作解除条件。
+每轮先填回执，再更新矩阵；同一日志只链接一次，保留原提交证据。将通过/失败证据回链原 task、issue；纯验收缺口可在本文件集中跟踪，避免重复登记。若环境不可用只记待验，不标 blocked 的实现工作；真正失败的行有对应 issue 和可操作解除条件。
 
 本次整理仅检查仓库公开 issue/评论、任务文档、源码 grep、实际 Actions job 日志以及本机 `actionlint .github/workflows/nightly.yml`（退出 0）；未进行三平台构建、手动 IME 实验或 benchmark。仍待合入后的实际 Nightly 与真实窗口验收。
