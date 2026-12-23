@@ -1,0 +1,74 @@
+{
+  "schemaVersion": 1,
+  "engine": "This is LuaHBTeX, Version 1.24.0 (TeX Live 2026)",
+  "fontRelativePath": "resources/fonts/math/stix-two-math/STIXTwoMath-Regular.otf",
+  "fontSha256": "f2076b9f1676438439dd41e23676f5ab99056e83d6b8f8c27841591ef2ccfa72",
+  "fontSizePt": 10.0,
+  "metrics": {
+    "atom_bin_rel_spacing": {
+      "widthEm": 3.93197,
+      "heightEm": 0.705,
+      "depthEm": 0.04
+    },
+    "superscript_subscript": {
+      "widthEm": 4.05973,
+      "heightEm": 0.8791,
+      "depthEm": 0.4315
+    },
+    "inline_fraction": {
+      "widthEm": 1.6211,
+      "heightEm": 1.1072,
+      "depthEm": 0.6172
+    },
+    "display_fraction": {
+      "widthEm": 2.48243,
+      "heightEm": 1.345,
+      "depthEm": 0.68
+    },
+    "sqrt_with_index": {
+      "widthEm": 3.46778,
+      "heightEm": 1.13135,
+      "depthEm": 0.13365
+    },
+    "accent_hat_vec": {
+      "widthEm": 2.25243,
+      "heightEm": 0.843,
+      "depthEm": 0.04
+    },
+    "stretch_delimiters": {
+      "widthEm": 3.36843,
+      "heightEm": 1.279,
+      "depthEm": 0.695
+    },
+    "bigop_sum_limits": {
+      "widthEm": 2.00636,
+      "heightEm": 1.5824,
+      "depthEm": 1.0808
+    },
+    "bigop_int_limits": {
+      "widthEm": 2.57076,
+      "heightEm": 1.6679,
+      "depthEm": 1.0841
+    },
+    "operator_lim": {
+      "widthEm": 3.55852,
+      "heightEm": 1.297,
+      "depthEm": 0.6791
+    },
+    "matrix_pmatrix": {
+      "widthEm": 3.123,
+      "heightEm": 1.458,
+      "depthEm": 0.942
+    },
+    "cases_piecewise": {
+      "widthEm": 5.22854,
+      "heightEm": 1.69799,
+      "depthEm": 1.18199
+    },
+    "aligned_system": {
+      "widthEm": 5.70341,
+      "heightEm": 1.608,
+      "depthEm": 1.092
+    }
+  }
+}
