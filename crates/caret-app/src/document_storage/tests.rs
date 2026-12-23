@@ -381,3 +381,96 @@ fn pre_rename_write_failure_preserves_target_and_batch_digest()
     fs::remove_dir_all(root)?;
     Ok(())
 }
+
+#[test]
+fn trusted_snapshot_batch_write_advances_digest_and_rejects_external_conflict()
+-> Result<(), Box<dyn std::error::Error>> {
+    let root = std::env::temp_dir().join(format!(
+        "caret-document-storage-trusted-batch-{}",
+        std::process::id()
+    ));
+    let _ = fs::remove_dir_all(&root);
+    fs::create_dir_all(&root)?;
+    let path = root.join("document.cdoc");
+    let mut service = crate::document_session::DocumentSessionService::new_blank()?;
+    let first = service.prepare_save_snapshot()?;
+    let baseline = first.content_digest().to_owned();
+    DocumentStorage.save_trusted_snapshot(&path, first.payload())?;
+
+    let batch = DocumentWriteBatch::default();
+    service.view_mut().insert_text_json("v2".to_owned())?;
+    let second = service.prepare_save_snapshot()?;
+    assert_ne!(second.content_digest(), first.content_digest());
+    DocumentStorage.save_trusted_snapshot_in_batch(&batch, &path, second.payload(), &baseline)?;
+    assert_eq!(fs::read(&path)?, second.bytes());
+
+    service.view_mut().insert_text_json("-v3".to_owned())?;
+    let third = service.prepare_save_snapshot()?;
+    assert_ne!(third.content_digest(), second.content_digest());
+    // 外部修改目标后，受信写入仍须按批次基线拒绝覆盖。
+    let external = b"external".to_vec();
+    fs::write(&path, &external)?;
+    assert!(matches!(
+        DocumentStorage.save_trusted_snapshot_in_batch(&batch, &path, third.payload(), &baseline),
+        Err(DocumentStorageError::ExternalConflict)
+    ));
+    assert_eq!(fs::read(&path)?, external);
+
+    // 显式无条件覆盖会写入并记录预计算摘要作为新基线。
+    DocumentStorage.save_trusted_snapshot_unconditionally_in_batch(
+        &batch,
+        &path,
+        third.payload(),
+    )?;
+    assert_eq!(fs::read(&path)?, third.bytes());
+    service.view_mut().insert_text_json("-v4".to_owned())?;
+    let fourth = service.prepare_save_snapshot()?;
+    assert_ne!(fourth.content_digest(), third.content_digest());
+    DocumentStorage.save_trusted_snapshot_in_batch(&batch, &path, fourth.payload(), "stale")?;
+    assert_eq!(fs::read(&path)?, fourth.bytes());
+
+    fs::remove_dir_all(root)?;
+    Ok(())
+}
+
+#[test]
+fn trusted_snapshot_write_preserves_durability_warning() -> Result<(), Box<dyn std::error::Error>> {
+    let root = std::env::temp_dir().join(format!(
+        "caret-document-storage-trusted-durability-{}",
+        std::process::id()
+    ));
+    let _ = fs::remove_dir_all(&root);
+    fs::create_dir_all(&root)?;
+    let path = root.join("document.cdoc");
+    let mut service = crate::document_session::DocumentSessionService::new_blank()?;
+    let initial = service.prepare_save_snapshot()?;
+    let baseline = initial.content_digest().to_owned();
+    fs::write(&path, initial.bytes())?;
+
+    let next = service.prepare_save_snapshot()?;
+    let batch = DocumentWriteBatch::default();
+    let outcome = DocumentStorage.save_trusted_snapshot_in_batch_with(
+        &batch,
+        &path,
+        next.payload(),
+        &baseline,
+        |p, b| {
+            crate::storage::atomic_file::write_with(p, b, std::io::Write::write_all, |_| {
+                Err(std::io::Error::new(
+                    std::io::ErrorKind::Unsupported,
+                    "dir sync unsupported",
+                ))
+            })
+        },
+    )?;
+    assert!(
+        outcome
+            .durability_warning
+            .as_deref()
+            .is_some_and(|w| w.contains("document.storage_durability_warning"))
+    );
+    assert_eq!(fs::read(&path)?, next.bytes());
+
+    fs::remove_dir_all(root)?;
+    Ok(())
+}

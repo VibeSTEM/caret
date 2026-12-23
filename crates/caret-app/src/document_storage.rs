@@ -54,6 +54,32 @@ pub struct DocumentWriteOutcome {
     pub durability_warning: Option<String>,
 }
 
+/// 由 Rust 应用层刚编码、校验并计算摘要的不可变保存快照载荷。
+///
+/// 字段私有且仅在 `caret-app` 内部构造，防止外部任意字节跳过 `open(bytes)` 校验。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TrustedSavePayload {
+    bytes: Vec<u8>,
+    content_digest: String,
+}
+
+impl TrustedSavePayload {
+    pub(crate) fn new(bytes: Vec<u8>, content_digest: String) -> Self {
+        Self {
+            bytes,
+            content_digest,
+        }
+    }
+
+    pub fn bytes(&self) -> &[u8] {
+        &self.bytes
+    }
+
+    pub fn content_digest(&self) -> &str {
+        &self.content_digest
+    }
+}
+
 impl DocumentWriteOutcome {
     fn from_atomic(outcome: atomic_file::AtomicWriteOutcome) -> Self {
         Self {
@@ -129,6 +155,29 @@ impl DocumentStorage {
             .map_err(DocumentStorageError::from)
     }
 
+    /// 原子写入 Rust 内部已通过 `to_bytes` 校验的受信快照，跳过重复 `open(bytes)`。
+    pub fn save_trusted_snapshot(
+        &self,
+        path: &Path,
+        payload: &TrustedSavePayload,
+    ) -> Result<DocumentWriteOutcome, DocumentStorageError> {
+        self.save_trusted_snapshot_with(path, payload, atomic_file::write)
+    }
+
+    fn save_trusted_snapshot_with(
+        &self,
+        path: &Path,
+        payload: &TrustedSavePayload,
+        write_atomic: impl FnOnce(
+            &Path,
+            &[u8],
+        ) -> Result<atomic_file::AtomicWriteOutcome, AtomicFileError>,
+    ) -> Result<DocumentWriteOutcome, DocumentStorageError> {
+        write_atomic(path, payload.bytes())
+            .map(DocumentWriteOutcome::from_atomic)
+            .map_err(DocumentStorageError::from)
+    }
+
     /// 只有目标摘要仍与打开时基线一致才原子替换；缺失或变化一律拒绝。
     pub fn save_snapshot_if_unchanged(
         &self,
@@ -150,6 +199,23 @@ impl DocumentStorage {
         self.save_snapshot_in_batch_with(batch, path, bytes, expected_digest, atomic_file::write)
     }
 
+    /// 在串行批次中条件写入内部受信快照，跳过重复 `open(bytes)` 与摘要重算。
+    pub fn save_trusted_snapshot_in_batch(
+        &self,
+        batch: &DocumentWriteBatch,
+        path: &Path,
+        payload: &TrustedSavePayload,
+        expected_digest: &str,
+    ) -> Result<DocumentWriteOutcome, DocumentStorageError> {
+        self.save_trusted_snapshot_in_batch_with(
+            batch,
+            path,
+            payload,
+            expected_digest,
+            atomic_file::write,
+        )
+    }
+
     fn save_snapshot_in_batch_with(
         &self,
         batch: &DocumentWriteBatch,
@@ -161,7 +227,34 @@ impl DocumentStorage {
             &[u8],
         ) -> Result<atomic_file::AtomicWriteOutcome, AtomicFileError>,
     ) -> Result<DocumentWriteOutcome, DocumentStorageError> {
-        let mut successful_digests = batch
+        let mut successful_digests =
+            Self::lock_and_verify_batch_target(batch, path, expected_digest)?;
+        self.save_snapshot_and_record_digest(&mut successful_digests, path, bytes, write_atomic)
+    }
+
+    fn save_trusted_snapshot_in_batch_with(
+        &self,
+        batch: &DocumentWriteBatch,
+        path: &Path,
+        payload: &TrustedSavePayload,
+        expected_digest: &str,
+        write_atomic: impl FnOnce(
+            &Path,
+            &[u8],
+        ) -> Result<atomic_file::AtomicWriteOutcome, AtomicFileError>,
+    ) -> Result<DocumentWriteOutcome, DocumentStorageError> {
+        let mut successful_digests =
+            Self::lock_and_verify_batch_target(batch, path, expected_digest)?;
+        self.save_trusted_and_record_digest(&mut successful_digests, path, payload, write_atomic)
+    }
+
+    fn lock_and_verify_batch_target<'a>(
+        batch: &'a DocumentWriteBatch,
+        path: &Path,
+        expected_digest: &str,
+    ) -> Result<std::sync::MutexGuard<'a, HashMap<std::path::PathBuf, String>>, DocumentStorageError>
+    {
+        let successful_digests = batch
             .successful_digests
             .lock()
             .map_err(|_| DocumentStorageError::SaveBatchUnavailable)?;
@@ -174,7 +267,7 @@ impl DocumentStorage {
         if current_digest != accepted_digest {
             return Err(DocumentStorageError::ExternalConflict);
         }
-        self.save_snapshot_and_record_digest(&mut successful_digests, path, bytes, write_atomic)
+        Ok(successful_digests)
     }
 
     /// 保留显式 Save As 覆盖语义，并记录成功结果供本批次后续保存使用。
@@ -196,6 +289,25 @@ impl DocumentStorage {
         )
     }
 
+    /// 保留显式 Save As 覆盖语义，写入内部受信快照并复用预计算摘要记录批次基线。
+    pub fn save_trusted_snapshot_unconditionally_in_batch(
+        &self,
+        batch: &DocumentWriteBatch,
+        path: &Path,
+        payload: &TrustedSavePayload,
+    ) -> Result<DocumentWriteOutcome, DocumentStorageError> {
+        let mut successful_digests = batch
+            .successful_digests
+            .lock()
+            .map_err(|_| DocumentStorageError::SaveBatchUnavailable)?;
+        self.save_trusted_and_record_digest(
+            &mut successful_digests,
+            path,
+            payload,
+            atomic_file::write,
+        )
+    }
+
     /// 成功写入后更新批次基线；调用方持有批次锁以串行化校验、写入和记录。
     fn save_snapshot_and_record_digest(
         &self,
@@ -212,6 +324,21 @@ impl DocumentStorage {
             path.to_path_buf(),
             crate::document_session::content_digest(bytes),
         );
+        Ok(outcome)
+    }
+
+    fn save_trusted_and_record_digest(
+        &self,
+        successful_digests: &mut HashMap<std::path::PathBuf, String>,
+        path: &Path,
+        payload: &TrustedSavePayload,
+        write_atomic: impl FnOnce(
+            &Path,
+            &[u8],
+        ) -> Result<atomic_file::AtomicWriteOutcome, AtomicFileError>,
+    ) -> Result<DocumentWriteOutcome, DocumentStorageError> {
+        let outcome = self.save_trusted_snapshot_with(path, payload, write_atomic)?;
+        successful_digests.insert(path.to_path_buf(), payload.content_digest().to_owned());
         Ok(outcome)
     }
 }

@@ -494,6 +494,41 @@ impl DocumentRecoveryCoordinator {
         Ok(())
     }
 
+    /// 与 [`Self::replace_external`] 等价，但写入已通过 `to_bytes` 校验的受信快照。
+    pub fn replace_external_trusted(
+        &self,
+        document_storage: &crate::document_storage::DocumentStorage,
+        batch: &crate::document_storage::DocumentWriteBatch,
+        recovery_storage: Option<&DocumentRecoveryStorage>,
+        target: &Path,
+        payload: &crate::document_storage::TrustedSavePayload,
+    ) -> Result<crate::document_storage::DocumentWriteOutcome, String> {
+        self.backup_external_version(recovery_storage, target)?;
+        document_storage
+            .save_trusted_snapshot_unconditionally_in_batch(batch, target, payload)
+            .map_err(|error| error.to_string())
+    }
+
+    fn backup_external_version(
+        &self,
+        recovery_storage: Option<&DocumentRecoveryStorage>,
+        target: &Path,
+    ) -> Result<(), String> {
+        let external_bytes = std::fs::read(target)
+            .map_err(|error| format!("document.external_backup_read_failed: {error}"))?;
+        let recovery_storage =
+            recovery_storage.ok_or_else(|| "recovery.storage_unavailable".to_owned())?;
+        recovery_storage
+            .store(
+                RecoveryKind::ExternalVersion,
+                target,
+                Some(crate::document_session::content_digest(&external_bytes)),
+                &external_bytes,
+            )
+            .map_err(|error| format!("document.external_backup_failed: {error}"))?;
+        Ok(())
+    }
+
     /// 将用户确认替换的外部版本先备份到恢复区，再原子写入文档快照。
     ///
     /// `target` 是发生外部冲突的文档路径，`bytes` 是待写入的本地文档快照，
@@ -508,21 +543,39 @@ impl DocumentRecoveryCoordinator {
         target: &Path,
         bytes: &[u8],
     ) -> Result<crate::document_storage::DocumentWriteOutcome, String> {
-        let external_bytes = std::fs::read(target)
-            .map_err(|error| format!("document.external_backup_read_failed: {error}"))?;
-        let recovery_storage =
-            recovery_storage.ok_or_else(|| "recovery.storage_unavailable".to_owned())?;
-        recovery_storage
-            .store(
-                RecoveryKind::ExternalVersion,
-                target,
-                Some(crate::document_session::content_digest(&external_bytes)),
-                &external_bytes,
-            )
-            .map_err(|error| format!("document.external_backup_failed: {error}"))?;
+        self.backup_external_version(recovery_storage, target)?;
         document_storage
             .save_snapshot_unconditionally_in_batch(batch, target, bytes)
             .map_err(|error| error.to_string())
+    }
+
+    /// 条件保存内部受信文档快照，并在外部版本冲突时创建或刷新会话恢复副本。
+    ///
+    /// 正常写入与冲突恢复副本统一使用 `request.payload.bytes()`，避免字节双源分裂。
+    pub fn save_checked_trusted(
+        &self,
+        document_storage: &crate::document_storage::DocumentStorage,
+        recovery_storage: Option<&DocumentRecoveryStorage>,
+        request: CheckedTrustedRecoverySave<'_>,
+    ) -> CheckedRecoverySaveOutcome {
+        let save_result = document_storage.save_trusted_snapshot_in_batch(
+            request.batch,
+            request.target,
+            request.payload,
+            request.baseline_digest,
+        );
+        self.finish_save_checked(
+            recovery_storage,
+            request.target,
+            request.payload.bytes(),
+            request.baseline_digest,
+            request.recovery_original_path,
+            request.recovery_baseline_digest,
+            request.recovery_id,
+            request.binding_generation,
+            request.document_revision,
+            save_result,
+        )
     }
 
     /// 条件保存文档，并在外部版本冲突时创建或刷新会话恢复副本。
@@ -532,14 +585,44 @@ impl DocumentRecoveryCoordinator {
         recovery_storage: Option<&DocumentRecoveryStorage>,
         request: CheckedRecoverySave<'_>,
     ) -> CheckedRecoverySaveOutcome {
-        let baseline =
-            (!request.baseline_digest.is_empty()).then(|| request.baseline_digest.to_owned());
         let save_result = document_storage.save_snapshot_in_batch(
             request.batch,
             request.target,
             request.bytes,
             request.baseline_digest,
         );
+        self.finish_save_checked(
+            recovery_storage,
+            request.target,
+            request.bytes,
+            request.baseline_digest,
+            request.recovery_original_path,
+            request.recovery_baseline_digest,
+            request.recovery_id,
+            request.binding_generation,
+            request.document_revision,
+            save_result,
+        )
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn finish_save_checked(
+        &self,
+        recovery_storage: Option<&DocumentRecoveryStorage>,
+        target: &Path,
+        bytes: &[u8],
+        baseline_digest: &str,
+        recovery_original_path: &Path,
+        recovery_baseline_digest: Option<&str>,
+        recovery_id: Option<&str>,
+        binding_generation: u64,
+        document_revision: u64,
+        save_result: Result<
+            crate::document_storage::DocumentWriteOutcome,
+            crate::document_storage::DocumentStorageError,
+        >,
+    ) -> CheckedRecoverySaveOutcome {
+        let baseline = (!baseline_digest.is_empty()).then(|| baseline_digest.to_owned());
         match save_result {
             Ok(outcome) => CheckedRecoverySaveOutcome {
                 conflict: false,
@@ -559,9 +642,9 @@ impl DocumentRecoveryCoordinator {
                     error,
                     crate::document_storage::DocumentStorageError::ExternalConflict
                 );
-                let recovery_created = request.recovery_id.is_none();
+                let recovery_created = recovery_id.is_none();
                 let stored = if let Some(recovery_storage) = recovery_storage {
-                    if let Some(id) = request.recovery_id {
+                    if let Some(id) = recovery_id {
                         match self.existing_gate(id) {
                             Ok(gate) => {
                                 let update = self.update_snapshot(
@@ -569,13 +652,13 @@ impl DocumentRecoveryCoordinator {
                                     &gate,
                                     id,
                                     RecoverySnapshotIdentity::new(
-                                        request.recovery_original_path,
-                                        request.recovery_baseline_digest,
-                                        request.binding_generation,
-                                        request.document_revision,
+                                        recovery_original_path,
+                                        recovery_baseline_digest,
+                                        binding_generation,
+                                        document_revision,
                                     ),
                                     false,
-                                    request.bytes,
+                                    bytes,
                                 );
                                 if update.error.is_empty() {
                                     Ok(id.to_owned())
@@ -587,7 +670,7 @@ impl DocumentRecoveryCoordinator {
                         }
                     } else {
                         recovery_storage
-                            .store_for_session(request.target, baseline, request.bytes)
+                            .store_for_session(target, baseline, bytes)
                             .and_then(|(id, lease)| {
                                 self.register_pending_lease(recovery_storage, lease)
                                     .map(|()| id)
@@ -970,6 +1053,19 @@ pub struct RecoveryUpdateOutcome {
 pub struct CheckedRecoverySave<'a> {
     pub target: &'a Path,
     pub bytes: &'a [u8],
+    pub baseline_digest: &'a str,
+    pub recovery_original_path: &'a Path,
+    pub recovery_baseline_digest: Option<&'a str>,
+    pub batch: &'a crate::document_storage::DocumentWriteBatch,
+    pub recovery_id: Option<&'a str>,
+    pub binding_generation: u64,
+    pub document_revision: u64,
+}
+
+/// 内部受信快照的条件保存与恢复副本请求；正常写入与冲突备份共用同一份 `payload`。
+pub struct CheckedTrustedRecoverySave<'a> {
+    pub target: &'a Path,
+    pub payload: &'a crate::document_storage::TrustedSavePayload,
     pub baseline_digest: &'a str,
     pub recovery_original_path: &'a Path,
     pub recovery_baseline_digest: Option<&'a str>,
