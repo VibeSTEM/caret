@@ -23,18 +23,8 @@ impl LatinFontFamilyState {
 }
 
 impl MathEditPosition {
-    pub(super) fn estimated_bytes(
-        &self,
-        seen_projections: &mut std::collections::HashSet<usize>,
-    ) -> usize {
+    fn non_projection_bytes(&self) -> usize {
         size_of::<Self>()
-            + self.source_projection.as_ref().map_or(0, |projection| {
-                if seen_projections.insert(Arc::as_ptr(projection) as usize) {
-                    projection.estimated_bytes()
-                } else {
-                    0
-                }
-            })
             + match &self.branch {
                 MathEditBranch::Source => 0,
                 MathEditBranch::Text { path, anchor, .. } => {
@@ -52,17 +42,32 @@ impl MathEditPosition {
                 MathEditTarget::Block { block_id, .. } => node_id_bytes(block_id),
             }
     }
-}
 
-impl SessionHistoryEdit {
-    pub(in crate::editing::session) fn estimated_bytes(&self) -> usize {
-        self.estimated_bytes_with_seen(&mut std::collections::HashSet::new())
+    fn projection_bytes(&self, seen_projections: &mut std::collections::HashSet<usize>) -> usize {
+        self.source_projection.as_ref().map_or(0, |projection| {
+            if seen_projections.insert(Arc::as_ptr(projection) as usize) {
+                projection.estimated_bytes()
+            } else {
+                0
+            }
+        })
     }
 
-    fn estimated_bytes_with_seen(
+    #[cfg(test)]
+    pub(super) fn estimated_bytes(
         &self,
         seen_projections: &mut std::collections::HashSet<usize>,
     ) -> usize {
+        self.non_projection_bytes() + self.projection_bytes(seen_projections)
+    }
+}
+
+impl SessionHistoryEdit {
+    pub(super) fn refresh_cached_base_bytes(&mut self) {
+        self.cached_base_bytes = self.compute_base_bytes();
+    }
+
+    fn compute_base_bytes(&self) -> usize {
         size_of::<Self>()
             + self.patch.estimated_bytes()
             + selection_id_bytes(&self.before.selection)
@@ -81,12 +86,12 @@ impl SessionHistoryEdit {
                 .before
                 .math_edit
                 .as_ref()
-                .map_or(0, |position| position.estimated_bytes(seen_projections))
+                .map_or(0, MathEditPosition::non_projection_bytes)
             + self
                 .after
                 .math_edit
                 .as_ref()
-                .map_or(0, |position| position.estimated_bytes(seen_projections))
+                .map_or(0, MathEditPosition::non_projection_bytes)
             + self
                 .before
                 .host_caret_position
@@ -97,6 +102,45 @@ impl SessionHistoryEdit {
                 .host_caret_position
                 .as_ref()
                 .map_or(0, |position| node_id_bytes(position.host_id()))
+    }
+
+    pub(in crate::editing::session) fn estimated_bytes(&self) -> usize {
+        self.estimated_bytes_with_seen(&mut std::collections::HashSet::new())
+    }
+
+    fn estimated_bytes_with_seen(
+        &self,
+        seen_projections: &mut std::collections::HashSet<usize>,
+    ) -> usize {
+        self.cached_base_bytes
+            + self
+                .before
+                .math_edit
+                .as_ref()
+                .map_or(0, |position| position.projection_bytes(seen_projections))
+            + self
+                .after
+                .math_edit
+                .as_ref()
+                .map_or(0, |position| position.projection_bytes(seen_projections))
+    }
+
+    #[cfg(test)]
+    fn estimated_bytes_uncached(
+        &self,
+        seen_projections: &mut std::collections::HashSet<usize>,
+    ) -> usize {
+        self.compute_base_bytes()
+            + self
+                .before
+                .math_edit
+                .as_ref()
+                .map_or(0, |position| position.projection_bytes(seen_projections))
+            + self
+                .after
+                .math_edit
+                .as_ref()
+                .map_or(0, |position| position.projection_bytes(seen_projections))
     }
 }
 
@@ -461,6 +505,42 @@ pub(in crate::editing::session) fn estimated_history_bytes(
         })
         .fold(0usize, usize::saturating_add);
     // 额外系数覆盖分配器节点、容器容量和非 payload 的树形索引开销。
+    size_of::<History<SessionHistoryEdit>>()
+        .saturating_add(current_entries)
+        .saturating_add(branch_bytes)
+        .saturating_mul(2)
+}
+
+#[cfg(test)]
+pub(in crate::editing::session) fn estimated_history_bytes_uncached(
+    history: &History<SessionHistoryEdit>,
+) -> usize {
+    let mut seen_projections = std::collections::HashSet::new();
+    let current_entries = history
+        .entries()
+        .map(|entry| {
+            size_of::<undo::Entry<SessionHistoryEdit>>().saturating_add(
+                entry
+                    .as_ref()
+                    .estimated_bytes_uncached(&mut seen_projections),
+            )
+        })
+        .fold(0usize, usize::saturating_add);
+    let branch_bytes = history
+        .branches()
+        .map(|(_, branch)| {
+            branch
+                .entries()
+                .map(|entry| {
+                    size_of::<undo::Entry<SessionHistoryEdit>>().saturating_add(
+                        entry
+                            .as_ref()
+                            .estimated_bytes_uncached(&mut seen_projections),
+                    )
+                })
+                .fold(ESTIMATED_BRANCH_OVERHEAD_BYTES, usize::saturating_add)
+        })
+        .fold(0usize, usize::saturating_add);
     size_of::<History<SessionHistoryEdit>>()
         .saturating_add(current_entries)
         .saturating_add(branch_bytes)

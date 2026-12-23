@@ -23,6 +23,8 @@ use undo::History;
 
 mod apply;
 mod estimate;
+#[cfg(test)]
+pub(in crate::editing::session) use estimate::estimated_history_bytes_uncached;
 mod patch;
 
 pub(super) use estimate::{
@@ -77,6 +79,8 @@ pub(super) struct SessionHistoryEdit {
     patch: DocumentPatch,
     before: SessionHistoryState,
     after: SessionHistoryState,
+    /// 不含共享 `source_projection` 的单条估算字节数；仅在构造或合并时更新。
+    cached_base_bytes: usize,
 }
 
 #[derive(Debug, Clone)]
