@@ -113,6 +113,7 @@ fn deeply_nested_editable_documents_save_and_reopen() {
         &initial_bytes,
         &path,
         expected_session + 1,
+        None,
     ));
     must(session.install_prepared(candidate, snapshot, expected_session, expected_document));
     must(session.view_mut().insert_text_json(" edited".to_owned()));
@@ -852,6 +853,7 @@ fn document_session_edits_saves_and_reopens_through_public_services()
         &storage.read_file_bytes(&path)?,
         &path,
         expected_session + 1,
+        None,
     )?;
     let snapshot: Value = serde_json::from_str(&reopened.install_prepared(
         candidate,

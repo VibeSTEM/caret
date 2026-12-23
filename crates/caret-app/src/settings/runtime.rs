@@ -155,6 +155,7 @@ impl SettingsRuntime {
         language: &str,
         caret_blink_enabled: bool,
         command_suggestions_enabled: bool,
+        layout_threads: Option<u32>,
     ) -> Result<UserSettings, String> {
         match &mut self.state {
             SettingsState::Ready {
@@ -166,6 +167,7 @@ impl SettingsRuntime {
                 candidate.language = language.to_owned();
                 candidate.preferences.caret_blink_enabled = caret_blink_enabled;
                 candidate.preferences.command_suggestions_enabled = command_suggestions_enabled;
+                candidate.preferences.layout_threads = layout_threads;
                 let outcome = service
                     .commit_and_save(candidate, &self.settings_path)
                     .map_err(|error| error.to_string())?;
@@ -281,7 +283,7 @@ mod tests {
         let path = directory.join("settings.json");
         let mut runtime = SettingsRuntime::open(path.clone());
 
-        let selected = runtime.set_ui_selection("dark", "ja", false, false)?;
+        let selected = runtime.set_ui_selection("dark", "ja", false, false, Some(4))?;
         assert_eq!(selected.theme_id, "dark");
         assert_eq!(selected.language, "ja");
         assert!(!selected.preferences.caret_blink_enabled);
@@ -292,7 +294,7 @@ mod tests {
         let original = runtime.snapshot()?;
         assert!(
             runtime
-                .set_ui_selection("missing", "zh-Hant", true, true)
+                .set_ui_selection("missing", "zh-Hant", true, true, None)
                 .is_err()
         );
         assert_eq!(runtime.snapshot()?, original);

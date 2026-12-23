@@ -1013,6 +1013,11 @@ impl DocumentLayoutRuntime {
         self.service.set_layout_workers(workers);
     }
 
+    /// 返回用户指定的覆盖值；None 表示 Auto。
+    pub fn layout_workers(&self) -> Option<usize> {
+        self.service.layout_workers
+    }
+
     /// 返回当前生效的整篇排版工作线程数。
     pub fn effective_layout_workers(&self) -> usize {
         self.service.effective_layout_workers()

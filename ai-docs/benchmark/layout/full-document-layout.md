@@ -21,6 +21,10 @@
   - 因此参考 `panta`，在 `crates/caret-engine/src/layout/cpu_presets/` 按宿主架构分别配置内置 Auto 预设：**Apple Silicon = 4，AMD = 6，Intel = 6**；进程预算上限为 `max(1, available_parallelism - 1)`，并支持通过 `UserPreferences.layout_threads` 自定义覆盖。
   - 单段增量编辑基准（`single_paragraph_edit_and_relayout`）保持串行快路径，实测 184 µs → 197 µs（Criterion `p = 0.79 > 0.05`，无退化）。
 
+## 本机复测（2026-12-23，#263）
+
+Apple M4（4 性能核、6 能效核，10 逻辑核），macOS 27.2.1，Release；基于 main `56cf8271` 的线程偏好工作区，使用上述相同语料和 Criterion 命令，每档 10 个样本。1 / 2 / 4 / 6 / 8 worker 的估计耗时分别为 **369.13 / 205.21 / 151.13 / 129.70 / 117.03 ms**（区间分别为 368.36–369.93、201.98–210.31、143.15–160.26、125.43–136.71、112.66–121.64 ms）。本轮 8 线程在测量档位中最快；4、6 线程有离群样本。测试未涵盖 Qt 首屏、输入延迟、内存或 9 线程，也未控制其他桌面进程，不能据此断言产品 Auto 的最优档位。现有 Apple Silicon Auto 仍为 4，并受进程预算裁剪。
+
 ## 2. 历史演进记录
 
 ### 大字体目录回退缓存与渐进打开（Task 141、149，2026-12-03）

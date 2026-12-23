@@ -5,6 +5,11 @@ language: zh-Hant
 sourcelanguage: en
 
 [App]
+message_saved_projection_failed:
+  src: Settings were saved, but the theme or language could not be applied. Try again.
+  tr: 設定已儲存，但無法套用佈景主題或語言。請重試。
+  st: finished
+
 message_001:
   src: Open document
   tr: 開啟文件
@@ -223,6 +228,46 @@ message_032:
 message_033:
   src: Show command suggestions
   tr: 顯示命令候選
+  st: finished
+
+message_layout_threads:
+  src: Layout threads
+  tr: 排版執行緒數
+  st: finished
+
+message_layout_threads_auto:
+  src: Automatic
+  tr: 自動
+  st: finished
+
+message_layout_threads_saved:
+  src: Saved %1 (effective %2)
+  tr: 已儲存 %1（實際為 %2）
+  st: finished
+
+message_layout_platform_other:
+  src: Other
+  tr: 其他
+  st: finished
+
+message_layout_platform_info:
+  src: Platform: %1
+  tr: 平台：%1
+  st: finished
+
+message_layout_platform_threads:
+  src: Automatic: %1 threads (at most %2). The maximum is CPU threads available to this process minus 1, at least 1.
+  tr: 自動模式：%1 個執行緒（不超過 %2）。上限為目前程序可用 CPU 執行緒數減 1，至少為 1。
+  st: finished
+
+message_layout_threads_selection_error:
+  src: Choose automatic or a thread count from 1 to %1.
+  tr: 請選擇自動或 1 至 %1 的執行緒數。
+  st: finished
+
+message_layout_threads_unsaved:
+  src: Not saved: %1 exceeds the maximum %2
+  tr: 未儲存：%1 超過上限 %2
   st: finished
 
 [RecoveryDialog]

@@ -69,7 +69,7 @@ impl Fixture {
     fn open(&self) -> DocumentSessionService {
         let bytes = std::fs::read(&self.path)
             .unwrap_or_else(|error| panic!("无法读取长文档基准夹具：{error}"));
-        DocumentSessionService::prepare_open(&bytes, &self.path, 1)
+        DocumentSessionService::prepare_open(&bytes, &self.path, 1, None)
             .unwrap_or_else(|error| panic!("无法准备长文档会话：{error}"))
             .0
     }

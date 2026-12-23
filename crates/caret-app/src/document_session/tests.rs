@@ -138,6 +138,7 @@ fn unsupported_required_feature_cannot_replace_the_current_session() -> Result<(
         &bytes,
         std::path::Path::new("future.cdoc"),
         service.session_generation() + 1,
+        None,
     );
     assert!(matches!(result, Err(ref error) if error == "cdoc.safe_preview_read_only"));
     assert_eq!(service.document_generation(), before.document_generation);
@@ -365,6 +366,125 @@ fn failed_math_edit_save_preserves_file_session_and_retries_cleanly() -> Result<
 }
 
 #[test]
+fn prepared_layout_captures_threads_and_install_preserves_newer_preference() -> Result<(), String> {
+    let mut active = DocumentSessionService::new_blank()?;
+    let before = active.save_snapshot()?;
+    let (mut candidate, _) = DocumentSessionService::prepare_open_frames(
+        &before.bytes,
+        std::path::Path::new("threads.cdoc"),
+        before.session_generation + 1,
+        Some(1),
+    )?;
+    assert_eq!(candidate.view_mut().layout_threads(), Some(1));
+    assert_eq!(candidate.view_mut().effective_layout_threads(), 1);
+    active.view_mut().set_layout_threads(Some(4));
+    active.install_prepared_session(
+        candidate,
+        before.session_generation,
+        before.document_generation,
+    )?;
+    assert_eq!(active.view_mut().layout_threads(), Some(4));
+    assert_eq!(
+        active.view_mut().effective_layout_threads(),
+        4.min(caret_engine::process_layout_worker_budget())
+    );
+    active.view_mut().set_layout_threads(None);
+    assert_eq!(active.view_mut().layout_threads(), None);
+    Ok(())
+}
+
+#[test]
+fn long_open_and_recovery_keep_newer_thread_preference() -> Result<(), String> {
+    use caret_doc::{Block, NodeId, Paragraph, ParagraphContent, Run, TextFlow};
+    use std::time::{Duration, Instant};
+    let mut document = caret_doc::Document::blank();
+    document.body = (0..128)
+        .map(|_| {
+            let mut paragraph = Paragraph::empty(NodeId::generate());
+            paragraph.inlines = vec![ParagraphContent::Text(TextFlow {
+                runs: vec![Run {
+                    text: "paragraph words ".repeat(50),
+                    language: None,
+                    props: Default::default(),
+                }],
+            })];
+            Block::Paragraph(paragraph).into()
+        })
+        .collect();
+    let bytes = CdocFile::new(document)
+        .map_err(|e| e.to_string())?
+        .to_bytes()
+        .map_err(|e| e.to_string())?;
+    let mut active = DocumentSessionService::new_blank()?;
+    let start = active.save_snapshot()?;
+    let (mut candidate, first) = DocumentSessionService::prepare_open_frames(
+        &bytes,
+        std::path::Path::new("long.cdoc"),
+        start.session_generation + 1,
+        Some(1),
+    )?;
+    assert!(first.has_more_pages);
+    assert_eq!(candidate.view_mut().effective_layout_threads(), 1);
+    active.view_mut().set_layout_threads(Some(4));
+    active.install_prepared_session(
+        candidate,
+        start.session_generation,
+        start.document_generation,
+    )?;
+    assert_eq!(active.view_mut().layout_threads(), Some(4));
+    let deadline = Instant::now() + Duration::from_secs(30);
+    loop {
+        match active.view_mut().poll_open_layout()? {
+            crate::document_view::OpenLayoutPoll::Complete(frames) => {
+                assert!(!frames.pages.is_empty());
+                break;
+            }
+            crate::document_view::OpenLayoutPoll::Pending if Instant::now() < deadline => {
+                std::thread::sleep(Duration::from_millis(10))
+            }
+            _ => return Err("background layout did not complete".to_owned()),
+        }
+    }
+    let start = active.save_snapshot()?;
+    let (mut recovery, _) = DocumentSessionService::prepare_recovery(
+        &bytes,
+        "recovery".to_owned(),
+        "long.cdoc".to_owned(),
+        None,
+        start.session_generation + 1,
+        Some(1),
+    )?;
+    assert_eq!(recovery.view_mut().effective_layout_threads(), 1);
+    active.view_mut().set_layout_threads(Some(2));
+    active.install_prepared_session(
+        recovery,
+        start.session_generation,
+        start.document_generation,
+    )?;
+    assert_eq!(active.view_mut().layout_threads(), Some(2));
+    assert_eq!(
+        active.view_mut().effective_layout_threads(),
+        2.min(caret_engine::process_layout_worker_budget())
+    );
+    assert!(active.is_dirty());
+    Ok(())
+}
+
+#[test]
+fn injected_layout_runtime_keeps_its_thread_override() -> Result<(), String> {
+    let mut layout =
+        caret_engine::DocumentLayoutRuntime::new_system().map_err(|e| e.to_string())?;
+    layout.set_layout_workers(Some(1));
+    let view = crate::document_view::DocumentViewRuntime::from_document_with_layout(
+        caret_doc::Document::blank(),
+        layout,
+    )?;
+    assert_eq!(view.layout_threads(), Some(1));
+    assert_eq!(view.effective_layout_threads(), 1);
+    Ok(())
+}
+
+#[test]
 fn prepared_open_rejects_a_document_edited_while_it_was_loading() -> Result<(), String> {
     let mut service = DocumentSessionService::new_blank()?;
     let before = service.save_snapshot()?;
@@ -372,6 +492,7 @@ fn prepared_open_rejects_a_document_edited_while_it_was_loading() -> Result<(), 
         &before.bytes,
         std::path::Path::new("opened.cdoc"),
         before.session_generation + 1,
+        None,
     )?;
     service.view_mut().insert_text_json("new edit".to_owned())?;
 
@@ -648,6 +769,7 @@ fn prepared_open_replaces_tree_native_math_edit_without_a_source_draft() -> Resu
         &saved.bytes,
         std::path::Path::new("opened.cdoc"),
         saved.session_generation + 1,
+        None,
     )?;
     enter_inline_math(&mut service)?;
     mark_current_history_saved_for_test(&mut service);
@@ -777,7 +899,9 @@ fn recovery_session_stays_dirty_and_retains_its_original_recovery_binding() -> R
         "/documents/old.cdoc".to_owned(),
         Some("baseline".to_owned()),
         2,
+        Some(2),
     )?;
+    assert_eq!(service.view_mut().layout_threads(), Some(2));
     assert!(service.is_dirty());
     assert_eq!(service.recovery_id(), Some("recovery-id"));
     assert!(service.recovery_binding_matches(

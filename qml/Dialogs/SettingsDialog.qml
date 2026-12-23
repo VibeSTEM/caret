@@ -16,7 +16,11 @@ DialogWindow {
     objectName: "settingsPageDialog"
     property var pages: []
     property string activeRouteId: "preferences"
+    property bool threadSelectionInvalid: false
+    property bool settingsRefreshFailed: false
+    property double maxLayoutThreads: 1
     required property SettingsDialogController controller
+    property var preferences: null
 
     signal routeSelected(string routeId)
     width: Theme.settingsDialogWidth
@@ -31,6 +35,8 @@ DialogWindow {
     }
 
     function open() {
+        threadSelectionInvalid = false;
+        settingsRefreshFailed = false;
         present();
     }
 
@@ -126,7 +132,21 @@ DialogWindow {
                         text: qsTranslate("DialogAction", "OK")
                         primaryAction: true
                         enabled: !dialog.controller.busy
-                        onClicked: dialog.controller.apply()
+                        onClicked: {
+                            dialog.settingsRefreshFailed = false;
+                            if (dialog.preferences && !dialog.preferences.refresh()) {
+                                dialog.settingsRefreshFailed = true;
+                                dialog.threadSelectionInvalid = false;
+                                dialog.activeRouteId = "preferences";
+                                return;
+                            }
+                            if (dialog.controller.draftLayoutThreads > dialog.maxLayoutThreads && (!dialog.preferences || dialog.controller.draftLayoutThreads !== dialog.preferences.layoutThreads)) {
+                                dialog.threadSelectionInvalid = true;
+                                dialog.activeRouteId = "preferences";
+                                return;
+                            }
+                            dialog.controller.apply();
+                        }
                     }
                 }
             }

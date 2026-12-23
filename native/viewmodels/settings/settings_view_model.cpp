@@ -23,6 +23,7 @@
 #include <utility>
 
 #ifdef CARET_ENABLE_APP
+#include "document_runtime_bridge.hpp"
 #include "settings_runtime_bridge.hpp"
 #include <caret_ffi.h>
 #endif
@@ -62,6 +63,7 @@ SettingsViewModel::SettingsViewModel(QObject* parent) : QObject(parent) {
     }
     m_active_theme = rust_string(snapshot.theme_id);
     m_language = rust_string(snapshot.language);
+    m_applied_language = m_language;
 
     const ffi::ThemeCatalogResult catalog = ffi::settings_theme_catalog(*settings_runtime());
     QJsonObject theme_catalog;
@@ -111,14 +113,16 @@ SettingsViewModel::SettingsViewModel(QObject* parent) : QObject(parent) {
 }
 
 bool SettingsViewModel::applySettings(const QString& theme_id, const QString& language,
-                                      bool caret_blink_enabled, bool command_suggestions_enabled) {
+                                      bool caret_blink_enabled, bool command_suggestions_enabled,
+                                      quint32 layout_threads) {
+    m_last_apply_committed = false;
 #ifdef CARET_ENABLE_APP
     if (settings_runtime() == nullptr) {
         setError(QStringLiteral("settings.runtime_unavailable"));
         return false;
     }
     std::unique_ptr<QTranslator> candidate_translator;
-    if (language != m_language) {
+    if (language != m_applied_language) {
         candidate_translator = prepare_application_translator(language);
         if (!candidate_translator) {
             setError(QStringLiteral("settings.translation_resource_unavailable"));
@@ -132,21 +136,13 @@ bool SettingsViewModel::applySettings(const QString& theme_id, const QString& la
         *settings_runtime(),
         rust::String(theme_id_utf8.constData(), static_cast<std::size_t>(theme_id_utf8.size())),
         rust::String(language_utf8.constData(), static_cast<std::size_t>(language_utf8.size())),
-        caret_blink_enabled, command_suggestions_enabled);
+        caret_blink_enabled, command_suggestions_enabled, layout_threads);
     if (!snapshot.status.code.empty()) {
         setError(settings_status_message(snapshot.status));
         return false;
     }
 
-    if (!install_theme_catalog(ffi::settings_theme_catalog(*settings_runtime()))) {
-        setError(QStringLiteral("settings.theme_projection_failed"));
-        return false;
-    }
-    if (candidate_translator && !install_application_translator(std::move(candidate_translator))) {
-        setError(QStringLiteral("settings.translation_install_failed"));
-        return false;
-    }
-
+    m_last_apply_committed = true;
     const QString next_theme = rust_string(snapshot.theme_id);
     const QString next_language = rust_string(snapshot.language);
     if (m_active_theme != next_theme || m_language != next_language) {
@@ -154,6 +150,24 @@ bool SettingsViewModel::applySettings(const QString& theme_id, const QString& la
         m_language = next_language;
         emit selectionChanged();
     }
+
+    if (auto* runtime = document_runtime()) {
+        ffi::set_document_layout_threads(*runtime, snapshot.layout_threads);
+    }
+
+    if (m_fail_theme_projection_for_test ||
+        !install_theme_catalog(ffi::settings_theme_catalog(*settings_runtime()))) {
+        setError(QStringLiteral("settings.saved_projection_failed"));
+        return false;
+    }
+    if (candidate_translator &&
+        (m_fail_translation_install_for_test ||
+         !install_application_translator(std::move(candidate_translator)))) {
+        setError(QStringLiteral("settings.saved_projection_failed"));
+        return false;
+    }
+
+    m_applied_language = next_language;
     setError({});
     if (!snapshot.warning.empty()) {
         qWarning().noquote() << QStringLiteral("settings.persistence_warning:")
@@ -165,6 +179,7 @@ bool SettingsViewModel::applySettings(const QString& theme_id, const QString& la
     Q_UNUSED(language)
     Q_UNUSED(caret_blink_enabled)
     Q_UNUSED(command_suggestions_enabled)
+    Q_UNUSED(layout_threads)
     setError(QStringLiteral("settings.runtime_unavailable"));
     return false;
 #endif

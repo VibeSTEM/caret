@@ -53,11 +53,12 @@ mod generated {
         poll_document_layout_frames, prepare_document_file, prepare_document_file_frames,
         prepare_recovery_document, rasterize_page_glyphs, recovery_entries_json,
         recovery_update_deadline_fired, recovery_update_write_finished_with_binding, redo_json,
-        selected_text_json, set_document_auto_save_enabled, set_document_recovery_id,
-        set_selection_json, split_paragraph_json, undo_json, update_recovery_document_for_snapshot,
-        write_document_file_checked_in_batch, write_document_file_in_batch,
-        write_document_file_replace_external, write_document_trusted_checked_in_batch,
-        write_document_trusted_in_batch, write_document_trusted_replace_external,
+        selected_text_json, set_document_auto_save_enabled, set_document_layout_threads,
+        set_document_recovery_id, set_selection_json, split_paragraph_json, undo_json,
+        update_recovery_document_for_snapshot, write_document_file_checked_in_batch,
+        write_document_file_in_batch, write_document_file_replace_external,
+        write_document_trusted_checked_in_batch, write_document_trusted_in_batch,
+        write_document_trusted_replace_external,
     };
     use crate::document::{
         auto_save_can_flush, auto_save_preference, begin_auto_save_path, finish_auto_save_path,
@@ -261,6 +262,7 @@ mod generated {
             caret_blink_enabled: bool,
             command_suggestions_enabled: bool,
             auto_save_enabled: bool,
+            layout_threads: u32,
             window_width: u32,
             window_height: u32,
             theme_id: String,
@@ -270,6 +272,9 @@ mod generated {
         }
 
         struct SettingsConstraints {
+            layout_cpu_profile: String,
+            auto_layout_threads: u32,
+            max_layout_threads: u32,
             minimum_window_width: u32,
             minimum_window_height: u32,
         }
@@ -306,6 +311,7 @@ mod generated {
             fn builtin_theme_catalog() -> ThemeCatalogResult;
             /// Rust 分配运行时；C++ 通过 rust::Box 持有并负责析构，句柄有效期随 Box。
             fn new_blank_document_runtime() -> Box<DocumentRuntime>;
+            fn set_document_layout_threads(runtime: &mut DocumentRuntime, layout_threads: u32);
             /// 创建由保存 worker 共享持有的 Rust 保存批次。
             fn new_document_write_batch() -> Box<DocumentWriteBatch>;
             /// 后台解析文档、构建 Session 并完成首次布局；返回临时 ticket。
@@ -315,11 +321,13 @@ mod generated {
                 path: String,
                 expected_session_generation: u64,
                 expected_document_generation: u64,
+                layout_threads: u32,
             ) -> PreparedDocumentFrames;
             fn prepare_document_file(
                 path: String,
                 expected_session_generation: u64,
                 expected_document_generation: u64,
+                layout_threads: u32,
             ) -> DocumentOpenResult;
             /// 释放未安装的候选文档 ticket。
             fn cancel_prepared_document(ticket: u64);
@@ -394,6 +402,7 @@ mod generated {
                 id: String,
                 expected_session_generation: u64,
                 expected_document_generation: u64,
+                layout_threads: u32,
             ) -> DocumentOpenResult;
             /// 将恢复会话的新快照原子更新到同一恢复项。
             fn update_recovery_document_for_snapshot(
@@ -512,6 +521,7 @@ mod generated {
                 language: String,
                 caret_blink_enabled: bool,
                 command_suggestions_enabled: bool,
+                layout_threads: u32,
             ) -> SettingsSnapshot;
             /// 同步调用期间借用句柄，不得留存引用或跨线程调用；JSON 与诊断分开返回。
             fn layout_snapshot_json(runtime: &mut DocumentRuntime) -> JsonResult;

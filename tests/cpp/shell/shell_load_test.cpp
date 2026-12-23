@@ -31,6 +31,7 @@
 #include <QMetaObject>
 #include <QObject>
 #include <QPointF>
+#include <QPointer>
 #include <QQmlApplicationEngine>
 #include <QQmlComponent>
 #include <QQmlEngine>
@@ -59,6 +60,18 @@
 #include <optional>
 #include <qcontainerfwd.h>
 #include <utility>
+
+namespace caret {
+class SettingsViewModelTestProbe {
+  public:
+    static void failTheme(SettingsViewModel& settings, bool fail) {
+        settings.m_fail_theme_projection_for_test = fail;
+    }
+    static void failTranslation(SettingsViewModel& settings, bool fail) {
+        settings.m_fail_translation_install_for_test = fail;
+    }
+};
+} // namespace caret
 
 void ShellLoadTest::moduleImportsAndThemeBindingTracksSnapshot() {
     const QString theme =
@@ -441,6 +454,62 @@ void ShellLoadTest::preferencesWithoutRuntimeRejectChangesAndKeepDefaults() {
 }
 
 void ShellLoadTest::settingsDialogCommitsPreferencesThroughRust() {
+    QQmlApplicationEngine engine;
+    engine.addImportPath(QString::fromUtf8(CARET_QML_IMPORT_PATH));
+    QQmlComponent component(&engine);
+    component.setData(QByteArrayLiteral("import QtQuick\nimport Caret.Shell\n"
+                                        "PreferencesSettingsPage { width: 600; height: 400 }"),
+                      QUrl());
+    QVERIFY2(component.isReady(), qPrintable(component.errorString()));
+    std::unique_ptr<QObject> page(component.create());
+    QVERIFY2(page != nullptr, qPrintable(component.errorString()));
+    auto* picker = page->findChild<QObject*>(QStringLiteral("layoutThreadsPreference"));
+    QVERIFY(picker != nullptr);
+    QVERIFY(page->setProperty("maxLayoutThreads", 4.0));
+    QVERIFY(page->setProperty("autoLayoutThreads", 2.0));
+    QVERIFY(page->setProperty("layoutCpuProfile", QStringLiteral("apple_silicon")));
+    auto* platform_info = page->findChild<QObject*>(QStringLiteral("layoutThreadsPlatformInfo"));
+    QVERIFY(platform_info != nullptr);
+    QVERIFY(platform_info->property("text").toString().contains(QStringLiteral("Apple Silicon")));
+    QVERIFY(platform_info->property("text").toString().contains(QStringLiteral("2")));
+    QVERIFY(platform_info->property("text").toString().contains(QStringLiteral("4")));
+    QCOMPARE(
+        platform_info->property("text").toString(),
+        QCoreApplication::translate("PreferencesSettingsPage", "Platform: %1")
+                .arg(QStringLiteral("Apple Silicon")) +
+            QStringLiteral("\n") +
+            QCoreApplication::translate("PreferencesSettingsPage",
+                                        "Automatic: %1 threads (at most %2). The maximum is CPU "
+                                        "threads available to this process minus 1, at least 1.")
+                .arg(2)
+                .arg(4));
+    QCOMPARE(picker->property("count").toInt(), 5);
+    QCOMPARE(picker->property("currentIndex").toInt(), 0);
+    QSignalSpy edited(page.get(), SIGNAL(layoutThreadsEdited(double)));
+    QVERIFY(edited.isValid());
+    QVERIFY(QMetaObject::invokeMethod(picker, "activated", Q_ARG(int, 2)));
+    QCOMPARE(edited.size(), 1);
+    QCOMPARE(edited.takeFirst().at(0).toDouble(), 2.0);
+    QVERIFY(page->setProperty("savedLayoutThreads", 123.0));
+    QVERIFY(page->setProperty("layoutThreads", 123.0));
+    QVERIFY(picker->property("displayText").toString().contains(QStringLiteral("123")));
+    QVERIFY(picker->property("displayText").toString().contains(QStringLiteral("4")));
+    QCOMPARE(picker->property("count").toInt(), 6);
+    QCOMPARE(picker->property("currentIndex").toInt(), 5);
+    QVERIFY(page->setProperty("savedLayoutThreads", 0.0));
+    QCOMPARE(picker->property("displayText").toString(),
+             QCoreApplication::translate("PreferencesSettingsPage",
+                                         "Not saved: %1 exceeds the maximum %2")
+                 .arg(123)
+                 .arg(4));
+    QVERIFY(page->setProperty("layoutThreads", 4.0));
+    QCOMPARE(picker->property("count").toInt(), 5);
+    QCOMPARE(picker->property("currentIndex").toInt(), 4);
+    QVERIFY(page->setProperty("maxLayoutThreads", 1024.0));
+    QCOMPARE(picker->property("count").toInt(), 1025);
+    QVERIFY(QMetaObject::invokeMethod(picker, "activated", Q_ARG(int, 1023)));
+    QCOMPARE(edited.takeFirst().at(0).toDouble(), 1023.0);
+
     QTemporaryDir directory;
     QVERIFY(directory.isValid());
     const QByteArray path = directory.filePath(QStringLiteral("settings.json")).toUtf8();
@@ -469,6 +538,59 @@ void ShellLoadTest::settingsDialogCommitsPreferencesThroughRust() {
     caret::PreferencesViewModel reloaded;
     QVERIFY(!reloaded.caretBlinkEnabled());
     QVERIFY(!reloaded.commandSuggestionsEnabled());
+    // 模拟历史配置来自线程预算更高的设备；修改其他偏好不得覆盖原始值。
+    QVERIFY(settings.applySettings(settings.activeTheme(), settings.language(), false, false, 123));
+    QVERIFY(reloaded.refresh());
+    caret::SettingsDialogController legacy_controller;
+    legacy_controller.setPreferences(&reloaded);
+    legacy_controller.setSettingsObject(&settings);
+    legacy_controller.open();
+    QTRY_COMPARE(legacy_controller.state(), caret::SettingsDialogController::Editing);
+    QCOMPARE(legacy_controller.draftLayoutThreads(), 123u);
+    legacy_controller.editCaretBlinkEnabled(true);
+    legacy_controller.apply();
+    QTRY_COMPARE(legacy_controller.state(), caret::SettingsDialogController::Closed);
+    QCOMPARE(caret::ffi::settings_snapshot(*caret::settings_runtime()).layout_threads, 123u);
+}
+
+void ShellLoadTest::settingsDialogSelectsThreadsOnMouseApply() {
+    AppFixture fixture;
+    QString error;
+    QVERIFY2(fixture.directory.isValid(), "temporary directory unavailable");
+    QVERIFY2(fixture.initialize(fixture.directory.path(), &error), qPrintable(error));
+    QVERIFY(waitForStartupScan(fixture));
+    QVERIFY(fixture.click(QStringLiteral("settingsButton")));
+    auto* dialog = fixture.window->findChild<QQuickWindow*>(QStringLiteral("settingsDialog"));
+    QVERIFY(dialog != nullptr);
+    QTRY_VERIFY(dialog->isVisible());
+    auto* picker = dialog->findChild<QQuickItem*>(QStringLiteral("layoutThreadsPreference"));
+    auto* ok = dialog->findChild<QQuickItem*>(QStringLiteral("settingsOkButton"));
+    QVERIFY(picker != nullptr);
+    QVERIFY(ok != nullptr);
+    const auto clickItem = [dialog](QQuickItem* item) {
+        QTest::mouseClick(dialog, Qt::LeftButton, Qt::NoModifier,
+                          item->mapToScene(item->boundingRect().center()).toPoint());
+    };
+    QQmlComponent unavailable_component(fixture.engine.get());
+    unavailable_component.setData(
+        QByteArrayLiteral("import QtQml\nQtObject { function refresh() { return false } }"),
+        QUrl());
+    QVERIFY2(unavailable_component.isReady(), qPrintable(unavailable_component.errorString()));
+    std::unique_ptr<QObject> unavailable(unavailable_component.create());
+    QVERIFY(unavailable != nullptr);
+    const QVariant original_preferences = dialog->property("preferences");
+    QVERIFY(dialog->setProperty("preferences", QVariant::fromValue(unavailable.get())));
+    clickItem(ok);
+    QTRY_VERIFY(dialog->property("settingsRefreshFailed").toBool());
+    QVERIFY(!dialog->property("threadSelectionInvalid").toBool());
+    QVERIFY(dialog->isVisible());
+    QVERIFY(dialog->setProperty("preferences", original_preferences));
+    clickItem(picker);
+    QTest::keyClick(dialog, Qt::Key_Down);
+    QTest::keyClick(dialog, Qt::Key_Return);
+    clickItem(ok);
+    QTRY_VERIFY(!dialog->isVisible());
+    QCOMPARE(caret::ffi::settings_snapshot(*caret::settings_runtime()).layout_threads, 1u);
 }
 
 void ShellLoadTest::settingsDialogRetriesAfterPersistenceFailure() {
@@ -487,6 +609,7 @@ void ShellLoadTest::settingsDialogRetriesAfterPersistenceFailure() {
     controller.open();
     QTRY_COMPARE(controller.state(), caret::SettingsDialogController::Editing);
     controller.editCaretBlinkEnabled(false);
+    controller.editLayoutThreads(2);
     QFile obstruction(settings_directory);
     QVERIFY(obstruction.open(QIODevice::WriteOnly));
     QCOMPARE(obstruction.write(QByteArrayLiteral("not-a-directory")),
@@ -495,6 +618,8 @@ void ShellLoadTest::settingsDialogRetriesAfterPersistenceFailure() {
     controller.apply();
     QTRY_COMPARE(controller.state(), caret::SettingsDialogController::Failed);
     QVERIFY(!controller.error().isEmpty());
+    QCOMPARE(preferences.layoutThreads(), 0u);
+    QCOMPARE(caret::ffi::settings_snapshot(*caret::settings_runtime()).layout_threads, 0u);
     QVERIFY(QFile::remove(settings_directory));
     QVERIFY(QDir().mkpath(settings_directory));
     QCoreApplication::processEvents();
@@ -502,6 +627,7 @@ void ShellLoadTest::settingsDialogRetriesAfterPersistenceFailure() {
     controller.apply();
     QTRY_COMPARE(controller.state(), caret::SettingsDialogController::Closed);
     QVERIFY(!preferences.caretBlinkEnabled());
+    QCOMPARE(preferences.layoutThreads(), 2u);
     QVERIFY(QFile::exists(QString::fromUtf8(path)));
 }
 
@@ -672,6 +798,7 @@ void ShellLoadTest::settingsSelectionUpdatesThemeLanguageAndPersistsAtomically()
     controller.editThemeId(QStringLiteral("dark"));
     controller.editLanguage(QStringLiteral("ja"));
     controller.editCaretBlinkEnabled(false);
+    controller.editLayoutThreads(2);
     controller.cancel();
     QTRY_COMPARE(controller.state(), caret::SettingsDialogController::Closed);
     QCOMPARE(settings.activeTheme(), QStringLiteral("light"));
@@ -679,12 +806,14 @@ void ShellLoadTest::settingsSelectionUpdatesThemeLanguageAndPersistsAtomically()
     QCOMPARE(translation_probe->property("panelColor").value<QColor>(),
              QColor(QStringLiteral("#ffffff")));
     QVERIFY(preferences.caretBlinkEnabled());
+    QCOMPARE(preferences.layoutThreads(), 0u);
 
     controller.open();
     QTRY_COMPARE(controller.state(), caret::SettingsDialogController::Editing);
     controller.editThemeId(QStringLiteral("dark"));
     controller.editLanguage(QStringLiteral("ja"));
     controller.editCaretBlinkEnabled(false);
+    controller.editLayoutThreads(4);
     controller.apply();
     QTRY_COMPARE(controller.state(), caret::SettingsDialogController::Closed);
     QCOMPARE(settings.activeTheme(), QStringLiteral("dark"));
@@ -713,6 +842,7 @@ void ShellLoadTest::settingsSelectionUpdatesThemeLanguageAndPersistsAtomically()
         QStringLiteral(
             "この文書を置き換える前に、未完了の数式編集を完了するかキャンセルしてください。"));
     QVERIFY(!preferences.caretBlinkEnabled());
+    QCOMPARE(preferences.layoutThreads(), 4u);
     QCOMPARE(theme_projection->activeTheme(), QStringLiteral("dark"));
     QVERIFY(theme_projection->tokens().value(QStringLiteral("colorPanel")) != initial_panel_color);
     QVERIFY(theme_changes.count() > 0);
@@ -721,6 +851,7 @@ void ShellLoadTest::settingsSelectionUpdatesThemeLanguageAndPersistsAtomically()
         caret::ffi::settings_snapshot(*caret::settings_runtime());
     QVERIFY(committed.status.code.empty());
     QVERIFY(!committed.caret_blink_enabled);
+    QCOMPARE(committed.layout_threads, 4u);
 
     auto reopened = caret::ffi::new_settings_runtime(
         rust::String(path.constData(), static_cast<std::size_t>(path.size())));
@@ -732,8 +863,10 @@ void ShellLoadTest::settingsSelectionUpdatesThemeLanguageAndPersistsAtomically()
                                static_cast<qsizetype>(restored.language.size())),
              QStringLiteral("ja"));
     QVERIFY(!restored.caret_blink_enabled);
+    QCOMPARE(restored.layout_threads, 4u);
 
-    QVERIFY(settings.applySettings(QStringLiteral("dark"), QStringLiteral("zh-Hans"), false, true));
+    QVERIFY(
+        settings.applySettings(QStringLiteral("dark"), QStringLiteral("zh-Hans"), false, true, 4));
     QCOMPARE(translation_probe->property("settingsTitle").toString(), QStringLiteral("设置"));
     QCOMPARE(translation_probe->property("languageLabel").toString(), QStringLiteral("应用语言"));
     QCOMPARE(translation_probe->property("cancelLabel").toString(), QStringLiteral("取消"));
@@ -751,7 +884,8 @@ void ShellLoadTest::settingsSelectionUpdatesThemeLanguageAndPersistsAtomically()
         QCoreApplication::translate(
             "App", "Finish or cancel the incomplete formula edit before replacing this document."),
         QStringLiteral("替换此文档前，请完成或取消尚未完成的公式编辑。"));
-    QVERIFY(settings.applySettings(QStringLiteral("dark"), QStringLiteral("zh-Hant"), false, true));
+    QVERIFY(
+        settings.applySettings(QStringLiteral("dark"), QStringLiteral("zh-Hant"), false, true, 4));
     QCOMPARE(close_prompt->property("text").toString(),
              QStringLiteral("此文件包含尚未完成且無法儲存的公式編輯。要放棄所有變更並關閉嗎？"));
     QCOMPARE(
@@ -762,7 +896,7 @@ void ShellLoadTest::settingsSelectionUpdatesThemeLanguageAndPersistsAtomically()
         QCoreApplication::translate(
             "App", "Finish or cancel the incomplete formula edit before replacing this document."),
         QStringLiteral("取代此文件前，請完成或取消尚未完成的公式編輯。"));
-    QVERIFY(settings.applySettings(QStringLiteral("dark"), QStringLiteral("ja"), false, true));
+    QVERIFY(settings.applySettings(QStringLiteral("dark"), QStringLiteral("ja"), false, true, 4));
     close_dialog->setProperty("mathSourceDraftPending", false);
     QCOMPARE(close_prompt->property("text").toString(),
              QStringLiteral("この文書を閉じる前に変更を保存しますか？"));
@@ -782,6 +916,7 @@ void ShellLoadTest::settingsSelectionUpdatesThemeLanguageAndPersistsAtomically()
     controller.editLanguage(QStringLiteral("zh-Hant"));
     QTRY_COMPARE(controller.state(), caret::SettingsDialogController::Editing);
     controller.editThemeId(QStringLiteral("unsupported"));
+    controller.editLayoutThreads(2);
     controller.apply();
     QTRY_COMPARE(controller.state(), caret::SettingsDialogController::Failed);
     QCOMPARE(theme_changes.count(), theme_change_count);
@@ -791,12 +926,60 @@ void ShellLoadTest::settingsSelectionUpdatesThemeLanguageAndPersistsAtomically()
     QVERIFY(!controller.error().isEmpty());
     const caret::ffi::SettingsSnapshot after_failure =
         caret::ffi::settings_snapshot(*caret::settings_runtime());
+    QCOMPARE(after_failure.layout_threads, 4u);
     QCOMPARE(QString::fromUtf8(after_failure.theme_id.data(),
                                static_cast<qsizetype>(after_failure.theme_id.size())),
              QStringLiteral("dark"));
     QCOMPARE(QString::fromUtf8(after_failure.language.data(),
                                static_cast<qsizetype>(after_failure.language.size())),
              QStringLiteral("ja"));
+
+    controller.cancel();
+    QTRY_COMPARE(controller.state(), caret::SettingsDialogController::Closed);
+    controller.open();
+    QTRY_COMPARE(controller.state(), caret::SettingsDialogController::Editing);
+    controller.editLayoutThreads(2);
+    controller.editThemeId(QStringLiteral("light"));
+    controller.editLanguage(QStringLiteral("en"));
+    caret::SettingsViewModelTestProbe::failTheme(settings, true);
+    controller.apply();
+    QTRY_COMPARE(controller.state(), caret::SettingsDialogController::Failed);
+    QVERIFY(settings.lastApplyCommitted());
+    QCOMPARE(controller.error(), QStringLiteral("settings.saved_projection_failed"));
+    QCOMPARE(preferences.layoutThreads(), 2u);
+    QCOMPARE(settings.activeTheme(), QStringLiteral("light"));
+    QCOMPARE(settings.language(), QStringLiteral("en"));
+    auto after_theme_failure = caret::ffi::new_settings_runtime(
+        rust::String(path.constData(), static_cast<std::size_t>(path.size())));
+    QCOMPARE(caret::ffi::settings_snapshot(*after_theme_failure).layout_threads, 2u);
+    controller.cancel();
+    QTRY_COMPARE(controller.state(), caret::SettingsDialogController::Closed);
+    caret::SettingsViewModelTestProbe::failTheme(settings, false);
+    controller.open();
+    QTRY_COMPARE(controller.state(), caret::SettingsDialogController::Editing);
+    QCOMPARE(controller.draftThemeId(), QStringLiteral("light"));
+    QCOMPARE(controller.draftLanguage(), QStringLiteral("en"));
+    controller.editLayoutThreads(1);
+    controller.apply();
+    QTRY_COMPARE(controller.state(), caret::SettingsDialogController::Closed);
+    QCOMPARE(settings.activeTheme(), QStringLiteral("light"));
+    QCOMPARE(settings.language(), QStringLiteral("en"));
+    QCOMPARE(QCoreApplication::translate("SettingsDialog", "Settings"), QStringLiteral("Settings"));
+    controller.open();
+    QTRY_COMPARE(controller.state(), caret::SettingsDialogController::Editing);
+    controller.editLanguage(QStringLiteral("ja"));
+    caret::SettingsViewModelTestProbe::failTranslation(settings, true);
+    controller.apply();
+    QTRY_COMPARE(controller.state(), caret::SettingsDialogController::Failed);
+    QVERIFY(settings.lastApplyCommitted());
+    QCOMPARE(controller.error(), QStringLiteral("settings.saved_projection_failed"));
+    QCOMPARE(settings.language(), QStringLiteral("ja"));
+    QCOMPARE(preferences.layoutThreads(), 1u);
+    QCOMPARE(QCoreApplication::translate("SettingsDialog", "Settings"), QStringLiteral("Settings"));
+    caret::SettingsViewModelTestProbe::failTranslation(settings, false);
+    controller.apply();
+    QTRY_COMPARE(controller.state(), caret::SettingsDialogController::Closed);
+    QCOMPARE(QCoreApplication::translate("SettingsDialog", "Settings"), QStringLiteral("設定"));
 
     const QByteArray reset_path =
         directory.filePath(QStringLiteral("reset-settings.json")).toUtf8();

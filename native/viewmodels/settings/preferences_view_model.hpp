@@ -19,6 +19,10 @@ class PreferencesViewModel final : public QObject {
     Q_PROPERTY(bool caretBlinkEnabled READ caretBlinkEnabled NOTIFY snapshotChanged)
     Q_PROPERTY(bool commandSuggestionsEnabled READ commandSuggestionsEnabled NOTIFY snapshotChanged)
     Q_PROPERTY(bool autoSaveEnabled READ autoSaveEnabled NOTIFY snapshotChanged)
+    Q_PROPERTY(quint32 layoutThreads READ layoutThreads NOTIFY snapshotChanged)
+    Q_PROPERTY(quint32 maxLayoutThreads READ maxLayoutThreads NOTIFY snapshotChanged)
+    Q_PROPERTY(quint32 autoLayoutThreads READ autoLayoutThreads NOTIFY snapshotChanged)
+    Q_PROPERTY(QString layoutCpuProfile READ layoutCpuProfile NOTIFY snapshotChanged)
     Q_PROPERTY(int windowWidth READ windowWidth CONSTANT)
     Q_PROPERTY(int windowHeight READ windowHeight CONSTANT)
     Q_PROPERTY(int minimumWindowWidth READ minimumWindowWidth CONSTANT)
@@ -31,6 +35,10 @@ class PreferencesViewModel final : public QObject {
     [[nodiscard]] bool caretBlinkEnabled() const { return m_caret_blink_enabled; }
     [[nodiscard]] bool commandSuggestionsEnabled() const { return m_command_suggestions_enabled; }
     [[nodiscard]] bool autoSaveEnabled() const { return m_auto_save_enabled; }
+    [[nodiscard]] quint32 layoutThreads() const { return m_layout_threads; }
+    [[nodiscard]] quint32 maxLayoutThreads() const { return m_max_layout_threads; }
+    [[nodiscard]] quint32 autoLayoutThreads() const { return m_auto_layout_threads; }
+    [[nodiscard]] const QString& layoutCpuProfile() const { return m_layout_cpu_profile; }
     [[nodiscard]] int windowWidth() const { return m_window_width; }
     [[nodiscard]] int windowHeight() const { return m_window_height; }
     [[nodiscard]] int minimumWindowWidth() const { return m_minimum_window_width; }
@@ -50,12 +58,16 @@ class PreferencesViewModel final : public QObject {
 
   private:
     void installSnapshot(bool caret_blink_enabled, bool command_suggestions_enabled,
-                         bool auto_save_enabled, QSize window_size);
+                         bool auto_save_enabled, quint32 layout_threads, QSize window_size);
     void setError(QString error);
 
     bool m_caret_blink_enabled = true;
     bool m_command_suggestions_enabled = true;
     bool m_auto_save_enabled = false;
+    quint32 m_layout_threads = 0;
+    quint32 m_max_layout_threads = 1;
+    quint32 m_auto_layout_threads = 1;
+    QString m_layout_cpu_profile;
     int m_window_width = 0;
     int m_window_height = 0;
     int m_minimum_window_width = 0;

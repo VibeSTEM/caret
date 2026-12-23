@@ -415,6 +415,7 @@ mod tests {
             &bytes,
             std::path::Path::new("late-caret.cdoc"),
             2,
+            None,
         )?;
         assert!(!frames.has_more_pages);
         assert_eq!(frames.pages.len(), 97);
@@ -459,6 +460,7 @@ mod tests {
                 &bytes,
                 std::path::Path::new("shrink-prefix.cdoc"),
                 2,
+                None,
             )?;
         assert!(first.has_more_pages);
         let position = |offset: usize| {
@@ -488,7 +490,9 @@ mod tests {
         let bytes = multipage_open_fixture()?;
         let path = std::path::Path::new("multipage.cdoc");
         let (mut session, first) =
-            crate::document_session::DocumentSessionService::prepare_open_frames(&bytes, path, 2)?;
+            crate::document_session::DocumentSessionService::prepare_open_frames(
+                &bytes, path, 2, None,
+            )?;
         assert!(first.has_more_pages);
         assert!(!first.metadata.is_empty());
         let first_pages = first.pages.len();
@@ -524,7 +528,9 @@ mod tests {
         let bytes = multipage_open_fixture()?;
         let path = std::path::Path::new("multipage.cdoc");
         let (mut session, first) =
-            crate::document_session::DocumentSessionService::prepare_open_frames(&bytes, path, 2)?;
+            crate::document_session::DocumentSessionService::prepare_open_frames(
+                &bytes, path, 2, None,
+            )?;
         assert!(first.has_more_pages);
         let view = session.view_mut();
         let old_generation = view.document_generation();
@@ -600,7 +606,9 @@ mod tests {
         let bytes = multipage_open_fixture()?;
         let path = std::path::Path::new("multipage-burst.cdoc");
         let (mut session, first) =
-            crate::document_session::DocumentSessionService::prepare_open_frames(&bytes, path, 2)?;
+            crate::document_session::DocumentSessionService::prepare_open_frames(
+                &bytes, path, 2, None,
+            )?;
         assert!(first.has_more_pages);
         let view = session.view_mut();
         let initial_generation = view
@@ -693,7 +701,9 @@ mod tests {
         let path = std::path::Path::new("multipage-edit-stream.cdoc");
         let open_started = Instant::now();
         let (mut session, first) =
-            crate::document_session::DocumentSessionService::prepare_open_frames(&bytes, path, 2)?;
+            crate::document_session::DocumentSessionService::prepare_open_frames(
+                &bytes, path, 2, None,
+            )?;
         assert!(first.has_more_pages);
         let view = session.view_mut();
         let generation_before = view.document_generation();

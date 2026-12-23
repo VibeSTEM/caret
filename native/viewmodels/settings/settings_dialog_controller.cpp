@@ -82,8 +82,12 @@ void SettingsDialogController::open() {
         return;
     }
     if (m_preferences != nullptr) {
+        if (m_settings != nullptr) {
+            (void)m_preferences->refresh();
+        }
         m_draft_caret_blink_enabled = m_preferences->caretBlinkEnabled();
         m_draft_command_suggestions_enabled = m_preferences->commandSuggestionsEnabled();
+        m_draft_layout_threads = m_preferences->layoutThreads();
         setError(m_preferences->error());
     } else {
         setError(QStringLiteral("settings.preferences_unavailable"));
@@ -115,6 +119,16 @@ void SettingsDialogController::editCommandSuggestionsEnabled(bool enabled) {
         return;
     }
     m_draft_command_suggestions_enabled = enabled;
+    setError({});
+    emit draftChanged();
+    emit editRequested();
+}
+
+void SettingsDialogController::editLayoutThreads(quint32 threads) {
+    if ((m_state != Editing && m_state != Failed) || m_draft_layout_threads == threads) {
+        return;
+    }
+    m_draft_layout_threads = threads;
     setError({});
     emit draftChanged();
     emit editRequested();
@@ -191,7 +205,10 @@ void SettingsDialogController::submitDraft() {
     if (auto* settings = qobject_cast<SettingsViewModel*>(m_settings.data())) {
         if (!settings->applySettings(m_draft_theme_id, m_draft_language,
                                      m_draft_caret_blink_enabled,
-                                     m_draft_command_suggestions_enabled)) {
+                                     m_draft_command_suggestions_enabled, m_draft_layout_threads)) {
+            if (settings->lastApplyCommitted() && m_preferences != nullptr) {
+                (void)m_preferences->refresh();
+            }
             setError(settings->error());
             emit applyFailed();
             return;
@@ -207,6 +224,12 @@ void SettingsDialogController::submitDraft() {
     }
     if (m_preferences == nullptr) {
         setError(QStringLiteral("settings.preferences_unavailable"));
+        emit applyFailed();
+        return;
+    }
+    if (m_draft_layout_threads != m_preferences->layoutThreads() ||
+        m_draft_command_suggestions_enabled != m_preferences->commandSuggestionsEnabled()) {
+        setError(QStringLiteral("settings.runtime_unavailable"));
         emit applyFailed();
         return;
     }

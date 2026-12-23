@@ -1605,7 +1605,7 @@ bool installClipboardDocumentRuntime(const QByteArray& document_json, QString* e
 
     auto runtime = caret::ffi::new_blank_document_runtime();
     const auto prepared =
-        caret::ffi::prepare_document_file(rust_string_from_bytes(path.toUtf8()), 1, 0);
+        caret::ffi::prepare_document_file(rust_string_from_bytes(path.toUtf8()), 1, 0, 0);
     if (!prepared.status.code.empty()) {
         const auto& status = prepared.status;
         *error = QString::fromUtf8(status.code.data(), static_cast<qsizetype>(status.code.size()));

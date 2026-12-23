@@ -106,7 +106,7 @@ fn prepare_session(path: &Path) -> DocumentSessionService {
     let bytes = DocumentStorage
         .read_file_bytes(path)
         .unwrap_or_else(|error| panic!("无法读取性能文档：{error}"));
-    DocumentSessionService::prepare_open(&bytes, path, 1)
+    DocumentSessionService::prepare_open(&bytes, path, 1, None)
         .unwrap_or_else(|error| panic!("无法打开性能文档：{error}"))
         .0
 }
@@ -260,7 +260,7 @@ fn measure_open_once_with_runtime(
             runtime,
         )
         .unwrap_or_else(|error| panic!("使用 {profile} 字体目录打开失败：{error}")),
-        None => DocumentSessionService::prepare_open_frames(&bytes, &document.path, 1)
+        None => DocumentSessionService::prepare_open_frames(&bytes, &document.path, 1, None)
             .unwrap_or_else(|error| panic!("打开性能文档失败：{error}")),
     };
     let first_elapsed = start.elapsed();
@@ -502,9 +502,13 @@ fn benchmark_open_and_delete(criterion: &mut Criterion) {
                     let bytes = DocumentStorage
                         .read_file_bytes(&document.path)
                         .unwrap_or_else(|error| panic!("无法读取性能文档：{error}"));
-                    let (mut session, first) =
-                        DocumentSessionService::prepare_open_frames(&bytes, &document.path, 1)
-                            .unwrap_or_else(|error| panic!("无法准备首屏：{error}"));
+                    let (mut session, first) = DocumentSessionService::prepare_open_frames(
+                        &bytes,
+                        &document.path,
+                        1,
+                        None,
+                    )
+                    .unwrap_or_else(|error| panic!("无法准备首屏：{error}"));
                     elapsed += start.elapsed();
                     black_box((
                         first.metadata.len(),

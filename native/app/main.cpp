@@ -183,6 +183,7 @@ int main(int argc, char* argv[]) try {
         return kExitUnavailable;
     }
     auto layout_runtime = caret::ffi::new_blank_document_runtime();
+    caret::ffi::set_document_layout_threads(*layout_runtime, settings_snapshot.layout_threads);
     const caret::ffi::JsonResult layout_snapshot =
         caret::ffi::layout_snapshot_json(*layout_runtime);
     if (!layout_snapshot.status.code.empty() ||

@@ -5,6 +5,11 @@ language: zh-Hans
 sourcelanguage: en
 
 [App]
+message_saved_projection_failed:
+  src: Settings were saved, but the theme or language could not be applied. Try again.
+  tr: 设置已保存，但无法应用主题或语言。请重试。
+  st: finished
+
 message_001:
   src: Open document
   tr: 打开文档
@@ -223,6 +228,46 @@ message_032:
 message_033:
   src: Show command suggestions
   tr: 显示命令候选
+  st: finished
+
+message_layout_threads:
+  src: Layout threads
+  tr: 排版线程数
+  st: finished
+
+message_layout_threads_auto:
+  src: Automatic
+  tr: 自动
+  st: finished
+
+message_layout_threads_saved:
+  src: Saved %1 (effective %2)
+  tr: 已保存 %1（实际为 %2）
+  st: finished
+
+message_layout_platform_other:
+  src: Other
+  tr: 其他
+  st: finished
+
+message_layout_platform_info:
+  src: Platform: %1
+  tr: 平台：%1
+  st: finished
+
+message_layout_platform_threads:
+  src: Automatic: %1 threads (at most %2). The maximum is CPU threads available to this process minus 1, at least 1.
+  tr: 自动模式：%1 个线程（不超过 %2）。上限为当前进程可用 CPU 线程数减 1，至少为 1。
+  st: finished
+
+message_layout_threads_selection_error:
+  src: Choose automatic or a thread count from 1 to %1.
+  tr: 请选择自动或 1 至 %1 的线程数。
+  st: finished
+
+message_layout_threads_unsaved:
+  src: Not saved: %1 exceeds the maximum %2
+  tr: 未保存：%1 超过上限 %2
   st: finished
 
 [RecoveryDialog]
