@@ -7,7 +7,7 @@ description: apt 安装 Qt、QML 和系统字体发现所需的 Linux 宿主依�
 runs:
   using: composite
   steps:
-    - uses: ./.github/actions/linux-apt-install
+    - uses: Yuki-Nagori/yuki-kit/.github/actions/linux-apt-install@68cf9869e3d59fe74c8d3a3da5dca7ac5ece9ed1
       with:
         packages: >-
           libgl-dev libegl1 libxkbcommon-dev libxkbcommon0 libgl1-mesa-dri

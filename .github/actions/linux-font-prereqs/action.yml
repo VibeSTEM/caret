@@ -1,0 +1,9 @@
+# Linux 纯 Rust 字体前置（任务 160）：供 caret-layout / caret-app 等无需 Qt/GL 的测试与基准作业使用。
+name: Install Linux font prerequisites
+description: apt 安装 Fontconfig 与最小中文/emoji smoke 字体
+runs:
+  using: composite
+  steps:
+    - uses: Yuki-Nagori/yuki-kit/.github/actions/linux-apt-install@68cf9869e3d59fe74c8d3a3da5dca7ac5ece9ed1
+      with:
+        packages: libfontconfig1 fonts-noto-color-emoji fonts-wqy-zenhei

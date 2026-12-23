@@ -24,7 +24,6 @@ Rust 官方指南区分可访问私有项的单元测试与通过公开 API 验�
 ```text
 tests/
 ├── Cargo.toml
-├── src/                         # 只放格式、lint 和范围调度
 ├── integration/native.rs        # 触发 CTest 和 qmllint
 ├── rust/<domain>.rs             # 公共 API 黑盒测试
 ├── cpp/<module>/*_test.cpp
@@ -68,19 +67,21 @@ cargo performance
 cargo quality
 ```
 
-`cargo ub-check` 在单个作业中定向解释执行 `caret-app` 全部核心模块的代表性用例与内置字体目录检查（对齐 `yuki-kit` / `vibestem-kit` 的按需/定向 Miri 策略，不再维护 12 分片矩阵或权重表）。影响相关路径的 PR 和 `main` push 以 `cargo ub-check --smoke` 运行快速烟测；Nightly 运行 `cargo ub-check` 定向套件；本地如需全量解释执行可使用 `cargo ub-check --all`。`ThemeService` 在所有构建中都使用构建期从内置 `.vs` 解析并生成的主题目录，再通过同一校验管线创建快照；Miri 与普通运行时共享这一路径。Miri 下 `FontCatalog` 不枚举宿主系统字体，只装载内置 JetBrains Mono 与 STIX Two Math；普通构建仍加载系统字体目录。其余确实必须调用 Miri 不支持的启动子进程等用例使用 `#[cfg_attr(miri, ignore = "具体原因")]` 标记并保留普通测试执行，且受 `caret-app` Miri ignore 数量只降不升防线约束。
+`cargo audit` 委托给 `yuki_xtask::diagnostics::dependency_audit`（使用统一锁定的 `cargo-deny 0.22.3`）；`cargo-machete`、`cargo-nextest`、`cargo-llvm-cov` 也统一复用 `yuki_xtask::tools` 规格与 `.toolchain/tools/<tool>/<ver>-<os>-<arch>` 目录布局。
 
-`cargo lint` 包含 Clippy、未使用依赖、CMake 格式与 lint、Rust/CMake 分层、qmllint、clang-tidy、include-cleaner 和 cppcheck。Objective-C++ 仅在 macOS 检查。`clang-tidy` 与 `include-cleaner` 对增量改动按反向 include 依赖和生成头消费者收窄翻译单元，启用预处理与配置哈希结果缓存（`CARET_CLANG_TIDY_CACHE_DIR`，PR 只读、`main` 保存），并按 `available_parallelism()` 并发执行。`cargo sanitize --profile asan-ubsan|asan|tsan` 支持 PR 按 native 影响路径定向执行 Linux ASan+UBSan（无参数时保留 Nightly 完整矩阵）。`cargo test --locked -p caret-tests --test native` 是单独的 native 聚合；CI 可通过 `CARET_TEST_CTEST_LABELS` 选择 CTest 标签，空匹配会失败。`CARET_TEST_QML_LINT=false` 仅供同 job 内先跑独立 qmllint 步骤后再调 `native` 测试时跳过重复扫描，本地默认仍检查。
+`cargo ub-check` 在单个作业中定向解释执行 `caret-app` 全部核心模块的代表性用例与内置字体目录检查（对齐 `yuki-kit` / `vibestem-kit` 的按需/定向 Miri 策略，不再维护 12 分片矩阵或权重表）。Miri 与 `sanitize` 已归口 Nightly（分别运行 `cargo ub-check` 定向套件与三平台 sanitizer 矩阵）；本地如需快速烟测或全量解释执行可分别使用 `cargo ub-check --smoke` 或 `cargo ub-check --all`。`ThemeService` 在所有构建中都使用构建期从内置 `.vs` 解析并生成的主题目录，再通过同一校验管线创建快照；Miri 与普通运行时共享这一路径。Miri 下 `FontCatalog` 不枚举宿主系统字体，只装载内置 JetBrains Mono 与 STIX Two Math；普通构建仍加载系统字体目录。其余确实必须调用 Miri 不支持的启动子进程等用例使用 `#[cfg_attr(miri, ignore = "具体原因")]` 标记并保留普通测试执行，且受 `caret-app` Miri ignore 数量只降不升防线约束。
+
+`cargo lint` 包含 Clippy、未使用依赖、CMake 格式与 lint、Rust/CMake 分层、qmllint、clang-tidy、include-cleaner 和 cppcheck。Objective-C++ 仅在 macOS 检查。`clang-tidy` 与 `include-cleaner` 对增量改动按反向 include 依赖和生成头消费者收窄翻译单元，启用预处理与配置哈希结果缓存（`CARET_CLANG_TIDY_CACHE_DIR`，PR 只读、`main` 保存），并按 `available_parallelism()` 并发执行。`cargo sanitize --profile asan-ubsan|asan|tsan` 支持本地定向执行（无参数时保留 Nightly 完整矩阵）。`cargo test --locked -p caret-tests --test native` 是单独的 native 聚合；CI 可通过 `CARET_TEST_CTEST_LABELS` 选择 CTest 标签，空匹配会失败。`CARET_TEST_QML_LINT=false` 仅供同 job 内先跑独立 qmllint 步骤后再调 `native` 测试时跳过重复扫描，本地默认仍检查。
 
 `l1` 是直接受影响的 Rust package，`l2` 是它们的消费者以及相关 native / QML 测试。这两个名字不是[分层](layering.md)里的层号。未知路径和公共构建边界扩大到完整范围。
 
-本地范围验证和 PR CI 共用 Rust 测试目标调度。CI `check` job 先以 `cargo check --benches` 验证受影响 benches 编译，再用单次 `cargo nextest run`（`test-scope` 输出 `test_packages`）覆盖选中的 L1/L2（选中 `caret-tests` 时包含其单测与 `document` 公共 API 集成目标，始终排除 `native` 集成目标）；`main` push 在 Ubuntu 额外执行全量 `cargo nextest run --workspace`。Native 聚合入口按各自的运行范围和 CTest 标签执行。
+本地范围验证和 PR CI 共用 Rust 测试目标调度。CI `changes` 作业运行 `cargo test-plan --ci --base <sha>`（基线不可用时回退 `--ci` 空输入）；`lint-layering` 独立运行纯 Rust `--no-build` 检查；`test-rust` 先以 `cargo check --benches` 验证受影响 benches 编译，再用单次 `cargo nextest run`（`test-scope` 输出 `test_packages`）覆盖选中的 L1/L2（选中 `caret-tests` 时包含其单测与 `document` 公共 API 集成目标，始终排除 `native` 集成目标）；`test-native` 独立运行受影响 C++/native 与 QML CTest，全量三平台 `cargo test --locked --workspace` 由 Nightly 承担。
 
 `cargo hyperfine <command> [options]` 将参数转交给锁定版本的 hyperfine；没有被测命令时不调用。
 
 日常改动用 `cargo verify-changed`。完整聚合用于范围无法缩小的验收和夜间任务。选择器默认比较工作树和 `origin/main` 的 merge-base。
 
-Nightly 覆盖率是回归信号和最低门槛，不是测试目标：Rust 覆盖率纳入全部 workspace 产品与构建 crate（含 `caret-build`，仅排除 `caret-launcher` 与 `caret-tests` 调度框架），除全局函数与行覆盖率各至少 85% 外，还对全部 13 个被测 crate 执行逐 crate 函数/行基线门槛（未登记新 crate 将阻断）；native C++ 产品源码的全局函数和行覆盖率也各至少 85%。native 门槛排除测试源码、生成/构建产物、第三方和系统源码。Qt Quick Test 执行 QML 行为测试，并可能覆盖其调用的 C++ 产品代码；QML/JavaScript 源码不计入 C++ 覆盖率。当前仓库的锁定 Qt 测试工具没有提供 QML 源码覆盖率门槛；Qt 文档所列 QML 覆盖分析依赖单独安装的 Coco 工具，因此 QML 以行为测试和静态 `qmllint` 检查为准，不伪装成 C++ 85% 覆盖率。按 LLVM 可执行源码统计定义计算；模板实例、宏展开和行/区域映射会影响报告含义，查看报告时需结合未覆盖源码判断，不能用单个数字代替质量评审。低于门槛时应补充有行为意义的测试或修复范围配置，不得通过删除功能代码、缩窄覆盖统计范围或加入无意义断言来“刷”指标。LLVM 对函数、行、区域、分支等覆盖率的定义见[Clang 源码覆盖文档](https://clang.llvm.org/docs/SourceBasedCodeCoverage.html)；Qt 的测试框架说明见[Qt Test 最佳实践](https://doc.qt.io/qt-6/qttest-best-practices.html)和[Qt Quick Test](https://doc.qt.io/qt-6/qtquicktest-index.html)。
+Nightly 覆盖率是回归信号和最低门槛，不是测试目标：Rust 覆盖率纳入全部 workspace 产品与构建 crate（含 `caret-build`，仅排除 `caret-launcher`、`caret-xtask` 与 `caret-tests` 调度框架），除全局函数与行覆盖率各至少 85% 外，还对全部 9 个被测 crate 执行逐 crate 函数/行基线门槛（未登记新 crate 将阻断）；native C++ 产品源码的全局函数和行覆盖率也各至少 85%。native 门槛排除测试源码、生成/构建产物、第三方和系统源码。Qt Quick Test 执行 QML 行为测试，并可能覆盖其调用的 C++ 产品代码；QML/JavaScript 源码不计入 C++ 覆盖率。当前仓库的锁定 Qt 测试工具没有提供 QML 源码覆盖率门槛；Qt 文档所列 QML 覆盖分析依赖单独安装的 Coco 工具，因此 QML 以行为测试和静态 `qmllint` 检查为准，不伪装成 C++ 85% 覆盖率。按 LLVM 可执行源码统计定义计算；模板实例、宏展开和行/区域映射会影响报告含义，查看报告时需结合未覆盖源码判断，不能用单个数字代替质量评审。低于门槛时应补充有行为意义的测试或修复范围配置，不得通过删除功能代码、缩窄覆盖统计范围或加入无意义断言来“刷”指标。LLVM 对函数、行、区域、分支等覆盖率的定义见[Clang 源码覆盖文档](https://clang.llvm.org/docs/SourceBasedCodeCoverage.html)；Qt 的测试框架说明见[Qt Test 最佳实践](https://doc.qt.io/qt-6/qttest-best-practices.html)和[Qt Quick Test](https://doc.qt.io/qt-6/qtquicktest-index.html)。
 
 覆盖率 artifact 保存原始汇总、产品源码报告和详细 HTML 供诊断；nightly 门禁以过滤后的 native 产品源码函数与行汇总为准。性能基准与优化前后量化记录统一归档至[性能基准目录](../benchmark/README.md)，每条记录写明输入、机器、配置和测量方式；没有数据时标成待验证。编辑器的帧时间和排版预算写在架构文档里，不设进这条 CI 门槛。
 

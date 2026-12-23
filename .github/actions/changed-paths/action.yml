@@ -1,19 +1,17 @@
-# 变更路径分类（任务 006）。输出：
+# 变更路径分类（任务 006 / 160）。输出：
 #   code       —— rust/cpp/qml 任一命中即 true（纯文档为 false）
-#   format     —— 是否需要格式检查；Qt 性能基准源码可以单独触发此项
+#   format / format_{rust,cpp,cmake,qml,vs} —— 格式检查总开关及子域开关
 #   cargo_deps —— Cargo 清单或 deny.toml 变更
 #   rust / cpp / cpp_lint / cmake / native / qml —— 对应源码或测试域是否有变更
+#   clippy_needs_{ffi,launcher} / rust_needs_{ffi,launcher,fonts} —— 按需恢复资产与宿主包开关
 #   qml_lint —— 是否需要静态 QML 检查；独立于全量 native 测试闭包
 #   layering —— 是否需要验证 Rust/CMake 分层配置
 #   test_packages / native_labels —— PR 受影响测试选择；无法计算时回退全量
 #   changed_paths —— 统一的变更路径 JSON，供文件级格式与 lint 复用
 #   full_scope —— 无可用变更路径时，要求增量命令执行全量检查
 #   runner_tests —— 选择器/CI 路由自身变更时运行 caret-xtask 自测
-# 保守默认：未识别路径一律视为代码触发全量检查；纯文档是唯一可整场跳过的类别。
-# .gitattributes 影响检出字节，保留在全量检查类别。
-# 基线：PR 对 base 分支取 merge-base diff，push 对 event.before 取累计 diff；
-# 新分支/强推/空 diff 回退全量。调用方必须先 checkout 且 fetch-depth: 0
-#（本地 composite action 的解析本身依赖工作区已有仓库）。
+# 基线：PR 对 event.pull_request.base.sha 经 yuki-xtask::test_scope::collect_diff_paths 取 NUL 安全 diff；
+# push 对 event.before 取 diff；新分支/强推/基线不可用回退空输入（full_scope=true）。
 name: Changed path categories
 description: 按变更路径输出代码域、测试范围和变更文件清单
 outputs:
@@ -21,10 +19,30 @@ outputs:
     value: ${{ steps.filter.outputs.code }}
   format:
     value: ${{ steps.filter.outputs.format }}
+  format_rust:
+    value: ${{ steps.filter.outputs.format_rust }}
+  format_cpp:
+    value: ${{ steps.filter.outputs.format_cpp }}
+  format_cmake:
+    value: ${{ steps.filter.outputs.format_cmake }}
+  format_qml:
+    value: ${{ steps.filter.outputs.format_qml }}
+  format_vs:
+    value: ${{ steps.filter.outputs.format_vs }}
   cargo_deps:
     value: ${{ steps.filter.outputs.cargo_deps }}
   rust:
     value: ${{ steps.filter.outputs.rust }}
+  clippy_needs_ffi:
+    value: ${{ steps.filter.outputs.clippy_needs_ffi }}
+  clippy_needs_launcher:
+    value: ${{ steps.filter.outputs.clippy_needs_launcher }}
+  rust_needs_ffi:
+    value: ${{ steps.filter.outputs.rust_needs_ffi }}
+  rust_needs_launcher:
+    value: ${{ steps.filter.outputs.rust_needs_launcher }}
+  rust_needs_fonts:
+    value: ${{ steps.filter.outputs.rust_needs_fonts }}
   cpp:
     value: ${{ steps.filter.outputs.cpp }}
   cpp_lint:
@@ -72,23 +90,24 @@ runs:
       shell: bash
       env:
         EVENT_NAME: ${{ github.event_name }}
-        BASE_REF: ${{ github.base_ref }}
+        BASE_SHA: ${{ github.event.pull_request.base.sha }}
         BEFORE: ${{ github.event.before }}
       run: |
         set -euo pipefail
-        files=""
-        if [ "$EVENT_NAME" = "pull_request" ]; then
-          if ! files="$(git diff --no-renames --name-only "origin/${BASE_REF}...HEAD")"; then
-            files=""
+        zero_sha="0000000000000000000000000000000000000000"
+        base=""
+        if [[ "$EVENT_NAME" == "pull_request" ]]; then
+          if [[ -n "$BASE_SHA" ]] && git cat-file -e "${BASE_SHA}^{commit}" 2>/dev/null; then
+            base="$BASE_SHA"
           fi
-        elif [ -n "$BEFORE" ] && [ "$BEFORE" != "0000000000000000000000000000000000000000" ]; then
-          if ! files="$(git diff --no-renames --name-only "$BEFORE" HEAD)"; then
-            files=""
+        elif [[ "$EVENT_NAME" == "push" && -n "$BEFORE" && "$BEFORE" != "$zero_sha" ]]; then
+          if git cat-file -e "${BEFORE}^{commit}" 2>/dev/null; then
+            base="$BEFORE"
           fi
         fi
 
-        # 分类、lint 域和测试闭包都由 CI/本地共用的 Rust 选择器计算。
-        # 选择器无法运行时让 CI 明确失败，不回退到第二套 shell 分类。
-        if [ -n "$files" ]; then
-          printf '%s\n' "$files"
-        fi | cargo run --quiet --locked --package caret-xtask -- test-plan --ci >> "$GITHUB_OUTPUT"
+        if [[ -n "$base" ]]; then
+          cargo run --quiet --locked --package caret-xtask -- test-plan --ci --base "$base" >> "$GITHUB_OUTPUT"
+        else
+          cargo run --quiet --locked --package caret-xtask -- test-plan --ci < /dev/null >> "$GITHUB_OUTPUT"
+        fi

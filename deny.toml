@@ -1,4 +1,4 @@
-# cargo-deny 配置；固定工具版本 0.20.2，由 caret-tests 调度。
+# cargo-deny 配置；固定工具版本 0.22.3，由 caret-xtask / yuki-xtask 调度。
 # 门禁语义：cargo deny check 任一节失败即非零退出。
 
 [graph]

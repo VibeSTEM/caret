@@ -11,8 +11,6 @@ use crate::build::run_ctest_in;
 use crate::command::{ensure_cargo_tool, run as run_command};
 use crate::paths::{repository_root, target_root};
 
-const CARGO_LLVM_COV_VERSION: &str = "0.9.1";
-
 const FUNCTIONS_MINIMUM: u64 = 85;
 const LINES_MINIMUM: u64 = 85;
 const NATIVE_COVERAGE_MINIMUM: u64 = 85;
@@ -94,7 +92,7 @@ const NATIVE_PRODUCT_IGNORED_SOURCE_REGEX: &str = r"(/target/|googletest|/usr/|/
 const WORKSPACE_TEST_EXCLUSIONS: &[&str] = &["caret-tests", "caret-xtask", "caret-launcher"];
 
 pub(super) fn run() -> Result<(), Box<dyn Error>> {
-    let tool = ensure_cargo_tool("cargo-llvm-cov", CARGO_LLVM_COV_VERSION)?;
+    let tool = ensure_cargo_tool(yuki_xtask::tools::LLVM_COV)?;
     let root = repository_root()?;
     let coverage_packages = coverage_packages(root)?;
     check_registered_packages(&coverage_packages)?;

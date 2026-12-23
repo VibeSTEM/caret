@@ -141,8 +141,7 @@ fn run_native_prepare(changed: bool) -> Result<(), Box<dyn Error>> {
     }
     let native_scope = active_native_scope(crate::test_scope::native_lint_scope()?, false);
     let qml_needed = crate::test_scope::qml_lint_needed()?;
-    let layering_needed = crate::test_scope::layering_lint_needed()?;
-    if native_scope.is_empty() && !qml_needed && !layering_needed {
+    if native_scope.is_empty() && !qml_needed {
         println!("原生 lint 构建准备：没有当前平台需要构建的输入，跳过构建");
         return Ok(());
     }

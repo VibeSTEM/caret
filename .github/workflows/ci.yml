@@ -1,16 +1,8 @@
-# 质量与构建门禁（任务 006）。公共步骤封装在
-# .github/actions/*：changed-paths（路径分类门控）、linux-gl-prereqs、
-# caret-cache-restore / caret-cache-save（cargo-home 与 SDK 缓存，仅 check 在 main push 保存）、
-# caret-miri-cache；工具链与 Cargo 工具缓存复用 yuki-kit 共享 Action。
-# - changes：按变更路径拆分触发，未知路径一律保守触发全量检查并输出测试闭包；
-# - check：Ubuntu 执行 check/build/工具核验和受影响测试；
-# - lint：Ubuntu 合并 native/QML/layering 检查进 lint-native（共享单次构建且独立报错），另含 lint-machete；
-# - 涉及 native/FFI/launcher 变更的 PR 与 main push 触发 Windows 桌面链接检查。跨平台完整测试与 Objective-C++ 检查由 Nightly 执行。
-# - math-backend：Rust 变更时单独运行公式后端测试（cargo math-backend，不构建原生端）；
-# - format：Ubuntu 上通过 cargo format --check 检查 Rust、C++/CXX、CMake、QML 和 `.vs`；
-# - dependency-audit：仅在依赖清单/审计配置变更时运行；
-# - 条件 Miri（caret-app 变更）与条件 Linux ASan+UBSan（native/cpp/native_labels 变更）随 PR 运行；
-#   main push 额外运行一次全量 workspace nextest；nightly 独占全平台完整矩阵、TSan、coverage 与性能基准。
+# 质量与构建门禁（任务 006 / 160）。公共步骤复用 Yuki-Nagori/yuki-kit 共享 Action
+# 与本仓 .github/actions/*（changed-paths、caret-asset-cache、linux-font-prereqs、linux-gl-prereqs）。
+# - PR 与 main push 均在 Ubuntu 上按影响范围触发；main push 不取消并发运行，即时刷新主干缓存（精确命中跳过上传）；
+# - windows-desktop-link、sanitize-asan、miri 与全量 workspace nextest 归口 Nightly；
+# - 仅 test-native 保存 Linux ci-native ccache 与 native .toolchain 资产，lint-native 仅保存 clang-tidy 内容键缓存。
 name: CI
 
 on:
@@ -42,20 +34,35 @@ on:
 permissions:
   contents: read
 
+env:
+  CARGO_INCREMENTAL: "0"
+  CARGO_HOME: ${{ github.workspace }}/.toolchain/cargo
+  RUSTUP_HOME: ${{ github.workspace }}/.toolchain/rustup
+
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: true
+  group: ${{ github.workflow }}-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   changes:
     name: detect changed paths (ubuntu)
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 15
     outputs:
       code: ${{ steps.filter.outputs.code }}
       format: ${{ steps.filter.outputs.format }}
+      format_rust: ${{ steps.filter.outputs.format_rust }}
+      format_cpp: ${{ steps.filter.outputs.format_cpp }}
+      format_cmake: ${{ steps.filter.outputs.format_cmake }}
+      format_qml: ${{ steps.filter.outputs.format_qml }}
+      format_vs: ${{ steps.filter.outputs.format_vs }}
       cargo_deps: ${{ steps.filter.outputs.cargo_deps }}
       rust: ${{ steps.filter.outputs.rust }}
+      clippy_needs_ffi: ${{ steps.filter.outputs.clippy_needs_ffi }}
+      clippy_needs_launcher: ${{ steps.filter.outputs.clippy_needs_launcher }}
+      rust_needs_ffi: ${{ steps.filter.outputs.rust_needs_ffi }}
+      rust_needs_launcher: ${{ steps.filter.outputs.rust_needs_launcher }}
+      rust_needs_fonts: ${{ steps.filter.outputs.rust_needs_fonts }}
       rust_lint_packages: ${{ steps.filter.outputs.rust_lint_packages }}
       cpp: ${{ steps.filter.outputs.cpp }}
       cpp_lint: ${{ steps.filter.outputs.cpp_lint }}
@@ -70,90 +77,210 @@ jobs:
       sanitize_asan: ${{ steps.filter.outputs.sanitize_asan }}
       runner_tests: ${{ steps.filter.outputs.runner_tests }}
       test_packages: ${{ steps.filter.outputs.test_packages }}
+      test_packages_l1: ${{ steps.filter.outputs.test_packages_l1 }}
+      test_packages_l2: ${{ steps.filter.outputs.test_packages_l2 }}
       native_labels: ${{ steps.filter.outputs.native_labels }}
       full_tests: ${{ steps.filter.outputs.full_tests }}
       changed_paths: ${{ steps.filter.outputs.changed_paths }}
       full_scope: ${{ steps.filter.outputs.full_scope }}
     steps:
-      # 本地 composite action 的解析依赖工作区已有仓库，checkout 必须在
-      # 调用前完成；分类需要全量历史取 merge-base/before diff。
       - uses: actions/checkout@v7
         with:
-          fetch-depth: 0
+          fetch-depth: ${{ github.event_name == 'pull_request' && 2 || 0 }}
 
-      - uses: Yuki-Nagori/yuki-kit/.github/actions/project-toolchain@e286e61151b27d71b84fc888aee8e7a72a40de90
-        with:
-          restore-downloads: "false"
+      - uses: Yuki-Nagori/yuki-kit/.github/actions/project-toolchain@68cf9869e3d59fe74c8d3a3da5dca7ac5ece9ed1
 
-      - uses: ./.github/actions/caret-rust-cache
+      - uses: Yuki-Nagori/yuki-kit/.github/actions/rust-deps-cache@68cf9869e3d59fe74c8d3a3da5dca7ac5ece9ed1
         with:
           profile: ci-check
-          read_only: "true"
 
       - id: filter
         uses: ./.github/actions/changed-paths
+
+  format:
+    name: cargo format (ubuntu)
+    needs: [changes]
+    if: needs.changes.outputs.format == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: Yuki-Nagori/yuki-kit/.github/actions/project-toolchain@68cf9869e3d59fe74c8d3a3da5dca7ac5ece9ed1
+        with:
+          components: rustfmt
+
+      - uses: Yuki-Nagori/yuki-kit/.github/actions/rust-deps-cache@68cf9869e3d59fe74c8d3a3da5dca7ac5ece9ed1
+        with:
+          profile: ci-check
+
+      - if: >-
+          needs.changes.outputs.format_cpp == 'true'
+          || needs.changes.outputs.format_cmake == 'true'
+          || needs.changes.outputs.format_qml == 'true'
+        uses: ./.github/actions/caret-asset-cache
+        with:
+          llvm: ${{ needs.changes.outputs.format_cpp == 'true' }}
+          python_uv: ${{ needs.changes.outputs.format_cmake == 'true' }}
+          qt: ${{ needs.changes.outputs.format_qml == 'true' }}
+          cmake_ninja: ${{ needs.changes.outputs.format_qml == 'true' }}
+
+      - name: Run changed-file format checks (Rust, C++/Objective-C++/CXX, CMake, QML and .vs)
+        shell: bash
+        env:
+          CARET_CHANGED_PATHS_JSON: ${{ needs.changes.outputs.changed_paths }}
+          CARET_FORCE_FULL: ${{ needs.changes.outputs.full_scope }}
+        run: cargo format --changed --check
 
   dependency-audit:
     name: cargo audit (ubuntu)
     needs: [changes]
     if: needs.changes.outputs.cargo_deps == 'true'
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@v7
 
-      - uses: Yuki-Nagori/yuki-kit/.github/actions/project-toolchain@e286e61151b27d71b84fc888aee8e7a72a40de90
-        with:
-          restore-downloads: "false"
+      - uses: Yuki-Nagori/yuki-kit/.github/actions/project-toolchain@68cf9869e3d59fe74c8d3a3da5dca7ac5ece9ed1
 
-      - uses: ./.github/actions/caret-cache-restore
+      - uses: Yuki-Nagori/yuki-kit/.github/actions/rust-deps-cache@68cf9869e3d59fe74c8d3a3da5dca7ac5ece9ed1
         with:
-          tools_deps: "false"
+          profile: ci-check
 
-      - id: tool-cache
-        uses: Yuki-Nagori/yuki-kit/.github/actions/cargo-tool-cache@e286e61151b27d71b84fc888aee8e7a72a40de90
+      - id: deny-cache
+        uses: Yuki-Nagori/yuki-kit/.github/actions/cargo-tool-cache@68cf9869e3d59fe74c8d3a3da5dca7ac5ece9ed1
         with:
           tool: cargo-deny
-          lock-file: crates/caret-xtask/src/command.rs
-          version-constant: CARGO_DENY_VERSION
 
       - name: Dependency and license audit
         shell: bash
         run: cargo audit
 
-      - uses: Yuki-Nagori/yuki-kit/.github/actions/cargo-tool-cache@e286e61151b27d71b84fc888aee8e7a72a40de90
-        if: always()
+      - uses: Yuki-Nagori/yuki-kit/.github/actions/cargo-tool-cache@68cf9869e3d59fe74c8d3a3da5dca7ac5ece9ed1
+        if: ${{ !cancelled() }}
         with:
           tool: cargo-deny
-          lock-file: crates/caret-xtask/src/command.rs
-          version-constant: CARGO_DENY_VERSION
           mode: save
-          cache-hit: ${{ steps.tool-cache.outputs.cache-hit }}
+          cache-hit: ${{ steps.deny-cache.outputs.cache-hit }}
+
+  lint-layering:
+    name: cargo lint (layering, ubuntu)
+    needs: [changes]
+    if: needs.changes.outputs.layering == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: Yuki-Nagori/yuki-kit/.github/actions/project-toolchain@68cf9869e3d59fe74c8d3a3da5dca7ac5ece9ed1
+
+      - uses: Yuki-Nagori/yuki-kit/.github/actions/rust-deps-cache@68cf9869e3d59fe74c8d3a3da5dca7ac5ece9ed1
+        with:
+          profile: ci-check
+
+      - name: Check Rust and CMake dependency layers
+        shell: bash
+        run: cargo lint layering --no-build --check
+
+  lint-machete:
+    name: cargo lint (machete, ubuntu)
+    needs: [changes]
+    if: needs.changes.outputs.rust_lint_packages != '[]'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: Yuki-Nagori/yuki-kit/.github/actions/project-toolchain@68cf9869e3d59fe74c8d3a3da5dca7ac5ece9ed1
+
+      - uses: Yuki-Nagori/yuki-kit/.github/actions/rust-deps-cache@68cf9869e3d59fe74c8d3a3da5dca7ac5ece9ed1
+        with:
+          profile: ci-check
+
+      - id: machete-cache
+        uses: Yuki-Nagori/yuki-kit/.github/actions/cargo-tool-cache@68cf9869e3d59fe74c8d3a3da5dca7ac5ece9ed1
+        with:
+          tool: cargo-machete
+
+      - name: Run cargo machete
+        shell: bash
+        run: cargo lint machete --check
+
+      - uses: Yuki-Nagori/yuki-kit/.github/actions/cargo-tool-cache@68cf9869e3d59fe74c8d3a3da5dca7ac5ece9ed1
+        if: ${{ !cancelled() }}
+        with:
+          tool: cargo-machete
+          mode: save
+          cache-hit: ${{ steps.machete-cache.outputs.cache-hit }}
+
+  lint-cmake:
+    name: cargo lint (cmake, ubuntu)
+    needs: [changes]
+    if: needs.changes.outputs.cmake == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: Yuki-Nagori/yuki-kit/.github/actions/project-toolchain@68cf9869e3d59fe74c8d3a3da5dca7ac5ece9ed1
+
+      - uses: Yuki-Nagori/yuki-kit/.github/actions/rust-deps-cache@68cf9869e3d59fe74c8d3a3da5dca7ac5ece9ed1
+        with:
+          profile: ci-check
+
+      - id: assets
+        uses: ./.github/actions/caret-asset-cache
+        with:
+          python_uv: "true"
+
+      - name: Run cmake lint
+        shell: bash
+        env:
+          CARET_CHANGED_PATHS_JSON: ${{ needs.changes.outputs.changed_paths }}
+          CARET_FORCE_FULL: ${{ needs.changes.outputs.full_scope }}
+        run: cargo lint cmake --changed --check
+
+      - uses: ./.github/actions/caret-asset-cache
+        with:
+          mode: save
+          python_uv: "true"
+          python_uv_hit: ${{ steps.assets.outputs.python_uv_hit }}
 
   lint-clippy:
     name: cargo lint (clippy, ubuntu)
     needs: [changes]
     if: needs.changes.outputs.rust_lint_packages != '[]'
     runs-on: ubuntu-latest
-    timeout-minutes: 60
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@v7
 
-      - uses: Yuki-Nagori/yuki-kit/.github/actions/project-toolchain@e286e61151b27d71b84fc888aee8e7a72a40de90
+      - uses: Yuki-Nagori/yuki-kit/.github/actions/project-toolchain@68cf9869e3d59fe74c8d3a3da5dca7ac5ece9ed1
         with:
-          restore-downloads: "false"
-          components: "rustfmt,clippy"
+          components: clippy
 
-      - if: runner.os == 'Linux'
+      - id: rust-cache
+        uses: Yuki-Nagori/yuki-kit/.github/actions/rust-deps-cache@68cf9869e3d59fe74c8d3a3da5dca7ac5ece9ed1
+        with:
+          profile: ci-lint
+
+      - if: needs.changes.outputs.clippy_needs_launcher == 'true'
         uses: ./.github/actions/linux-gl-prereqs
 
-      - uses: ./.github/actions/caret-cache-restore
+      - if: needs.changes.outputs.clippy_needs_ffi == 'true' || needs.changes.outputs.clippy_needs_launcher == 'true'
+        uses: ./.github/actions/caret-asset-cache
         with:
-          cargo_home: "false"
+          llvm: ${{ needs.changes.outputs.clippy_needs_ffi == 'true' }}
+          cmake_ninja: ${{ needs.changes.outputs.clippy_needs_launcher == 'true' }}
+          qt: ${{ needs.changes.outputs.clippy_needs_launcher == 'true' }}
+          gtest: ${{ needs.changes.outputs.clippy_needs_launcher == 'true' }}
 
-      - uses: ./.github/actions/caret-rust-cache
+      - if: needs.changes.outputs.clippy_needs_launcher == 'true'
+        uses: Yuki-Nagori/yuki-kit/.github/actions/compiler-cache@68cf9869e3d59fe74c8d3a3da5dca7ac5ece9ed1
         with:
-          profile: ci-clippy
+          profile: ci-native
+          toolchain-hash: ${{ hashFiles('crates/caret-build/src/assets.rs', 'native/cmake/qt-provision.cmake', 'native/cmake/build-policy.cmake') }}
+          sources-hash: ${{ hashFiles('native/**', 'tests/cpp/**', 'crates/caret-ffi/src/**', 'crates/caret-ffi/include/**', 'crates/caret-ffi/build.rs', 'crates/launcher/build.rs') }}
 
       - name: Run Clippy
         shell: bash
@@ -162,45 +289,61 @@ jobs:
           CARET_FORCE_FULL: ${{ needs.changes.outputs.full_scope }}
         run: cargo lint clippy --changed --check
 
+      - if: needs.changes.outputs.full_tests == 'true'
+        uses: Yuki-Nagori/yuki-kit/.github/actions/rust-deps-cache@68cf9869e3d59fe74c8d3a3da5dca7ac5ece9ed1
+        with:
+          profile: ci-lint
+          mode: save
+          cache-hit: ${{ steps.rust-cache.outputs.cache-hit }}
+
   lint-native:
-    name: cargo lint (native, qmllint, layering, ubuntu)
+    name: cargo lint (native, qmllint, ubuntu)
     needs: [changes]
     if: >-
       needs.changes.outputs.cpp_lint == 'true'
-      || needs.changes.outputs.layering == 'true'
       || needs.changes.outputs.qml_lint == 'true'
     runs-on: ubuntu-latest
-    # 冷启动需供给 LLVM/Qt 并构建 native 树；上限防传输停滞拖满平台上限。
     timeout-minutes: 60
+    env:
+      CMAKE_GENERATOR: Ninja
     steps:
       - uses: actions/checkout@v7
 
-      - uses: Yuki-Nagori/yuki-kit/.github/actions/project-toolchain@e286e61151b27d71b84fc888aee8e7a72a40de90
+      - uses: Yuki-Nagori/yuki-kit/.github/actions/project-toolchain@68cf9869e3d59fe74c8d3a3da5dca7ac5ece9ed1
+
+      - uses: ./.github/actions/linux-gl-prereqs
+
+      - uses: ./.github/actions/caret-asset-cache
         with:
-          restore-downloads: "false"
-          components: "rustfmt,clippy"
+          llvm: "true"
+          cmake_ninja: "true"
+          qt: "true"
+          gtest: "true"
+          python_uv: ${{ needs.changes.outputs.cpp_lint == 'true' }}
 
-      # 这些工具都经由 launcher 构建脚本触发 native 配置；供给 Qt 的
-      # find_package(Gui) 经 WrapOpenGL 强依赖宿主 GL 开发文件。
-      - if: runner.os == 'Linux'
-        uses: ./.github/actions/linux-gl-prereqs
-
-      - uses: ./.github/actions/caret-cache-restore
+      - uses: Yuki-Nagori/yuki-kit/.github/actions/rust-deps-cache@68cf9869e3d59fe74c8d3a3da5dca7ac5ece9ed1
         with:
-          cargo_home: "false"
+          profile: ci-check
 
-      - uses: ./.github/actions/caret-rust-cache
-        with:
-          profile: ci-lint-native
-
-      - uses: ./.github/actions/caret-ccache
+      - uses: Yuki-Nagori/yuki-kit/.github/actions/compiler-cache@68cf9869e3d59fe74c8d3a3da5dca7ac5ece9ed1
         with:
           profile: ci-native
+          toolchain-hash: ${{ hashFiles('crates/caret-build/src/assets.rs', 'native/cmake/qt-provision.cmake', 'native/cmake/build-policy.cmake') }}
+          sources-hash: ${{ hashFiles('native/**', 'tests/cpp/**', 'crates/caret-ffi/src/**', 'crates/caret-ffi/include/**', 'crates/caret-ffi/build.rs', 'crates/launcher/build.rs') }}
 
-      - uses: ./.github/actions/caret-clang-tidy-cache
+      - name: Configure clang-tidy cache directory
+        if: needs.changes.outputs.cpp_lint == 'true'
+        shell: bash
+        run: printf 'CARET_CLANG_TIDY_CACHE_DIR=%s/caret-clang-tidy-cache\n' "$RUNNER_TEMP" >> "$GITHUB_ENV"
+
+      - id: tidy-cache
+        if: needs.changes.outputs.cpp_lint == 'true'
+        uses: Yuki-Nagori/yuki-kit/.github/actions/path-cache@68cf9869e3d59fe74c8d3a3da5dca7ac5ece9ed1
         with:
-          profile: linux
-          mode: restore
+          path: ${{ runner.temp }}/caret-clang-tidy-cache
+          key: caret-clang-tidy-v2-${{ runner.os }}-${{ runner.arch }}-linux-${{ hashFiles('.clang-tidy', 'crates/caret-build/src/assets.rs', 'native/cmake/qt-provision.cmake', 'native/cmake/build-policy.cmake') }}-${{ hashFiles('native/**', 'tests/cpp/**', 'crates/caret-ffi/src/**', 'crates/caret-ffi/include/**') }}
+          restore-keys: |
+            caret-clang-tidy-v2-${{ runner.os }}-${{ runner.arch }}-linux-${{ hashFiles('.clang-tidy', 'crates/caret-build/src/assets.rs', 'native/cmake/qt-provision.cmake', 'native/cmake/build-policy.cmake') }}-
 
       - id: prepare
         name: Build native launcher and quality database once
@@ -209,11 +352,6 @@ jobs:
           CARET_CHANGED_PATHS_JSON: ${{ needs.changes.outputs.changed_paths }}
           CARET_FORCE_FULL: ${{ needs.changes.outputs.full_scope }}
         run: cargo lint native-prepare --changed --check
-
-      - name: Check Rust and CMake dependency layers
-        if: ${{ !cancelled() && needs.changes.outputs.layering == 'true' }}
-        shell: bash
-        run: cargo lint layering --no-build --check
 
       - name: Run qmllint
         if: ${{ !cancelled() && steps.prepare.outcome == 'success' && needs.changes.outputs.qml_lint == 'true' }}
@@ -244,192 +382,91 @@ jobs:
           CARET_FORCE_FULL: ${{ needs.changes.outputs.full_scope }}
         run: cargo lint cppcheck --changed --no-build --check
 
-      - uses: ./.github/actions/caret-clang-tidy-cache
-        if: ${{ !cancelled() }}
+      - if: ${{ !cancelled() && steps.prepare.outcome == 'success' && needs.changes.outputs.cpp_lint == 'true' && needs.changes.outputs.full_scope == 'true' }}
+        uses: Yuki-Nagori/yuki-kit/.github/actions/path-cache@68cf9869e3d59fe74c8d3a3da5dca7ac5ece9ed1
         with:
-          profile: linux
           mode: save
-
-  # machete 只读 Rust 清单与源码，不进 native 构建图：按 rust 域触发，
-  # 且不需要托管工具/依赖缓存。
-  lint-machete:
-    name: cargo lint (machete, ubuntu)
-    needs: [changes]
-    if: needs.changes.outputs.rust_lint_packages != '[]'
-    runs-on: ubuntu-latest
-    timeout-minutes: 30
-    steps:
-      - uses: actions/checkout@v7
-
-      - uses: Yuki-Nagori/yuki-kit/.github/actions/project-toolchain@e286e61151b27d71b84fc888aee8e7a72a40de90
-        with:
-          restore-downloads: "false"
-
-      - uses: ./.github/actions/caret-cache-restore
-        with:
-          tools_deps: "false"
-
-      - id: tool-cache
-        uses: Yuki-Nagori/yuki-kit/.github/actions/cargo-tool-cache@e286e61151b27d71b84fc888aee8e7a72a40de90
-        with:
-          tool: cargo-machete
-          lock-file: crates/caret-xtask/src/command.rs
-          version-constant: CARGO_MACHETE_VERSION
-
-      - name: Run cargo machete
-        shell: bash
-        run: cargo lint machete --check
-
-      - uses: Yuki-Nagori/yuki-kit/.github/actions/cargo-tool-cache@e286e61151b27d71b84fc888aee8e7a72a40de90
-        if: always()
-        with:
-          tool: cargo-machete
-          lock-file: crates/caret-xtask/src/command.rs
-          version-constant: CARGO_MACHETE_VERSION
-          mode: save
-          cache-hit: ${{ steps.tool-cache.outputs.cache-hit }}
-
-  # cmake-lint 只检查 native CMake 文件：按 native 域触发。
-  lint-cmake:
-    name: cargo lint (cmake, ubuntu)
-    needs: [changes]
-    if: needs.changes.outputs.cmake == 'true'
-    runs-on: ubuntu-latest
-    timeout-minutes: 30
-    steps:
-      - uses: actions/checkout@v7
-
-      - uses: Yuki-Nagori/yuki-kit/.github/actions/project-toolchain@e286e61151b27d71b84fc888aee8e7a72a40de90
-        with:
-          restore-downloads: "false"
-
-      - uses: ./.github/actions/caret-cache-restore
-
-      - name: Run cmake lint
-        shell: bash
-        env:
-          CARET_CHANGED_PATHS_JSON: ${{ needs.changes.outputs.changed_paths }}
-          CARET_FORCE_FULL: ${{ needs.changes.outputs.full_scope }}
-        run: cargo lint cmake --changed --check
-
-  format:
-    name: cargo format (ubuntu)
-    needs: [changes]
-    if: needs.changes.outputs.format == 'true'
-    runs-on: ubuntu-latest
-    timeout-minutes: 30
-    steps:
-      - uses: actions/checkout@v7
-
-      - uses: Yuki-Nagori/yuki-kit/.github/actions/project-toolchain@e286e61151b27d71b84fc888aee8e7a72a40de90
-        with:
-          restore-downloads: "false"
-          components: "rustfmt"
-
-      - uses: ./.github/actions/caret-cache-restore
-        with:
-          cargo_home: "false"
-
-      - uses: ./.github/actions/caret-rust-cache
-        with:
-          profile: ci-check
-          read_only: "true"
-
-      - name: Run changed-file format checks (Rust, C++/Objective-C++/CXX, CMake and QML)
-        shell: bash
-        env:
-          CARET_CHANGED_PATHS_JSON: ${{ needs.changes.outputs.changed_paths }}
-          CARET_FORCE_FULL: ${{ needs.changes.outputs.full_scope }}
-        run: cargo format --changed --check
+          path: ${{ runner.temp }}/caret-clang-tidy-cache
+          key: caret-clang-tidy-v2-${{ runner.os }}-${{ runner.arch }}-linux-${{ hashFiles('.clang-tidy', 'crates/caret-build/src/assets.rs', 'native/cmake/qt-provision.cmake', 'native/cmake/build-policy.cmake') }}-${{ hashFiles('native/**', 'tests/cpp/**', 'crates/caret-ffi/src/**', 'crates/caret-ffi/include/**') }}
+          cache-hit: ${{ steps.tidy-cache.outputs.cache-hit }}
 
   runner-tests:
     name: caret-xtask selector self-test (ubuntu)
     needs: [changes]
     if: needs.changes.outputs.runner_tests == 'true' && !contains(fromJSON(needs.changes.outputs.test_packages), 'caret-xtask')
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@v7
 
-      - uses: Yuki-Nagori/yuki-kit/.github/actions/project-toolchain@e286e61151b27d71b84fc888aee8e7a72a40de90
-        with:
-          restore-downloads: "false"
+      - uses: Yuki-Nagori/yuki-kit/.github/actions/project-toolchain@68cf9869e3d59fe74c8d3a3da5dca7ac5ece9ed1
 
-      - uses: ./.github/actions/caret-rust-cache
+      - uses: Yuki-Nagori/yuki-kit/.github/actions/rust-deps-cache@68cf9869e3d59fe74c8d3a3da5dca7ac5ece9ed1
         with:
           profile: ci-check
-          read_only: "true"
 
       - name: Test CI path selector
         shell: bash
         run: cargo test --locked --package caret-xtask --bin caret-xtask
 
-  math-backend:
-    name: cargo math-backend (ubuntu)
+  test-rust:
+    name: cargo test-rust (ubuntu)
     needs: [changes]
     if: needs.changes.outputs.rust == 'true'
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@v7
 
-      - uses: Yuki-Nagori/yuki-kit/.github/actions/project-toolchain@e286e61151b27d71b84fc888aee8e7a72a40de90
-        with:
-          restore-downloads: "false"
+      - id: rust
+        uses: Yuki-Nagori/yuki-kit/.github/actions/project-toolchain@68cf9869e3d59fe74c8d3a3da5dca7ac5ece9ed1
 
-      # caret-layout 的 Fontique 系统字体后端需要 Fontconfig。
-      - if: runner.os == 'Linux'
-        uses: ./.github/actions/linux-gl-prereqs
-
-      - uses: ./.github/actions/caret-rust-cache
+      - id: rust-cache
+        uses: Yuki-Nagori/yuki-kit/.github/actions/rust-deps-cache@68cf9869e3d59fe74c8d3a3da5dca7ac5ece9ed1
         with:
           profile: ci-check
-          read_only: "true"
 
-      - name: Test math backend only
+      - name: Fetch locked host dependencies on main download miss
+        if: steps.rust.outputs.download-cache-hit != 'true' && github.ref == 'refs/heads/main'
         shell: bash
-        run: cargo math-backend
+        run: |
+          host="$(rustc -vV | awk '/^host: / { print $2 }' | tr -d '\r')"
+          cargo fetch --locked --target "${host:?}"
 
-  check:
-    name: cargo check and build (ubuntu)
-    needs: [changes]
-    if: needs.changes.outputs.code == 'true'
-    runs-on: ubuntu-latest
-    timeout-minutes: 90
-    env:
-      CMAKE_GENERATOR: Ninja
-    steps:
-      - uses: actions/checkout@v7
-
-      - uses: Yuki-Nagori/yuki-kit/.github/actions/project-toolchain@e286e61151b27d71b84fc888aee8e7a72a40de90
+      - if: steps.rust.outputs.download-cache-hit != 'true' && github.ref == 'refs/heads/main'
+        uses: Yuki-Nagori/yuki-kit/.github/actions/rust-deps-cache@68cf9869e3d59fe74c8d3a3da5dca7ac5ece9ed1
         with:
-          restore-downloads: "false"
-          components: "rustfmt,clippy"
+          mode: save
+          save-downloads: "true"
+          downloads-hit: ${{ steps.rust.outputs.download-cache-hit }}
 
-      - if: runner.os == 'Linux'
+      - if: needs.changes.outputs.rust_needs_fonts == 'true' && needs.changes.outputs.rust_needs_launcher != 'true'
+        uses: ./.github/actions/linux-font-prereqs
+
+      - if: needs.changes.outputs.rust_needs_launcher == 'true'
         uses: ./.github/actions/linux-gl-prereqs
 
-      - id: cache
-        uses: ./.github/actions/caret-cache-restore
+      - if: needs.changes.outputs.rust_needs_ffi == 'true' || needs.changes.outputs.rust_needs_launcher == 'true'
+        uses: ./.github/actions/caret-asset-cache
         with:
-          cargo_home: "false"
+          llvm: ${{ needs.changes.outputs.rust_needs_ffi == 'true' }}
+          cmake_ninja: ${{ needs.changes.outputs.rust_needs_launcher == 'true' }}
+          qt: ${{ needs.changes.outputs.rust_needs_launcher == 'true' }}
+          gtest: ${{ needs.changes.outputs.rust_needs_launcher == 'true' }}
 
-      - uses: ./.github/actions/caret-rust-cache
-        with:
-          profile: ci-check
-
-      - uses: ./.github/actions/caret-ccache
+      - if: needs.changes.outputs.rust_needs_launcher == 'true'
+        uses: Yuki-Nagori/yuki-kit/.github/actions/compiler-cache@68cf9869e3d59fe74c8d3a3da5dca7ac5ece9ed1
         with:
           profile: ci-native
+          toolchain-hash: ${{ hashFiles('crates/caret-build/src/assets.rs', 'native/cmake/qt-provision.cmake', 'native/cmake/build-policy.cmake') }}
+          sources-hash: ${{ hashFiles('native/**', 'tests/cpp/**', 'crates/caret-ffi/src/**', 'crates/caret-ffi/include/**', 'crates/caret-ffi/build.rs', 'crates/launcher/build.rs') }}
 
-      - uses: Yuki-Nagori/yuki-kit/.github/actions/cargo-tool-cache@e286e61151b27d71b84fc888aee8e7a72a40de90
+      - id: nextest
+        uses: Yuki-Nagori/yuki-kit/.github/actions/cargo-tool-cache@68cf9869e3d59fe74c8d3a3da5dca7ac5ece9ed1
         with:
           tool: cargo-nextest
-          lock-file: crates/caret-xtask/src/command.rs
-          version-constant: CARGO_NEXTEST_VERSION
 
       - name: Check affected Rust benches
-        if: needs.changes.outputs.rust == 'true'
         shell: bash
         env:
           TEST_PACKAGES: ${{ needs.changes.outputs.test_packages }}
@@ -446,15 +483,12 @@ jobs:
           cargo check --locked --benches "${selected[@]}"
 
       - name: Test affected Rust packages
-        if: needs.changes.outputs.rust == 'true'
         shell: bash
         env:
           TEST_PACKAGES: ${{ needs.changes.outputs.test_packages }}
-        run: |
-          cargo run --locked --package caret-xtask -- test-rust "$TEST_PACKAGES"
+        run: cargo run --locked --package caret-xtask -- test-rust "$TEST_PACKAGES"
 
       - name: Build affected Rust binary targets
-        if: needs.changes.outputs.rust == 'true'
         shell: bash
         env:
           TEST_PACKAGES: ${{ needs.changes.outputs.test_packages }}
@@ -466,8 +500,63 @@ jobs:
           done < <(jq -j '.[] | ., "\u0000"' <<< "$TEST_PACKAGES")
           cargo build --locked "${selected[@]}"
 
+      - name: Test caret-app document view unit tests
+        if: needs.changes.outputs.rust_needs_fonts == 'true' && !contains(fromJSON(needs.changes.outputs.test_packages), 'caret-app') && needs.changes.outputs.test_packages != '["caret-tests"]'
+        shell: bash
+        run: cargo test --locked --package caret-app --lib
+
+      - uses: Yuki-Nagori/yuki-kit/.github/actions/cargo-tool-cache@68cf9869e3d59fe74c8d3a3da5dca7ac5ece9ed1
+        if: ${{ !cancelled() }}
+        with:
+          tool: cargo-nextest
+          mode: save
+          cache-hit: ${{ steps.nextest.outputs.cache-hit }}
+
+      - if: needs.changes.outputs.full_tests == 'true'
+        uses: Yuki-Nagori/yuki-kit/.github/actions/rust-deps-cache@68cf9869e3d59fe74c8d3a3da5dca7ac5ece9ed1
+        with:
+          profile: ci-check
+          mode: save
+          cache-hit: ${{ steps.rust-cache.outputs.cache-hit }}
+
+  test-native:
+    name: cargo test-native (ubuntu)
+    needs: [changes]
+    if: >-
+      needs.changes.outputs.native_labels != '[]'
+      && (needs.changes.outputs.cpp == 'true' || needs.changes.outputs.qml == 'true' || needs.changes.outputs.native == 'true')
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    env:
+      CMAKE_GENERATOR: Ninja
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: Yuki-Nagori/yuki-kit/.github/actions/project-toolchain@68cf9869e3d59fe74c8d3a3da5dca7ac5ece9ed1
+
+      - uses: ./.github/actions/linux-gl-prereqs
+
+      - id: assets
+        uses: ./.github/actions/caret-asset-cache
+        with:
+          llvm: "true"
+          cmake_ninja: "true"
+          qt: "true"
+          gtest: "true"
+
+      - uses: Yuki-Nagori/yuki-kit/.github/actions/rust-deps-cache@68cf9869e3d59fe74c8d3a3da5dca7ac5ece9ed1
+        with:
+          profile: ci-check
+
+      - id: ccache
+        uses: Yuki-Nagori/yuki-kit/.github/actions/compiler-cache@68cf9869e3d59fe74c8d3a3da5dca7ac5ece9ed1
+        with:
+          profile: ci-native
+          toolchain-hash: ${{ hashFiles('crates/caret-build/src/assets.rs', 'native/cmake/qt-provision.cmake', 'native/cmake/build-policy.cmake') }}
+          sources-hash: ${{ hashFiles('native/**', 'tests/cpp/**', 'crates/caret-ffi/src/**', 'crates/caret-ffi/include/**', 'crates/caret-ffi/build.rs', 'crates/launcher/build.rs') }}
+
       - name: Test affected C++ and native cases
-        if: needs.changes.outputs.cpp == 'true' && needs.changes.outputs.native_labels != '[]'
+        if: needs.changes.outputs.cpp == 'true'
         shell: bash
         env:
           NATIVE_LABELS: ${{ needs.changes.outputs.native_labels }}
@@ -480,7 +569,7 @@ jobs:
           fi
 
       - name: Test affected QML cases
-        if: needs.changes.outputs.qml == 'true' && needs.changes.outputs.native_labels != '[]'
+        if: needs.changes.outputs.qml == 'true'
         shell: bash
         env:
           NATIVE_LABELS: ${{ needs.changes.outputs.native_labels }}
@@ -492,187 +581,26 @@ jobs:
             cargo test --locked --package caret-tests --test native
           fi
 
-      # 选区/布局投影的单元测试位于 caret-app 的 lib target。L1/L2 选择器正常时
-      # 已会执行它们；当选择器漏选 caret-app 时显式补跑，避免快照/高亮投影回归
-      # 只被其它选中包的绿色结果掩盖。
-      - name: Test caret-app document view unit tests
-        if: needs.changes.outputs.rust == 'true' && !contains(fromJSON(needs.changes.outputs.test_packages), 'caret-app')
-        shell: bash
-        run: cargo test --locked --package caret-app --lib
-
       - name: Verify Cargo-provisioned toolchain
-        if: needs.changes.outputs.native_labels != '[]'
         shell: bash
         run: cargo run --locked --package caret-xtask -- toolchain
 
-      - uses: ./.github/actions/caret-cache-save
-        with:
-          cargo_home: "false"
-          tools_deps_hit: ${{ steps.cache.outputs.tools_deps_hit }}
-
-  windows-desktop-link:
-    name: Windows desktop link (windows-2022)
-    needs: [changes]
-    if: needs.changes.outputs.code == 'true' && (needs.changes.outputs.native == 'true' || github.event_name == 'push')
-    runs-on: windows-2022
-    timeout-minutes: 30
-    env:
-      CMAKE_GENERATOR: Ninja
-    steps:
-      - uses: actions/checkout@v7
-
-      - uses: Yuki-Nagori/yuki-kit/.github/actions/project-toolchain@e286e61151b27d71b84fc888aee8e7a72a40de90
-        with:
-          restore-downloads: "false"
-
-      - id: cache
-        uses: ./.github/actions/caret-cache-restore
-        with:
-          cargo_home: "false"
-
-      - uses: ./.github/actions/caret-rust-cache
-        with:
-          profile: ci-windows-desktop-link
-
-      - uses: ./.github/actions/caret-ccache
-        with:
-          profile: ci-windows-desktop-link
-
-      - name: Build and link caret.exe
-        shell: bash
-        run: cargo build --locked --package caret-launcher
-
-      - uses: ./.github/actions/caret-cache-save
-        with:
-          cargo_home: "false"
-          tools_deps_hit: ${{ steps.cache.outputs.tools_deps_hit }}
-
-  miri:
-    name: cargo ub-check (miri, ubuntu)
-    needs: [changes]
-    if: needs.changes.outputs.miri == 'true'
-    runs-on: ubuntu-latest
-    timeout-minutes: 30
-    permissions:
-      actions: read
-      contents: read
-    steps:
-      - name: Report latest Nightly diagnostics on main
-        shell: bash
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          if ! latest=$(gh run list --repo "$GITHUB_REPOSITORY" --workflow nightly.yml --branch main --limit 1 \
-            --json conclusion,status,url --jq '.[] | [(.conclusion | select(length > 0)) // .status, .url] | @tsv'); then
-            echo '::warning title=Nightly diagnostics::Could not look up the latest main run.'
-            echo 'Latest main Nightly status is unavailable. This CI job runs Miri smoke tests.' >> "$GITHUB_STEP_SUMMARY"
-          elif [[ -z "$latest" ]]; then
-            echo '::warning title=Nightly diagnostics::No Nightly run found on main.'
-            echo 'No Nightly run found on main. This CI job runs Miri smoke tests.' >> "$GITHUB_STEP_SUMMARY"
-          else
-            IFS=$'\t' read -r result run_url <<< "$latest"
-            printf 'Latest main Nightly is [%s](%s). This CI job runs Miri smoke tests.\n' "$result" "$run_url" >> "$GITHUB_STEP_SUMMARY"
-            if [[ "$result" != success ]]; then
-              printf '::warning title=Nightly diagnostics::Latest main Nightly is %s. See %s\n' "$result" "$run_url"
-            fi
-          fi
-
-      - uses: actions/checkout@v7
-
-      - uses: Yuki-Nagori/yuki-kit/.github/actions/project-toolchain@e286e61151b27d71b84fc888aee8e7a72a40de90
-        with:
-          restore-downloads: "false"
-
-      - uses: ./.github/actions/caret-cache-restore
-        with:
-          tools_deps: "false"
-
-      - id: miri-cache
-        uses: ./.github/actions/caret-miri-cache
-
-      - name: Run Miri UB smoke checks
-        shell: bash
-        run: cargo ub-check --smoke
-
-      - uses: ./.github/actions/caret-miri-cache
-        if: ${{ !cancelled() }}
+      - uses: ./.github/actions/caret-asset-cache
         with:
           mode: save
-          cache-hit: ${{ steps.miri-cache.outputs.cache-hit }}
+          llvm: "true"
+          cmake_ninja: "true"
+          qt: "true"
+          gtest: "true"
+          llvm_hit: ${{ steps.assets.outputs.llvm_hit }}
+          cmake_ninja_hit: ${{ steps.assets.outputs.cmake_ninja_hit }}
+          qt_hit: ${{ steps.assets.outputs.qt_hit }}
+          gtest_hit: ${{ steps.assets.outputs.gtest_hit }}
 
-  sanitize-asan:
-    name: cargo sanitize (asan-ubsan, ubuntu)
-    needs: [changes]
-    if: needs.changes.outputs.sanitize_asan == 'true'
-    runs-on: ubuntu-latest
-    timeout-minutes: 60
-    env:
-      CMAKE_GENERATOR: Ninja
-    steps:
-      - uses: actions/checkout@v7
-
-      - uses: Yuki-Nagori/yuki-kit/.github/actions/project-toolchain@e286e61151b27d71b84fc888aee8e7a72a40de90
+      - uses: Yuki-Nagori/yuki-kit/.github/actions/compiler-cache@68cf9869e3d59fe74c8d3a3da5dca7ac5ece9ed1
         with:
-          restore-downloads: "false"
-
-      - uses: ./.github/actions/linux-gl-prereqs
-
-      - uses: ./.github/actions/caret-cache-restore
-        with:
-          cargo_home: "false"
-
-      - uses: ./.github/actions/caret-rust-cache
-        with:
-          profile: ci-sanitize-asan
-
-      - uses: ./.github/actions/caret-ccache
-        with:
-          profile: ci-sanitize-asan
-
-      - name: Build and run ASan+UBSan CTest suite
-        shell: bash
-        run: cargo sanitize --profile asan-ubsan
-
-  main-full-tests:
-    name: full workspace nextest (main, ubuntu)
-    needs: [changes]
-    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
-    runs-on: ubuntu-latest
-    timeout-minutes: 60
-    steps:
-      - uses: actions/checkout@v7
-
-      - uses: Yuki-Nagori/yuki-kit/.github/actions/project-toolchain@e286e61151b27d71b84fc888aee8e7a72a40de90
-        with:
-          restore-downloads: "false"
-
-      - uses: ./.github/actions/linux-gl-prereqs
-
-      - uses: ./.github/actions/caret-cache-restore
-        with:
-          cargo_home: "false"
-
-      - uses: ./.github/actions/caret-rust-cache
-        with:
-          profile: ci-check
-          read_only: "true"
-
-      - id: tool-cache
-        uses: Yuki-Nagori/yuki-kit/.github/actions/cargo-tool-cache@e286e61151b27d71b84fc888aee8e7a72a40de90
-        with:
-          tool: cargo-nextest
-          lock-file: crates/caret-xtask/src/command.rs
-          version-constant: CARGO_NEXTEST_VERSION
-
-      - name: Run full workspace Rust nextest suite on main push
-        shell: bash
-        run: cargo run --locked --package caret-xtask -- test-rust --workspace
-
-      - uses: Yuki-Nagori/yuki-kit/.github/actions/cargo-tool-cache@e286e61151b27d71b84fc888aee8e7a72a40de90
-        if: always()
-        with:
-          tool: cargo-nextest
-          lock-file: crates/caret-xtask/src/command.rs
-          version-constant: CARGO_NEXTEST_VERSION
           mode: save
-          cache-hit: ${{ steps.tool-cache.outputs.cache-hit }}
+          profile: ci-native
+          toolchain-hash: ${{ hashFiles('crates/caret-build/src/assets.rs', 'native/cmake/qt-provision.cmake', 'native/cmake/build-policy.cmake') }}
+          sources-hash: ${{ hashFiles('native/**', 'tests/cpp/**', 'crates/caret-ffi/src/**', 'crates/caret-ffi/include/**', 'crates/caret-ffi/build.rs', 'crates/launcher/build.rs') }}
+          cache-hit: ${{ steps.ccache.outputs.cache-hit }}

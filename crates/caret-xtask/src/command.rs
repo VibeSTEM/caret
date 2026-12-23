@@ -4,11 +4,7 @@ use std::error::Error;
 use std::path::PathBuf;
 use std::process::Command;
 
-use crate::paths::{repository_root, target_root};
-
-const CARGO_DENY_VERSION: &str = "0.20.2";
-const CARGO_MACHETE_VERSION: &str = "0.9.2";
-const CARGO_NEXTEST_VERSION: &str = "0.9.152";
+use crate::paths::{project, repository_root, target_root};
 
 pub(super) fn cargo(
     subcommand: &str,
@@ -33,15 +29,10 @@ pub(super) fn cargo_command(
 ) -> Result<(String, Command), Box<dyn Error>> {
     let target_dir = target_root();
     let args: Vec<_> = args.into_iter().collect();
-    // deny/machete 走托管的独立二进制；其余是 cargo 子命令。
-    let managed_scanner = matches!(subcommand, "deny" | "machete");
+    // machete 走托管的独立二进制；deny 由 main.rs 直接委托 yuki-xtask::diagnostics::dependency_audit。
+    let managed_scanner = subcommand == "machete";
     let mut command = if managed_scanner {
-        let (name, version) = if subcommand == "deny" {
-            ("cargo-deny", CARGO_DENY_VERSION)
-        } else {
-            ("cargo-machete", CARGO_MACHETE_VERSION)
-        };
-        Command::new(ensure_cargo_tool(name, version)?)
+        Command::new(ensure_cargo_tool(yuki_xtask::tools::CARGO_MACHETE)?)
     } else {
         let mut command = Command::new("cargo");
         // -q 去掉 Compiling/Finished 状态行；构建脚本与诊断仍透传。
@@ -89,33 +80,13 @@ pub(super) fn run_scanner(description: &str, mut command: Command) -> Result<(),
 }
 
 pub(super) fn ensure_cargo_nextest() -> Result<PathBuf, Box<dyn Error>> {
-    ensure_cargo_tool("cargo-nextest", CARGO_NEXTEST_VERSION)
+    ensure_cargo_tool(yuki_xtask::tools::CARGO_NEXTEST)
 }
 
-pub(super) fn ensure_cargo_tool(name: &str, version: &str) -> Result<PathBuf, Box<dyn Error>> {
-    let toolchain = caret_build::toolchain_root()?;
-    let cargo_target = target_root();
-    let root = caret_build::install_directory(&toolchain, name, version, |staging| {
-        let mut command = Command::new("cargo");
-        command
-            .args(["install", "--root"])
-            .arg(staging)
-            .args([name, "--locked", "--version", &format!("={version}")])
-            .env(
-                "CARGO_TARGET_DIR",
-                cargo_target.join("cargo-install").join(name),
-            );
-        run(&format!("安装 {name} {version}"), command).map_err(|e| e.to_string())?;
-        if !staging
-            .join("bin")
-            .join(caret_build::exe_name(name))
-            .is_file()
-        {
-            return Err(format!("安装未生成 {name}"));
-        }
-        Ok(())
-    })?;
-    Ok(root.join("bin").join(caret_build::exe_name(name)))
+pub(super) fn ensure_cargo_tool(
+    tool: yuki_xtask::tools::CargoTool,
+) -> Result<PathBuf, Box<dyn Error>> {
+    tool.install(&project()?)
 }
 
 pub(super) fn run(description: &str, mut command: Command) -> Result<(), Box<dyn Error>> {

@@ -509,7 +509,7 @@ fn qt_benchmark_format_signal_reaches_the_ci_format_job() -> Result<(), Box<dyn 
     let filter = filter_step(&action["runs"])?;
     for (name, context) in [
         ("EVENT_NAME", "github.event_name"),
-        ("BASE_REF", "github.base_ref"),
+        ("BASE_SHA", "github.event.pull_request.base.sha"),
         ("BEFORE", "github.event.before"),
     ] {
         assert_eq!(
@@ -713,6 +713,10 @@ fn published_empty_baseline_outputs(
     const HARNESS: &str = r#"
 set -euo pipefail
 git() {
+  if [[ $1 == cat-file ]]; then
+    [[ $DIFF_MODE != failure ]]
+    return
+  fi
   [[ $1 == diff ]] || return 20
   if [[ $DIFF_MODE == failure ]]; then
     printf '%s\n' 'tests/cpp/benchmark/partial.cpp'
@@ -722,9 +726,22 @@ git() {
 }
 cargo() {
   [[ $1 == run ]] || return 21
-  local input
-  input=$(cat; printf '\001')
-  [[ $input == $'\001' ]] || return 22
+  shift
+  local package=""
+  while (($#)); do
+    case "$1" in
+      -p|--package) package=$2; shift ;;
+      --package=*) package=${1#*=} ;;
+      --) shift; break ;;
+    esac
+    shift
+  done
+  [[ "$package" == caret-xtask && $1 == test-plan && $2 == --ci ]] || return 22
+  if [[ $# == 2 ]]; then
+    local input
+    input=$(cat; printf '\001')
+    [[ $input == $'\001' ]] || return 22
+  fi
   printf 'changed_paths=[]\nformat=true\nfull_scope=true\n'
 }
 "#;
@@ -741,7 +758,7 @@ cargo() {
         .env("PATH", "/usr/bin:/bin")
         .env("GITHUB_OUTPUT", &output_path)
         .env("EVENT_NAME", "push")
-        .env("BASE_REF", "")
+        .env("BASE_SHA", "")
         .env("BEFORE", before)
         .env("DIFF_MODE", diff_mode)
         .output();
@@ -835,6 +852,9 @@ fn published_format_outputs(
 set -euo pipefail
 
 git() {
+  if [[ $1 == cat-file ]]; then
+    return 0
+  fi
   [[ $1 == diff ]] || return 20
   printf '%s\n' "$BENCHMARK"
 }
@@ -851,7 +871,12 @@ cargo() {
     esac
     shift
   done
-  [[ "$package" == caret-xtask && $# == 2 && $1 == test-plan && $2 == --ci ]] || return 22
+  [[ "$package" == caret-xtask && $1 == test-plan && $2 == --ci ]] || return 22
+  if [[ $# == 4 && $3 == --base && -n "$4" ]]; then
+    printf '%s' "$SELECTOR_OUTPUTS"
+    return 0
+  fi
+  [[ $# == 2 ]] || return 22
   local changed_path
   IFS= read -r changed_path
   [[ $changed_path == "$BENCHMARK" ]] || return 23
@@ -871,7 +896,7 @@ cargo() {
         .env("PATH", "/nonexistent")
         .env("GITHUB_OUTPUT", &output_path)
         .env("EVENT_NAME", "pull_request")
-        .env("BASE_REF", "main")
+        .env("BASE_SHA", "deadbeef")
         .env("BEFORE", "")
         .env("BENCHMARK", QT_FORMAT_BENCHMARK)
         .env("SELECTOR_OUTPUTS", expected_outputs)
@@ -1228,5 +1253,111 @@ fn conditional_miri_and_sanitize_asan_follow_affected_domains() -> Result<(), Bo
             "not (package(caret-tests) & binary(native))",
         ]
     );
+    Ok(())
+}
+
+#[test]
+fn fine_grained_format_and_asset_outputs_follow_path_scope() -> Result<(), Box<dyn Error>> {
+    let root = repository_root()?;
+
+    let rust_doc = make_plan(&["crates/caret-doc/src/lib.rs".into()], &root)?;
+    assert!(rust_doc.format_rust);
+    assert!(
+        !rust_doc.format_cpp
+            && !rust_doc.format_cmake
+            && !rust_doc.format_qml
+            && !rust_doc.format_vs
+    );
+    assert!(!rust_doc.clippy_needs_ffi && !rust_doc.clippy_needs_launcher);
+    assert!(rust_doc.rust_needs_ffi && !rust_doc.rust_needs_launcher && rust_doc.rust_needs_fonts);
+
+    let font_roles = make_plan(&["crates/caret-font-roles/src/lib.rs".into()], &root)?;
+    assert!(font_roles.format_rust);
+    assert!(!font_roles.clippy_needs_ffi && !font_roles.clippy_needs_launcher);
+    assert!(
+        font_roles.rust_needs_ffi && !font_roles.rust_needs_launcher && font_roles.rust_needs_fonts
+    );
+
+    let xtask = make_plan(&["crates/caret-xtask/src/lint.rs".into()], &root)?;
+    assert!(!xtask.rust_needs_ffi && !xtask.rust_needs_launcher && !xtask.rust_needs_fonts);
+    assert!(!xtask.clippy_needs_ffi && !xtask.clippy_needs_launcher);
+
+    let ffi = make_plan(&["crates/caret-ffi/src/settings.rs".into()], &root)?;
+    assert!(ffi.clippy_needs_ffi && !ffi.clippy_needs_launcher);
+    assert!(ffi.rust_needs_ffi && ffi.rust_needs_launcher && ffi.rust_needs_fonts);
+
+    let launcher = make_plan(&["crates/launcher/src/main.rs".into()], &root)?;
+    assert!(launcher.clippy_needs_ffi && launcher.clippy_needs_launcher);
+    assert!(launcher.rust_needs_ffi && launcher.rust_needs_launcher && launcher.rust_needs_fonts);
+
+    let cpp_bench = make_plan(&[QT_FORMAT_BENCHMARK.into()], &root)?;
+    assert!(cpp_bench.format_cpp && !cpp_bench.format_rust && !cpp_bench.format_cmake);
+    assert!(!cpp_bench.format_qml && !cpp_bench.format_vs);
+
+    let cmake = make_plan(&["native/i18n/CMakeLists.txt".into()], &root)?;
+    assert!(cmake.format_cmake && !cmake.format_cpp && !cmake.format_qml && !cmake.format_vs);
+
+    let qml = make_plan(&["qml/App.qml".into()], &root)?;
+    assert!(qml.format_qml && !qml.format_cpp && !qml.format_cmake && !qml.format_vs);
+
+    let theme = make_plan(&["qml/Themes/gui-default.vs".into()], &root)?;
+    assert!(theme.format_vs && !theme.format_qml && !theme.format_cpp && !theme.format_cmake);
+
+    assert!(!is_vs_format_path("tests/fixtures/dsl/artifacts.vs"));
+    assert!(!is_vs_format_path("qml/Themes/fixtures/sample.vs"));
+    assert!(!is_cmake_path("native/.cmake"));
+    let fixture_vs = make_plan(&["tests/fixtures/dsl/artifacts.vs".into()], &root)?;
+    assert!(fixture_vs.full && !fixture_vs.format_vs && !fixture_vs.format_rust);
+    let non_utf8 = make_plan(&[yuki_xtask::test_scope::NON_UTF8_PATH.into()], &root)?;
+    assert!(non_utf8.full && non_utf8.rust && non_utf8.native && non_utf8.qml);
+
+    assert_eq!(parse_print_plan_args(&[])?, (false, None, "HEAD"));
+    assert_eq!(
+        parse_print_plan_args(&["--ci".into()])?,
+        (true, None, "HEAD")
+    );
+    assert_eq!(
+        parse_print_plan_args(&["--ci".into(), "--base".into(), "abc123".into()])?,
+        (true, Some("abc123"), "HEAD")
+    );
+    assert_eq!(
+        parse_print_plan_args(&[
+            "--ci".into(),
+            "--base".into(),
+            "abc123".into(),
+            "--head".into(),
+            "def456".into(),
+        ])?,
+        (true, Some("abc123"), "def456")
+    );
+    assert!(parse_print_plan_args(&["--ci".into(), "--base".into()]).is_err());
+    assert!(parse_print_plan_args(&["--ci".into(), "--base".into(), "   ".into()]).is_err());
+    assert!(parse_print_plan_args(&["--base".into(), "abc123".into()]).is_err());
+
+    let mut outputs = Vec::new();
+    write_plan_output(
+        &rust_doc,
+        &["crates/caret-doc/src/lib.rs".into()],
+        true,
+        &mut outputs,
+    )?;
+    let outputs = String::from_utf8(outputs)?;
+    for expected in [
+        "format_rust=true",
+        "format_cpp=false",
+        "format_cmake=false",
+        "format_qml=false",
+        "format_vs=false",
+        "clippy_needs_ffi=false",
+        "clippy_needs_launcher=false",
+        "rust_needs_ffi=true",
+        "rust_needs_launcher=false",
+        "rust_needs_fonts=true",
+    ] {
+        assert!(
+            outputs.lines().any(|line| line == expected),
+            "missing {expected} in:\n{outputs}"
+        );
+    }
     Ok(())
 }

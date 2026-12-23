@@ -1541,7 +1541,7 @@ checksum = "0b928f33d975fc6ad9f86c8f283853ad26bdd5b10b7f1542aa2fa15e2289105a"
 [[package]]
 name = "vibestem-dsl-core"
 version = "0.1.0"
-source = "git+https://github.com/VibeSTEM/vibestem-kit?rev=e64b692ac7a6a53792524f147f7f6d4db9e54e82#e64b692ac7a6a53792524f147f7f6d4db9e54e82"
+source = "git+https://github.com/VibeSTEM/vibestem-kit?rev=a2c9917c0228280c860728b6074fb271a163e171#a2c9917c0228280c860728b6074fb271a163e171"
 dependencies = [
  "pest",
  "pest_derive",
@@ -1553,7 +1553,7 @@ dependencies = [
 [[package]]
 name = "vibestem-grid-layout"
 version = "0.1.0"
-source = "git+https://github.com/VibeSTEM/vibestem-kit?rev=e64b692ac7a6a53792524f147f7f6d4db9e54e82#e64b692ac7a6a53792524f147f7f6d4db9e54e82"
+source = "git+https://github.com/VibeSTEM/vibestem-kit?rev=a2c9917c0228280c860728b6074fb271a163e171#a2c9917c0228280c860728b6074fb271a163e171"
 
 [[package]]
 name = "walkdir"
@@ -1768,7 +1768,7 @@ dependencies = [
 [[package]]
 name = "yuki-platform"
 version = "0.1.0"
-source = "git+https://github.com/Yuki-Nagori/yuki-kit?rev=453af3c3579bc5df9e3c73d7a09969d7d29403f7#453af3c3579bc5df9e3c73d7a09969d7d29403f7"
+source = "git+https://github.com/Yuki-Nagori/yuki-kit?rev=68cf9869e3d59fe74c8d3a3da5dca7ac5ece9ed1#68cf9869e3d59fe74c8d3a3da5dca7ac5ece9ed1"
 dependencies = [
  "cc",
  "libc",
@@ -1777,7 +1777,7 @@ dependencies = [
 [[package]]
 name = "yuki-xtask"
 version = "0.1.0"
-source = "git+https://github.com/Yuki-Nagori/yuki-kit?rev=453af3c3579bc5df9e3c73d7a09969d7d29403f7#453af3c3579bc5df9e3c73d7a09969d7d29403f7"
+source = "git+https://github.com/Yuki-Nagori/yuki-kit?rev=68cf9869e3d59fe74c8d3a3da5dca7ac5ece9ed1#68cf9869e3d59fe74c8d3a3da5dca7ac5ece9ed1"
 dependencies = [
  "serde",
  "serde_json",
