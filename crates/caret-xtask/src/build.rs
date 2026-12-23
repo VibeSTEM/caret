@@ -49,14 +49,9 @@ pub(super) fn run_ctest_in(
         return Err(format!("ctest 不存在：{}", ctest.display()).into());
     }
     let jobs = ctest_parallel_jobs(true).to_string();
-    let mut test = Command::new(ctest);
+    let mut test = yuki_xtask::cmake_tools::ctest(&ctest, native_dir);
     test.envs(envs);
-    test.current_dir(native_dir).args([
-        "--output-on-failure",
-        "--no-tests=error",
-        "--parallel",
-        &jobs,
-    ]);
+    test.current_dir(native_dir).args(["--parallel", &jobs]);
     if let Some(exclude) = exclude {
         if let Some(names) = exclude.names {
             test.args(["-E", names]);
@@ -98,12 +93,11 @@ pub(super) fn build_benchmark_moc() -> Result<(), Box<dyn Error>> {
 
 pub(super) fn cmake_build_command() -> Result<Command, Box<dyn Error>> {
     let native_dir = native_build_dir();
-    let mut command = Command::new(caret_build::resolve_cmake()?);
+    let mut command =
+        yuki_xtask::cmake_tools::build(&caret_build::resolve_cmake()?, native_dir, None);
     command
         .envs(caret_build::native_test_env(env!("CARET_TEST_HOST"))?)
         .current_dir(native_dir)
-        .args(["--build"])
-        .arg(native_dir)
         .args(["--config", env!("CARET_TEST_BUILD_TYPE")]);
     Ok(command)
 }
@@ -124,18 +118,11 @@ fn run_ctest(labels: Option<&str>) -> Result<(), Box<dyn Error>> {
         return Err(format!("ctest 不存在：{}", ctest.display()).into());
     }
     let jobs = ctest_parallel_jobs(false).to_string();
-    let mut command = Command::new(ctest);
+    let mut command = yuki_xtask::cmake_tools::ctest(&ctest, native_dir);
     command
         .envs(caret_build::native_test_env(env!("CARET_TEST_HOST"))?)
         .current_dir(native_dir)
-        .args([
-            "--output-on-failure",
-            "--no-tests=error",
-            "--parallel",
-            &jobs,
-            "-C",
-            env!("CARET_TEST_BUILD_TYPE"),
-        ]);
+        .args(["--parallel", &jobs, "-C", env!("CARET_TEST_BUILD_TYPE")]);
     if let Some(labels) = labels {
         command.args(["-L", labels]);
     }

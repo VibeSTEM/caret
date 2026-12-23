@@ -72,13 +72,9 @@ pub(super) fn run(arguments: Vec<String>) -> Result<(), Box<dyn Error>> {
             // CMake 的 GTest_DIR 缓存会绕过新的 PSDK_ROOT，必须用独立干净树验收归档。
             fs::remove_dir_all(&build)?;
         }
-        let mut configure = Command::new(&cmake);
+        let mut configure = yuki_xtask::cmake_tools::configure(&cmake, &source_dir, &build);
         configure
             .envs(sdk_env.clone())
-            .args(["-S"])
-            .arg(source_dir)
-            .arg("-B")
-            .arg(&build)
             .args(["-G", "Ninja", "-DCMAKE_BUILD_TYPE=Release"])
             .arg(format!("-DCMAKE_MAKE_PROGRAM={}", ninja.display()))
             .arg(format!("-DCMAKE_CXX_COMPILER={}", compiler.display()))
@@ -96,11 +92,9 @@ pub(super) fn run(arguments: Vec<String>) -> Result<(), Box<dyn Error>> {
                 ));
         }
         run_step("配置 GoogleTest SDK", configure)?;
-        let mut compile = Command::new(&cmake);
+        let mut compile = yuki_xtask::cmake_tools::build(&cmake, &build, None);
         compile
             .envs(sdk_env.clone())
-            .arg("--build")
-            .arg(&build)
             .args(["--config", "Release", "--parallel"]);
         run_step("编译 GoogleTest SDK", compile)?;
         let mut finish = if name == "build" {
@@ -111,13 +105,11 @@ pub(super) fn run(arguments: Vec<String>) -> Result<(), Box<dyn Error>> {
                 .args(["--config", "Release"]);
             command
         } else {
-            let mut command = Command::new(cmake.with_file_name(caret_build::exe_name("ctest")));
-            command.arg("--test-dir").arg(&build).args([
-                "-C",
-                "Release",
-                "--output-on-failure",
-                "--no-tests=error",
-            ]);
+            let mut command = yuki_xtask::cmake_tools::ctest(
+                &cmake.with_file_name(caret_build::exe_name("ctest")),
+                &build,
+            );
+            command.args(["-C", "Release"]);
             command
         };
         finish.envs(sdk_env.clone());
