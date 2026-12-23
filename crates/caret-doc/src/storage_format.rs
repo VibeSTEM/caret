@@ -490,12 +490,12 @@ fn open_raw(raw: Value) -> Result<OpenedDocument, DocumentError> {
         .iter()
         .map(String::as_str)
         .collect::<std::collections::HashSet<_>>();
-    for feature in required_features {
-        if requires_explicit_feature_declaration(&feature)
+    for feature in &required_features {
+        if requires_explicit_feature_declaration(feature)
             && !declared_features.contains(feature.as_str())
         {
-            if Document::requires_explicit_math_declaration(&feature) {
-                return Err(missing_math_capability(&feature));
+            if Document::requires_explicit_math_declaration(feature) {
+                return Err(missing_math_capability(feature));
             }
             reasons.push(PreviewReason::MissingRequiredFeature(feature.clone()));
         } else if !KNOWN_FEATURES.contains(&feature.as_str())
@@ -517,8 +517,8 @@ fn open_raw(raw: Value) -> Result<OpenedDocument, DocumentError> {
         reasons.push(PreviewReason::UnsupportedThemeVersion(theme.format_version));
     }
     if reasons.is_empty() {
-        // 正文、媒体和特性列表已在上方校验；避免对整棵文档树重复遍历。
-        file.refresh_required_features();
+        // 正文、媒体和特性列表已在上方校验；复用已派生的 required_features，避免再次遍历整棵文档树。
+        file.required_features = required_features;
         Ok(OpenedDocument::Editable(file))
     } else {
         Ok(OpenedDocument::SafePreview(ReadOnlyPreview {

@@ -153,3 +153,35 @@ fn unusable_temporary_filename_preserves_the_directory() -> Result<(), Box<dyn s
     assert_eq!(fs::read_dir(&directory)?.count(), 0);
     Ok(())
 }
+
+#[cfg(unix)]
+#[test]
+fn legal_max_length_filename_saves_replaces_and_cleans_up_on_failure()
+-> Result<(), Box<dyn std::error::Error>> {
+    let (directory, _cleanup) = temp_dir("max-legal-filename")?;
+    let name = format!("{}.cdoc", "a".repeat(255 - ".cdoc".len()));
+    assert_eq!(name.len(), 255);
+    let target = directory.join(&name);
+
+    // 先由文件系统证明该 basename 在当前平台确实合法。
+    fs::write(&target, b"initial")?;
+
+    let outcome = super::write(&target, b"updated").map_err(|error| format!("{error:?}"))?;
+    assert!(outcome.durability_warning.is_none());
+    assert_eq!(fs::read(&target)?, b"updated");
+    assert_eq!(fs::read_dir(&directory)?.count(), 1);
+
+    let failed = write_with(
+        &target,
+        b"broken",
+        |file, payload| {
+            file.write_all(&payload[..3])?;
+            Err(Error::new(ErrorKind::WriteZero, "injected write failure"))
+        },
+        super::sync_parent,
+    );
+    assert!(matches!(failed, Err(AtomicFileError::Io(_))));
+    assert_eq!(fs::read(&target)?, b"updated");
+    assert_eq!(fs::read_dir(&directory)?.count(), 1);
+    Ok(())
+}
