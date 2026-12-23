@@ -190,3 +190,61 @@ fn row_heights_follow_maximum_cell_content_height() {
         1.0 + 4.0 + 15.0,
     );
 }
+
+#[test]
+fn cell_block_flow_ignores_outer_spacing_keeps_zero_height_and_matches_height_pass() {
+    let multi = TableCellMeasurement {
+        blocks: vec![
+            MeasuredCellBlock {
+                height_pt: 8.0,
+                first_baseline_pt: 6.0,
+                space_before_pt: 99.0,
+                space_after_pt: 3.0,
+            },
+            MeasuredCellBlock {
+                height_pt: 0.0,
+                first_baseline_pt: 0.0,
+                space_before_pt: 5.0,
+                space_after_pt: 7.0,
+            },
+            MeasuredCellBlock {
+                height_pt: 4.0,
+                first_baseline_pt: 2.5,
+                space_before_pt: 2.0,
+                space_after_pt: 99.0,
+            },
+        ],
+    };
+
+    let (blocks, layout_height) = multi.layout_blocks();
+    let pass_height = multi.content_height_pt();
+    assert_eq!(pass_height.to_bits(), layout_height.to_bits());
+    assert_eq!(layout_height.to_bits(), 24.0_f64.to_bits());
+    assert_eq!(blocks.len(), 3);
+    assert_eq!(
+        blocks
+            .iter()
+            .map(|block| block.top_pt.to_bits())
+            .collect::<Vec<_>>(),
+        [0.0_f64.to_bits(), 13.0_f64.to_bits(), 20.0_f64.to_bits()]
+    );
+    assert_eq!(blocks[1].height_pt.to_bits(), 0.0_f64.to_bits());
+    assert_eq!(blocks[2].first_baseline_y_pt.to_bits(), 22.5_f64.to_bits());
+
+    let layout = layout_table_grid(&[row(multi, cell(1.0, 1.0))], options())
+        .unwrap_or_else(|error| panic!("table grid must layout: {error}"));
+    let placed = &layout.rows[0].cells[0];
+    assert_eq!(placed.content_height_pt.to_bits(), 24.0_f64.to_bits());
+    assert_eq!(
+        placed
+            .blocks
+            .iter()
+            .map(|block| block.top_pt.to_bits())
+            .collect::<Vec<_>>(),
+        [0.0_f64.to_bits(), 13.0_f64.to_bits(), 20.0_f64.to_bits()]
+    );
+    assert_eq!(
+        layout.rows[0].height_pt.to_bits(),
+        (24.0_f64 + 8.0).to_bits()
+    );
+}

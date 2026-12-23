@@ -130,27 +130,39 @@ impl TableCellMeasurement {
         Ok(())
     }
 
-    /// 块顶（含块间段距）与高度；首块段前距忽略。
-    fn block_tops(&self) -> Vec<f64> {
-        let mut tops = Vec::with_capacity(self.blocks.len());
+    /// 计算单元格内容总高度（含块间段距），不分配临时容器且保持与 `layout_blocks` 一致的 `f64` 累加顺序。
+    fn content_height_pt(&self) -> f64 {
         let mut y = 0.0_f64;
         let mut previous_space_after = 0.0_f64;
         for (index, block) in self.blocks.iter().enumerate() {
             if index > 0 {
                 y += previous_space_after.max(block.space_before_pt);
             }
-            tops.push(y);
             y += block.height_pt;
             previous_space_after = block.space_after_pt;
         }
-        tops
+        y
     }
 
-    fn content_height_pt(&self) -> f64 {
-        self.blocks
-            .last()
-            .zip(self.block_tops().last())
-            .map_or(0.0, |(block, top)| top + block.height_pt)
+    /// 单遍生成单元格内各块放置几何并返回总内容高度，避免重复构造临时 `Vec<f64>`。
+    fn layout_blocks(&self) -> (Vec<TableCellBlockGeometry>, f64) {
+        let mut blocks = Vec::with_capacity(self.blocks.len());
+        let mut y = 0.0_f64;
+        let mut previous_space_after = 0.0_f64;
+        for (index, block) in self.blocks.iter().enumerate() {
+            if index > 0 {
+                y += previous_space_after.max(block.space_before_pt);
+            }
+            let top_pt = y;
+            blocks.push(TableCellBlockGeometry {
+                top_pt,
+                first_baseline_y_pt: top_pt + block.first_baseline_pt,
+                height_pt: block.height_pt,
+            });
+            y += block.height_pt;
+            previous_space_after = block.space_after_pt;
+        }
+        (blocks, y)
     }
 
     fn first_baseline_pt(&self) -> f64 {
@@ -324,23 +336,13 @@ pub fn layout_table_grid(
             let Some((column_x, _)) = grid.columns.get(column_index).copied() else {
                 return Err(TableLayoutError::NonFiniteResult);
             };
-            let tops = cell.block_tops();
-            let blocks = cell
-                .blocks
-                .iter()
-                .zip(tops)
-                .map(|(block, top_pt)| TableCellBlockGeometry {
-                    top_pt,
-                    first_baseline_y_pt: top_pt + block.first_baseline_pt,
-                    height_pt: block.height_pt,
-                })
-                .collect();
+            let (blocks, content_height_pt) = cell.layout_blocks();
             cells.push(TableCellGeometry {
                 column_index,
                 content_x_pt: horizontal_inset + column_x,
                 content_y_pt: vertical_inset + grid_row.top + options.cell_padding_pt,
                 content_width_pt: column_width,
-                content_height_pt: cell.content_height_pt(),
+                content_height_pt,
                 first_baseline_y_pt: vertical_inset
                     + grid_row.top
                     + options.cell_padding_pt
