@@ -201,5 +201,14 @@
 | 167 | 数学互操作 | [收口 TeX 互操作支持表、消费者边界与固定点验证](task/167-tex-interop-matrix.md) | P1 | 159 | S | done |
 | 168 | 数学排版 | [建立 LuaLaTeX 独立视觉对照语料与数学排版门槛](task/168-math-lualatex-baseline.md) | P1 | 159 | M | in-progress |
 | 169 | 性能设置 | [贯通布局线程偏好](task/169-layout-thread-preference.md) | P1 | 158 | M | in-progress |
+| 170 | 数学语义 | [单式公式编号与引用契约](task/170-equation-numbering-contract.md) | P1 | 166、167 | M | in-progress |
+| 171 | 文档模型 | [公式编号模型与存储兼容](task/171-equation-numbering-model-storage.md) | P1 | 170 | L | draft |
+| 172 | 文档索引 | [公式编号索引与增量更新](task/172-equation-numbering-index.md) | P1 | 171 | L | draft |
+| 173 | 编辑事务 | [公式标签引用编辑与复制事务](task/173-equation-reference-transactions.md) | P1 | 171、172 | L | draft |
+| 174 | 数学互操作 | [公式编号与引用 TeX 互操作](task/174-equation-numbering-tex-interop.md) | P1 | 171、172、173 | L | draft |
+| 175 | 数学排版 | [编号公式布局与可访问几何](task/175-equation-number-layout-accessibility.md) | P1 | 172 | L | draft |
+| 176 | 数学界面 | [公式编号与引用界面集成](task/176-equation-reference-ui.md) | P1 | 173、174、175 | L | draft |
+| 177 | 数学语义 | [Align 逐行与组编号](task/177-align-row-group-numbering.md) | P1 | 176 | L | draft |
+| 178 | 数学语义 | [公式章节编号策略与最终验收](task/178-equation-section-numbering-acceptance.md) | P1 | 176、177 | L | draft |
 
 分类描述任务主题；里程碑和实施边界写在对应任务中。任务拆分、状态变更及执行记录以各任务文档为准。
