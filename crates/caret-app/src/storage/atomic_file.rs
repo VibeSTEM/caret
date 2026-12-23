@@ -35,7 +35,7 @@ pub(crate) fn write(path: &Path, payload: &[u8]) -> Result<AtomicWriteOutcome, A
     )
 }
 
-fn write_with(
+pub(crate) fn write_with(
     path: &Path,
     payload: &[u8],
     write_payload: impl FnOnce(&mut fs::File, &[u8]) -> std::io::Result<()>,

@@ -507,7 +507,7 @@ impl DocumentRecoveryCoordinator {
         recovery_storage: Option<&DocumentRecoveryStorage>,
         target: &Path,
         bytes: &[u8],
-    ) -> Result<(), String> {
+    ) -> Result<crate::document_storage::DocumentWriteOutcome, String> {
         let external_bytes = std::fs::read(target)
             .map_err(|error| format!("document.external_backup_read_failed: {error}"))?;
         let recovery_storage =
@@ -541,11 +541,12 @@ impl DocumentRecoveryCoordinator {
             request.baseline_digest,
         );
         match save_result {
-            Ok(()) => CheckedRecoverySaveOutcome {
+            Ok(outcome) => CheckedRecoverySaveOutcome {
                 conflict: false,
                 replace_allowed: false,
                 recovery_id: None,
                 recovery_created: false,
+                durability_warning: outcome.durability_warning,
                 error: None,
             },
             Err(
@@ -602,6 +603,7 @@ impl DocumentRecoveryCoordinator {
                         replace_allowed,
                         recovery_id: Some(id),
                         recovery_created,
+                        durability_warning: None,
                         error: None,
                     },
                     Err(error) => CheckedRecoverySaveOutcome {
@@ -609,6 +611,7 @@ impl DocumentRecoveryCoordinator {
                         replace_allowed: false,
                         recovery_id: None,
                         recovery_created: false,
+                        durability_warning: None,
                         error: Some(error),
                     },
                 }
@@ -618,6 +621,7 @@ impl DocumentRecoveryCoordinator {
                 replace_allowed: false,
                 recovery_id: None,
                 recovery_created: false,
+                durability_warning: None,
                 error: Some(error.to_string()),
             },
         }
@@ -982,6 +986,7 @@ pub struct CheckedRecoverySaveOutcome {
     pub replace_allowed: bool,
     pub recovery_id: Option<String>,
     pub recovery_created: bool,
+    pub durability_warning: Option<String>,
     pub error: Option<String>,
 }
 
