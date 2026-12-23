@@ -1,0 +1,137 @@
+{
+  "schemaVersion": 1,
+  "fontRelativePath": "resources/fonts/math/stix-two-math/STIXTwoMath-Regular.otf",
+  "fontSha256": "f2076b9f1676438439dd41e23676f5ab99056e83d6b8f8c27841591ef2ccfa72",
+  "fontSizePt": 10.0,
+  "cases": [
+    {
+      "id": "atom_bin_rel_spacing",
+      "category": "spacing",
+      "kind": "inline",
+      "tex": "a+b=c",
+      "widthTolEm": 0.15,
+      "heightTolEm": 0.15,
+      "depthTolEm": 0.15
+    },
+    {
+      "id": "superscript_subscript",
+      "category": "scripts",
+      "kind": "inline",
+      "tex": "x_i^2+y_{j}^{n+1}",
+      "widthTolEm": 0.25,
+      "heightTolEm": 0.2,
+      "depthTolEm": 0.2
+    },
+    {
+      "id": "inline_fraction",
+      "category": "fraction",
+      "kind": "inline",
+      "tex": "\\frac{a+b}{c+d}",
+      "widthTolEm": 0.2,
+      "heightTolEm": 0.2,
+      "depthTolEm": 0.2
+    },
+    {
+      "id": "display_fraction",
+      "category": "fraction",
+      "kind": "equation",
+      "tex": "\\frac{a+b}{c+d}",
+      "widthTolEm": 0.2,
+      "heightTolEm": 0.25,
+      "depthTolEm": 0.25
+    },
+    {
+      "id": "sqrt_with_index",
+      "category": "radical",
+      "kind": "equation",
+      "tex": "\\sqrt[3]{x^2+1}",
+      "widthTolEm": 0.25,
+      "heightTolEm": 0.25,
+      "depthTolEm": 0.2
+    },
+    {
+      "id": "accent_hat_vec",
+      "category": "accent",
+      "kind": "inline",
+      "tex": "\\hat{x}+\\vec{v}",
+      "widthTolEm": 0.2,
+      "heightTolEm": 0.2,
+      "depthTolEm": 0.15
+    },
+    {
+      "id": "stretch_delimiters",
+      "category": "delimiter",
+      "kind": "equation",
+      "tex": "\\left(\\frac{x+1}{x-1}\\right)",
+      "widthTolEm": 0.3,
+      "heightTolEm": 0.25,
+      "depthTolEm": 0.25
+    },
+    {
+      "id": "bigop_sum_limits",
+      "category": "bigop",
+      "kind": "equation",
+      "tex": "\\sum_{i=1}^{n} i^2",
+      "widthTolEm": 0.3,
+      "heightTolEm": 0.3,
+      "depthTolEm": 0.3
+    },
+    {
+      "id": "bigop_int_limits",
+      "category": "bigop",
+      "kind": "equation",
+      "tex": "\\int_{0}^{1} x^2",
+      "widthTolEm": 0.3,
+      "heightTolEm": 0.35,
+      "depthTolEm": 0.35
+    },
+    {
+      "id": "operator_lim",
+      "category": "operator",
+      "kind": "equation",
+      "tex": "\\lim_{t\\to 0} \\frac{\\sin t}{t}",
+      "widthTolEm": 0.3,
+      "heightTolEm": 0.3,
+      "depthTolEm": 0.3
+    },
+    {
+      "id": "matrix_pmatrix",
+      "category": "matrix",
+      "kind": "equation",
+      "tex": "\\begin{pmatrix} a & b \\\\ c & d \\end{pmatrix}",
+      "widthTolEm": 0.5,
+      "heightTolEm": 0.35,
+      "depthTolEm": 0.35,
+      "knownGap": {
+        "reason": "Typst matrix default column/row gap is narrower than amsmath pmatrix",
+        "widthGuardEm": 0.65,
+        "heightGuardEm": 0.35,
+        "depthGuardEm": 0.35
+      }
+    },
+    {
+      "id": "cases_piecewise",
+      "category": "cases",
+      "kind": "equation",
+      "tex": "\\begin{cases} x & x > 0 \\\\ -x & x \\le 0 \\end{cases}",
+      "widthTolEm": 0.6,
+      "heightTolEm": 0.4,
+      "depthTolEm": 0.4,
+      "knownGap": {
+        "reason": "Typst cases inserts wider column gap (+2.388em) and tighter row height/depth (-0.561em) than amsmath cases",
+        "widthGuardEm": 2.45,
+        "heightGuardEm": 0.65,
+        "depthGuardEm": 0.65
+      }
+    },
+    {
+      "id": "aligned_system",
+      "category": "align",
+      "kind": "align",
+      "tex": "\\begin{aligned} a + b &= c \\\\ d &= e + f \\end{aligned}",
+      "widthTolEm": 0.5,
+      "heightTolEm": 0.4,
+      "depthTolEm": 0.4
+    }
+  ]
+}

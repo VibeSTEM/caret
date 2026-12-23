@@ -198,6 +198,7 @@
 | 164 | 性能 | [内部受信保存快照路径（跳过重复 `open(bytes)` 与摘要重算）](task/164-trusted-save-snapshot-path.md) | P1 | 159 | S | done |
 | 165 | 性能 | [跨 FFI 与桌面保存路径切换至不透明受信快照句柄](task/165-ffi-trusted-save-snapshot.md) | P1 | 164 | S | done |
 | 166 | 文档存储 | [收口 CDoc v1 格式演进规则、兼容矩阵与合成夹具测试](task/166-cdoc-evolution-matrix.md) | P1 | 159 | S | done |
-| 167 | 数学互操作 | [收口 TeX 互操作支持表、消费者边界与固定点验证](task/167-tex-interop-matrix.md) | P1 | 159 | S | in-progress |
+| 167 | 数学互操作 | [收口 TeX 互操作支持表、消费者边界与固定点验证](task/167-tex-interop-matrix.md) | P1 | 159 | S | done |
+| 168 | 数学排版 | [建立 LuaLaTeX 独立视觉对照语料与数学排版门槛](task/168-math-lualatex-baseline.md) | P1 | 159 | M | in-progress |
 
 分类描述任务主题；里程碑和实施边界写在对应任务中。任务拆分、状态变更及执行记录以各任务文档为准。
