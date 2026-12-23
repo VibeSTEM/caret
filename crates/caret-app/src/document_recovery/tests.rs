@@ -788,3 +788,113 @@ fn checked_conflict_save_creates_then_reuses_the_session_recovery_item()
     coordinator.forget_gate(&id);
     Ok(())
 }
+
+#[test]
+fn scan_entries_reports_corrupt_and_future_schema_without_deleting_them()
+-> Result<(), Box<dyn std::error::Error>> {
+    let (root, _cleanup) = recovery_fixture()?;
+    let directory = root.join("recovery");
+    let storage = DocumentRecoveryStorage::new(directory.clone());
+
+    let healthy_id = storage.store(
+        RecoveryKind::LocalDocument,
+        &PathBuf::from("/documents/healthy.cdoc"),
+        None,
+        b"healthy payload",
+    )?;
+    let active_id = storage.store(
+        RecoveryKind::LocalDocument,
+        &PathBuf::from("/documents/active.cdoc"),
+        None,
+        b"active payload",
+    )?;
+    let _active_lease = storage.acquire_session_lease(&active_id)?;
+
+    let corrupt_id = "00000000000000000000000000000001-00000001-0000000000000001";
+    let corrupt_path = directory.join(format!("{corrupt_id}.json"));
+    fs::write(&corrupt_path, b"{\"schema\":1,\"kind\":\"local_document\"")?;
+
+    let future_id = "00000000000000000000000000000002-00000001-0000000000000002";
+    let future_path = directory.join(format!("{future_id}.json"));
+    let future_json = serde_json::json!({
+        "schema": 99,
+        "kind": "local_document",
+        "original_path": "/documents/future.cdoc",
+        "baseline_digest": null,
+        "created_unix_seconds": 10,
+        "updated_unix_seconds": 10,
+        "payload_base64": ""
+    });
+    fs::write(&future_path, serde_json::to_vec(&future_json)?)?;
+
+    let scan = storage.scan_entries()?;
+    assert_eq!(scan.entries.len(), 1);
+    assert_eq!(scan.entries[0].id, healthy_id);
+    assert_eq!(
+        scan.issues,
+        vec![
+            super::RecoveryEntryIssue {
+                id: corrupt_id.to_owned(),
+                kind: super::RecoveryEntryIssueKind::InvalidEnvelope,
+            },
+            super::RecoveryEntryIssue {
+                id: future_id.to_owned(),
+                kind: super::RecoveryEntryIssueKind::UnsupportedSchema(99),
+            },
+        ]
+    );
+    assert!(corrupt_path.exists());
+    assert!(future_path.exists());
+    Ok(())
+}
+
+#[test]
+fn update_validates_old_envelope_schema_without_discarding_bytes_on_error()
+-> Result<(), Box<dyn std::error::Error>> {
+    let (root, _cleanup) = recovery_fixture()?;
+    let directory = root.join("recovery");
+    let storage = DocumentRecoveryStorage::new(directory.clone());
+
+    let wrong_type_id = "00000000000000000000000000000003-00000001-0000000000000003";
+    let wrong_type_path = directory.join(format!("{wrong_type_id}.json"));
+    let wrong_type_bytes = serde_json::to_vec(&serde_json::json!({
+        "schema": 1,
+        "kind": "local_document",
+        "original_path": "/documents/bad.cdoc",
+        "baseline_digest": null,
+        "created_unix_seconds": 10,
+        "updated_unix_seconds": 10,
+        "payload_base64": 12345
+    }))?;
+    fs::create_dir_all(&directory)?;
+    fs::write(&wrong_type_path, &wrong_type_bytes)?;
+
+    let err = storage.update(
+        wrong_type_id,
+        RecoveryKind::LocalDocument,
+        &PathBuf::from("/documents/bad.cdoc"),
+        None,
+        b"replacement",
+    );
+    assert!(matches!(err, Err(super::RecoveryError::InvalidEnvelope(_))));
+    assert_eq!(fs::read(&wrong_type_path)?, wrong_type_bytes);
+
+    let id = storage.store(
+        RecoveryKind::LocalDocument,
+        &PathBuf::from("/documents/ok.cdoc"),
+        Some("base".to_owned()),
+        &vec![b'x'; 64 * 1024],
+    )?;
+    storage.update(
+        &id,
+        RecoveryKind::LocalDocument,
+        &PathBuf::from("/documents/ok.cdoc"),
+        Some("base".to_owned()),
+        b"updated payload",
+    )?;
+    let (envelope, payload) = storage.load(&id)?;
+    assert_eq!(envelope.original_path, "/documents/ok.cdoc");
+    assert_eq!(envelope.baseline_digest.as_deref(), Some("base"));
+    assert_eq!(payload, b"updated payload");
+    Ok(())
+}
