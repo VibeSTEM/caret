@@ -87,7 +87,7 @@ fn native_analysis_follows_build_and_generated_header_inputs() -> Result<(), Box
     let root = repository_root()?;
     for input in [
         "qml/CMakeLists.txt",
-        "tools/sdk/toolchain.cmake",
+        "native/cmake/build-policy.cmake",
         "crates/caret-ffi/Cargo.toml",
         "crates/caret-ffi/build.rs",
         "crates/launcher/build.rs",

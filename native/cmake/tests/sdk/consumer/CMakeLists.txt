@@ -26,8 +26,7 @@ if(CARET_FIXTURE_REQUEST_GTEST)
 endif()
 
 if(CARET_FIXTURE_LINK_TEST AND BUILD_TESTING)
-  add_executable(caret_gtest_consumer
-                 "${CMAKE_CURRENT_LIST_DIR}/../../../../../tools/sdk/selfcheck/googletest/main.cpp")
+  add_executable(caret_gtest_consumer "${CMAKE_CURRENT_LIST_DIR}/main.cpp")
   target_link_libraries(caret_gtest_consumer PRIVATE GTest::gtest_main)
   add_test(NAME GoogleTest.ConsumerSmoke COMMAND caret_gtest_consumer)
 endif()

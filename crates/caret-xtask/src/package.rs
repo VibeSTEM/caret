@@ -1,4 +1,4 @@
-//! 手动桌面 Runtime 安装；SDK 独立生产入口位于 sdk.rs。
+//! 手动桌面 Runtime 安装；GoogleTest 静态 SDK 由上游 yuki-kit 独立发布。
 
 use std::error::Error;
 use std::fs;
