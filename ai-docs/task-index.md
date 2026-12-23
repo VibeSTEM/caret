@@ -1,6 +1,6 @@
 # Task 索引
 
-更新日期：2026-12-19。非平凡改动先从[模板](task/_template.md)建 task，在本索引登记，然后再动代码。行为规格在[架构](architecture/README.md)和[规范](standards/README.md)。2026-10-25 删去未执行的旧队列，现行任务从 001 重新编号。
+更新日期：2026-12-23。非平凡改动先从[模板](task/_template.md)建 task，在本索引登记，然后再动代码。行为规格在[架构](architecture/README.md)和[规范](standards/README.md)。2026-10-25 删去未执行的旧队列，现行任务从 001 重新编号。
 
 ## 使用方式
 
@@ -190,5 +190,6 @@
 | 156 | CI/测试 | [深度优化 Rust 与原生测试并规范 GoogleTest / GoogleMock / QtTest](task/156-deep-test-optimization-and-gmock.md) | P1 | 155 | M | done |
 | 157 | CI/测试 | [处理开放 CI 与测试治理 Issue（#246、#247、#248、#249）](task/157-ci-and-test-hygiene-issues.md) | P1 | 156 | S | done |
 | 158 | 性能 | [归档性能基准目录、分粒度剖析并实施 #255 第一阶段段落级并行](task/158-benchmark-and-parallel-paragraph-shaping.md) | P1 | 157 | M | done |
+| 159 | 质量清理 | [串行评估并修复开放 Issue（存储、恢复、复制、历史估算与 Block/Layout 收敛）](task/159-open-issues-storage-and-engine-fixes.md) | P1 | 158 | M | in-progress |
 
 分类描述任务主题；里程碑和实施边界写在对应任务中。任务拆分、状态变更及执行记录以各任务文档为准。
