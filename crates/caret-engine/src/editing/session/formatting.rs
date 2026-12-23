@@ -289,25 +289,19 @@ impl Session {
         }
 
         let (start, end) = self.ordered_text_range(&anchor, &focus)?;
-        let mut edits = Vec::new();
-        self.visit_ordered_paragraph_ranges(&start, &end, |location, paragraph, _, range| {
-            if range.is_empty() {
-                return Ok(());
-            }
-            let mut updated = paragraph.clone();
-            apply_alignment_to_range(
-                &mut updated,
-                range.start,
-                range.end,
-                alignment,
-                paragraph_inline_depth(location),
-                inherited.clone(),
-            )?;
-            if updated != *paragraph {
-                edits.push((paragraph_edit_position(&start, location), updated));
-            }
-            Ok(())
-        })?;
+        let edits =
+            self.collect_inline_range_edits(&start, &end, |location, paragraph, _, range| {
+                let mut updated = paragraph.clone();
+                apply_alignment_to_range(
+                    &mut updated,
+                    range.start,
+                    range.end,
+                    alignment,
+                    paragraph_inline_depth(location),
+                    inherited.clone(),
+                )?;
+                Ok(Some(updated))
+            })?;
         if edits.is_empty() {
             return Ok(Effect::default());
         }
@@ -327,14 +321,7 @@ impl Session {
             return Ok(Effect::default());
         }
         self.replace_paragraph(&position, paragraph)?;
-        self.text_map_cache.clear();
-        self.pending_inline_style.clear();
-        self.advance_history_merge_epoch();
-        Ok(Effect {
-            document_changed: true,
-            changed_paragraph_id: Some(position.paragraph_id),
-            ..Effect::default()
-        })
+        Ok(self.finish_inline_paragraph_edit(Some(position.paragraph_id), true))
     }
 
     pub(super) fn remove_run_property_preserving_inheritance(
@@ -360,14 +347,7 @@ impl Session {
             return Ok(Effect::default());
         }
         self.replace_paragraph(&position, paragraph)?;
-        self.text_map_cache.clear();
-        self.pending_inline_style.clear();
-        self.advance_history_merge_epoch();
-        Ok(Effect {
-            document_changed: true,
-            changed_paragraph_id: Some(position.paragraph_id),
-            ..Effect::default()
-        })
+        Ok(self.finish_inline_paragraph_edit(Some(position.paragraph_id), true))
     }
 
     pub(super) fn remove_run_property_from_current_range(
@@ -534,54 +514,19 @@ impl Session {
         }
 
         let (start, end) = self.ordered_text_range(&anchor, &focus)?;
-        if start.paragraph_id == end.paragraph_id {
-            let location = self
-                .paragraph_index
-                .get(&start.paragraph_id)
-                .ok_or(EditError::InvalidPosition)?;
-            let original = paragraph_at_location(&self.document.body, location)
-                .ok_or(EditError::InvalidPosition)?;
-            let map = TextMap::new(original)?;
-            if start.offset >= end.offset || end.offset > map.text.len() {
-                return Err(EditError::InvalidPosition);
-            }
-            map.validate_pos(&start)?;
-            map.validate_pos(&end)?;
-            let mut paragraph = original.clone();
-            apply_font_family_to_range(
-                &mut paragraph,
-                start.offset,
-                end.offset,
-                family,
-                paragraph_inline_depth(location),
-                inherited.clone(),
-            )?;
-            let mut edits = Vec::new();
-            if paragraph != *original {
-                edits.push((start.clone(), paragraph));
-            }
-            return self.apply_paragraph_edits(edits, &start, &end);
-        }
-
-        let mut edits = Vec::new();
-        self.visit_ordered_paragraph_ranges(&start, &end, |location, original, _, range| {
-            if range.is_empty() {
-                return Ok(());
-            }
-            let mut paragraph = original.clone();
-            apply_font_family_to_range(
-                &mut paragraph,
-                range.start,
-                range.end,
-                family,
-                paragraph_inline_depth(location),
-                inherited.clone(),
-            )?;
-            if paragraph != *original {
-                edits.push((paragraph_edit_position(&start, location), paragraph));
-            }
-            Ok(())
-        })?;
+        let edits =
+            self.collect_inline_range_edits(&start, &end, |location, original, _, range| {
+                let mut paragraph = original.clone();
+                apply_font_family_to_range(
+                    &mut paragraph,
+                    range.start,
+                    range.end,
+                    family,
+                    paragraph_inline_depth(location),
+                    inherited.clone(),
+                )?;
+                Ok(Some(paragraph))
+            })?;
         self.apply_paragraph_edits(edits, &start, &end)
     }
 
@@ -822,11 +767,9 @@ impl Session {
         if before.is_empty() || after.is_empty() {
             return Err(EditError::InvalidPosition);
         }
-        if clear_pending_style {
-            self.pending_inline_style.clear();
-        }
-        self.text_map_cache.clear();
-        self.advance_history_merge_epoch();
+        let changed_paragraph_id =
+            (start.paragraph_id == end.paragraph_id).then_some(start.paragraph_id.clone());
+        let effect = self.finish_inline_paragraph_edit(changed_paragraph_id, clear_pending_style);
         let before_state = SessionHistoryState::new(
             before_selection,
             before_visual_affinity,
@@ -846,12 +789,7 @@ impl Session {
             before_state,
             DocumentEditSnapshot::Body,
         );
-        Ok(Effect {
-            document_changed: true,
-            changed_paragraph_id: (start.paragraph_id == end.paragraph_id)
-                .then_some(start.paragraph_id.clone()),
-            ..Effect::default()
-        })
+        Ok(effect)
     }
 
     /// 记录一次仅修改待输入格式的事务；撤销合并粒度沿用 `PendingStyle` 补丁语义。
@@ -881,6 +819,51 @@ impl Session {
         Ok(())
     }
 
+    /// 按文档顺序在段落副本中收集待替换编辑；任意段落失败时都不会写入文档。
+    fn collect_inline_range_edits(
+        &self,
+        start: &Pos,
+        end: &Pos,
+        mut transform: impl FnMut(
+            &ParagraphLocation,
+            &Paragraph,
+            &TextMap,
+            std::ops::Range<usize>,
+        ) -> Result<Option<Paragraph>, EditError>,
+    ) -> Result<Vec<(Pos, Paragraph)>, EditError> {
+        let mut edits = Vec::new();
+        self.visit_ordered_paragraph_ranges(start, end, |location, paragraph, map, range| {
+            if range.is_empty() {
+                return Ok(());
+            }
+            if let Some(updated) = transform(location, paragraph, map, range)?
+                && updated != *paragraph
+            {
+                edits.push((paragraph_edit_position(start, location), updated));
+            }
+            Ok(())
+        })?;
+        Ok(edits)
+    }
+
+    /// 段落替换写入后的统一收尾：清缓存、按需清待输入样式并推进历史合并轮次。
+    fn finish_inline_paragraph_edit(
+        &mut self,
+        changed_paragraph_id: Option<NodeId>,
+        clear_pending_style: bool,
+    ) -> Effect {
+        self.text_map_cache.clear();
+        if clear_pending_style {
+            self.pending_inline_style.clear();
+        }
+        self.advance_history_merge_epoch();
+        Effect {
+            document_changed: true,
+            changed_paragraph_id,
+            ..Effect::default()
+        }
+    }
+
     /// 提交已收集的段落替换：全部落盘后统一清缓存、清待输入格式并推进合并轮次。
     fn apply_paragraph_edits(
         &mut self,
@@ -894,15 +877,9 @@ impl Session {
         for (position, paragraph) in edits {
             self.replace_paragraph(&position, paragraph)?;
         }
-        self.text_map_cache.clear();
-        self.pending_inline_style.clear();
-        self.advance_history_merge_epoch();
-        Ok(Effect {
-            document_changed: true,
-            changed_paragraph_id: (start.paragraph_id == end.paragraph_id)
-                .then_some(start.paragraph_id.clone()),
-            ..Effect::default()
-        })
+        let changed_paragraph_id =
+            (start.paragraph_id == end.paragraph_id).then_some(start.paragraph_id.clone());
+        Ok(self.finish_inline_paragraph_edit(changed_paragraph_id, true))
     }
 }
 
