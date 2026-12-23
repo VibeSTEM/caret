@@ -27,6 +27,7 @@ void DocumentCanvas::setPageColor(const QColor& color) {
         return;
     }
     m_page_color = color;
+    ++m_page_background_revision;
     emit appearanceChanged();
     update();
 }
@@ -38,6 +39,7 @@ void DocumentCanvas::setPageBorderColor(const QColor& color) {
         return;
     }
     m_page_border_color = color;
+    ++m_page_background_revision;
     emit appearanceChanged();
     update();
 }

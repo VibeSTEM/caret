@@ -29,15 +29,17 @@
 #include <QtMath>
 #include <algorithm>
 #include <cmath>
+#include <cstddef>
 #include <cstdint>
 #include <functional>
 #include <limits>
-#include <optional>
+#include <memory>
 #include <qcontainerfwd.h>
 #include <qhashfunctions.h>
 #include <qnamespace.h>
 #include <qpoint.h>
 #include <utility>
+#include <vector>
 
 namespace caret {
 namespace {
@@ -82,7 +84,8 @@ class PageGlyphNode final : public QSGNode {
     }
 
     QMap<QString, QVariant> frame;
-    std::optional<glyph_frame_wire::GlyphFrame> parsed_frame;
+    std::shared_ptr<const glyph_frame_wire::GlyphFrame> parsed_frame;
+    bool has_retryable_texture = false;
     QVariantList images;
     QVector<QSGTexture*> textures;
     QSGNode* glyph_nodes = nullptr;
@@ -104,6 +107,7 @@ class PageGlyphNode final : public QSGNode {
 class GlyphGroupNode final : public QSGNode {
   public:
     QHash<int, PageGlyphNode*> pages;
+    QSet<int> retryable_pages;
 };
 
 bool has_retryable_missing_texture(const PageGlyphNode* page_node) {
@@ -124,10 +128,15 @@ bool has_retryable_missing_texture(const PageGlyphNode* page_node) {
     return false;
 }
 
-bool has_retryable_missing_texture(const GlyphGroupNode* group) {
-    return std::any_of(
-        group->pages.cbegin(), group->pages.cend(),
-        [](const PageGlyphNode* page_node) { return has_retryable_missing_texture(page_node); });
+void update_retryable_texture_state(GlyphGroupNode* group, int page_index,
+                                    PageGlyphNode* page_node) {
+    const bool retryable = has_retryable_missing_texture(page_node);
+    page_node->has_retryable_texture = retryable;
+    if (retryable) {
+        group->retryable_pages.insert(page_index);
+    } else {
+        group->retryable_pages.remove(page_index);
+    }
 }
 
 class PageBackgroundNode final : public QSGNode {
@@ -175,6 +184,8 @@ class CanvasRootNode final : public QSGNode {
     EnvironmentHighlightGroupNode* inline_highlight_group = nullptr;
     QSGNode* table_guideline_group = nullptr;
     QSGSimpleRectNode* caret_node = nullptr;
+    quint64 page_background_revision = std::numeric_limits<quint64>::max();
+    quint64 page_background_geometry_revision = std::numeric_limits<quint64>::max();
     quint64 glyph_revision = std::numeric_limits<quint64>::max();
     quint64 glyph_geometry_revision = std::numeric_limits<quint64>::max();
     quint64 selection_revision = std::numeric_limits<quint64>::max();
@@ -652,14 +663,24 @@ void build_glyph_frame(PageGlyphNode* group, QQuickWindow* window, const QVarian
     }
 }
 
-void build_glyph_frames(GlyphGroupNode* group, QQuickWindow* window, const QVariantList& frames,
-                        const std::function<QRectF(int)>& page_rect,
-                        const std::function<QPointF(int, const QPointF&)>& document_to_content,
-                        qreal logical_scale, bool frames_changed, bool geometry_changed) {
+void build_glyph_frames(
+    GlyphGroupNode* group, QQuickWindow* window, const QVariantList& frames,
+    const std::vector<std::shared_ptr<const glyph_frame_wire::GlyphFrame>>& parsed_frames,
+    const std::function<QRectF(int)>& page_rect,
+    const std::function<QPointF(int, const QPointF&)>& document_to_content, qreal logical_scale,
+    bool geometry_changed) {
+    if (parsed_frames.size() != static_cast<std::size_t>(frames.size())) {
+        return;
+    }
     QSet<int> visible_pages;
-    for (const QVariant& value : frames) {
-        const QVariantMap frame = value.toMap();
-        const int page_index = frame.value(QStringLiteral("pageIndex")).toInt();
+    for (qsizetype index = 0; index < frames.size(); ++index) {
+        const QVariantMap frame = frames.at(index).toMap();
+        const std::shared_ptr<const glyph_frame_wire::GlyphFrame>& parsed_frame =
+            parsed_frames[static_cast<std::size_t>(index)];
+        if (!parsed_frame) {
+            continue;
+        }
+        const int page_index = parsed_frame->page_index;
         QVariantMap frame_identity = frame;
         frame_identity.remove(QStringLiteral("documentGeneration"));
         frame_identity.remove(QStringLiteral("fontGeneration"));
@@ -668,30 +689,32 @@ void build_glyph_frames(GlyphGroupNode* group, QQuickWindow* window, const QVari
         if (page_node == nullptr) {
             page_node = new PageGlyphNode();
             page_node->frame = frame_identity;
-            page_node->parsed_frame = glyph_frame_wire::parse(frame);
+            page_node->parsed_frame = parsed_frame;
             group->pages.insert(page_index, page_node);
             group->appendChildNode(page_node);
             build_glyph_frame(page_node, window, frame, page_rect, document_to_content,
                               logical_scale, true);
+            update_retryable_texture_state(group, page_index, page_node);
             continue;
         }
 
         const bool frame_changed = page_node->frame != frame_identity;
-        const bool missing_texture = has_retryable_missing_texture(page_node);
+        const bool missing_texture = page_node->has_retryable_texture;
         if (frame_changed) {
             const QVariantList next_images = frame.value(QStringLiteral("images")).toList();
             if (next_images.isEmpty() && !page_node->images.isEmpty()) {
                 page_node->clearGlyphResources();
             }
             page_node->frame = frame_identity;
-            page_node->parsed_frame = glyph_frame_wire::parse(frame);
-        } else if (frames_changed && !geometry_changed && !missing_texture) {
+            page_node->parsed_frame = parsed_frame;
+        } else if (!geometry_changed && !missing_texture) {
             continue;
         }
         const bool images_changed =
             page_node->images != frame.value(QStringLiteral("images")).toList();
         build_glyph_frame(page_node, window, frame, page_rect, document_to_content, logical_scale,
                           images_changed || missing_texture);
+        update_retryable_texture_state(group, page_index, page_node);
     }
 
     const QList<int> existing_pages = group->pages.keys();
@@ -699,6 +722,7 @@ void build_glyph_frames(GlyphGroupNode* group, QQuickWindow* window, const QVari
         if (visible_pages.contains(page_index)) {
             continue;
         }
+        group->retryable_pages.remove(page_index);
         PageGlyphNode* page_node = group->pages.take(page_index);
         group->removeChildNode(page_node);
         delete page_node;
@@ -764,12 +788,17 @@ QSGNode* DocumentCanvas::updatePaintNode(QSGNode* old_node, UpdatePaintNodeData*
         root->page_count = page_count;
     }
 
-    update_page_backgrounds(
-        root->page_background_group, page_count, m_first_visible_page,
-        m_page_end_visible < 0 ? page_count : m_page_end_visible,
-        [this](int page_index) { return pageRect(page_index); },
-        m_page_border_color.isValid() ? m_page_border_color : QColor(Qt::transparent),
-        m_page_color.isValid() ? m_page_color : QColor(Qt::transparent));
+    if (root->page_background_revision != m_page_background_revision ||
+        root->page_background_geometry_revision != m_glyph_geometry_revision) {
+        update_page_backgrounds(
+            root->page_background_group, page_count, m_first_visible_page,
+            m_page_end_visible < 0 ? page_count : m_page_end_visible,
+            [this](int page_index) { return pageRect(page_index); },
+            m_page_border_color.isValid() ? m_page_border_color : QColor(Qt::transparent),
+            m_page_color.isValid() ? m_page_color : QColor(Qt::transparent));
+        root->page_background_revision = m_page_background_revision;
+        root->page_background_geometry_revision = m_glyph_geometry_revision;
+    }
     const auto to_content = [this](int page_index, const QPointF& point) {
         return documentToContent(page_index, point);
     };
@@ -839,18 +868,16 @@ QSGNode* DocumentCanvas::updatePaintNode(QSGNode* old_node, UpdatePaintNodeData*
         root->inline_highlight_group->setColor(m_inline_highlight_color);
     }
     auto* glyph_group = root->glyph_group;
-    const bool missing_glyph_texture = has_retryable_missing_texture(glyph_group);
+    const bool missing_glyph_texture = !glyph_group->retryable_pages.isEmpty();
     if (root->glyph_revision != m_glyph_frame_revision ||
         root->glyph_geometry_revision != m_glyph_geometry_revision || missing_glyph_texture) {
-        const bool glyph_frames_changed = root->glyph_revision != m_glyph_frame_revision;
         build_glyph_frames(
-            glyph_group, window(), m_glyph_frames,
+            glyph_group, window(), m_glyph_frames, m_parsed_glyph_frames,
             [this](int page_index) { return pageRect(page_index); },
             [this](int page_index, const QPointF& point) {
                 return documentToContent(page_index, point);
             },
-            scale(), glyph_frames_changed,
-            root->glyph_geometry_revision != m_glyph_geometry_revision);
+            scale(), root->glyph_geometry_revision != m_glyph_geometry_revision);
         root->glyph_revision = m_glyph_frame_revision;
         root->glyph_geometry_revision = m_glyph_geometry_revision;
     }

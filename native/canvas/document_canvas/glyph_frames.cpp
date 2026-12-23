@@ -7,9 +7,13 @@
 #include "glyph_frame_wire.hpp"
 #include <QSet>
 #include <QVariant>
+#include <cstddef>
+#include <memory>
 #include <optional>
 #include <qcontainerfwd.h>
 #include <qtmetamacros.h>
+#include <utility>
+#include <vector>
 
 namespace caret {
 
@@ -35,6 +39,7 @@ void DocumentCanvas::setVisiblePageRange(const QVariantList& range) {
     }
     m_first_visible_page = first;
     m_page_end_visible = end;
+    ++m_page_background_revision;
     ++m_highlight_revision;
     emit visiblePageRangeChanged();
     update();
@@ -42,19 +47,23 @@ void DocumentCanvas::setVisiblePageRange(const QVariantList& range) {
 
 void DocumentCanvas::setGlyphFrames(const QVariantList& frames) {
     QSet<int> page_indexes;
+    std::vector<std::shared_ptr<const glyph_frame_wire::GlyphFrame>> parsed_frames;
+    parsed_frames.reserve(static_cast<std::size_t>(frames.size()));
     for (const QVariant& value : frames) {
-        const std::optional<glyph_frame_wire::GlyphFrame> frame =
-            glyph_frame_wire::parse(value.toMap());
+        std::optional<glyph_frame_wire::GlyphFrame> frame = glyph_frame_wire::parse(value.toMap());
         if (!frame || pageSizePt(frame->page_index).isEmpty() ||
             page_indexes.contains(frame->page_index)) {
             return;
         }
         page_indexes.insert(frame->page_index);
+        parsed_frames.push_back(
+            std::make_shared<const glyph_frame_wire::GlyphFrame>(std::move(*frame)));
     }
     if (m_glyph_frames == frames) {
         return;
     }
     m_glyph_frames = frames;
+    m_parsed_glyph_frames = std::move(parsed_frames);
     ++m_glyph_frame_revision;
     emit glyphFramesChanged();
     update();

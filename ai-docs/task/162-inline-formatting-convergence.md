@@ -1,6 +1,6 @@
 # 162 — 收敛 Inline 格式范围编排与段落提交协议
 
-- 状态：in-progress
+- 状态：done
 - 依赖：159
 - 优先级：P1
 - 创建 / 更新：2026-12-23 / 2026-12-23
@@ -52,7 +52,7 @@
 - [x] `set_inline_alignment`、`set_inline_font_family` 共用 `collect_inline_range_edits`，消除单段/跨段重复分支。
 - [x] `apply_paragraph_edits`、`remove_inline_environment_preserving_content`、`remove_run_property_preserving_inheritance` 共用 `finish_inline_paragraph_edit`。
 - [x] `toggle_inline_format` 保留未知 TextFlow 扩展拒绝与两阶段先切分后写入语义；`toggle_run_underline` 保留字形簇边界吸附。
-- [ ] `cargo fmt --check`、`cargo clippy`、`cargo test` 与 CI 全部通过。
+- [x] `cargo fmt --check`、`cargo clippy`、`cargo test` 与 CI 全部通过。
 - [x] 独立评审无阻塞问题。
 
 ## 验证计划与结果
@@ -72,4 +72,4 @@
 
 ## 完成摘要
 
-进行中。
+已完成（PR `#296` 已通过全部 CI 并以 squash 合并至 `main`，commit `d785618a`，关闭 `#273`）。
