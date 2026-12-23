@@ -8,30 +8,34 @@
 
 | 来源 | 作用 |
 | --- | --- |
-| `ci.yml` | pull request 和 `main` 按影响范围构建、测试、检查、条件 Miri / Linux ASan+UBSan，并在 `main` push 运行全量 nextest |
-| `nightly.yml` | 错峰定时（`23 17 * * *`）跑完整 workspace 测试、全量 lint、覆盖率、3 分片并行 Rust CPU 基准和长时动态检查 |
+| `ci.yml` | pull request 和 `main` push 在 Ubuntu 上按影响范围运行 11 个按需作业（`changes`、`format`、`dependency-audit`、`lint-layering`、`lint-machete`、`lint-cmake`、`lint-clippy`、`lint-native`、`runner-tests`、`test-rust`、`test-native`）；`main` push 即时刷新主干缓存（精确命中跳过上传） |
+| `nightly.yml` | 错峰定时（`23 17 * * *`）跑三平台完整 workspace 测试（含 Windows 桌面链接）、全量 lint、macOS Objective-C++ 检查、覆盖率、定向 Miri、三平台 sanitizer 矩阵与 3 分片并行 Rust/Qt CPU/GPU 性能基准 |
 | `package.yml` | 每周日（`17 19 * * 0`）执行 Linux dry-run 演练；手动打三平台可搬迁的桌面包，上传 artifact |
 
 几何、网格、渲染及 GoogleTest 静态 SDK 的生产工作流不在本仓库维护；GoogleTest 静态 SDK 由上游 `Yuki-Nagori/yuki-kit` 统一发布。
 
-复合 action 一并移植：工具链安装、变更路径分类、Linux GL 前置、工具与依赖缓存、质量工具缓存。Rust 组件仍从 `rust-toolchain.toml` 读取 channel。
+通用 CI 能力统一复用 `Yuki-Nagori/yuki-kit/.github/actions/*@<完整提交 SHA>`（`project-toolchain`、`rust-deps-cache`、`cargo-tool-cache`、`path-cache`、`compiler-cache`、`linux-apt-install`），固定提交与 `Cargo.toml` 中锁定的 `yuki-platform` / `yuki-xtask` 一致。本仓仅保留薄包装 `.github/actions/*`：`changed-paths`（调用 `cargo test-plan --ci --base`）、`caret-asset-cache`（按 5 个资产独立缓存 `.toolchain/`）、`linux-font-prereqs` 与 `linux-gl-prereqs`。Rust 组件仍从 `rust-toolchain.toml` 读取 channel。
 
 ## CI 的形状
 
 - 纯文档变更不创建运行。`crates/`、`tests/`、`native/`、`qml/`、`resources/` 里的 Markdown 夹具仍要触发。
-- 默认 `contents` 权限只读。同一 ref 的 CI 运行可以取消；夜间和打包任务不取消已开始的运行。PR 只恢复缓存，可信 `main` 事件才保存（含 Cargo/Rust 依赖缓存、`ccache` 与 clang-tidy 结果缓存）。
-- 检查按路径分成依赖审计、Rust lint、合并后的 native/QML/分层 lint（`lint-native`）、格式、受影响测试、条件 Miri 与条件 Linux ASan+UBSan。未知路径扩大到完整范围。缺失或无法读取 diff 时，CI 选择器发布空路径数组，由 `full_scope` 给增量格式与 lint 入口传递全量检查意图。
-- 日常 push/PR 在 Ubuntu 运行受影响测试、格式、lint、Miri 烟测和条件 Linux ASan+UBSan。`main` push 在 Ubuntu 额外运行全量 `cargo nextest run --workspace`。`check` job 先按影响范围执行 `cargo check --benches`，再以单次 `cargo nextest run` 覆盖选中的 L1/L2（包含命中时的 `caret-tests` 单测与 `document` 目标，始终排除 `native` 集成目标，留给 CTest），再按需编译 Rust 产物。native lint（clang-tidy、include-cleaner、cppcheck、qmllint 与分层检查）合并在同一 `lint-native` job 共享一次 launcher 构建，各子项通过 `!cancelled()` 独立报错（其中 C++ 与 QML 检查前置依赖 `prepare` 成功），clang-tidy / include-cleaner 按反向 include 依赖与生成头范围收窄扫描并使用结果缓存。macOS 的手写 Objective-C++ 检查放在 nightly。
-- 格式检查覆盖 Rust、C++ / CXX、CMake、QML 和 `.pa`。只更改 Qt 性能基准的 C++ 源码或头文件时，增量 CI 执行格式检查，性能基准继续由 Nightly 运行。
-- `caret-tests` 的调度自测通过 Qt 基准单文件输入核对 `format=true`，并检查从 `changed-paths` action、`changes` 任务输出到 `format` 任务条件和实际执行步骤的转发。仅修改 CI 路由时也会运行这条自测。
-- 夜间任务（错峰 cron `23 17 * * *`）在 macOS、Ubuntu 和 Windows 上运行 `cargo test --locked --workspace`，TSan 等完整 sanitizer 矩阵仍在夜间运行。Rust（全局 85% 及逐 crate 基线门槛，已纳入 `caret-build`）和 native C++ 覆盖率都在夜间按门槛阻断，具体范围和门槛见[测试规范](testing.md)。Rust CPU 性能基准分为 3 个分片并行执行并收集 `new/*.json` artifact，不设失败阈值。
-- `windows-desktop-link` 在 Windows 2022 运行 `cargo build --locked --package caret-launcher`（单次约 6–9 分钟 Windows runner 时间），验证 Windows SDK、Qt 与 Rust FFI 能链接成 `caret.exe`。为控制日常 PR 成本，PR 仅在 `changes.outputs.native == 'true'`（涉及 native / CMake / QML / FFI / launcher 或全量回退路径）时触发，`main` push 在代码变更时始终运行。由于 `caret_ffi` 的 CMake INTERFACE 链接属性统一向桌面程序与 `caret_shell_load_test.exe` 传播 `ws2_32`、`userenv`、`ntdll` 与 `synchronization`，日常检查不再重复构建测试可执行文件；Windows 和 macOS 的完整测试构建与执行继续由 Nightly 负责。手动桌面打包仍是三平台矩阵。
-- Miri 烟测作业在 CI 摘要中显示 `main` 最新 Nightly 的状态和运行链接。最新运行失败、取消、尚未完成或无法查询时，作业发出 warning。完整检查以 Nightly 中定向 Miri 作业的结论为准。
-- Linux job 安装 QML 运行所需的系统库。工具、Qt 和 GoogleTest 仍经 Cargo 供给到 `.toolchain/`，不装成系统包，也不写入 `target/`。
+- 默认 `contents` 权限只读，顶层统一设置 `CARGO_INCREMENTAL=0`、`CARGO_HOME=.toolchain/cargo`、`RUSTUP_HOME=.toolchain/rustup`。`pull_request` 并发取消旧运行；`main` push、Nightly 和打包不取消已开始的运行。PR 只恢复缓存，可信 `main` 事件才保存，精确命中时跳过上传。
+- `changes` 作业通过 `yuki_xtask::test_scope::collect_diff_paths` 计算两提交间的 NUL 安全变更列表（基线缺失或不可用时以空输入回退全量 `full_scope=true`），输出细粒度开关：`format_{rust,cpp,cmake,qml,vs}`、`clippy_needs_{ffi,launcher}` 与 `rust_needs_{ffi,launcher,fonts}`。
+- 11 个按需 Ubuntu 日常作业相互解耦：
+  - `lint-layering` 仅运行纯 Rust `cargo lint layering --no-build --check`，不再进入 `lint-native` 触发 C++/Qt 构建；
+  - `format`、`lint-clippy` 与 `test-rust` 按需恢复 `.toolchain/` 单个资产与最小宿主库（纯 Rust 不下载 Qt/LLVM/GL/ccache；无需 GL 的字体测试仅装 `linux-font-prereqs`）；
+  - `lint-native` 共享单次 launcher 构建运行 `qmllint`、`clang-tidy`、`include-cleaner`、`cppcheck`（仅保存内容键 `clang-tidy` 缓存，不保存 `ci-native` `ccache`）；
+  - `test-rust` 合并原 `check` 中的 Rust 测试与 `math-backend`（`cargo check --benches` + 单次 `cargo nextest run` + 按需 `cargo build`）；
+  - `test-native` 运行受影响 C++/native 与 QML CTest，并作为 Linux 上 `ci-native` `ccache` 与 native `.toolchain/` 资产的唯一保存方。
+- 格式检查覆盖 Rust、C++ / CXX、CMake、QML 和 `.vs`。只更改 Qt 性能基准的 C++ 源码或头文件时，增量 CI 仅执行 `format`（且只恢复 LLVM）。
+- `runner-tests` 的调度自测通过 Qt 基准单文件输入核对 `format=true`，并检查从 `changed-paths` action、`changes` 任务输出到 `format` 任务条件和实际执行步骤的转发。仅修改 CI 路由时也会运行这条自测。
+- 缓存收敛为 5 个 Rust 第三方编译 profile（`ci-check`、`ci-lint`、`ci-bench`、`ci-release`、`nightly-coverage`，基于 `rust-deps-v2` + 单份 `cargo-downloads-v1`）与 5 个内容键 `ccache` profile（`ci-native`、`coverage`、`sanitize`、`release`、`release-perf`，基于 `ccache-v1`，不含时间戳），`.toolchain/` 拆分为 5 个独立资产（`llvm`、`cmake_ninja`、`qt`、`gtest`、`python_uv`）。`ci-bench` 仅供 Nightly 3 分片 Rust CPU 基准（仅 `shard-1` 保存），`ci-release` 由 `qt-cpu-performance` / `qt-gpu-performance` 恢复并仅由 `package.yml` 保存，`release` 仅供 `package.yml`，`release-perf` 仅供 Qt CPU/GPU 基准（`qt-cpu-performance` 保存），`caret-clang-tidy-cache` 仅由全量扫描（`nightly.yml` 或 `full_scope=true`）发布，消除跨工作流不可变键冲突。
+- 原日常 CI 中的长耗时作业（`windows-desktop-link`、`sanitize-asan`、`miri`、`main-full-tests`）已统一归口 Nightly（`full-tests` 覆盖三平台完整构建与测试，`sanitize` 覆盖三平台 sanitizer 矩阵，`miri` 运行定向纯 Rust 套件）；macOS 的手写 Objective-C++ 检查也在 Nightly 执行。Rust（全局 85% 及逐 crate 基线门槛）与 native C++ 覆盖率都在 Nightly 按门槛阻断，具体范围和门槛见[测试规范](testing.md)。所有上传使用 `actions/upload-artifact@v7`。
+- Linux job 仅按需安装字体或 GL/QML 运行所需的系统库。工具、Qt 和 GoogleTest 仍经 Cargo 供给到 `.toolchain/`，不装成系统包，也不写入 `target/`。
 
 ## 桌面包与独立 SDK
 
-桌面包在仓库根通过 `cargo caret-package [新的输出目录]` 安装；Release 使用 `cargo run --locked --release -p caret-tests -- package [新的输出目录]`。目录非空时拒绝覆盖。包包含运行时资源、Qt 部署依赖、Qt SBOM 和 Cargo 依赖许可证，不安装开发期静态库或头文件。`package.yml` 每周日（`17 19 * * 0`）执行一次 `linux-x86_64` 打包 dry-run，手动触发（`workflow_dispatch`）仍在三平台检查安装树、打包后移除开发环境变量启动；Windows 另检查 PE manifest，macOS 检查签名。
+桌面包在仓库根通过 `cargo caret-package [新的输出目录]` 安装；Release 使用 `cargo run --locked --release -p caret-xtask -- package [新的输出目录]`。目录非空时拒绝覆盖。包包含运行时资源、Qt 部署依赖、Qt SBOM 和 Cargo 依赖许可证，不安装开发期静态库或头文件。`package.yml` 每周日（`17 19 * * 0`）执行一次 `linux-x86_64` 打包 dry-run，手动触发（`workflow_dispatch`）仍在三平台检查安装树、打包后移除开发环境变量启动；Windows 另检查 PE manifest，macOS 检查签名。
 
 GoogleTest 与 GoogleMock 1.18.0 静态 SDK 已统一迁至上游 `Yuki-Nagori/yuki-kit` 的 `sdk-googletest-1.18.0` Release 生产与发布，本仓库不再维护独立 SDK 生产工作流与 `tools/sdk/` 打包脚本。消费端通过 [sdk-provision.cmake](../../native/cmake/sdk-provision.cmake) 与固定的 [GoogleTest 摘要清单](../../native/cmake/googletest-sha256.json) 强校验下载与解包，契约见[依赖获取](dependency-acquisition.md#googletest-生产与消费)。
 

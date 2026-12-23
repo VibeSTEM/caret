@@ -102,7 +102,7 @@ fn verify_changed() -> Result<(), Box<dyn Error>> {
 }
 
 fn audit() -> Result<(), Box<dyn Error>> {
-    command::cargo("deny", ["check"])
+    yuki_xtask::diagnostics::dependency_audit(&paths::project()?, "deny.toml")
 }
 
 #[cfg(test)]

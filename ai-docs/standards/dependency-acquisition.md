@@ -64,10 +64,10 @@ GoogleTest 与 GoogleMock 1.18.0 静态 SDK 由 [yuki-kit](https://github.com/Yu
 
 ## 缓存
 
-CI 分开缓存以下内容：
+CI 统一将 `CARGO_HOME` / `RUSTUP_HOME` 指向工作区 `.toolchain/{cargo,rustup}` 并复用上游 `Yuki-Nagori/yuki-kit` 的共享缓存 Actions，分开缓存以下内容：
 
-- Cargo registry 与 Rust 第三方依赖编译产物：通过 `Swatinem/rust-cache` 仅缓存工作空间外部依赖（`cache-all-crates: "false"`），按 OS、lockfile、toolchain 与 job prefix 分键，并保持 `target/CACHEDIR.TAG` 与 `.toolchain/` 边界约定；不把工作空间全量构建缓存膨胀成跨 PR 污染源。
-- 按版本和摘要校验过的 `.toolchain/`（含随各 job 按需复用的 Cargo 工具缓存）。
-- `ccache` 编译器缓存与 `clang-tidy` 结果缓存：当启用 `CARET_USE_CCACHE=1` 时由 `caret-build` / `launcher` 向 CMake 透传 `ccache`（不改变 `compile_commands.json` 内托管 LLVM 编译器身份校验）；CI 中的 `clang-tidy` 缓存放在 runner 临时目录并通过 `CARET_CLANG_TIDY_CACHE_DIR` 传递，避免在 Cargo 运行前预创建 `target/` 破坏 `CACHEDIR.TAG`。
+- Cargo 下载与 Rust 第三方依赖编译产物：通过 `rust-deps-cache`（`rust-deps-v2` + 单份 `cargo-downloads-v1`）仅缓存工作空间外部依赖，收敛为 `ci-check`、`ci-lint`、`ci-bench`、`ci-release`、`nightly-coverage` 五个 profile（`ci-bench` 与 `ci-release` 分离避免基准与打包依赖集互锁），PR 支持前缀回退恢复、`main` 保存保持精确键并自动补齐 `target/CACHEDIR.TAG`。
+- `.toolchain/` 托管资产：通过 `.github/actions/caret-asset-cache`（封装 `path-cache`）按 `llvm`、`cmake_ninja`、`qt`、`gtest`、`python_uv` 五个独立资产按需恢复与保存；`cargo-deny`（`0.22.3`）、`cargo-machete`、`cargo-nextest`、`cargo-llvm-cov` 统一复用 `yuki_xtask::tools` 与 `cargo-tool-cache`（注意：这 4 个由 `yuki_xtask::tools` 管理的 Cargo 质量工具始终位于仓库根 `<repo>/.toolchain/tools/`，不随 `CARET_TOOLCHAIN_ROOT` 重定向）。
+- `ccache` 编译器缓存与 `clang-tidy` 结果缓存：通过 `compiler-cache`（`ccache-v1` 内容键，收敛为 `ci-native`、`coverage`、`sanitize`、`release`、`release-perf` 五个 profile，区分打包与 Qt 性能基准编译选项）注入 `CMAKE_*_COMPILER_LAUNCHER=ccache`（不改变 `compile_commands.json` 内托管 LLVM 编译器身份校验）；CI 中的 `clang-tidy` 缓存经内容键 `path-cache` 存放在 runner 临时目录并通过 `CARET_CLANG_TIDY_CACHE_DIR` 传递（仅全量扫描发布），避免在 Cargo 运行前预创建 `target/` 破坏 `CACHEDIR.TAG`。
 
-上述 Rust 编译缓存、`ccache` 与分析缓存在 PR 中只恢复不保存，仅可信 `main` 事件保存；`.toolchain/` 命中缓存后仍核对目录里的版本和摘要。
+上述 Rust 编译缓存、`ccache`、资产缓存与分析缓存在 PR 中只恢复不保存，仅可信 `main` 事件保存且精确命中跳过上传；`.toolchain/` 命中缓存后仍核对目录里的版本和摘要。

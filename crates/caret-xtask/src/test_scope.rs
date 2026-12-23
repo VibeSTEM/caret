@@ -30,8 +30,18 @@ const RUST_NATIVE_LABELS: &[(&str, &[&str])] = &[
 struct Plan {
     code: bool,
     format: bool,
+    format_rust: bool,
+    format_cpp: bool,
+    format_cmake: bool,
+    format_qml: bool,
+    format_vs: bool,
     cargo_deps: bool,
     rust: bool,
+    clippy_needs_ffi: bool,
+    clippy_needs_launcher: bool,
+    rust_needs_ffi: bool,
+    rust_needs_launcher: bool,
+    rust_needs_fonts: bool,
     runner_tests: bool,
     cpp: bool,
     cpp_lint: bool,
@@ -102,8 +112,22 @@ impl Plan {
         let native_labels = json_array(&self.native_labels)?;
         writeln!(output, "code={}", self.code)?;
         writeln!(output, "format={}", self.format)?;
+        writeln!(output, "format_rust={}", self.format_rust)?;
+        writeln!(output, "format_cpp={}", self.format_cpp)?;
+        writeln!(output, "format_cmake={}", self.format_cmake)?;
+        writeln!(output, "format_qml={}", self.format_qml)?;
+        writeln!(output, "format_vs={}", self.format_vs)?;
         writeln!(output, "cargo_deps={}", self.cargo_deps)?;
         writeln!(output, "rust={}", self.rust)?;
+        writeln!(output, "clippy_needs_ffi={}", self.clippy_needs_ffi)?;
+        writeln!(
+            output,
+            "clippy_needs_launcher={}",
+            self.clippy_needs_launcher
+        )?;
+        writeln!(output, "rust_needs_ffi={}", self.rust_needs_ffi)?;
+        writeln!(output, "rust_needs_launcher={}", self.rust_needs_launcher)?;
+        writeln!(output, "rust_needs_fonts={}", self.rust_needs_fonts)?;
         writeln!(
             output,
             "rust_lint_packages={}",
@@ -295,22 +319,51 @@ fn ffi_path_requires_cpp_lint(path: &str, root: &Path) -> bool {
 }
 
 pub(super) fn is_cmake_path(path: &str) -> bool {
-    Path::new(path)
+    let candidate = Path::new(path);
+    candidate
         .file_name()
         .is_some_and(|name| name == "CMakeLists.txt")
-        || path.ends_with(".cmake")
+        || candidate.extension().is_some_and(|ext| ext == "cmake")
+}
+
+fn parse_print_plan_args(
+    arguments: &[String],
+) -> Result<(bool, Option<&str>, &str), Box<dyn Error>> {
+    match arguments {
+        [] => Ok((false, None, "HEAD")),
+        [ci] if ci == "--ci" => Ok((true, None, "HEAD")),
+        [ci, base_flag, base]
+            if ci == "--ci" && base_flag == "--base" && !base.trim().is_empty() =>
+        {
+            Ok((true, Some(base.as_str()), "HEAD"))
+        }
+        [ci, base_flag, base, head_flag, head]
+            if ci == "--ci"
+                && base_flag == "--base"
+                && head_flag == "--head"
+                && !base.trim().is_empty()
+                && !head.trim().is_empty() =>
+        {
+            Ok((true, Some(base.as_str()), head.as_str()))
+        }
+        _ => Err(
+            "用法：cargo test-plan [--ci [--base <ref> [--head <ref>]]]；默认比较 origin/main 与当前工作树"
+                .into(),
+        ),
+    }
 }
 
 pub(super) fn print_plan(arguments: Vec<String>) -> Result<(), Box<dyn Error>> {
     let root = repository_root()?;
-    let ci_input = arguments.as_slice() == ["--ci"];
-    if !ci_input && !arguments.is_empty() {
-        return Err("用法：cargo test-plan [--ci]；默认比较 origin/main 与当前工作树".into());
-    }
+    let (ci_input, base_ref, head_ref) = parse_print_plan_args(&arguments)?;
     let paths = if ci_input {
-        let mut input = String::new();
-        io::stdin().read_to_string(&mut input)?;
-        input.lines().map(str::to_owned).collect::<Vec<_>>()
+        if let Some(base) = base_ref {
+            yuki_xtask::test_scope::collect_diff_paths(&crate::paths::project()?, base, head_ref)?
+        } else {
+            let mut input = String::new();
+            io::stdin().read_to_string(&mut input)?;
+            input.lines().map(str::to_owned).collect::<Vec<_>>()
+        }
     } else {
         local_changed_paths(&root, "origin/main")?
     };
@@ -362,14 +415,6 @@ pub(super) fn qml_lint_needed() -> Result<bool, Box<dyn Error>> {
     }
     let root = repository_root()?;
     Ok(make_plan(&changed_paths()?, &root)?.qml_lint)
-}
-
-pub(super) fn layering_lint_needed() -> Result<bool, Box<dyn Error>> {
-    if force_full_scope() {
-        return Ok(true);
-    }
-    let root = repository_root()?;
-    Ok(make_plan(&changed_paths()?, &root)?.layering)
 }
 
 pub(super) fn force_full_scope() -> bool {
@@ -1001,6 +1046,49 @@ fn expand_dependency_impacts(
     }
 }
 
+fn is_cpp_format_path(path: &str) -> bool {
+    let candidate = Path::new(path);
+    (caret_build::database::is_source(candidate) || caret_build::database::is_header(candidate))
+        && [
+            "native",
+            "tests/cpp",
+            "tests/qml",
+            "tests/performance",
+            "tests/support",
+            "crates/caret-ffi/src",
+            "crates/caret-ffi/include",
+        ]
+        .iter()
+        .any(|directory| candidate.starts_with(directory))
+}
+
+fn is_cmake_format_path(path: &str) -> bool {
+    let candidate = Path::new(path);
+    is_cmake_path(path)
+        && ["native", "qml", "tools"]
+            .iter()
+            .any(|directory| candidate.starts_with(directory))
+}
+
+fn is_qml_format_path(path: &str) -> bool {
+    let candidate = Path::new(path);
+    candidate.extension().is_some_and(|ext| ext == "qml")
+        && ["qml", "tests/qml", "tests/fixtures/qml"]
+            .iter()
+            .any(|directory| candidate.starts_with(directory))
+}
+
+fn is_vs_format_path(path: &str) -> bool {
+    let candidate = Path::new(path);
+    candidate.extension().is_some_and(|ext| ext == "vs")
+        && ["crates", "resources", "qml/Themes"]
+            .iter()
+            .any(|directory| candidate.starts_with(directory))
+        && candidate
+            .components()
+            .all(|part| part.as_os_str() != "fixtures")
+}
+
 /// 根据直接变更与依赖影响推导 CI 开关和包清单。
 fn derive_ci_flags(
     plan: &mut Plan,
@@ -1024,6 +1112,23 @@ fn derive_ci_flags(
     plan.rust_lint_packages = rust_source_packages.clone();
     plan.rust_format_packages = rust_source_packages;
     let packages_union = plan.packages();
+    plan.clippy_needs_ffi = plan.rust_lint_packages.contains("caret-ffi")
+        || plan.rust_lint_packages.contains("caret-launcher");
+    plan.clippy_needs_launcher = plan.rust_lint_packages.contains("caret-launcher");
+    plan.rust_needs_ffi =
+        packages_union.contains("caret-ffi") || packages_union.contains("caret-launcher");
+    plan.rust_needs_launcher = packages_union.contains("caret-launcher");
+    plan.rust_needs_fonts = packages_union.iter().any(|package| {
+        matches!(
+            package.as_str(),
+            "caret-layout"
+                | "caret-engine"
+                | "caret-app"
+                | "caret-ffi"
+                | "caret-tests"
+                | "caret-launcher"
+        )
+    });
     plan.miri = plan.full
         || packages_union.contains("caret-app")
         || paths
@@ -1036,8 +1141,22 @@ fn derive_ci_flags(
         || paths
             .iter()
             .any(|path| path == "crates/caret-xtask/src/sanitize.rs");
+    let all_paths_empty = paths.is_empty();
     plan.code = plan.rust || plan.cpp || plan.cmake || plan.native || plan.qml;
-    plan.format |= plan.code;
+    plan.format_rust = all_paths_empty || !plan.rust_format_packages.is_empty();
+    plan.format_cpp =
+        all_paths_empty || plan.cpp_format_all || paths.iter().any(|path| is_cpp_format_path(path));
+    plan.format_cmake = all_paths_empty
+        || plan.cmake_format_all
+        || paths.iter().any(|path| is_cmake_format_path(path));
+    plan.format_qml = all_paths_empty || paths.iter().any(|path| is_qml_format_path(path));
+    plan.format_vs = all_paths_empty || paths.iter().any(|path| is_vs_format_path(path));
+    plan.format |= plan.code
+        || plan.format_rust
+        || plan.format_cpp
+        || plan.format_cmake
+        || plan.format_qml
+        || plan.format_vs;
 }
 
 fn apply_rust_package_native_flags(

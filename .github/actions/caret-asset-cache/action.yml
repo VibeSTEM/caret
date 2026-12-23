@@ -1,0 +1,101 @@
+# 按资产独立恢复或保存 `.toolchain/` 下的托管预编译依赖（任务 160）。
+# 将原整包 caret-toolchain-v2（891 MiB–1.45 GiB）拆分为 5 个独立资产，纯 Rust / 格式 / CMake lint
+# 作业仅恢复各自真正需要的子目录；精确命中跳过上传，仅可信 main 事件保存。
+name: Cache individual Caret toolchain assets
+description: 按资产粒度缓存 LLVM、CMake/Ninja、Qt、GoogleTest 与 Python/uv
+inputs:
+  mode:
+    description: restore 或 save
+    default: restore
+  llvm:
+    description: 是否处理 .toolchain/tools/llvm
+    default: "false"
+  cmake_ninja:
+    description: 是否处理 .toolchain/tools/cmake 与 .toolchain/tools/ninja
+    default: "false"
+  qt:
+    description: 是否处理 .toolchain/qt
+    default: "false"
+  gtest:
+    description: 是否处理 .toolchain/sdk
+    default: "false"
+  python_uv:
+    description: 是否处理 .toolchain/tools/uv 与 .toolchain/tools/python
+    default: "false"
+  llvm_hit:
+    description: restore 返回的 llvm 精确命中状态
+    default: "false"
+  cmake_ninja_hit:
+    description: restore 返回的 cmake_ninja 精确命中状态
+    default: "false"
+  qt_hit:
+    description: restore 返回的 qt 精确命中状态
+    default: "false"
+  gtest_hit:
+    description: restore 返回的 gtest 精确命中状态
+    default: "false"
+  python_uv_hit:
+    description: restore 返回的 python_uv 精确命中状态
+    default: "false"
+outputs:
+  llvm_hit:
+    value: ${{ steps.llvm.outputs.cache-hit }}
+  cmake_ninja_hit:
+    value: ${{ steps.cmake_ninja.outputs.cache-hit }}
+  qt_hit:
+    value: ${{ steps.qt.outputs.cache-hit }}
+  gtest_hit:
+    value: ${{ steps.gtest.outputs.cache-hit }}
+  python_uv_hit:
+    value: ${{ steps.python_uv.outputs.cache-hit }}
+runs:
+  using: composite
+  steps:
+    - id: llvm
+      if: inputs.llvm == 'true'
+      uses: Yuki-Nagori/yuki-kit/.github/actions/path-cache@68cf9869e3d59fe74c8d3a3da5dca7ac5ece9ed1
+      with:
+        mode: ${{ inputs.mode }}
+        path: .toolchain/tools/llvm
+        key: caret-asset-v1-${{ runner.os }}-${{ runner.arch }}-llvm-${{ hashFiles('crates/caret-build/src/assets.rs', 'crates/caret-build/src/install.rs') }}
+        cache-hit: ${{ inputs.llvm_hit }}
+
+    - id: cmake_ninja
+      if: inputs.cmake_ninja == 'true'
+      uses: Yuki-Nagori/yuki-kit/.github/actions/path-cache@68cf9869e3d59fe74c8d3a3da5dca7ac5ece9ed1
+      with:
+        mode: ${{ inputs.mode }}
+        path: |
+          .toolchain/tools/cmake
+          .toolchain/tools/ninja
+        key: caret-asset-v1-${{ runner.os }}-${{ runner.arch }}-cmake-ninja-${{ hashFiles('crates/caret-build/src/assets.rs', 'crates/caret-build/src/install.rs') }}
+        cache-hit: ${{ inputs.cmake_ninja_hit }}
+
+    - id: qt
+      if: inputs.qt == 'true'
+      uses: Yuki-Nagori/yuki-kit/.github/actions/path-cache@68cf9869e3d59fe74c8d3a3da5dca7ac5ece9ed1
+      with:
+        mode: ${{ inputs.mode }}
+        path: .toolchain/qt
+        key: caret-asset-v1-${{ runner.os }}-${{ runner.arch }}-qt-${{ hashFiles('native/cmake/qt-provision.cmake') }}
+        cache-hit: ${{ inputs.qt_hit }}
+
+    - id: gtest
+      if: inputs.gtest == 'true'
+      uses: Yuki-Nagori/yuki-kit/.github/actions/path-cache@68cf9869e3d59fe74c8d3a3da5dca7ac5ece9ed1
+      with:
+        mode: ${{ inputs.mode }}
+        path: .toolchain/sdk
+        key: caret-asset-v1-${{ runner.os }}-${{ runner.arch }}-gtest-${{ hashFiles('native/cmake/sdk-provision.cmake', 'native/cmake/googletest-sha256.json') }}
+        cache-hit: ${{ inputs.gtest_hit }}
+
+    - id: python_uv
+      if: inputs.python_uv == 'true'
+      uses: Yuki-Nagori/yuki-kit/.github/actions/path-cache@68cf9869e3d59fe74c8d3a3da5dca7ac5ece9ed1
+      with:
+        mode: ${{ inputs.mode }}
+        path: |
+          .toolchain/tools/uv
+          .toolchain/tools/python
+        key: caret-asset-v1-${{ runner.os }}-${{ runner.arch }}-python-uv-${{ hashFiles('crates/caret-build/src/assets.rs', 'crates/caret-build/src/python.rs', 'pyproject.toml', 'uv.lock') }}
+        cache-hit: ${{ inputs.python_uv_hit }}

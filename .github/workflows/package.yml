@@ -1,4 +1,4 @@
-# 来源记录见任务 006；手动生产三平台可搬迁测试包，不创建正式 Release。
+# 来源记录见任务 006 / 160；手动生产三平台可搬迁测试包，不创建正式 Release。
 name: Package desktop builds
 
 on:
@@ -8,6 +8,11 @@ on:
 
 permissions:
   contents: read
+
+env:
+  CARGO_INCREMENTAL: "0"
+  CARGO_HOME: ${{ github.workspace }}/.toolchain/cargo
+  RUSTUP_HOME: ${{ github.workspace }}/.toolchain/rustup
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
@@ -33,23 +38,29 @@ jobs:
       ARCHIVE_DIR: target/package/archive
     steps:
       - uses: actions/checkout@v7
-      - uses: Yuki-Nagori/yuki-kit/.github/actions/project-toolchain@e286e61151b27d71b84fc888aee8e7a72a40de90
-        with:
-          restore-downloads: "false"
+      - uses: Yuki-Nagori/yuki-kit/.github/actions/project-toolchain@68cf9869e3d59fe74c8d3a3da5dca7ac5ece9ed1
       - if: runner.os == 'Linux'
         uses: ./.github/actions/linux-gl-prereqs
-      - uses: ./.github/actions/caret-cache-restore
+      - uses: ./.github/actions/caret-asset-cache
         with:
-          cargo_home: "false"
-      - uses: ./.github/actions/caret-rust-cache
+          llvm: "true"
+          cmake_ninja: "true"
+          qt: "true"
+          gtest: "true"
+      - id: rust-cache
+        uses: Yuki-Nagori/yuki-kit/.github/actions/rust-deps-cache@68cf9869e3d59fe74c8d3a3da5dca7ac5ece9ed1
         with:
-          profile: package-release
-      - uses: ./.github/actions/caret-ccache
+          profile: ci-release
+          cargo-profile: release
+      - id: ccache
+        uses: Yuki-Nagori/yuki-kit/.github/actions/compiler-cache@68cf9869e3d59fe74c8d3a3da5dca7ac5ece9ed1
         with:
-          profile: package-release
+          profile: release
+          toolchain-hash: ${{ hashFiles('crates/caret-build/src/assets.rs', 'native/cmake/qt-provision.cmake', 'native/cmake/build-policy.cmake') }}
+          sources-hash: ${{ hashFiles('native/**', 'tests/cpp/**', 'crates/caret-ffi/src/**', 'crates/caret-ffi/include/**', 'crates/caret-ffi/build.rs', 'crates/launcher/build.rs') }}
       - name: Install virtual X server for Linux smoke
         if: runner.os == 'Linux'
-        uses: ./.github/actions/linux-apt-install
+        uses: Yuki-Nagori/yuki-kit/.github/actions/linux-apt-install@68cf9869e3d59fe74c8d3a3da5dca7ac5ece9ed1
         with:
           packages: xvfb
       - name: Set macOS deployment target
@@ -234,3 +245,16 @@ jobs:
           archive: false
           if-no-files-found: error
           retention-days: 1
+      - uses: Yuki-Nagori/yuki-kit/.github/actions/compiler-cache@68cf9869e3d59fe74c8d3a3da5dca7ac5ece9ed1
+        with:
+          mode: save
+          profile: release
+          toolchain-hash: ${{ hashFiles('crates/caret-build/src/assets.rs', 'native/cmake/qt-provision.cmake', 'native/cmake/build-policy.cmake') }}
+          sources-hash: ${{ hashFiles('native/**', 'tests/cpp/**', 'crates/caret-ffi/src/**', 'crates/caret-ffi/include/**', 'crates/caret-ffi/build.rs', 'crates/launcher/build.rs') }}
+          cache-hit: ${{ steps.ccache.outputs.cache-hit }}
+      - uses: Yuki-Nagori/yuki-kit/.github/actions/rust-deps-cache@68cf9869e3d59fe74c8d3a3da5dca7ac5ece9ed1
+        with:
+          profile: ci-release
+          cargo-profile: release
+          mode: save
+          cache-hit: ${{ steps.rust-cache.outputs.cache-hit }}
