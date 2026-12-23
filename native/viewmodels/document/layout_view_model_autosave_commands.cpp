@@ -224,11 +224,7 @@ void LayoutViewModel::runAutoSaveDeadline() {
         refreshAutoSaveDeadline();
         return;
     }
-    QByteArray bytes;
-    bytes.reserve(static_cast<qsizetype>(snapshot.bytes.size()));
-    for (const std::uint8_t byte : snapshot.bytes) {
-        bytes.append(static_cast<char>(byte));
-    }
+    auto payload = std::make_shared<rust::Vec<std::uint8_t>>(std::move(snapshot.bytes));
     const quint64 session_generation = snapshot.session_generation;
     const quint64 document_generation = snapshot.document_generation;
     const quint64 recovery_binding_generation = snapshot.recovery_binding_generation;
@@ -296,18 +292,13 @@ void LayoutViewModel::runAutoSaveDeadline() {
             &m_document_io_pool,
             [recovery_id, original_path, recovery_baseline, recovery_binding_generation,
              document_generation, rebind_pending = snapshot.recovery_rebind_pending,
-             bytes = std::move(bytes)] {
-                rust::Vec<std::uint8_t> payload;
-                payload.reserve(static_cast<std::size_t>(bytes.size()));
-                for (const char byte : bytes) {
-                    payload.push_back(static_cast<std::uint8_t>(byte));
-                }
+             payload = std::move(payload)] {
                 return ffi::update_recovery_document_for_snapshot(
                     layout_view_model_support::to_rust_string(recovery_id),
                     layout_view_model_support::to_rust_string(original_path),
                     layout_view_model_support::to_rust_string(recovery_baseline),
                     recovery_binding_generation, document_generation, rebind_pending,
-                    std::move(payload));
+                    std::move(*payload));
             }));
         return;
     }
@@ -374,18 +365,13 @@ void LayoutViewModel::runAutoSaveDeadline() {
             }
         });
     watcher->setFuture(QtConcurrent::run(
-        &m_document_io_pool, [path, bytes = std::move(bytes), baseline_digest, save_batch,
+        &m_document_io_pool, [path, payload = std::move(payload), baseline_digest, save_batch,
                               recovery = layout_view_model_support::take_recovery_binding(snapshot),
                               document_generation]() mutable {
-            rust::Vec<std::uint8_t> payload;
-            payload.reserve(static_cast<std::size_t>(bytes.size()));
-            for (const char byte : bytes) {
-                payload.push_back(static_cast<std::uint8_t>(byte));
-            }
             return layout_view_model_support::from_write_result(
                 ffi::write_document_file_checked_in_batch(
                     *save_batch->handle, layout_view_model_support::to_rust_string(path),
-                    std::move(payload), layout_view_model_support::to_rust_string(baseline_digest),
+                    std::move(*payload), layout_view_model_support::to_rust_string(baseline_digest),
                     std::move(recovery), document_generation));
         }));
 #endif

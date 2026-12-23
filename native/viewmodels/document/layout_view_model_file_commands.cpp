@@ -26,7 +26,6 @@
 #include <QString>
 #include <QTimer>
 #include <QtConcurrent/qtconcurrentrun.h>
-#include <cstddef>
 #include <cstdint>
 #include <memory>
 #include <optional>
@@ -448,11 +447,7 @@ QVariantMap LayoutViewModel::saveDocument(const QString& requested_path,
         reportFileOperation(FileSave, false, error);
         return {{QStringLiteral("valid"), false}, {QStringLiteral("error"), error}};
     }
-    QByteArray bytes;
-    bytes.reserve(static_cast<qsizetype>(snapshot.bytes.size()));
-    for (const std::uint8_t byte : snapshot.bytes) {
-        bytes.append(static_cast<char>(byte));
-    }
+    auto payload = std::make_shared<rust::Vec<std::uint8_t>>(std::move(snapshot.bytes));
     const quint64 session_generation = snapshot.session_generation;
     const quint64 document_generation = snapshot.document_generation;
     const quint64 history_state_id = snapshot.history_state_id;
@@ -524,25 +519,20 @@ QVariantMap LayoutViewModel::saveDocument(const QString& requested_path,
         });
     watcher->setFuture(QtConcurrent::run(
         &m_document_io_pool,
-        [path, bytes = std::move(bytes), baseline_digest, checked_target, save_batch,
+        [path, payload = std::move(payload), baseline_digest, checked_target, save_batch,
          recovery = layout_view_model_support::take_recovery_binding(snapshot),
          document_generation]() mutable {
-            rust::Vec<std::uint8_t> payload;
-            payload.reserve(static_cast<std::size_t>(bytes.size()));
-            for (const char byte : bytes) {
-                payload.push_back(static_cast<std::uint8_t>(byte));
-            }
             if (checked_target) {
                 return layout_view_model_support::from_write_result(
                     ffi::write_document_file_checked_in_batch(
                         *save_batch->handle, layout_view_model_support::to_rust_string(path),
-                        std::move(payload),
+                        std::move(*payload),
                         layout_view_model_support::to_rust_string(baseline_digest),
                         std::move(recovery), document_generation));
             }
             const ffi::FfiStatus status = ffi::write_document_file_in_batch(
                 *save_batch->handle, layout_view_model_support::to_rust_string(path),
-                std::move(payload));
+                std::move(*payload));
             auto result = std::make_shared<layout_view_model_support::DocumentWriteResult>();
             result->error = layout_view_model_support::status_message(status);
             return result;
@@ -659,11 +649,7 @@ QVariantMap LayoutViewModel::replaceExternalVersion() {
         return {{QStringLiteral("valid"), false},
                 {QStringLiteral("error"), QStringLiteral("document.stale_conflict")}};
     }
-    QByteArray bytes;
-    bytes.reserve(static_cast<qsizetype>(snapshot.bytes.size()));
-    for (const std::uint8_t byte : snapshot.bytes) {
-        bytes.append(static_cast<char>(byte));
-    }
+    auto payload = std::make_shared<rust::Vec<std::uint8_t>>(std::move(snapshot.bytes));
     const QString path = m_conflict_path;
     const QString digest = QString::fromUtf8(
         snapshot.content_digest.data(), static_cast<qsizetype>(snapshot.content_digest.size()));
@@ -690,15 +676,10 @@ QVariantMap LayoutViewModel::replaceExternalVersion() {
                                       history_state_id, digest, std::nullopt);
         });
     watcher->setFuture(
-        QtConcurrent::run(&m_document_io_pool, [save_batch, path, bytes = std::move(bytes)] {
-            rust::Vec<std::uint8_t> payload;
-            payload.reserve(static_cast<std::size_t>(bytes.size()));
-            for (const char byte : bytes) {
-                payload.push_back(static_cast<std::uint8_t>(byte));
-            }
+        QtConcurrent::run(&m_document_io_pool, [save_batch, path, payload = std::move(payload)] {
             const ffi::FfiStatus result = ffi::write_document_file_replace_external(
                 *save_batch->handle, layout_view_model_support::to_rust_string(path),
-                std::move(payload));
+                std::move(*payload));
             return result;
         }));
     return {{QStringLiteral("valid"), true}, {QStringLiteral("pending"), true}};
