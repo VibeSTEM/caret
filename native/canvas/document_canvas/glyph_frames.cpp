@@ -7,6 +7,7 @@
 #include "glyph_frame_wire.hpp"
 #include <QSet>
 #include <QVariant>
+#include <cstddef>
 #include <memory>
 #include <optional>
 #include <qcontainerfwd.h>
