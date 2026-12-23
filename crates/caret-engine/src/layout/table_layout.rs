@@ -108,50 +108,43 @@ fn flatten_cell_layout_blocks<'a>(
     inherited_alignment: Option<caret_doc::BlockAlignment>,
     output: &mut Vec<CellLayoutItem<'a>>,
 ) -> Result<(), DocumentLayoutError> {
-    for shared_block in blocks {
-        let block = shared_block.as_ref();
-        match block {
-            Block::Paragraph(paragraph) => output.push(CellLayoutItem::Paragraph {
-                paragraph,
-                story: cell_story.clone(),
-                container: container.clone(),
-                inherited_alignment,
-            }),
-            Block::Equation(equation) => {
-                output.push(CellLayoutItem::Math(MathBlockSource::Equation(
-                    equation.clone(),
-                )));
-            }
-            Block::Align(align) => {
-                output.push(CellLayoutItem::Math(MathBlockSource::Align(align.clone())));
-            }
-            Block::Environment(environment) => {
-                let inherited_alignment = environment.alignment.or(inherited_alignment);
-                let mut child_container = container.clone();
-                child_container.push(ContainerStep::Environment(environment.id.clone()));
-                if let Some(title) = &environment.title {
-                    output.push(CellLayoutItem::Paragraph {
-                        paragraph: title,
-                        story: StoryId::EnvironmentTitle(environment.id.clone()),
-                        container: child_container.clone(),
-                        inherited_alignment,
-                    });
-                }
-                flatten_cell_layout_blocks(
-                    &environment.children,
-                    &child_container,
-                    cell_story,
+    let mut traversal_container = container.clone();
+    super::produce::visit_layout_blocks(
+        blocks,
+        &mut traversal_container,
+        cell_story,
+        inherited_alignment,
+        &mut |item, _| {
+            match item {
+                super::produce::LayoutBlockItem::Paragraph {
+                    paragraph,
+                    story,
+                    container,
                     inherited_alignment,
-                    output,
-                )?;
+                } => output.push(CellLayoutItem::Paragraph {
+                    paragraph,
+                    story,
+                    container,
+                    inherited_alignment,
+                }),
+                super::produce::LayoutBlockItem::Equation(equation) => {
+                    output.push(CellLayoutItem::Math(MathBlockSource::Equation(
+                        equation.clone(),
+                    )));
+                }
+                super::produce::LayoutBlockItem::Align(align) => {
+                    output.push(CellLayoutItem::Math(MathBlockSource::Align(align.clone())));
+                }
+                super::produce::LayoutBlockItem::Table { .. }
+                | super::produce::LayoutBlockItem::ExplicitBreak(_)
+                | super::produce::LayoutBlockItem::Opaque => {
+                    // 嵌套表/单元格内分页符随后续切片接入；当前显式拒绝。
+                    return Err(DocumentLayoutError::UnsupportedContent);
+                }
             }
-            Block::Table(_) | Block::ExplicitBreak(_) | Block::Opaque(_) => {
-                // 嵌套表/单元格内分页符随后续切片接入；当前显式拒绝。
-                return Err(DocumentLayoutError::UnsupportedContent);
-            }
-        }
-    }
-    Ok(())
+            Ok(())
+        },
+    )
 }
 
 fn resolved_axis_alignments(

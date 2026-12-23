@@ -508,7 +508,7 @@ impl Session {
             return Err(EditError::CompositionPending);
         }
         let focus = self.selection.focus.clone();
-        if self.selection.anchor != focus {
+        if !self.selection.anchor.same_text_position(&focus) {
             return Err(EditError::InvalidPosition);
         }
         let location = self
