@@ -3,7 +3,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // 署名：Yuki Lu
 
-use std::ffi::{OsStr, OsString};
+use std::ffi::OsString;
 use std::fs::{self, OpenOptions};
 use std::io::Write;
 use std::path::{Path, PathBuf};
@@ -45,10 +45,10 @@ fn write_with(
         .parent()
         .filter(|value| !value.as_os_str().is_empty())
         .ok_or(AtomicFileError::MissingParent)?;
-    let file_name = path.file_name().ok_or(AtomicFileError::MissingFileName)?;
+    let _file_name = path.file_name().ok_or(AtomicFileError::MissingFileName)?;
     fs::create_dir_all(parent).map_err(AtomicFileError::Io)?;
 
-    let (temporary, mut file) = create_temp_file(parent, file_name)?;
+    let (temporary, mut file) = create_temp_file(parent)?;
     let written = write_payload(&mut file, payload).and_then(|()| file.sync_all());
     drop(file);
     let replaced = written.and_then(|()| fs::rename(&temporary, path));
@@ -62,19 +62,15 @@ fn write_with(
     })
 }
 
-fn create_temp_file(
-    parent: &Path,
-    file_name: &OsStr,
-) -> Result<(PathBuf, fs::File), AtomicFileError> {
+fn create_temp_file(parent: &Path) -> Result<(PathBuf, fs::File), AtomicFileError> {
     let timestamp = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map_or(0, |duration| duration.as_nanos());
     for _ in 0..TEMP_NAME_ATTEMPTS {
         let sequence = NEXT_TEMP.fetch_add(1, Ordering::Relaxed);
-        let mut name = OsString::from(".");
-        name.push(file_name);
-        name.push(format!(
-            ".{}.{timestamp:x}.{sequence:x}.tmp",
+        // 临时名长度不随目标 basename 增长，避免合法长文件名在创建临时文件时先撞组件上限。
+        let name = OsString::from(format!(
+            ".caret.{:x}.{timestamp:x}.{sequence:x}.tmp",
             std::process::id()
         ));
         let path = parent.join(name);
