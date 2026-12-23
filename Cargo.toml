@@ -38,8 +38,8 @@ caret-math = { path = "crates/caret-math", version = "0.1.0" }
 caret-structure = { path = "crates/caret-structure", version = "0.1.0" }
 caret-ffi = { path = "crates/caret-ffi", version = "0.1.0" }
 caret-font-roles = { path = "crates/caret-font-roles", version = "0.1.0" }
-yuki-platform = { version = "0.1.0", git = "https://github.com/Yuki-Nagori/yuki-kit", rev = "e286e61151b27d71b84fc888aee8e7a72a40de90" }
-yuki-xtask = { version = "0.1.0", git = "https://github.com/Yuki-Nagori/yuki-kit", rev = "e286e61151b27d71b84fc888aee8e7a72a40de90" }
+yuki-platform = { version = "0.1.0", git = "https://github.com/Yuki-Nagori/yuki-kit", rev = "453af3c3579bc5df9e3c73d7a09969d7d29403f7" }
+yuki-xtask = { version = "0.1.0", git = "https://github.com/Yuki-Nagori/yuki-kit", rev = "453af3c3579bc5df9e3c73d7a09969d7d29403f7" }
 vibestem-grid-layout = { version = "0.1.0", git = "https://github.com/VibeSTEM/vibestem-kit", rev = "e64b692ac7a6a53792524f147f7f6d4db9e54e82" }
 vibestem-dsl-core = { version = "0.1.0", git = "https://github.com/VibeSTEM/vibestem-kit", rev = "e64b692ac7a6a53792524f147f7f6d4db9e54e82" }
 cxx = "=1.0.202"

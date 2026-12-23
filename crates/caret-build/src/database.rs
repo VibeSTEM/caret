@@ -122,9 +122,14 @@ pub(crate) fn split_command_tokens(
     command: &str,
     windows_mode: bool,
 ) -> Result<Vec<String>, String> {
+    if command.contains('\0') {
+        return Err("编译命令包含内嵌 NUL".to_owned());
+    }
+    #[cfg(not(windows))]
     if !windows_mode {
         return shlex::split(command).ok_or_else(|| "编译命令包含无效引号".to_owned());
     }
+    let _ = windows_mode;
     let mut tokens = Vec::new();
     let mut current = String::new();
     let mut in_token = false;
@@ -138,7 +143,13 @@ pub(crate) fn split_command_tokens(
             }
             '"' => {
                 in_token = true;
-                in_quotes = !in_quotes;
+                if in_quotes && chars.peek() == Some(&'"') {
+                    chars.next();
+                    current.push('"');
+                    in_quotes = false;
+                } else {
+                    in_quotes = !in_quotes;
+                }
             }
             other if !in_quotes && other.is_ascii_whitespace() => {
                 if in_token {
