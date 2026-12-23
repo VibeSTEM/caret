@@ -220,7 +220,7 @@ fn save_batch_rejects_external_reversion_to_the_opened_baseline()
     DocumentStorage.save_snapshot_in_batch(&batch, &path, &b, &baseline)?;
     fs::write(&path, &initial)?;
     let error = match DocumentStorage.save_snapshot_in_batch(&batch, &path, &d, &baseline) {
-        Ok(()) => return Err("external restoration was overwritten".into()),
+        Ok(_) => return Err("external restoration was overwritten".into()),
         Err(error) => error,
     };
     assert!(matches!(error, DocumentStorageError::ExternalConflict));
@@ -269,7 +269,7 @@ fn checked_snapshot_distinguishes_missing_target_from_replaceable_conflict()
     let path = root.join("removed.cdoc");
     let bytes = CdocFile::new(Document::blank())?.to_bytes()?;
     let error = match DocumentStorage.save_snapshot_if_unchanged(&path, &bytes, "old-digest") {
-        Ok(()) => return Err(std::io::Error::other("missing target was recreated").into()),
+        Ok(_) => return Err(std::io::Error::other("missing target was recreated").into()),
         Err(error) => error,
     };
     assert!(matches!(
@@ -277,6 +277,107 @@ fn checked_snapshot_distinguishes_missing_target_from_replaceable_conflict()
         DocumentStorageError::ExternalTargetUnavailable(std::io::ErrorKind::NotFound)
     ));
     assert!(!path.exists());
+    fs::remove_dir_all(root)?;
+    Ok(())
+}
+
+#[test]
+fn directory_sync_failure_commits_updates_batch_digest_and_reports_warning()
+-> Result<(), Box<dyn std::error::Error>> {
+    let root = std::env::temp_dir().join(format!(
+        "caret-document-storage-sync-warning-{}",
+        std::process::id()
+    ));
+    let _ = fs::remove_dir_all(&root);
+    fs::create_dir_all(&root)?;
+    let path = root.join("document.cdoc");
+    let initial = CdocFile::new(Document::blank())?.to_bytes()?;
+    let mut updated_doc = Document::blank();
+    updated_doc.global_settings.default_language = Some("en".to_owned());
+    let updated = CdocFile::new(updated_doc)?.to_bytes()?;
+    let mut followup_doc = Document::blank();
+    followup_doc.global_settings.default_language = Some("zh-Hans".to_owned());
+    let followup = CdocFile::new(followup_doc)?.to_bytes()?;
+    let baseline = crate::document_session::content_digest(&initial);
+    let batch = DocumentWriteBatch::default();
+
+    fs::write(&path, &initial)?;
+    let outcome = DocumentStorage.save_snapshot_in_batch_with(
+        &batch,
+        &path,
+        &updated,
+        &baseline,
+        |p, b| {
+            crate::storage::atomic_file::write_with(p, b, std::io::Write::write_all, |_| {
+                Err(std::io::Error::new(
+                    std::io::ErrorKind::PermissionDenied,
+                    "injected directory sync failure",
+                ))
+            })
+        },
+    )?;
+    let warning = outcome
+        .durability_warning
+        .ok_or("expected durability warning after directory sync failure")?;
+    assert!(warning.starts_with("document.storage_durability_warning:"));
+    assert_eq!(fs::read(&path)?, updated);
+
+    // 提交后的批次摘要已更新，后续保存不应误报外部冲突。
+    let next = DocumentStorage.save_snapshot_in_batch(&batch, &path, &followup, &baseline)?;
+    assert!(next.durability_warning.is_none());
+    assert_eq!(fs::read(&path)?, followup);
+    fs::remove_dir_all(root)?;
+    Ok(())
+}
+
+#[test]
+fn pre_rename_write_failure_preserves_target_and_batch_digest()
+-> Result<(), Box<dyn std::error::Error>> {
+    let root = std::env::temp_dir().join(format!(
+        "caret-document-storage-pre-rename-{}",
+        std::process::id()
+    ));
+    let _ = fs::remove_dir_all(&root);
+    fs::create_dir_all(&root)?;
+    let path = root.join("document.cdoc");
+    let initial = CdocFile::new(Document::blank())?.to_bytes()?;
+    let mut failed_doc = Document::blank();
+    failed_doc.global_settings.default_language = Some("en".to_owned());
+    let failed_bytes = CdocFile::new(failed_doc)?.to_bytes()?;
+    let mut followup_doc = Document::blank();
+    followup_doc.global_settings.default_language = Some("zh-Hans".to_owned());
+    let followup = CdocFile::new(followup_doc)?.to_bytes()?;
+    let baseline = crate::document_session::content_digest(&initial);
+    let batch = DocumentWriteBatch::default();
+
+    fs::write(&path, &initial)?;
+    let result = DocumentStorage.save_snapshot_in_batch_with(
+        &batch,
+        &path,
+        &failed_bytes,
+        &baseline,
+        |p, b| {
+            crate::storage::atomic_file::write_with(
+                p,
+                b,
+                |file, payload| {
+                    std::io::Write::write_all(file, &payload[..5])?;
+                    Err(std::io::Error::new(
+                        std::io::ErrorKind::WriteZero,
+                        "injected write failure",
+                    ))
+                },
+                |_| Ok(()),
+            )
+        },
+    );
+    assert!(matches!(result, Err(DocumentStorageError::Io(_))));
+    assert_eq!(fs::read(&path)?, initial);
+
+    // 替换前失败未推进批次摘要，后续基于原基线的保存仍可成功。
+    let next = DocumentStorage.save_snapshot_in_batch(&batch, &path, &followup, &baseline)?;
+    assert!(next.durability_warning.is_none());
+    assert_eq!(fs::read(&path)?, followup);
     fs::remove_dir_all(root)?;
     Ok(())
 }

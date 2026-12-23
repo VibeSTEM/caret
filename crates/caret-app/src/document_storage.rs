@@ -47,6 +47,23 @@ impl From<DocumentError> for DocumentStorageError {
     }
 }
 
+/// 文档写入结果。返回 `Ok` 表示目标文件已通过 `rename` 提交；
+/// `durability_warning` 仅表示提交后的目录同步失败，未确认崩溃持久性。
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct DocumentWriteOutcome {
+    pub durability_warning: Option<String>,
+}
+
+impl DocumentWriteOutcome {
+    fn from_atomic(outcome: atomic_file::AtomicWriteOutcome) -> Self {
+        Self {
+            durability_warning: outcome
+                .durability_warning
+                .map(|error| format!("document.storage_durability_warning: {error}")),
+        }
+    }
+}
+
 /// 以显式路径打开或保存 `.cdoc`，不发现平台目录、不依赖 Qt。
 #[derive(Debug, Clone, Copy, Default)]
 pub struct DocumentStorage;
@@ -71,24 +88,44 @@ impl DocumentStorage {
 
     /// 只接受可编辑文档类型；安全预览无法传入此方法。
     /// 先写入同目录临时文件并同步，再原子替换目标。
-    pub fn save_file(&self, path: &Path, document: &CdocFile) -> Result<(), DocumentStorageError> {
+    pub fn save_file(
+        &self,
+        path: &Path,
+        document: &CdocFile,
+    ) -> Result<DocumentWriteOutcome, DocumentStorageError> {
         let payload = document.to_bytes()?;
-        // 目录同步采用最佳努力；成功返回表示文件已替换，与 Settings 共用同一提交点。
+        // rename 是提交点；目录同步失败以警告返回，与 Settings 共用同一回执语义。
         atomic_file::write(path, &payload)
-            .map(|_| ())
+            .map(DocumentWriteOutcome::from_atomic)
             .map_err(DocumentStorageError::from)
     }
 
     /// 原子写入 Rust 已生成并验证的文档快照。
-    pub fn save_snapshot(&self, path: &Path, bytes: &[u8]) -> Result<(), DocumentStorageError> {
+    pub fn save_snapshot(
+        &self,
+        path: &Path,
+        bytes: &[u8],
+    ) -> Result<DocumentWriteOutcome, DocumentStorageError> {
+        self.save_snapshot_with(path, bytes, atomic_file::write)
+    }
+
+    fn save_snapshot_with(
+        &self,
+        path: &Path,
+        bytes: &[u8],
+        write_atomic: impl FnOnce(
+            &Path,
+            &[u8],
+        ) -> Result<atomic_file::AtomicWriteOutcome, AtomicFileError>,
+    ) -> Result<DocumentWriteOutcome, DocumentStorageError> {
         let opened = open(bytes)?;
         let OpenedDocument::Editable(_) = opened else {
             return Err(DocumentStorageError::Document(
                 DocumentError::ReadOnlyPreview,
             ));
         };
-        atomic_file::write(path, bytes)
-            .map(|_| ())
+        write_atomic(path, bytes)
+            .map(DocumentWriteOutcome::from_atomic)
             .map_err(DocumentStorageError::from)
     }
 
@@ -98,7 +135,7 @@ impl DocumentStorage {
         path: &Path,
         bytes: &[u8],
         expected_digest: &str,
-    ) -> Result<(), DocumentStorageError> {
+    ) -> Result<DocumentWriteOutcome, DocumentStorageError> {
         self.save_snapshot_in_batch(&DocumentWriteBatch::default(), path, bytes, expected_digest)
     }
 
@@ -109,7 +146,21 @@ impl DocumentStorage {
         path: &Path,
         bytes: &[u8],
         expected_digest: &str,
-    ) -> Result<(), DocumentStorageError> {
+    ) -> Result<DocumentWriteOutcome, DocumentStorageError> {
+        self.save_snapshot_in_batch_with(batch, path, bytes, expected_digest, atomic_file::write)
+    }
+
+    fn save_snapshot_in_batch_with(
+        &self,
+        batch: &DocumentWriteBatch,
+        path: &Path,
+        bytes: &[u8],
+        expected_digest: &str,
+        write_atomic: impl FnOnce(
+            &Path,
+            &[u8],
+        ) -> Result<atomic_file::AtomicWriteOutcome, AtomicFileError>,
+    ) -> Result<DocumentWriteOutcome, DocumentStorageError> {
         let mut successful_digests = batch
             .successful_digests
             .lock()
@@ -123,7 +174,7 @@ impl DocumentStorage {
         if current_digest != accepted_digest {
             return Err(DocumentStorageError::ExternalConflict);
         }
-        self.save_snapshot_and_record_digest(&mut successful_digests, path, bytes)
+        self.save_snapshot_and_record_digest(&mut successful_digests, path, bytes, write_atomic)
     }
 
     /// 保留显式 Save As 覆盖语义，并记录成功结果供本批次后续保存使用。
@@ -132,12 +183,17 @@ impl DocumentStorage {
         batch: &DocumentWriteBatch,
         path: &Path,
         bytes: &[u8],
-    ) -> Result<(), DocumentStorageError> {
+    ) -> Result<DocumentWriteOutcome, DocumentStorageError> {
         let mut successful_digests = batch
             .successful_digests
             .lock()
             .map_err(|_| DocumentStorageError::SaveBatchUnavailable)?;
-        self.save_snapshot_and_record_digest(&mut successful_digests, path, bytes)
+        self.save_snapshot_and_record_digest(
+            &mut successful_digests,
+            path,
+            bytes,
+            atomic_file::write,
+        )
     }
 
     /// 成功写入后更新批次基线；调用方持有批次锁以串行化校验、写入和记录。
@@ -146,13 +202,17 @@ impl DocumentStorage {
         successful_digests: &mut HashMap<std::path::PathBuf, String>,
         path: &Path,
         bytes: &[u8],
-    ) -> Result<(), DocumentStorageError> {
-        self.save_snapshot(path, bytes)?;
+        write_atomic: impl FnOnce(
+            &Path,
+            &[u8],
+        ) -> Result<atomic_file::AtomicWriteOutcome, AtomicFileError>,
+    ) -> Result<DocumentWriteOutcome, DocumentStorageError> {
+        let outcome = self.save_snapshot_with(path, bytes, write_atomic)?;
         successful_digests.insert(
             path.to_path_buf(),
             crate::document_session::content_digest(bytes),
         );
-        Ok(())
+        Ok(outcome)
     }
 }
 
