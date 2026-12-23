@@ -24,6 +24,37 @@ pub struct DocumentSaveSnapshot {
     pub recovery_baseline_digest: Option<String>,
 }
 
+/// 一次保存捕获的受信不可变快照；载荷与摘要不可被外部修改。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PreparedSaveSnapshot {
+    pub session_generation: u64,
+    pub document_generation: u64,
+    pub history_state_id: u64,
+    pub baseline_digest: Option<String>,
+    pub recovery_id: Option<String>,
+    pub recovery_original_path: Option<String>,
+    pub recovery_baseline_digest: Option<String>,
+    payload: crate::document_storage::TrustedSavePayload,
+}
+
+impl PreparedSaveSnapshot {
+    pub fn payload(&self) -> &crate::document_storage::TrustedSavePayload {
+        &self.payload
+    }
+
+    pub fn into_payload(self) -> crate::document_storage::TrustedSavePayload {
+        self.payload
+    }
+
+    pub fn bytes(&self) -> &[u8] {
+        self.payload.bytes()
+    }
+
+    pub fn content_digest(&self) -> &str {
+        self.payload.content_digest()
+    }
+}
+
 /// 应用层文档会话；权威持有编辑视图、文件身份和成功保存点。
 pub struct DocumentSessionService {
     view: DocumentViewRuntime,
@@ -340,11 +371,11 @@ impl DocumentSessionService {
         )
     }
 
-    /// 捕获可序列化的当前文档修订用于后台写入。
+    /// 捕获可序列化的当前文档修订用于后台写入，载荷为受信不可变快照。
     ///
     /// 未提交数学源码草稿或文档序列化失败时返回错误，且不改变撤销合并边界。成功生成
     /// 快照后会切断连续输入的撤销合并，但不改变文档修订或保存点。
-    pub fn save_snapshot(&mut self) -> Result<DocumentSaveSnapshot, String> {
+    pub fn prepare_save_snapshot(&mut self) -> Result<PreparedSaveSnapshot, String> {
         if self.view.has_uncommitted_math_source_draft() {
             return Err("document.save_incomplete_math_source_draft".to_owned());
         }
@@ -356,16 +387,35 @@ impl DocumentSessionService {
             .begin_save_checkpoint()
             .map_err(|error| error.to_string())?;
         let content_digest = content_digest(&bytes);
-        Ok(DocumentSaveSnapshot {
+        Ok(PreparedSaveSnapshot {
             session_generation: self.session_generation,
             document_generation: self.view.document_generation(),
             history_state_id: self.view.history_state_id(),
-            bytes,
-            content_digest,
             baseline_digest: self.baseline_digest.clone(),
             recovery_id: self.recovery_id.clone(),
             recovery_original_path: self.recovery_original_path.clone(),
             recovery_baseline_digest: self.recovery_baseline_digest.clone(),
+            payload: crate::document_storage::TrustedSavePayload::new(bytes, content_digest),
+        })
+    }
+
+    /// 捕获可序列化的当前文档修订用于后台写入。
+    ///
+    /// 保留已有公开字段结构供 FFI/测试消费；内部受信写入路径请使用 [`Self::prepare_save_snapshot`]。
+    pub fn save_snapshot(&mut self) -> Result<DocumentSaveSnapshot, String> {
+        let prepared = self.prepare_save_snapshot()?;
+        let bytes = prepared.bytes().to_vec();
+        let content_digest = prepared.content_digest().to_owned();
+        Ok(DocumentSaveSnapshot {
+            session_generation: prepared.session_generation,
+            document_generation: prepared.document_generation,
+            history_state_id: prepared.history_state_id,
+            bytes,
+            content_digest,
+            baseline_digest: prepared.baseline_digest,
+            recovery_id: prepared.recovery_id,
+            recovery_original_path: prepared.recovery_original_path,
+            recovery_baseline_digest: prepared.recovery_baseline_digest,
         })
     }
 

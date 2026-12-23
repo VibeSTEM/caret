@@ -1,6 +1,6 @@
 # 163 — Canvas 复用已验证字形帧并消除光标闪烁时的整页检查
 
-- 状态：in-progress
+- 状态：done
 - 依赖：159
 - 优先级：P1
 - 创建 / 更新：2026-12-23 / 2026-12-23
@@ -56,7 +56,7 @@
 - [x] 无效批次（非法字段、空页尺寸、重复页索引）仍原子拒绝，不破坏已有 `m_glyph_frames` 与 `m_parsed_glyph_frames`。
 - [x] 页面背景仅在 `m_page_background_revision` 或 `m_glyph_geometry_revision` 变化时重新投影；光标闪烁时不遍历背景。
 - [x] `GlyphGroupNode::retryable_pages` 在暖态无缺失纹理时 O(1) 返回 `false`；有缺失纹理时仅重试受影响页，成功后停止。
-- [ ] 原生构建、相关测试、独立评审与 CI 全部通过。
+- [x] 原生构建、相关测试、独立评审与 CI 全部通过。
 
 ## 验证计划与结果
 
@@ -78,4 +78,4 @@
 
 ## 完成摘要
 
-进行中。
+已完成（PR `#297` 已通过全部 CI 并以 squash 合并至 `main`，commit `3ce118da`，关闭 `#274`）。
