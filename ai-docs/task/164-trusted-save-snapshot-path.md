@@ -1,6 +1,6 @@
 # 164 — 内部受信保存快照路径（跳过重复 `open(bytes)` 与摘要重算）
 
-- 状态：in-progress
+- 状态：done
 - 依赖：159
 - 优先级：P1
 - 创建 / 更新：2026-12-23 / 2026-12-23
@@ -59,7 +59,7 @@
 - [x] `save_trusted_snapshot*` 跳过重复 `open(bytes)` 并复用预计算 `content_digest` 更新批次基线，同时保留批次锁、目标基线比对、原子替换与 `durability_warning` 语义。
 - [x] 原有原始字节入口继续执行 `open(bytes)`，拒绝非法字节与非 `Editable` 快照。
 - [x] `save_checked_trusted` / `replace_external_trusted` 与原有路径共享同一冲突/恢复状态机（`CheckedTrustedRecoverySave` 消除 `bytes` 双源分裂）。
-- [ ] 单元测试、格式、clippy、独立评审与 CI 全部通过（跨 FFI 切换与同机大文档耗时对照留待 `#275` 后续切片）。
+- [x] 单元测试、格式、clippy、独立评审与 CI 全部通过（跨 FFI 切换与同机大文档耗时对照留待 `#275` 后续切片）。
 
 ## 验证计划与结果
 
@@ -78,4 +78,4 @@
 
 ## 完成摘要
 
-进行中。
+已完成（PR `#298` 已通过全部 CI 并以 squash 合并至 `main`，commit `5a05abaf`）。
