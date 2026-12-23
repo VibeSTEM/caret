@@ -2795,3 +2795,43 @@ fn clipboard_scan_dollar_math_only_matches_whole_text() {
     let span = math_segment(&segments[1]);
     assert_eq!(&text[span.start..span.end], r"\(x\)");
 }
+
+#[test]
+fn tex_interop_corpus_fixed_point_by_input_kind() {
+    let cases = [
+        (MathInputKind::Inline, "x+y"),
+        (MathInputKind::Inline, r"\frac{a}{b}"),
+        (MathInputKind::Inline, r"\sqrt[3]{x^2+1}"),
+        (MathInputKind::Inline, r"\sum_{i=1}^{n} i"),
+        (MathInputKind::Inline, r"\text{hello}"),
+        (MathInputKind::Inline, r"\left(x+1\right)"),
+        (
+            MathInputKind::Equation,
+            r"\int_{0}^{1} \frac{\sin x}{x}\,dx = \lim_{t\to 0} \frac{e^t - 1}{t}",
+        ),
+        (
+            MathInputKind::Equation,
+            r"\begin{pmatrix} a & b \\ c & d \end{pmatrix} + \begin{cases} x & x > 0 \\ -x & x \le 0 \end{cases}",
+        ),
+        (
+            MathInputKind::Align,
+            r"\begin{aligned} a + b &= c \\ d &= e + f \end{aligned}",
+        ),
+    ];
+    for (kind, source) in cases {
+        let first_fragment = MathFragment::parse(source, kind)
+            .unwrap_or_else(|error| panic!("parse failed for {kind:?} `{source}`: {error}"));
+        let first_tex = first_fragment
+            .to_tex()
+            .unwrap_or_else(|error| panic!("to_tex failed for {kind:?} `{source}`: {error}"));
+        let second_fragment = MathFragment::parse(&first_tex, kind)
+            .unwrap_or_else(|error| panic!("reparse failed for {kind:?} `{first_tex}`: {error}"));
+        let second_tex = second_fragment.to_tex().unwrap_or_else(|error| {
+            panic!("second to_tex failed for {kind:?} `{first_tex}`: {error}")
+        });
+        assert_eq!(
+            second_tex, first_tex,
+            "serialization is not a fixed point for {kind:?} `{source}`"
+        );
+    }
+}

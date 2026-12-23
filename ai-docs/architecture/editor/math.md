@@ -68,9 +68,39 @@ Caret 数学树保留 TeX 原子与符号顺序，不解析成代数关系或运
 - `MathFragment::parse(source, kind)`：解析并约束宿主种类；`Inline`/`Equation` 得到 `MathTree`，`Align` 得到 `Align`。`from_math` 接收已有的规范模型并维持同一宿主种类不变式；`kind`/`math`/`into_math` 供消费者读取。解析失败保留结构化分类：语法错误与字节偏移、输入超长/过深/节点超限、公式内的编号命令、以及定界符/环境与宿主种类不匹配。
 - `MathFragment::to_tex()`：从规范模型生成规范 TeX 正文。对解析器产生或编辑器维护、且尺寸在规范 TeX 精度预算内的标准模型，输出可被当前解析器再次读取且是序列化不动点；尺寸超出预算时返回 `UnrepresentableDimension` 而不是写出不可回读的 TeX。检查式序列化不保证任意手工构造的 schema 合法模型都落在可表达子集内（尤其是自定义 `MathNode.text` 组合与退化结构），调用方应从 `parse` 或编辑器模型获得输入。
 - 检查式序列化先按当前 schema 校验树形、已知节点属性、深度/节点/负载限制和 ID 唯一性，再逐层检查 TeX 无法无损表达的元数据与技术预算。失败返回模型路径（content/operand/environmentChild/textRun/align row/cell）与原因，不静默删除内容；转换失败不修改输入模型，一次转换只报告首个损失。
-- 目前作为损失拒绝的已知情况：任意层级的 `extra` 扩展字段（含 SoftBreak 与 TextFlow Run）；`Opaque` 内容；TextFlow Run 的 `props`/`language`/`extra`；零 Run 的 TextFlow；行内环境的主题模板引用、未知实例属性、缺少 `fontFamily` 的 Font 环境，以及 `serif`/`sans-serif`/`monospace` 之外的 Font 字体族；空白/支柱尺寸超出规范 TeX 的精度预算或序列化算术溢出。透明 Row/Style 包装、空根 flow、空 Group、空 Align/空 cell 由规范序列化归一化（有行为测试）；空操作数槽位沿用既有规范序列化归一化，不在片段层单独断言。ID 与源位置不参与片段身份；片段校验不替代文档级 InlineMath/Equation/Align 宿主规则。
+- 目前作为损失拒绝的已知情况：`Opaque` 内容；TextFlow Run 的 `props`/`language`；零 Run 的 TextFlow；行内环境的主题模板引用、未知实例属性、缺少 `fontFamily` 的 Font 环境，以及 `serif`/`sans-serif`/`monospace` 之外的 Font 字体族；空白/支柱尺寸超出规范 TeX 的精度预算或序列化算术溢出（已知节点已按任务 139 移除 `extra` 字段及 `MathLossReason::ExtraField`）。透明 Row/Style 包装、空根 flow、空 Group、空 Align/空 cell 由规范序列化归一化（有行为测试）；空操作数槽位沿用既有规范序列化归一化，不在片段层单独断言。ID 与源位置不参与片段身份；片段校验不替代文档级 InlineMath/Equation/Align 宿主规则。
 - 本节的 `MathFragment` 指源码转换结果；[画布高亮](../interface/canvas-highlighting.md)中同名概念指排版/分页的公式几何片段，两者不是同一类型。
 - 047/049/公式源码输入与 091 的实际接入由各自任务验收；剪贴板的完整 Caret 结构往返仍由版本化 MIME 承载，不以 TeX 片段冒充无损结构复制。剪贴板专用的外层定界符包装与外部纯文本扫描（`\(…\)`/`\[…\]`）作为共享辅助放在 `caret-math`，仍复用本节的 checked 转换边界；格式适配器保留自己的外层语法与诊断职责。
+
+### 消费者边界与 TeX 互操作支持表
+
+全仓库生产代码对 `serialize_tree` / `serialize_align` 的调用已审计如下，不存在面向用户的绕过 `MathFragment` 误用：
+
+| 调用方 | 入口 | 用途与边界 |
+| --- | --- | --- |
+| `caret-math::fragment` | `MathFragment::to_tex()` | 唯一面向外部消费者（剪贴板纯文本、文档适配器、显式转换）的 checked 导出入口；返回模型路径与 `MathLossReason` |
+| `caret-math/src/projection/source_map.rs` | `serialize_tree` | 内部语义签名校验 |
+| `caret-math/src/projection/reconcile.rs` | `serialize_tree` / `serialize_align` | 内部投影对账比较与子串回投影 |
+| `caret-engine/src/math_validation.rs` | `serialize_tree` / `serialize_align` | 内部编辑前验证与草稿源码生成 |
+| `caret-engine/src/editing/session/math_edit/demotion.rs` | `serialize_tree` | 内部公式降级（demotion）草稿生成 |
+
+另注：`caret-engine/src/editing/session/math_edit/metadata.rs` 的 `serialize_tree` 位于 `#[cfg(test)]` 函数内；`caret-engine/src/editing/session/inline_math_range/formula_range.rs` 调用的 `caret-math::serialize_node` 仅用于行内公式局部选区 `selected_text()` 的纯文本投影，不参与剪贴板片段导出（剪贴板路径全程走 `MathFragment`）。
+
+| 类别 | 代表结构 | 互操作结果 | 说明 |
+| --- | --- | --- | --- |
+| 可回读（规范往返不动点） | 原子符号、运算符、上下标、`\frac`、`\sqrt`、`\sum`/`\int`/`\lim`、`\left`/`\right` 定界符、`\text{...}`、`\begin{pmatrix}`、`\begin{cases}`、`Align` 多行对齐 | `parse → to_tex → parse → to_tex` 不动点 | 纯 TeX 仍不承载 NodeId、模板引用或未知节点，无损结构往返由 `.cdoc` / 自定义 MIME 负责 |
+| 合法规范化（不计为损失） | 透明 Row/Style 包装、空根 flow、空 Group、空 Align/空 cell、空操作数槽位 | 规范化输出 | 由规范序列化归一化，不等同于语义损失 |
+| 不可表达（结构化损失拒绝） | `Opaque` 内容、TextFlow Run 的 `props`/`language`、零 Run TextFlow、环境模板引用、未知环境实例属性、缺失或非 `serif`/`sans-serif`/`monospace` 的字体族、超精度预算或算术溢出尺寸 | 返回 `MathFragmentLoss { path, reason }` | 失败不修改原树、不污染撤销草稿，一次转换报告首个损失 |
+
+### LuaLaTeX 交叉验证基线
+
+在固定环境 `LuaHBTeX 1.24.0 (TeX Live 2026)`（`amsmath` + `unicode-math`，无自定义宏或外部命令）下，对按宿主分开的代表性合成语料执行 `lualatex -interaction=nonstopmode -halt-on-error` 验证：
+
+- `Inline`：`x+y`、`\frac{a}{b}`、`\sqrt[3]{x^2+1}`、`\sum_{i=1}^{n} i`、`\text{hello}`、`\left(x+1\right)`
+- `Equation`：`\int_{0}^{1} \frac{\sin x}{x}\,dx = \lim_{t\to 0} \frac{e^t - 1}{t}`、`\begin{pmatrix} a & b \\ c & d \end{pmatrix} + \begin{cases} x & x > 0 \\ -x & x \le 0 \end{cases}`
+- `Align`：`\begin{aligned} a + b &= c \\ d &= e + f \end{aligned}`（Caret 规范 `Align` 使用 `aligned` 环境，不接受 `\begin{align*}`；在 LuaLaTeX 外层文档中可置于 `equation*` 或直接适配为 `align*`）
+
+结果：退出码 `0`，正常生成 1 页 PDF；不代表所有 TeX 宏包或完整排版视觉一致性（视觉对照语料由 issue `#268` 独立跟踪）。
 
 ## 解析、排版与字体
 
