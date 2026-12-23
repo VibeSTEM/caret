@@ -59,6 +59,28 @@ pub struct RecoveryEntry {
     pub updated_unix_seconds: u64,
 }
 
+/// 恢复目录扫描中无法作为健康恢复项展示的条目原因。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum RecoveryEntryIssueKind {
+    Unreadable,
+    InvalidEnvelope,
+    UnsupportedSchema(u32),
+}
+
+/// 无法读取或识别的恢复副本记录；原始文件不会被自动删除。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RecoveryEntryIssue {
+    pub id: String,
+    pub kind: RecoveryEntryIssueKind,
+}
+
+/// 恢复目录扫描结果，区分“没有恢复项”与“存在无法读取的副本”。
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct RecoveryEntryScan {
+    pub entries: Vec<RecoveryEntry>,
+    pub issues: Vec<RecoveryEntryIssue>,
+}
+
 /// 写入恢复快照时必须同时匹配的会话身份和内容修订号。
 pub struct RecoverySnapshotIdentity<'a> {
     pub original_path: &'a Path,
@@ -163,6 +185,73 @@ struct RecoveryMetadata {
     updated_unix_seconds: u64,
     #[serde(rename = "payload_base64")]
     _payload: IgnoredAny,
+}
+
+/// 仅校验 JSON 值为字符串而不保留旧负载内容，避免更新副本时物化要被丢弃的旧 Base64。
+struct StringField;
+
+impl<'de> Deserialize<'de> for StringField {
+    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
+    where
+        D: serde::Deserializer<'de>,
+    {
+        struct Visitor;
+
+        impl serde::de::Visitor<'_> for Visitor {
+            type Value = StringField;
+
+            fn expecting(&self, formatter: &mut Formatter<'_>) -> std::fmt::Result {
+                formatter.write_str("a string")
+            }
+
+            fn visit_str<E>(self, _value: &str) -> Result<Self::Value, E>
+            where
+                E: serde::de::Error,
+            {
+                Ok(StringField)
+            }
+
+            fn visit_string<E>(self, _value: String) -> Result<Self::Value, E>
+            where
+                E: serde::de::Error,
+            {
+                Ok(StringField)
+            }
+        }
+
+        deserializer.deserialize_str(Visitor)
+    }
+}
+
+/// 更新旧副本时使用的严格元数据投影：字段与 `RecoveryEnvelope` 一致，但不保留旧负载。
+#[derive(Deserialize)]
+struct RecoveryUpdateMetadata {
+    schema: u32,
+    kind: RecoveryKind,
+    original_path: String,
+    baseline_digest: Option<String>,
+    created_unix_seconds: u64,
+    #[serde(default, rename = "updated_unix_seconds")]
+    _updated_unix_seconds: u64,
+    #[serde(default)]
+    binding_generation: u64,
+    #[serde(default)]
+    document_revision: u64,
+    #[serde(rename = "payload_base64")]
+    _payload_base64: StringField,
+}
+
+#[derive(Serialize)]
+struct RecoveryEnvelopeRef<'a> {
+    schema: u32,
+    kind: RecoveryKind,
+    original_path: &'a str,
+    baseline_digest: &'a Option<String>,
+    created_unix_seconds: u64,
+    updated_unix_seconds: u64,
+    binding_generation: u64,
+    document_revision: u64,
+    payload_base64: &'a str,
 }
 
 /// 恢复存储错误；不允许失败时静默丢弃冲突内容。
@@ -505,22 +594,47 @@ impl DocumentRecoveryStorage {
 
     /// 流式读取恢复项元数据；忽略可能很大的负载，避免启动时复制正文。
     pub fn list_entries(&self) -> Result<Vec<RecoveryEntry>, RecoveryError> {
-        let mut entries = Vec::new();
+        self.scan_entries().map(|scan| scan.entries)
+    }
+
+    /// 扫描恢复目录，分别返回可识别的健康条目与无法读取/解析/不支持版本的副本。
+    /// 活动租约与扫描期间正常消失的文件不作为异常报告；坏副本不会被自动删除。
+    pub fn scan_entries(&self) -> Result<RecoveryEntryScan, RecoveryError> {
+        let mut scan = RecoveryEntryScan::default();
         for id in self.list()? {
             if self.entry_is_active(&id) {
                 continue;
             }
-            let Ok(file) = fs::File::open(self.directory.join(format!("{id}.json"))) else {
-                continue;
+            let file = match fs::File::open(self.directory.join(format!("{id}.json"))) {
+                Ok(file) => file,
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => continue,
+                Err(_) => {
+                    scan.issues.push(RecoveryEntryIssue {
+                        id,
+                        kind: RecoveryEntryIssueKind::Unreadable,
+                    });
+                    continue;
+                }
             };
-            let Ok(metadata) = serde_json::from_reader::<_, RecoveryMetadata>(BufReader::new(file))
-            else {
-                continue;
-            };
+            let metadata =
+                match serde_json::from_reader::<_, RecoveryMetadata>(BufReader::new(file)) {
+                    Ok(metadata) => metadata,
+                    Err(_) => {
+                        scan.issues.push(RecoveryEntryIssue {
+                            id,
+                            kind: RecoveryEntryIssueKind::InvalidEnvelope,
+                        });
+                        continue;
+                    }
+                };
             if metadata.schema != ENVELOPE_SCHEMA {
+                scan.issues.push(RecoveryEntryIssue {
+                    id,
+                    kind: RecoveryEntryIssueKind::UnsupportedSchema(metadata.schema),
+                });
                 continue;
             }
-            entries.push(RecoveryEntry {
+            scan.entries.push(RecoveryEntry {
                 id,
                 kind: metadata.kind,
                 original_path: metadata.original_path,
@@ -531,7 +645,7 @@ impl DocumentRecoveryStorage {
                     .max(metadata.created_unix_seconds),
             });
         }
-        Ok(entries)
+        Ok(scan)
     }
 
     /// 更新同一恢复项的内容、最后更新时间和稳定标识。
@@ -617,41 +731,52 @@ impl DocumentRecoveryStorage {
         validate_id(id)?;
         let _operation_lock = self.lock_operations()?;
         let _entry_lease = self.lock_entry(id, true)?;
-        let mut envelope: RecoveryEnvelope =
-            serde_json::from_slice(&fs::read(self.directory.join(format!("{id}.json")))?)
-                .map_err(|error| RecoveryError::InvalidEnvelope(error.to_string()))?;
-        if envelope.schema != ENVELOPE_SCHEMA {
+        let file_path = self.directory.join(format!("{id}.json"));
+        let file = File::open(&file_path)?;
+        let mut metadata: RecoveryUpdateMetadata = serde_json::from_reader(BufReader::new(file))
+            .map_err(|error| RecoveryError::InvalidEnvelope(error.to_string()))?;
+        if metadata.schema != ENVELOPE_SCHEMA {
             return Err(RecoveryError::InvalidEnvelope(
                 "unsupported schema".to_owned(),
             ));
         }
         if let Some((expected_path, expected_baseline, expected_generation, _)) =
             expected_identity.as_ref()
-            && (envelope.original_path != expected_path.as_str()
-                || envelope.baseline_digest.as_ref() != expected_baseline.as_ref()
-                || envelope.binding_generation != *expected_generation)
+            && (metadata.original_path != expected_path.as_str()
+                || metadata.baseline_digest.as_ref() != expected_baseline.as_ref()
+                || metadata.binding_generation != *expected_generation)
         {
             return Err(RecoveryError::StaleIdentity);
         }
         if let Some((_, _, _, expected_revision)) = expected_identity.as_ref()
-            && *expected_revision < envelope.document_revision
+            && *expected_revision < metadata.document_revision
         {
             return Err(RecoveryError::StaleSnapshot);
         }
-        envelope.kind = kind;
-        envelope.original_path = original_path.to_string_lossy().into_owned();
-        envelope.baseline_digest = baseline_digest;
-        if let Some((_, _, _, expected_revision)) = expected_identity.as_ref() {
-            envelope.document_revision = *expected_revision;
-        }
-        envelope.updated_unix_seconds = SystemTime::now()
+        metadata.kind = kind;
+        let updated_path = original_path.to_string_lossy();
+        let document_revision = expected_identity
+            .as_ref()
+            .map_or(metadata.document_revision, |(_, _, _, revision)| *revision);
+        let updated_unix_seconds = SystemTime::now()
             .duration_since(UNIX_EPOCH)
             .unwrap_or_default()
             .as_secs();
-        envelope.payload_base64 = STANDARD.encode(payload);
+        let payload_base64 = STANDARD.encode(payload);
+        let envelope = RecoveryEnvelopeRef {
+            schema: metadata.schema,
+            kind: metadata.kind,
+            original_path: updated_path.as_ref(),
+            baseline_digest: &baseline_digest,
+            created_unix_seconds: metadata.created_unix_seconds,
+            updated_unix_seconds,
+            binding_generation: metadata.binding_generation,
+            document_revision,
+            payload_base64: &payload_base64,
+        };
         let bytes = serde_json::to_vec(&envelope)
             .map_err(|error| RecoveryError::InvalidEnvelope(error.to_string()))?;
-        atomic_file::write(&self.directory.join(format!("{id}.json")), &bytes)?;
+        atomic_file::write(&file_path, &bytes)?;
         Ok(())
     }
 
