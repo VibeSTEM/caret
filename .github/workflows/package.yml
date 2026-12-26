@@ -75,10 +75,6 @@ jobs:
       - name: Set macOS deployment target
         if: runner.os == 'macOS'
         run: echo "MACOSX_DEPLOYMENT_TARGET=14.4" >> "$GITHUB_ENV"
-      - name: Enable Windows compiler cache diagnostics
-        if: inputs.diagnose_windows_cache && runner.os == 'Windows'
-        shell: pwsh
-        run: '"CCACHE_LOGFILE=$env:RUNNER_TEMP\caret-ccache.log" >> $env:GITHUB_ENV'
       - name: Build and install release application
         shell: bash
         run: cargo run --locked --release --package caret-xtask -- package "$PACKAGE_DIR"
@@ -88,17 +84,7 @@ jobs:
         shell: pwsh
         run: |
           ccache --show-stats --verbose
-          if (!$env:CCACHE_LOGFILE -or !(Test-Path -LiteralPath $env:CCACHE_LOGFILE)) {
-            throw 'Missing compiler cache diagnostic log'
-          }
-          # 仅汇总状态和白名单中的选项，不上传原始日志。
-          $results = @(Get-Content -LiteralPath $env:CCACHE_LOGFILE | ForEach-Object {
-            if ($_ -cmatch 'Result: ([a-z_]+)$') { $Matches[1] }
-            elseif ($_ -match 'unsupported (?:compiler )?option:? ([-/](?:Zi|Yc|Yu|showIncludes|sourceDependencies|FS|MP|Z7)|--)$') { "option $($Matches[1])" }
-          })
-          if (!$results.Count) { throw 'No compiler cache decisions in diagnostic log' }
-          $results | Group-Object | Sort-Object Count -Descending | Format-Table Count, Name
-      - name: Verify Windows manifest embedding setup
+      - name: Verify Windows header tracking and manifest embedding
         if: runner.os == 'Windows'
         shell: pwsh
         run: |
@@ -110,6 +96,11 @@ jobs:
             throw "CMakeCache.txt 中没有 CMAKE_MAKE_PROGRAM：$cachePath"
           }
           $ninja = $makeProgramEntry.Matches[0].Groups[1].Value
+          # 验证切换依赖协议后，Ninja 仍记录 Qt 头文件，避免增量构建遗漏变更。
+          $qtDependency = & $ninja -C $buildDir -t deps | Select-String -Pattern '[/\\]qobject\.h$'
+          if ($LASTEXITCODE -ne 0 -or !$qtDependency) {
+            throw 'Ninja did not record the Qt QObject header dependency'
+          }
           $rcCompilerEntry = Select-String -Path $cachePath -Pattern '^CMAKE_RC_COMPILER:[^=]+=([^\r\n]+)$' | Select-Object -First 1
           if (-not $rcCompilerEntry) {
             throw "CMakeCache.txt 中没有 CMAKE_RC_COMPILER：$cachePath"
