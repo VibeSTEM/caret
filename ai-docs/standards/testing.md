@@ -1,6 +1,6 @@
 # 测试目录与入口
 
-更新日期：2026-11-30。断言风格见 [GTest](gtest.md)、[Rust](rust.md) 和 [QML](qml.md)。CI 范围见[持续集成](ci.md)。
+更新日期：2026-12-26。断言风格见 [GTest](gtest.md)、[Rust](rust.md) 和 [QML](qml.md)。CI 范围见[持续集成](ci.md)。
 
 `caret-tests` 已接入。下面是测试目录约定，不因目录树而提前建立空文件。现有 native 聚合入口为 `tests/integration/native.rs`，`cargo test --workspace --locked` 会同时执行 Rust 测试、qmllint 和 CTest；Qt 相关用例使用 Qt Test。GoogleTest 的生产与消费见[依赖获取](dependency-acquisition.md#googletest-生产与消费)。
 
@@ -18,6 +18,18 @@
 - QML 用 Qt Quick Test / Qt Test 验证用户可见交互、属性变化、信号和组件装配行为；不要用测试内部 `id`、对象树细节或绑定执行次数代替组件契约。测试应能独立运行，异步断言使用 `tryCompare` / `SignalSpy` 等事件或条件等待。
 
 Rust 官方指南区分可访问私有项的单元测试与通过公开 API 验证模块集成的集成测试；Qt 建议使用信号或条件等待异步结果，并优先检查对象属性而非脆弱的截图；GoogleTest 也将测试定义为给定输入并验证行为结果。参考：[Rust 测试指南](https://doc.rust-lang.org/book/ch11-00-testing.html)、[Rust 测试组织](https://doc.rust-lang.org/book/ch11-03-test-organization.html)、[Qt Test 最佳实践](https://doc.qt.io/qt-6/qttest-best-practices.html)、[GoogleTest Primer](https://google.github.io/googletest/primer.html)。
+
+## 原生测试的泄漏检查
+
+默认保留 LSan 的进程退出检查。先在同一构建上取消抑制，按直接分配栈追查对象创建、借用、释放和异步回调。应用持有的资源应在其生命周期内释放。外部库有明确清理接口时，在最后一个使用者析构后调用。例如 Linux 独立字体回滚测试先析构测试对象与 Qt 应用，再调用 `FcFini()`，之后不再访问 Fontconfig。
+
+仅当独立测试进程的受测生命周期已经完整结束、退出阶段的系统回调可单独辨认，且该进程不承担静态析构验证时，才考虑在 ASan 构建中调用一次 `__lsan_do_leak_check()`。让持有资源的函数先返回，完成检查后保留原测试退出码。首次调用会取代默认退出检查，之后新建或才失去引用的对象都可能漏检。当前仅 [macOS 键盘布局测试](../../tests/cpp/shell/mac_key_translation_test.cpp) 使用。窗口测试和桌面进程仍检查到退出。
+
+调整检查时点或抑制规则的验证步骤如下。
+
+1. 在相同工具链与目标系统上对照原始栈、最小复现和完整测试。保留真实行为断言，确认失败仍能阻断 CTest。
+2. 在受测路径临时注入已知大小的泄漏，确认 LSan 指向该处且进程失败。撤销注入，定向重复并运行完整 profile。负控只能证明该路径仍能检出。
+3. 只为有所有权证据的外部路径保留具体函数匹配。LSan 按任意栈帧子串匹配，可能遮住同栈应用泄漏。规则旁写触发条件、持有边界与复查原因，任务号、运行编号和日志写入相应调查记录，例如 [macOS 隔离记录](../research/2026-12-23-macos-lsan-isolation.md)。系统、Qt 或 LLVM 升级后撤去相关规则复测。
 
 ## 目录
 

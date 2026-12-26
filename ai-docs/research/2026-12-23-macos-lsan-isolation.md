@@ -127,3 +127,17 @@ ASAN_OPTIONS=detect_leaks=1 ctest --test-dir target/native/debug-sanitizer-addre
 - 1 组是独立 Carbon 对照复现的取消处理器。匹配 Carbon 的 CacheFMMapData，保留通用剪贴板、事件循环与 dispatch 分配器的检测。没有按分配大小、CoreAnalytics 或应用函数名匹配。
 
 [同轮 Linux](https://github.com/VibeSTEM/caret/actions/runs/51948823524/job/160615871619)移除 FcInit 抑制后 ASan/UBSan 31/31、TSan 8/8，字体回滚用例在两组均通过。
+
+[第六轮 macOS 26.7.3 arm64](https://github.com/VibeSTEM/caret/actions/runs/51949961782/job/160619443705)（e8c4f8f7，Qt 6.12.0）采用 19 条规则，ASan/UBSan 和 TSan 各 32/32，两个进程均正常退出。本机同规则 ASan/UBSan 32/32，独立 Carbon 负控命中一笔 1128 B 设备回调，仍只报告刻意泄漏的 731 B，退出 1。此前键盘测试槽内的负控验证了调整后的检查时点。这些结果支持将提前检查限于独立键盘测试，无法证明所有系统内部分配在进程退出前释放。
+
+复验检查时点时，在干净工作树的 `MacKeyTranslationTest::latinKeyTranslationPreservesNonUsLayouts()` 函数体开头临时插入上文两句 731 B 分配和写入。使用调试构建，确认栈指向该测试槽。以下第一条应因该测试失败，第二条可单独核对报告。移除临时两句后再运行相同命令，两条都应成功。
+
+```sh
+cargo sanitize --profile asan-ubsan
+cache=target/native/debug-sanitizer-address-undefined/CMakeCache.txt
+compiler=$(sed -n 's/^CMAKE_CXX_COMPILER:[^=]*=//p' "$cache")
+PATH="${compiler%/*}:$PATH" ASAN_OPTIONS=detect_leaks=1 \
+  LSAN_OPTIONS="suppressions=$PWD/tests/fixtures/sanitizers/macos-system-frameworks-lsan.supp" \
+  ctest --test-dir target/native/debug-sanitizer-address-undefined \
+  -R '^Qml\.MacKeyTranslation$' --output-on-failure
+```

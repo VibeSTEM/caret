@@ -41,3 +41,6 @@
 - 第五轮 gpt-6.2-sol（medium）独立终审相对 70f96050 完整差异，未发现阻塞。macOS 基线为 24 条，第三轮为 28 条，本轮为 14 条。注释只说明原因、边界和复查条件。修复 include-cleaner 指出的 Qt 直接头依赖后，`cargo format --check`、clang-tidy 与 includes（各 58/58）通过。完整 ASan/UBSan 32/32，ShellLoad、DocumentInteraction、MacKeyTranslation 各连续三轮通过。规范待实际远端效果确认后回填。
 - 第四轮 0a2568e4 的两次独立 Carbon 枚举均复现偏好查询与映射缓存回调。第五轮 9886eb95 的 Ubuntu 字体测试在 ASan/UBSan 与 TSan 均通过。macOS 26 退出屏障不再出现，14 条规则下仍有 23 个 CTest 失败。第六轮按隔离记录核对 26 组直接栈，增加五个具体系统匹配，共 19 条；未恢复 Qt 对话框和文件监视器的宽匹配。需重跑三平台。
 - 第六轮两位 gpt-6.1-terra（medium）检查所有权及匹配，gpt-6.2-sol（medium）独立终审完整差异，旧日志 26 组直接栈逐组核对通过。NSFont 与 FSEvents 依据系统调用栈和持有边界，未独立证明最终释放，仍有同栈遮蔽风险。本机 cargo sanitize --profile asan-ubsan 32/32，独立 Carbon 负控仅报告 731 B，退出 1。
+- [第六轮分支 Nightly](https://github.com/VibeSTEM/caret/actions/runs/51949961782)（e8c4f8f7）三平台 sanitizer 均通过，macOS ASan/UBSan 和 TSan 各 32/32。测试规范已记录退出检查边界、主动清理、同栈风险及负控复验。PR 的 8 项已运行检查通过，3 项按选择规则跳过。主线 Nightly 待合并后另验。
+- 首次执行时 GitHub 对两项取消作业均注明 macOS Arm64 托管容量不足，未取得 runner。已在同一提交用 `gh run rerun 51949961782 --failed` 仅重试 workspace 和 Objective-C++。两位 gpt-6.1-terra（medium）复查规范和回执边界，补充负控复验命令及插入位置。
+- macOS workspace 重试已通过，三平台 workspace 齐备，Objective-C++ 尚在排队。gpt-6.2-sol（medium）独立终审完整差异，无阻塞。已注明规范中的调查记录为示例，并对齐直接执行 CTest 时的托管 LLVM 路径。相对链接及空白检查通过。
