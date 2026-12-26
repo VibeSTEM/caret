@@ -76,6 +76,7 @@ jobs:
       miri: ${{ steps.filter.outputs.miri }}
       sanitize_asan: ${{ steps.filter.outputs.sanitize_asan }}
       runner_tests: ${{ steps.filter.outputs.runner_tests }}
+      bench_packages: ${{ steps.filter.outputs.bench_packages }}
       test_packages: ${{ steps.filter.outputs.test_packages }}
       test_packages_l1: ${{ steps.filter.outputs.test_packages_l1 }}
       test_packages_l2: ${{ steps.filter.outputs.test_packages_l2 }}
@@ -416,6 +417,18 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 60
     steps:
+      - name: Validate affected Rust package selection
+        shell: bash
+        env:
+          TEST_PACKAGES: ${{ needs.changes.outputs.test_packages }}
+          BENCH_PACKAGES: ${{ needs.changes.outputs.bench_packages }}
+        run: |
+          jq -en --argjson tests "$TEST_PACKAGES" --argjson benches "$BENCH_PACKAGES" '
+            ($tests | type == "array" and length > 0 and all(.[]; type == "string" and length > 0))
+            and ($benches | type == "array")
+            and ($benches - $tests == [])
+          ' >/dev/null || { echo "Invalid Rust package selection" >&2; exit 1; }
+
       - uses: actions/checkout@v7
 
       - id: rust
@@ -473,17 +486,17 @@ jobs:
           tool: cargo-nextest
 
       - name: Check affected Rust benches
+        if: needs.changes.outputs.bench_packages != '[]'
         shell: bash
         env:
-          TEST_PACKAGES: ${{ needs.changes.outputs.test_packages }}
+          BENCH_PACKAGES: ${{ needs.changes.outputs.bench_packages }}
         run: |
           selected=()
           while IFS= read -r -d '' package; do
-            [[ -n "$package" ]] || continue
             selected+=(--package "$package")
-          done < <(jq -j '.[] | ., "\u0000"' <<< "$TEST_PACKAGES")
+          done < <(jq -j '.[] | ., "\u0000"' <<< "$BENCH_PACKAGES")
           if (( ${#selected[@]} == 0 )); then
-            echo "Rust changes did not select any Cargo packages" >&2
+            echo "bench_packages selected no Cargo packages" >&2
             exit 1
           fi
           cargo check --locked --benches "${selected[@]}"
