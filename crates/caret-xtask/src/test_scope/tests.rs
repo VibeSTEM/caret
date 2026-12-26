@@ -3,6 +3,9 @@
 use super::*;
 
 mod dependencies;
+mod reuse;
+#[path = "../../../../.github/actions/caret-sccache/rustc-wrapper.rs"]
+mod rustc_wrapper;
 mod sccache;
 
 #[test]

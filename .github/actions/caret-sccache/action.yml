@@ -54,7 +54,7 @@ runs:
           pool=workspace
           size=256M
         fi
-        prefix="caret-sccache-v2-$RUNNER_OS-$RUNNER_ARCH-$PROFILE-$version-$TOOLCHAIN-$pool-"
+        prefix="caret-sccache-v3-$RUNNER_OS-$RUNNER_ARCH-$PROFILE-$version-$TOOLCHAIN-$pool-"
         scope="$GITHUB_JOB"
         # 独立前缀阻止日常作业回退到诊断快照，冷热作业只共享本轮精确键。
         if [[ "${MEASUREMENT:-false}" == true ]]; then
@@ -128,8 +128,12 @@ runs:
         fi
         tar -xzf "$package.tar.gz" -C .. "$package/$binary"
         "$root/$package/$binary" --version
+        wrapper="$root/caret-rustc-wrapper"
+        if [[ "$RUNNER_OS" == Windows ]]; then wrapper+=".exe"; fi
+        rustc --edition=2024 "$GITHUB_ACTION_PATH/rustc-wrapper.rs" -o "$wrapper"
         {
-          echo "RUSTC_WRAPPER=$root/$package/$binary"
+          echo "CARET_SCCACHE=$root/$package/$binary"
+          echo "RUSTC_WRAPPER=$wrapper"
           echo "SCCACHE_DIR=$root/caret-sccache/objects"
           echo "SCCACHE_CACHE_SIZE=$SIZE"
           echo "SCCACHE_IDLE_TIMEOUT=0"
@@ -143,10 +147,10 @@ runs:
         set -euo pipefail
         {
           echo '```text'
-          "$RUSTC_WRAPPER" --show-stats
+          "$CARET_SCCACHE" --show-stats
           echo '```'
         } | tee -a "$GITHUB_STEP_SUMMARY"
-        "$RUSTC_WRAPPER" --stop-server > /dev/null
+        "$CARET_SCCACHE" --stop-server > /dev/null
         if [[ -d "$SCCACHE_DIR" && -n "$(find "$SCCACHE_DIR" -type f ! -name CACHEDIR.TAG -print -quit)" ]]; then
           echo "ready=true" >> "$GITHUB_OUTPUT"
         fi

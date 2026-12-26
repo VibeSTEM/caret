@@ -94,7 +94,7 @@ fn sccache_setup_scopes_selected_jobs() -> Result<(), Box<dyn Error>> {
     let other_run = setup_for_job("", "Linux", "X64", "true", "cold", "201")?;
     assert_eq!(measured_cold["key"], measured_warm["key"]);
     assert_eq!(measured_cold["scope_prefix"], measured_warm["scope_prefix"]);
-    assert!(measured_cold["prefix"].starts_with("measure-200-caret-sccache-v2-"));
+    assert!(measured_cold["prefix"].starts_with("measure-200-caret-sccache-v3-"));
     assert!(!measured_cold["prefix"].starts_with(&full["prefix"]));
     assert_ne!(measured_cold["key"], other_run["key"]);
     assert_ne!(measured_cold["prefix"], other_run["prefix"]);

@@ -27,7 +27,7 @@ pub(super) fn build_launcher() -> Result<(), Box<dyn Error>> {
 /// 公共集成入口：先构建，再运行 qmllint 和真实 CTest，不能用空套件代替成功。
 pub(super) fn test_native() -> Result<(), Box<dyn Error>> {
     build_launcher()?;
-    // CI 有独立 qmllint job；工作区测试和本地默认仍检查 QML。
+    // 日常 CI 按影响范围单独运行 qmllint，工作区测试和本地默认仍检查 QML。
     if std::env::var("CARET_TEST_QML_LINT").as_deref() != Ok("false") {
         run_qmllint()?;
     }
