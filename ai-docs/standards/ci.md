@@ -42,3 +42,9 @@ GoogleTest 与 GoogleMock 1.18.0 静态 SDK 已统一迁至上游 `Yuki-Nagori/y
 ## 移植时要改的名字
 
 环境变量和打包文件名使用 `caret`。来源中的 `PANTA_*` 在 Caret 里写成 `CARET_*`，包括系统工具旁路和界面测试用的截图变量。工具缓存指向 `.toolchain/`，不用来源仓库里 `target/` 下的工具目录。选择器比较的基线仍是 `origin/main`，可用参数改成其他 ref。
+
+## Rust 编译复用
+
+[任务 180](../task/180-ci-sccache.md) 的 `caret-sccache` 在日常 Ubuntu `test-rust`、Nightly 三平台 `full-tests` 和 `sanitize`、打包矩阵中设置 `RUSTC_WRAPPER`。保留第三方依赖缓存和 CMake 的 ccache。Miri、覆盖率、Clippy 和性能采样不注入此包装器。
+
+快照按系统、架构、debug/release、工具链和 action 内容隔离。精确键还区分 Rust 输入、作业和日常选包范围。依次回退到相同源码、相同配置的最近快照，具体编译能否复用由 sccache 判定。作业摘要中的 Rust hits/misses 与快照命中分别统计。只有成功的可信主线构建可通过 Kit 保存非空快照，精确命中跳过上传。sanitizer 只读共享 debug 快照。链接、构建脚本执行和测试仍按 Cargo 与现有选择器运行。

@@ -76,6 +76,11 @@ jobs:
           toolchain-hash: ${{ hashFiles('crates/caret-build/src/assets.rs', 'native/cmake/qt-provision.cmake', 'native/cmake/build-policy.cmake') }}
           sources-hash: ${{ hashFiles('native/**', 'tests/cpp/**', 'crates/caret-ffi/src/**', 'crates/caret-ffi/include/**', 'crates/caret-ffi/build.rs', 'crates/launcher/build.rs') }}
 
+      - id: sccache
+        uses: ./.github/actions/caret-sccache
+        with:
+          profile: debug
+
       - name: Run complete Rust, native and QML test suites
         shell: bash
         run: cargo test --locked --workspace
@@ -105,6 +110,13 @@ jobs:
           profile: ci-check
           mode: save
           cache-hit: ${{ steps.rust-cache.outputs.cache-hit }}
+
+      - uses: ./.github/actions/caret-sccache
+        with:
+          mode: save
+          profile: debug
+          cache-hit: ${{ steps.sccache.outputs.cache-hit }}
+          key: ${{ steps.sccache.outputs.key }}
 
   full-lint:
     name: full quality checks (ubuntu)
@@ -455,6 +467,11 @@ jobs:
           toolchain-hash: ${{ hashFiles('crates/caret-build/src/assets.rs', 'native/cmake/qt-provision.cmake', 'native/cmake/build-policy.cmake') }}
           sources-hash: ${{ hashFiles('native/**', 'tests/cpp/**', 'crates/caret-ffi/src/**', 'crates/caret-ffi/include/**', 'crates/caret-ffi/build.rs', 'crates/launcher/build.rs') }}
 
+      - id: sccache
+        uses: ./.github/actions/caret-sccache
+        with:
+          profile: debug
+
       - name: Build and test with sanitizers
         shell: bash
         run: cargo sanitize
@@ -466,6 +483,11 @@ jobs:
           toolchain-hash: ${{ hashFiles('crates/caret-build/src/assets.rs', 'native/cmake/qt-provision.cmake', 'native/cmake/build-policy.cmake') }}
           sources-hash: ${{ hashFiles('native/**', 'tests/cpp/**', 'crates/caret-ffi/src/**', 'crates/caret-ffi/include/**', 'crates/caret-ffi/build.rs', 'crates/launcher/build.rs') }}
           cache-hit: ${{ steps.ccache.outputs.cache-hit }}
+
+      - uses: ./.github/actions/caret-sccache
+        with:
+          mode: stats
+          profile: debug
 
   rust-cpu-performance:
     name: Rust CPU performance sample (${{ matrix.label }}, ubuntu)

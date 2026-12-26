@@ -1,5 +1,5 @@
 # 质量与构建门禁（任务 006 / 160）。公共步骤复用 Yuki-Nagori/yuki-kit 共享 Action
-# 与本仓 .github/actions/*（changed-paths、caret-asset-cache、linux-font-prereqs、linux-gl-prereqs）。
+# 与本仓 .github/actions/*（changed-paths、caret-asset-cache、linux-font-prereqs、linux-gl-prereqs、caret-sccache）。
 # - PR 与 main push 均在 Ubuntu 上按影响范围触发；main push 不取消并发运行，即时刷新主干缓存（精确命中跳过上传）；
 # - windows-desktop-link、sanitize-asan、miri 与全量 workspace nextest 归口 Nightly；
 # - 仅 test-native 保存 Linux ci-native ccache 与 native .toolchain 资产，lint-native 仅保存 clang-tidy 内容键缓存。
@@ -461,6 +461,12 @@ jobs:
           toolchain-hash: ${{ hashFiles('crates/caret-build/src/assets.rs', 'native/cmake/qt-provision.cmake', 'native/cmake/build-policy.cmake') }}
           sources-hash: ${{ hashFiles('native/**', 'tests/cpp/**', 'crates/caret-ffi/src/**', 'crates/caret-ffi/include/**', 'crates/caret-ffi/build.rs', 'crates/launcher/build.rs') }}
 
+      - id: sccache
+        uses: ./.github/actions/caret-sccache
+        with:
+          profile: debug
+          selection: ${{ needs.changes.outputs.test_packages }}-${{ needs.changes.outputs.rust_needs_fonts }}
+
       - id: nextest
         uses: Yuki-Nagori/yuki-kit/.github/actions/cargo-tool-cache@68cf9869e3d59fe74c8d3a3da5dca7ac5ece9ed1
         with:
@@ -518,6 +524,13 @@ jobs:
           profile: ci-check
           mode: save
           cache-hit: ${{ steps.rust-cache.outputs.cache-hit }}
+
+      - uses: ./.github/actions/caret-sccache
+        with:
+          mode: save
+          profile: debug
+          cache-hit: ${{ steps.sccache.outputs.cache-hit }}
+          key: ${{ steps.sccache.outputs.key }}
 
   test-native:
     name: cargo test-native (ubuntu)

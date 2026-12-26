@@ -211,5 +211,6 @@
 | 177 | 数学语义 | [Align 逐行与组编号](task/177-align-row-group-numbering.md) | P1 | 176 | L | draft |
 | 178 | 数学语义 | [公式章节编号策略与最终验收](task/178-equation-section-numbering-acceptance.md) | P1 | 176、177 | L | draft |
 | 179 | CI | [macOS Nightly 泄漏隔离](task/179-macos-lsan.md) | P1 | 006 | M | in-progress |
+| 180 | CI | [三平台 Rust 编译缓存](task/180-ci-sccache.md) | P1 | 160 | M | in-progress |
 
 分类描述任务主题；里程碑和实施边界写在对应任务中。任务拆分、状态变更及执行记录以各任务文档为准。

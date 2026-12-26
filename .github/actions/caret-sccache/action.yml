@@ -1,0 +1,127 @@
+name: Cache Caret Rust compilations
+description: Restore a bounded local sccache snapshot and publish successful main builds via Kit
+inputs:
+  profile:
+    description: debug or release
+    required: true
+  selection:
+    description: Ubuntu affected packages and extra test scope
+    default: ""
+  mode:
+    description: restore, stats or save
+    default: restore
+  key:
+    description: Snapshot key returned by restore
+    default: ""
+  cache-hit:
+    description: Exact restore hit
+    default: "false"
+outputs:
+  key:
+    description: Content key for save
+    value: ${{ steps.setup.outputs.key }}
+  cache-hit:
+    description: Exact snapshot hit
+    value: ${{ steps.cache.outputs.cache-hit }}
+runs:
+  using: composite
+  steps:
+    - id: setup
+      if: inputs.mode == 'restore'
+      shell: bash
+      env:
+        PROFILE: ${{ inputs.profile }}
+        SELECTION: ${{ inputs.selection }}
+        TOOLCHAIN: ${{ hashFiles('rust-toolchain.toml', '.github/actions/caret-sccache/action.yml') }}
+      run: |
+        set -euo pipefail
+        [[ "$PROFILE" == debug || "$PROFILE" == release ]]
+        [[ -n "$TOOLCHAIN" ]]
+        # Rust 还会嵌入字体、协议、QML 和测试夹具；用顶层 Git 树条目避免逐文件扫描。
+        sources="$(git ls-tree -z HEAD -- .cargo .github Cargo.toml Cargo.lock crates native qml resources shared tests tools | git hash-object --stdin)"
+        prefix="caret-sccache-v1-$RUNNER_OS-$RUNNER_ARCH-$PROFILE-$TOOLCHAIN-"
+        scope="$GITHUB_JOB"
+        if [[ -n "$SELECTION" ]]; then
+          scope="$scope-$(printf '%s' "$SELECTION" | sha256sum | cut -d ' ' -f1)"
+        fi
+        {
+          echo "source_prefix=$prefix$sources-"
+          echo "prefix=$prefix"
+          echo "key=$prefix$sources-$scope"
+        } >> "$GITHUB_OUTPUT"
+
+    - id: cache
+      if: inputs.mode == 'restore'
+      uses: Yuki-Nagori/yuki-kit/.github/actions/path-cache@68cf9869e3d59fe74c8d3a3da5dca7ac5ece9ed1
+      with:
+        path: ${{ runner.temp }}/caret-sccache
+        key: ${{ steps.setup.outputs.key }}
+        restore-keys: |
+          ${{ steps.setup.outputs.source_prefix }}
+          ${{ steps.setup.outputs.prefix }}
+
+    - name: Verify and enable sccache
+      if: inputs.mode == 'restore'
+      shell: bash
+      run: |
+        set -euo pipefail
+        version=v0.23.0
+        binary=sccache
+        case "$RUNNER_OS-$RUNNER_ARCH" in
+          Linux-X64)
+            target=x86_64-unknown-linux-musl
+            sha=14a7dbbc66390341a5107c442d01e2c79b384d9730eaa5e480c7fbb75133fecb ;;
+          macOS-ARM64)
+            target=aarch64-apple-darwin
+            sha=7fb58b9f629842d2922912ba81ef27b06c41f32e2b5b44db389b4a98da55753b ;;
+          Windows-X64)
+            target=x86_64-pc-windows-msvc
+            sha=46af930d69ee37e5a2153813d726b77597517c77a01d0744c56e2d19a4e7bc9d
+            binary=sccache.exe ;;
+          *) echo "::error::Unsupported sccache host $RUNNER_OS-$RUNNER_ARCH"; exit 1 ;;
+        esac
+        root="$RUNNER_TEMP"
+        if [[ "$RUNNER_OS" == Windows ]]; then root="$(cygpath -am "$root")"; fi
+        mkdir -p "$root/caret-sccache"
+        cd "$root/caret-sccache"
+        package="sccache-$version-$target"
+        if [[ ! -f "$package.tar.gz" ]]; then
+          curl -fsSL --retry 3 --max-time 90 --retry-max-time 180 \
+            "https://github.com/mozilla/sccache/releases/download/$version/$package.tar.gz" -o "$package.tar.gz"
+        fi
+        if [[ "$RUNNER_OS" == macOS ]]; then
+          echo "$sha  $package.tar.gz" | shasum -a 256 -c -
+        else
+          echo "$sha  $package.tar.gz" | sha256sum -c -
+        fi
+        tar -xzf "$package.tar.gz" -C .. "$package/$binary"
+        "$root/$package/$binary" --version
+        {
+          echo "RUSTC_WRAPPER=$root/$package/$binary"
+          echo "SCCACHE_DIR=$root/caret-sccache/objects"
+          echo "SCCACHE_CACHE_SIZE=256M"
+          echo "SCCACHE_IDLE_TIMEOUT=0"
+        } >> "$GITHUB_ENV"
+
+    - id: finish
+      if: inputs.mode != 'restore'
+      shell: bash
+      run: |
+        set -euo pipefail
+        {
+          echo '```text'
+          "$RUSTC_WRAPPER" --show-stats
+          echo '```'
+        } | tee -a "$GITHUB_STEP_SUMMARY"
+        "$RUSTC_WRAPPER" --stop-server
+        if [[ -d "$SCCACHE_DIR" && -n "$(find "$SCCACHE_DIR" -type f -print -quit)" ]]; then
+          echo "ready=true" >> "$GITHUB_OUTPUT"
+        fi
+
+    - if: inputs.mode == 'save' && steps.finish.outputs.ready == 'true'
+      uses: Yuki-Nagori/yuki-kit/.github/actions/path-cache@68cf9869e3d59fe74c8d3a3da5dca7ac5ece9ed1
+      with:
+        mode: save
+        path: ${{ runner.temp }}/caret-sccache
+        key: ${{ inputs.key }}
+        cache-hit: ${{ inputs.cache-hit }}

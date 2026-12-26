@@ -58,6 +58,11 @@ jobs:
           profile: release
           toolchain-hash: ${{ hashFiles('crates/caret-build/src/assets.rs', 'native/cmake/qt-provision.cmake', 'native/cmake/build-policy.cmake') }}
           sources-hash: ${{ hashFiles('native/**', 'tests/cpp/**', 'crates/caret-ffi/src/**', 'crates/caret-ffi/include/**', 'crates/caret-ffi/build.rs', 'crates/launcher/build.rs') }}
+
+      - id: sccache
+        uses: ./.github/actions/caret-sccache
+        with:
+          profile: release
       - name: Install virtual X server for Linux smoke
         if: runner.os == 'Linux'
         uses: Yuki-Nagori/yuki-kit/.github/actions/linux-apt-install@68cf9869e3d59fe74c8d3a3da5dca7ac5ece9ed1
@@ -258,3 +263,10 @@ jobs:
           cargo-profile: release
           mode: save
           cache-hit: ${{ steps.rust-cache.outputs.cache-hit }}
+
+      - uses: ./.github/actions/caret-sccache
+        with:
+          mode: save
+          profile: release
+          cache-hit: ${{ steps.sccache.outputs.cache-hit }}
+          key: ${{ steps.sccache.outputs.key }}
