@@ -53,7 +53,7 @@ runs:
   steps:
     - id: llvm
       if: inputs.llvm == 'true'
-      uses: Yuki-Nagori/yuki-kit/.github/actions/path-cache@68cf9869e3d59fe74c8d3a3da5dca7ac5ece9ed1
+      uses: Yuki-Nagori/yuki-kit/.github/actions/path-cache@87d4c45ce5175eebbee6415381dc9d94158e781b
       with:
         mode: ${{ inputs.mode }}
         path: .toolchain/tools/llvm
@@ -62,7 +62,7 @@ runs:
 
     - id: cmake_ninja
       if: inputs.cmake_ninja == 'true'
-      uses: Yuki-Nagori/yuki-kit/.github/actions/path-cache@68cf9869e3d59fe74c8d3a3da5dca7ac5ece9ed1
+      uses: Yuki-Nagori/yuki-kit/.github/actions/path-cache@87d4c45ce5175eebbee6415381dc9d94158e781b
       with:
         mode: ${{ inputs.mode }}
         path: |
@@ -73,7 +73,7 @@ runs:
 
     - id: qt
       if: inputs.qt == 'true'
-      uses: Yuki-Nagori/yuki-kit/.github/actions/path-cache@68cf9869e3d59fe74c8d3a3da5dca7ac5ece9ed1
+      uses: Yuki-Nagori/yuki-kit/.github/actions/path-cache@87d4c45ce5175eebbee6415381dc9d94158e781b
       with:
         mode: ${{ inputs.mode }}
         path: .toolchain/qt
@@ -82,7 +82,7 @@ runs:
 
     - id: gtest
       if: inputs.gtest == 'true'
-      uses: Yuki-Nagori/yuki-kit/.github/actions/path-cache@68cf9869e3d59fe74c8d3a3da5dca7ac5ece9ed1
+      uses: Yuki-Nagori/yuki-kit/.github/actions/path-cache@87d4c45ce5175eebbee6415381dc9d94158e781b
       with:
         mode: ${{ inputs.mode }}
         path: .toolchain/sdk
@@ -91,7 +91,7 @@ runs:
 
     - id: python_uv
       if: inputs.python_uv == 'true'
-      uses: Yuki-Nagori/yuki-kit/.github/actions/path-cache@68cf9869e3d59fe74c8d3a3da5dca7ac5ece9ed1
+      uses: Yuki-Nagori/yuki-kit/.github/actions/path-cache@87d4c45ce5175eebbee6415381dc9d94158e781b
       with:
         mode: ${{ inputs.mode }}
         path: |

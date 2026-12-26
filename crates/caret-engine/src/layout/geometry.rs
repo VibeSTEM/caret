@@ -222,8 +222,8 @@ impl DocumentLayoutSnapshot {
             crate::editing::Direction::Backward => projection.row_baselines.first(),
             crate::editing::Direction::Forward => projection.row_baselines.last(),
         };
-        projection.clip_caret(row_baseline.map_or_else(
-            || PageCaretGeometry {
+        projection.clip_caret(row_baseline.map_or(
+            PageCaretGeometry {
                 page_index: projection.page_index,
                 x_pt,
                 y0_pt: projection.caret_line_top_pt,

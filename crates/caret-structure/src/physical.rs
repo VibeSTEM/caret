@@ -513,6 +513,24 @@ mod tests {
     };
 
     #[test]
+    fn parent_path_stops_before_the_innermost_cell() {
+        let mut path = BlockContainerPath::from_environment_ids(&[NodeId::generate()]);
+        assert_eq!(path.container_before_innermost_cell(), None);
+        for _ in 0..2 {
+            let parent = path.clone();
+            path.push(ContainerStep::TableCell(TableCellPath::new(
+                NodeId::generate(),
+                NodeId::generate(),
+                NodeId::generate(),
+                0,
+                0,
+            )));
+            path.push(ContainerStep::Environment(NodeId::generate()));
+            assert_eq!(path.container_before_innermost_cell(), Some(parent));
+        }
+    }
+
+    #[test]
     fn block_location_records_nested_environment_and_table_cell_container() {
         let paragraph = Paragraph::empty(NodeId::generate());
         let paragraph_id = paragraph.id.clone();

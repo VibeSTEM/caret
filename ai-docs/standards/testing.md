@@ -87,7 +87,7 @@ cargo quality
 
 `l1` 是直接受影响的 Rust package，`l2` 是它们的消费者以及相关 native / QML 测试。这两个名字不是[分层](layering.md)里的层号。未知路径和公共构建边界扩大到完整范围。
 
-本地范围验证和 PR CI 共用 Rust 测试目标调度。CI `changes` 作业运行 `cargo test-plan --ci --base <sha>`（基线不可用时回退 `--ci` 空输入）；`lint-layering` 独立运行纯 Rust `--no-build` 检查；`test-rust` 先对 `test_packages` 中 Cargo metadata 含 `kind = bench` 目标的包（`bench_packages`）执行 `cargo check --benches`，只有明确的空数组才跳过此步，再用单次 `cargo nextest run`（`test-scope` 输出 `test_packages`）覆盖选中的 L1/L2（选中 `caret-tests` 时包含其单测与 `document` 公共 API 集成目标，始终排除 `native` 集成目标）；`test-native` 独立运行受影响 C++/native 与 QML CTest，全量三平台 `cargo test --locked --workspace` 由 Nightly 承担。
+本地范围验证和 PR CI 共用 Rust 测试目标调度。CI `changes` 作业运行 `cargo test-plan --ci --base <sha>`（基线不可用时回退 `--ci` 空输入）；`dependencies` 按分层开关运行纯 Rust `--no-build` 检查；`test-rust` 先对 `test_packages` 中 Cargo metadata 含 `kind = bench` 目标的包（`bench_packages`）执行 `cargo check --benches`，只有明确的空数组才跳过此步，再用单次 `cargo nextest run`（`test-scope` 输出 `test_packages`）覆盖选中的 L1/L2（选中 `caret-tests` 时包含其单测与 `document` 公共 API 集成目标，始终排除 `native` 集成目标）；`test-native` 独立运行受影响 C++/native 与 QML CTest，全量三平台 `cargo test --locked --workspace` 由 Nightly 承担。
 
 `cargo hyperfine <command> [options]` 将参数转交给锁定版本的 hyperfine；没有被测命令时不调用。
 

@@ -134,12 +134,11 @@ impl BlockContainerPath {
 
     /// 最内层单元格之前的容器；表格块本身位于该容器的块序列中。
     pub fn container_before_innermost_cell(&self) -> Option<Self> {
-        let cell_position = self
+        let (parent, _) = self
             .steps
-            .iter()
-            .rposition(|step| matches!(step, ContainerStep::TableCell(_)))?;
+            .rsplit_once(|step| matches!(step, ContainerStep::TableCell(_)))?;
         Some(Self {
-            steps: self.steps[..cell_position].to_vec(),
+            steps: parent.to_vec(),
         })
     }
 

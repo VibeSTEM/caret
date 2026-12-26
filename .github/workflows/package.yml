@@ -38,9 +38,11 @@ jobs:
       ARCHIVE_DIR: target/package/archive
     steps:
       - uses: actions/checkout@v7
-      - uses: Yuki-Nagori/yuki-kit/.github/actions/project-toolchain@68cf9869e3d59fe74c8d3a3da5dca7ac5ece9ed1
+      - uses: Yuki-Nagori/yuki-kit/.github/actions/project-toolchain@87d4c45ce5175eebbee6415381dc9d94158e781b
       - if: runner.os == 'Linux'
         uses: ./.github/actions/linux-gl-prereqs
+        with:
+          xvfb: "true"
       - uses: ./.github/actions/caret-asset-cache
         with:
           llvm: "true"
@@ -48,12 +50,12 @@ jobs:
           qt: "true"
           gtest: "true"
       - id: rust-cache
-        uses: Yuki-Nagori/yuki-kit/.github/actions/rust-deps-cache@68cf9869e3d59fe74c8d3a3da5dca7ac5ece9ed1
+        uses: Yuki-Nagori/yuki-kit/.github/actions/rust-deps-cache@87d4c45ce5175eebbee6415381dc9d94158e781b
         with:
           profile: ci-release
           cargo-profile: release
       - id: ccache
-        uses: Yuki-Nagori/yuki-kit/.github/actions/compiler-cache@68cf9869e3d59fe74c8d3a3da5dca7ac5ece9ed1
+        uses: Yuki-Nagori/yuki-kit/.github/actions/compiler-cache@87d4c45ce5175eebbee6415381dc9d94158e781b
         with:
           profile: release
           toolchain-hash: ${{ hashFiles('crates/caret-build/src/assets.rs', 'native/cmake/qt-provision.cmake', 'native/cmake/build-policy.cmake') }}
@@ -63,11 +65,6 @@ jobs:
         uses: ./.github/actions/caret-sccache
         with:
           profile: release
-      - name: Install virtual X server for Linux smoke
-        if: runner.os == 'Linux'
-        uses: Yuki-Nagori/yuki-kit/.github/actions/linux-apt-install@68cf9869e3d59fe74c8d3a3da5dca7ac5ece9ed1
-        with:
-          packages: xvfb
       - name: Set macOS deployment target
         if: runner.os == 'macOS'
         run: echo "MACOSX_DEPLOYMENT_TARGET=14.4" >> "$GITHUB_ENV"
@@ -250,14 +247,14 @@ jobs:
           archive: false
           if-no-files-found: error
           retention-days: 1
-      - uses: Yuki-Nagori/yuki-kit/.github/actions/compiler-cache@68cf9869e3d59fe74c8d3a3da5dca7ac5ece9ed1
+      - uses: Yuki-Nagori/yuki-kit/.github/actions/compiler-cache@87d4c45ce5175eebbee6415381dc9d94158e781b
         with:
           mode: save
           profile: release
           toolchain-hash: ${{ hashFiles('crates/caret-build/src/assets.rs', 'native/cmake/qt-provision.cmake', 'native/cmake/build-policy.cmake') }}
           sources-hash: ${{ hashFiles('native/**', 'tests/cpp/**', 'crates/caret-ffi/src/**', 'crates/caret-ffi/include/**', 'crates/caret-ffi/build.rs', 'crates/launcher/build.rs') }}
           cache-hit: ${{ steps.ccache.outputs.cache-hit }}
-      - uses: Yuki-Nagori/yuki-kit/.github/actions/rust-deps-cache@68cf9869e3d59fe74c8d3a3da5dca7ac5ece9ed1
+      - uses: Yuki-Nagori/yuki-kit/.github/actions/rust-deps-cache@87d4c45ce5175eebbee6415381dc9d94158e781b
         with:
           profile: ci-release
           cargo-profile: release

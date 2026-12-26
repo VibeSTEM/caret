@@ -2,6 +2,7 @@
 
 use super::*;
 
+mod dependencies;
 mod sccache;
 
 #[test]

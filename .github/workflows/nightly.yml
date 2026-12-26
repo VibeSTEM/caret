@@ -37,7 +37,7 @@ jobs:
       - uses: actions/checkout@v7
 
       - id: rust
-        uses: Yuki-Nagori/yuki-kit/.github/actions/project-toolchain@68cf9869e3d59fe74c8d3a3da5dca7ac5ece9ed1
+        uses: Yuki-Nagori/yuki-kit/.github/actions/project-toolchain@87d4c45ce5175eebbee6415381dc9d94158e781b
 
       - if: runner.os == 'Linux'
         uses: ./.github/actions/linux-gl-prereqs
@@ -51,7 +51,7 @@ jobs:
           gtest: "true"
 
       - id: rust-cache
-        uses: Yuki-Nagori/yuki-kit/.github/actions/rust-deps-cache@68cf9869e3d59fe74c8d3a3da5dca7ac5ece9ed1
+        uses: Yuki-Nagori/yuki-kit/.github/actions/rust-deps-cache@87d4c45ce5175eebbee6415381dc9d94158e781b
         with:
           profile: ci-check
 
@@ -63,14 +63,14 @@ jobs:
           cargo fetch --locked --target "${host:?}"
 
       - if: steps.rust.outputs.download-cache-hit != 'true' && github.ref == 'refs/heads/main'
-        uses: Yuki-Nagori/yuki-kit/.github/actions/rust-deps-cache@68cf9869e3d59fe74c8d3a3da5dca7ac5ece9ed1
+        uses: Yuki-Nagori/yuki-kit/.github/actions/rust-deps-cache@87d4c45ce5175eebbee6415381dc9d94158e781b
         with:
           mode: save
           save-downloads: "true"
           downloads-hit: ${{ steps.rust.outputs.download-cache-hit }}
 
       - id: ccache
-        uses: Yuki-Nagori/yuki-kit/.github/actions/compiler-cache@68cf9869e3d59fe74c8d3a3da5dca7ac5ece9ed1
+        uses: Yuki-Nagori/yuki-kit/.github/actions/compiler-cache@87d4c45ce5175eebbee6415381dc9d94158e781b
         with:
           profile: ci-native
           toolchain-hash: ${{ hashFiles('crates/caret-build/src/assets.rs', 'native/cmake/qt-provision.cmake', 'native/cmake/build-policy.cmake') }}
@@ -97,7 +97,7 @@ jobs:
           qt_hit: ${{ steps.assets.outputs.qt_hit }}
           gtest_hit: ${{ steps.assets.outputs.gtest_hit }}
 
-      - uses: Yuki-Nagori/yuki-kit/.github/actions/compiler-cache@68cf9869e3d59fe74c8d3a3da5dca7ac5ece9ed1
+      - uses: Yuki-Nagori/yuki-kit/.github/actions/compiler-cache@87d4c45ce5175eebbee6415381dc9d94158e781b
         with:
           mode: save
           profile: ci-native
@@ -105,7 +105,7 @@ jobs:
           sources-hash: ${{ hashFiles('native/**', 'tests/cpp/**', 'crates/caret-ffi/src/**', 'crates/caret-ffi/include/**', 'crates/caret-ffi/build.rs', 'crates/launcher/build.rs') }}
           cache-hit: ${{ steps.ccache.outputs.cache-hit }}
 
-      - uses: Yuki-Nagori/yuki-kit/.github/actions/rust-deps-cache@68cf9869e3d59fe74c8d3a3da5dca7ac5ece9ed1
+      - uses: Yuki-Nagori/yuki-kit/.github/actions/rust-deps-cache@87d4c45ce5175eebbee6415381dc9d94158e781b
         with:
           profile: ci-check
           mode: save
@@ -127,7 +127,7 @@ jobs:
     steps:
       - uses: actions/checkout@v7
 
-      - uses: Yuki-Nagori/yuki-kit/.github/actions/project-toolchain@68cf9869e3d59fe74c8d3a3da5dca7ac5ece9ed1
+      - uses: Yuki-Nagori/yuki-kit/.github/actions/project-toolchain@87d4c45ce5175eebbee6415381dc9d94158e781b
         with:
           components: "rustfmt,clippy"
 
@@ -141,11 +141,11 @@ jobs:
           gtest: "true"
           python_uv: "true"
 
-      - uses: Yuki-Nagori/yuki-kit/.github/actions/rust-deps-cache@68cf9869e3d59fe74c8d3a3da5dca7ac5ece9ed1
+      - uses: Yuki-Nagori/yuki-kit/.github/actions/rust-deps-cache@87d4c45ce5175eebbee6415381dc9d94158e781b
         with:
           profile: ci-check
 
-      - uses: Yuki-Nagori/yuki-kit/.github/actions/compiler-cache@68cf9869e3d59fe74c8d3a3da5dca7ac5ece9ed1
+      - uses: Yuki-Nagori/yuki-kit/.github/actions/compiler-cache@87d4c45ce5175eebbee6415381dc9d94158e781b
         with:
           profile: ci-native
           toolchain-hash: ${{ hashFiles('crates/caret-build/src/assets.rs', 'native/cmake/qt-provision.cmake', 'native/cmake/build-policy.cmake') }}
@@ -156,7 +156,7 @@ jobs:
         run: printf 'CARET_CLANG_TIDY_CACHE_DIR=%s/caret-clang-tidy-cache\n' "$RUNNER_TEMP" >> "$GITHUB_ENV"
 
       - id: tidy-cache
-        uses: Yuki-Nagori/yuki-kit/.github/actions/path-cache@68cf9869e3d59fe74c8d3a3da5dca7ac5ece9ed1
+        uses: Yuki-Nagori/yuki-kit/.github/actions/path-cache@87d4c45ce5175eebbee6415381dc9d94158e781b
         with:
           path: ${{ runner.temp }}/caret-clang-tidy-cache
           key: caret-clang-tidy-v2-${{ runner.os }}-${{ runner.arch }}-linux-${{ hashFiles('.clang-tidy', 'crates/caret-build/src/assets.rs', 'native/cmake/qt-provision.cmake', 'native/cmake/build-policy.cmake') }}-${{ hashFiles('native/**', 'tests/cpp/**', 'crates/caret-ffi/src/**', 'crates/caret-ffi/include/**') }}
@@ -164,12 +164,12 @@ jobs:
             caret-clang-tidy-v2-${{ runner.os }}-${{ runner.arch }}-linux-${{ hashFiles('.clang-tidy', 'crates/caret-build/src/assets.rs', 'native/cmake/qt-provision.cmake', 'native/cmake/build-policy.cmake') }}-
 
       - id: machete-cache
-        uses: Yuki-Nagori/yuki-kit/.github/actions/cargo-tool-cache@68cf9869e3d59fe74c8d3a3da5dca7ac5ece9ed1
+        uses: Yuki-Nagori/yuki-kit/.github/actions/cargo-tool-cache@87d4c45ce5175eebbee6415381dc9d94158e781b
         with:
           tool: cargo-machete
 
       - id: deny-cache
-        uses: Yuki-Nagori/yuki-kit/.github/actions/cargo-tool-cache@68cf9869e3d59fe74c8d3a3da5dca7ac5ece9ed1
+        uses: Yuki-Nagori/yuki-kit/.github/actions/cargo-tool-cache@87d4c45ce5175eebbee6415381dc9d94158e781b
         with:
           tool: cargo-deny
 
@@ -180,14 +180,14 @@ jobs:
           cargo lint --check
           cargo audit
 
-      - uses: Yuki-Nagori/yuki-kit/.github/actions/cargo-tool-cache@68cf9869e3d59fe74c8d3a3da5dca7ac5ece9ed1
+      - uses: Yuki-Nagori/yuki-kit/.github/actions/cargo-tool-cache@87d4c45ce5175eebbee6415381dc9d94158e781b
         if: ${{ !cancelled() }}
         with:
           tool: cargo-machete
           mode: save
           cache-hit: ${{ steps.machete-cache.outputs.cache-hit }}
 
-      - uses: Yuki-Nagori/yuki-kit/.github/actions/cargo-tool-cache@68cf9869e3d59fe74c8d3a3da5dca7ac5ece9ed1
+      - uses: Yuki-Nagori/yuki-kit/.github/actions/cargo-tool-cache@87d4c45ce5175eebbee6415381dc9d94158e781b
         if: ${{ !cancelled() }}
         with:
           tool: cargo-deny
@@ -195,7 +195,7 @@ jobs:
           cache-hit: ${{ steps.deny-cache.outputs.cache-hit }}
 
       - if: ${{ success() }}
-        uses: Yuki-Nagori/yuki-kit/.github/actions/path-cache@68cf9869e3d59fe74c8d3a3da5dca7ac5ece9ed1
+        uses: Yuki-Nagori/yuki-kit/.github/actions/path-cache@87d4c45ce5175eebbee6415381dc9d94158e781b
         with:
           mode: save
           path: ${{ runner.temp }}/caret-clang-tidy-cache
@@ -211,7 +211,7 @@ jobs:
     steps:
       - uses: actions/checkout@v7
 
-      - uses: Yuki-Nagori/yuki-kit/.github/actions/project-toolchain@68cf9869e3d59fe74c8d3a3da5dca7ac5ece9ed1
+      - uses: Yuki-Nagori/yuki-kit/.github/actions/project-toolchain@87d4c45ce5175eebbee6415381dc9d94158e781b
 
       - uses: ./.github/actions/caret-asset-cache
         with:
@@ -220,11 +220,11 @@ jobs:
           qt: "true"
           gtest: "true"
 
-      - uses: Yuki-Nagori/yuki-kit/.github/actions/rust-deps-cache@68cf9869e3d59fe74c8d3a3da5dca7ac5ece9ed1
+      - uses: Yuki-Nagori/yuki-kit/.github/actions/rust-deps-cache@87d4c45ce5175eebbee6415381dc9d94158e781b
         with:
           profile: ci-check
 
-      - uses: Yuki-Nagori/yuki-kit/.github/actions/compiler-cache@68cf9869e3d59fe74c8d3a3da5dca7ac5ece9ed1
+      - uses: Yuki-Nagori/yuki-kit/.github/actions/compiler-cache@87d4c45ce5175eebbee6415381dc9d94158e781b
         with:
           profile: ci-native
           toolchain-hash: ${{ hashFiles('crates/caret-build/src/assets.rs', 'native/cmake/qt-provision.cmake', 'native/cmake/build-policy.cmake') }}
@@ -235,7 +235,7 @@ jobs:
         run: printf 'CARET_CLANG_TIDY_CACHE_DIR=%s/caret-clang-tidy-cache\n' "$RUNNER_TEMP" >> "$GITHUB_ENV"
 
       - id: tidy-cache
-        uses: Yuki-Nagori/yuki-kit/.github/actions/path-cache@68cf9869e3d59fe74c8d3a3da5dca7ac5ece9ed1
+        uses: Yuki-Nagori/yuki-kit/.github/actions/path-cache@87d4c45ce5175eebbee6415381dc9d94158e781b
         with:
           path: ${{ runner.temp }}/caret-clang-tidy-cache
           key: caret-clang-tidy-v2-${{ runner.os }}-${{ runner.arch }}-macos-objcxx-${{ hashFiles('.clang-tidy', 'crates/caret-build/src/assets.rs', 'native/cmake/qt-provision.cmake', 'native/cmake/build-policy.cmake') }}-${{ hashFiles('native/**', 'tests/cpp/**', 'crates/caret-ffi/src/**', 'crates/caret-ffi/include/**') }}
@@ -249,7 +249,7 @@ jobs:
           cargo lint includes --objcxx-only --check
 
       - if: ${{ success() }}
-        uses: Yuki-Nagori/yuki-kit/.github/actions/path-cache@68cf9869e3d59fe74c8d3a3da5dca7ac5ece9ed1
+        uses: Yuki-Nagori/yuki-kit/.github/actions/path-cache@87d4c45ce5175eebbee6415381dc9d94158e781b
         with:
           mode: save
           path: ${{ runner.temp }}/caret-clang-tidy-cache
@@ -263,7 +263,7 @@ jobs:
     steps:
       - uses: actions/checkout@v7
 
-      - uses: Yuki-Nagori/yuki-kit/.github/actions/project-toolchain@68cf9869e3d59fe74c8d3a3da5dca7ac5ece9ed1
+      - uses: Yuki-Nagori/yuki-kit/.github/actions/project-toolchain@87d4c45ce5175eebbee6415381dc9d94158e781b
         with:
           components: llvm-tools-preview
 
@@ -274,12 +274,12 @@ jobs:
           llvm: "true"
 
       - id: rust-cache
-        uses: Yuki-Nagori/yuki-kit/.github/actions/rust-deps-cache@68cf9869e3d59fe74c8d3a3da5dca7ac5ece9ed1
+        uses: Yuki-Nagori/yuki-kit/.github/actions/rust-deps-cache@87d4c45ce5175eebbee6415381dc9d94158e781b
         with:
           profile: nightly-coverage
 
       - id: llvm-cov-cache
-        uses: Yuki-Nagori/yuki-kit/.github/actions/cargo-tool-cache@68cf9869e3d59fe74c8d3a3da5dca7ac5ece9ed1
+        uses: Yuki-Nagori/yuki-kit/.github/actions/cargo-tool-cache@87d4c45ce5175eebbee6415381dc9d94158e781b
         with:
           tool: cargo-llvm-cov
 
@@ -287,14 +287,14 @@ jobs:
         shell: bash
         run: cargo coverage
 
-      - uses: Yuki-Nagori/yuki-kit/.github/actions/cargo-tool-cache@68cf9869e3d59fe74c8d3a3da5dca7ac5ece9ed1
+      - uses: Yuki-Nagori/yuki-kit/.github/actions/cargo-tool-cache@87d4c45ce5175eebbee6415381dc9d94158e781b
         if: ${{ !cancelled() }}
         with:
           tool: cargo-llvm-cov
           mode: save
           cache-hit: ${{ steps.llvm-cov-cache.outputs.cache-hit }}
 
-      - uses: Yuki-Nagori/yuki-kit/.github/actions/rust-deps-cache@68cf9869e3d59fe74c8d3a3da5dca7ac5ece9ed1
+      - uses: Yuki-Nagori/yuki-kit/.github/actions/rust-deps-cache@87d4c45ce5175eebbee6415381dc9d94158e781b
         with:
           profile: nightly-coverage
           mode: save
@@ -318,7 +318,7 @@ jobs:
     steps:
       - uses: actions/checkout@v7
 
-      - uses: Yuki-Nagori/yuki-kit/.github/actions/project-toolchain@68cf9869e3d59fe74c8d3a3da5dca7ac5ece9ed1
+      - uses: Yuki-Nagori/yuki-kit/.github/actions/project-toolchain@87d4c45ce5175eebbee6415381dc9d94158e781b
 
       - uses: ./.github/actions/linux-gl-prereqs
 
@@ -329,12 +329,12 @@ jobs:
           qt: "true"
           gtest: "true"
 
-      - uses: Yuki-Nagori/yuki-kit/.github/actions/rust-deps-cache@68cf9869e3d59fe74c8d3a3da5dca7ac5ece9ed1
+      - uses: Yuki-Nagori/yuki-kit/.github/actions/rust-deps-cache@87d4c45ce5175eebbee6415381dc9d94158e781b
         with:
           profile: ci-check
 
       - id: ccache
-        uses: Yuki-Nagori/yuki-kit/.github/actions/compiler-cache@68cf9869e3d59fe74c8d3a3da5dca7ac5ece9ed1
+        uses: Yuki-Nagori/yuki-kit/.github/actions/compiler-cache@87d4c45ce5175eebbee6415381dc9d94158e781b
         with:
           profile: coverage
           toolchain-hash: ${{ hashFiles('crates/caret-build/src/assets.rs', 'native/cmake/qt-provision.cmake', 'native/cmake/build-policy.cmake') }}
@@ -344,7 +344,7 @@ jobs:
         shell: bash
         run: cargo coverage native
 
-      - uses: Yuki-Nagori/yuki-kit/.github/actions/compiler-cache@68cf9869e3d59fe74c8d3a3da5dca7ac5ece9ed1
+      - uses: Yuki-Nagori/yuki-kit/.github/actions/compiler-cache@87d4c45ce5175eebbee6415381dc9d94158e781b
         with:
           mode: save
           profile: coverage
@@ -374,7 +374,7 @@ jobs:
     steps:
       - uses: actions/checkout@v7
 
-      - uses: Yuki-Nagori/yuki-kit/.github/actions/project-toolchain@68cf9869e3d59fe74c8d3a3da5dca7ac5ece9ed1
+      - uses: Yuki-Nagori/yuki-kit/.github/actions/project-toolchain@87d4c45ce5175eebbee6415381dc9d94158e781b
 
       - id: miri-identity
         shell: bash
@@ -394,7 +394,7 @@ jobs:
           } >> "$GITHUB_OUTPUT"
 
       - id: miri-cache
-        uses: Yuki-Nagori/yuki-kit/.github/actions/path-cache@68cf9869e3d59fe74c8d3a3da5dca7ac5ece9ed1
+        uses: Yuki-Nagori/yuki-kit/.github/actions/path-cache@87d4c45ce5175eebbee6415381dc9d94158e781b
         with:
           key: ${{ steps.miri-identity.outputs.key }}
           path: |
@@ -421,7 +421,7 @@ jobs:
           echo "ready=$ready" >> "$GITHUB_OUTPUT"
 
       - if: ${{ !cancelled() }}
-        uses: Yuki-Nagori/yuki-kit/.github/actions/path-cache@68cf9869e3d59fe74c8d3a3da5dca7ac5ece9ed1
+        uses: Yuki-Nagori/yuki-kit/.github/actions/path-cache@87d4c45ce5175eebbee6415381dc9d94158e781b
         with:
           mode: save
           key: ${{ steps.miri-identity.outputs.key }}
@@ -444,7 +444,7 @@ jobs:
     steps:
       - uses: actions/checkout@v7
 
-      - uses: Yuki-Nagori/yuki-kit/.github/actions/project-toolchain@68cf9869e3d59fe74c8d3a3da5dca7ac5ece9ed1
+      - uses: Yuki-Nagori/yuki-kit/.github/actions/project-toolchain@87d4c45ce5175eebbee6415381dc9d94158e781b
 
       - if: runner.os == 'Linux'
         uses: ./.github/actions/linux-gl-prereqs
@@ -456,12 +456,12 @@ jobs:
           qt: "true"
           gtest: "true"
 
-      - uses: Yuki-Nagori/yuki-kit/.github/actions/rust-deps-cache@68cf9869e3d59fe74c8d3a3da5dca7ac5ece9ed1
+      - uses: Yuki-Nagori/yuki-kit/.github/actions/rust-deps-cache@87d4c45ce5175eebbee6415381dc9d94158e781b
         with:
           profile: ci-check
 
       - id: ccache
-        uses: Yuki-Nagori/yuki-kit/.github/actions/compiler-cache@68cf9869e3d59fe74c8d3a3da5dca7ac5ece9ed1
+        uses: Yuki-Nagori/yuki-kit/.github/actions/compiler-cache@87d4c45ce5175eebbee6415381dc9d94158e781b
         with:
           profile: sanitize
           toolchain-hash: ${{ hashFiles('crates/caret-build/src/assets.rs', 'native/cmake/qt-provision.cmake', 'native/cmake/build-policy.cmake') }}
@@ -476,7 +476,7 @@ jobs:
         shell: bash
         run: cargo sanitize
 
-      - uses: Yuki-Nagori/yuki-kit/.github/actions/compiler-cache@68cf9869e3d59fe74c8d3a3da5dca7ac5ece9ed1
+      - uses: Yuki-Nagori/yuki-kit/.github/actions/compiler-cache@87d4c45ce5175eebbee6415381dc9d94158e781b
         with:
           mode: save
           profile: sanitize
@@ -511,12 +511,12 @@ jobs:
     steps:
       - uses: actions/checkout@v7
 
-      - uses: Yuki-Nagori/yuki-kit/.github/actions/project-toolchain@68cf9869e3d59fe74c8d3a3da5dca7ac5ece9ed1
+      - uses: Yuki-Nagori/yuki-kit/.github/actions/project-toolchain@87d4c45ce5175eebbee6415381dc9d94158e781b
 
       - uses: ./.github/actions/linux-font-prereqs
 
       - id: rust-cache
-        uses: Yuki-Nagori/yuki-kit/.github/actions/rust-deps-cache@68cf9869e3d59fe74c8d3a3da5dca7ac5ece9ed1
+        uses: Yuki-Nagori/yuki-kit/.github/actions/rust-deps-cache@87d4c45ce5175eebbee6415381dc9d94158e781b
         with:
           profile: ci-bench
           cargo-profile: release
@@ -559,7 +559,7 @@ jobs:
           fi
 
       - if: matrix.label == 'shard-1'
-        uses: Yuki-Nagori/yuki-kit/.github/actions/rust-deps-cache@68cf9869e3d59fe74c8d3a3da5dca7ac5ece9ed1
+        uses: Yuki-Nagori/yuki-kit/.github/actions/rust-deps-cache@87d4c45ce5175eebbee6415381dc9d94158e781b
         with:
           profile: ci-bench
           cargo-profile: release
@@ -587,7 +587,7 @@ jobs:
     steps:
       - uses: actions/checkout@v7
 
-      - uses: Yuki-Nagori/yuki-kit/.github/actions/project-toolchain@68cf9869e3d59fe74c8d3a3da5dca7ac5ece9ed1
+      - uses: Yuki-Nagori/yuki-kit/.github/actions/project-toolchain@87d4c45ce5175eebbee6415381dc9d94158e781b
 
       - uses: ./.github/actions/linux-gl-prereqs
 
@@ -598,13 +598,13 @@ jobs:
           qt: "true"
           gtest: "true"
 
-      - uses: Yuki-Nagori/yuki-kit/.github/actions/rust-deps-cache@68cf9869e3d59fe74c8d3a3da5dca7ac5ece9ed1
+      - uses: Yuki-Nagori/yuki-kit/.github/actions/rust-deps-cache@87d4c45ce5175eebbee6415381dc9d94158e781b
         with:
           profile: ci-release
           cargo-profile: release
 
       - id: ccache
-        uses: Yuki-Nagori/yuki-kit/.github/actions/compiler-cache@68cf9869e3d59fe74c8d3a3da5dca7ac5ece9ed1
+        uses: Yuki-Nagori/yuki-kit/.github/actions/compiler-cache@87d4c45ce5175eebbee6415381dc9d94158e781b
         with:
           profile: release-perf
           toolchain-hash: ${{ hashFiles('crates/caret-build/src/assets.rs', 'native/cmake/qt-provision.cmake', 'native/cmake/build-policy.cmake') }}
@@ -627,7 +627,7 @@ jobs:
             cargo performance qt cpu --samples 31
           } 2>&1 | tee "$report_dir/qt-cpu.log"
 
-      - uses: Yuki-Nagori/yuki-kit/.github/actions/compiler-cache@68cf9869e3d59fe74c8d3a3da5dca7ac5ece9ed1
+      - uses: Yuki-Nagori/yuki-kit/.github/actions/compiler-cache@87d4c45ce5175eebbee6415381dc9d94158e781b
         with:
           mode: save
           profile: release-perf
@@ -657,9 +657,11 @@ jobs:
     steps:
       - uses: actions/checkout@v7
 
-      - uses: Yuki-Nagori/yuki-kit/.github/actions/project-toolchain@68cf9869e3d59fe74c8d3a3da5dca7ac5ece9ed1
+      - uses: Yuki-Nagori/yuki-kit/.github/actions/project-toolchain@87d4c45ce5175eebbee6415381dc9d94158e781b
 
       - uses: ./.github/actions/linux-gl-prereqs
+        with:
+          xvfb: "true"
 
       - uses: ./.github/actions/caret-asset-cache
         with:
@@ -668,21 +670,16 @@ jobs:
           qt: "true"
           gtest: "true"
 
-      - uses: Yuki-Nagori/yuki-kit/.github/actions/rust-deps-cache@68cf9869e3d59fe74c8d3a3da5dca7ac5ece9ed1
+      - uses: Yuki-Nagori/yuki-kit/.github/actions/rust-deps-cache@87d4c45ce5175eebbee6415381dc9d94158e781b
         with:
           profile: ci-release
           cargo-profile: release
 
-      - uses: Yuki-Nagori/yuki-kit/.github/actions/compiler-cache@68cf9869e3d59fe74c8d3a3da5dca7ac5ece9ed1
+      - uses: Yuki-Nagori/yuki-kit/.github/actions/compiler-cache@87d4c45ce5175eebbee6415381dc9d94158e781b
         with:
           profile: release-perf
           toolchain-hash: ${{ hashFiles('crates/caret-build/src/assets.rs', 'native/cmake/qt-provision.cmake', 'native/cmake/build-policy.cmake') }}
           sources-hash: ${{ hashFiles('native/**', 'tests/cpp/**', 'tests/performance/qt/**', 'crates/caret-ffi/src/**', 'crates/caret-ffi/include/**', 'crates/caret-ffi/build.rs', 'crates/launcher/build.rs') }}
-
-      - name: Install virtual X server for headless OpenGL
-        uses: Yuki-Nagori/yuki-kit/.github/actions/linux-apt-install@68cf9869e3d59fe74c8d3a3da5dca7ac5ece9ed1
-        with:
-          packages: xvfb
 
       - name: Run headless Qt GPU performance suite
         shell: bash

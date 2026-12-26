@@ -19,27 +19,33 @@ fn sccache_setup_scopes_selected_jobs() -> Result<(), Box<dyn Error>> {
         .as_str()
         .ok_or("sccache setup script is missing")?;
 
-    let run_setup = |selection: &str, os: &str, arch: &str| {
-        let output = action_outputs(
-            script,
-            &[
-                ("PROFILE", "debug"),
-                ("TOOLCHAIN", "toolchainhash"),
-                ("RUNNER_OS", os),
-                ("RUNNER_ARCH", arch),
-                ("GITHUB_JOB", "test-rust"),
-                ("SELECTION", selection),
-            ],
-        )?;
-        Ok::<_, Box<dyn Error>>(
-            output
-                .lines()
-                .filter_map(|line| line.split_once('='))
-                .map(|(k, v)| (k.to_owned(), v.to_owned()))
-                .collect::<BTreeMap<_, _>>(),
-        )
-    };
+    let setup_for_job =
+        |selection: &str, os: &str, arch: &str, measurement: &str, job: &str, run_id: &str| {
+            let output = action_outputs(
+                script,
+                &[
+                    ("MEASUREMENT", measurement),
+                    ("PROFILE", "debug"),
+                    ("TOOLCHAIN", "toolchainhash"),
+                    ("RUNNER_OS", os),
+                    ("RUNNER_ARCH", arch),
+                    ("GITHUB_JOB", job),
+                    ("GITHUB_RUN_ID", run_id),
+                    ("SELECTION", selection),
+                ],
+            )?;
+            Ok::<_, Box<dyn Error>>(
+                output
+                    .lines()
+                    .filter_map(|line| line.split_once('='))
+                    .map(|(k, v)| (k.to_owned(), v.to_owned()))
+                    .collect::<BTreeMap<_, _>>(),
+            )
+        };
 
+    let run_setup = |selection: &str, os: &str, arch: &str| {
+        setup_for_job(selection, os, arch, "false", "test-rust", "100")
+    };
     let regular_a = run_setup("caret-app", "Linux", "X64")?;
     let regular_b = run_setup("caret-tests", "Linux", "X64")?;
     let xtask = run_setup("caret-xtask", "Linux", "X64")?;
@@ -69,17 +75,29 @@ fn sccache_setup_scopes_selected_jobs() -> Result<(), Box<dyn Error>> {
             action_outputs(
                 script,
                 &[
+                    ("MEASUREMENT", "false"),
                     ("PROFILE", profile),
                     ("TOOLCHAIN", toolchain),
                     ("RUNNER_OS", "Linux"),
                     ("RUNNER_ARCH", "X64"),
                     ("GITHUB_JOB", "test-rust"),
+                    ("GITHUB_RUN_ID", "100"),
                     ("SELECTION", ""),
                 ],
             )
             .is_err()
         );
     }
+
+    let measured_cold = setup_for_job("", "Linux", "X64", "true", "cold", "200")?;
+    let measured_warm = setup_for_job("", "Linux", "X64", "true", "warm", "200")?;
+    let other_run = setup_for_job("", "Linux", "X64", "true", "cold", "201")?;
+    assert_eq!(measured_cold["key"], measured_warm["key"]);
+    assert_eq!(measured_cold["scope_prefix"], measured_warm["scope_prefix"]);
+    assert!(measured_cold["prefix"].starts_with("measure-200-caret-sccache-v2-"));
+    assert!(!measured_cold["prefix"].starts_with(&full["prefix"]));
+    assert_ne!(measured_cold["key"], other_run["key"]);
+    assert_ne!(measured_cold["prefix"], other_run["prefix"]);
 
     let restore_keys = steps
         .iter()
