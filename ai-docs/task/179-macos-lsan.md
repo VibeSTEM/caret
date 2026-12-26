@@ -39,3 +39,5 @@
 - 第五轮候选移除临时诊断。Linux 部分由 gpt-6-luna（medium）独立实施，字体失败测试在 Qt 和测试对象析构后执行 FcFini，删掉原 FcInit 规则，复用已有 Fontconfig 开发依赖，独立 BUILD_TESTING 也需该依赖。macOS 无抑制时 29/32 失败，提前检查窗口仍有 23/23 失败，恢复窗口默认检查。仅独立布局测试调整时点，槽内故意泄漏 731 B 令 CTest 退出 8，撤销后连续十次通过。28 条 macOS 规则缩为 14 条，本机 CTest 32/32。证据与保留风险见隔离记录。
 - 两位 gpt-6.1-terra（medium）复核 macOS 检测边界和 Linux 清理。独立布局进程没有应用运行时和自有静态清理逻辑，接受该测试在 Qt 析构后结束检测的限制，不能据此推断进程退出无泄漏。其余应用与窗口测试保留默认退出检查。远端需验证两平台，历史间歇栈若复发则重新取证。
 - 第五轮 gpt-6.2-sol（medium）独立终审相对 70f96050 完整差异，未发现阻塞。macOS 基线为 24 条，第三轮为 28 条，本轮为 14 条。注释只说明原因、边界和复查条件。修复 include-cleaner 指出的 Qt 直接头依赖后，`cargo format --check`、clang-tidy 与 includes（各 58/58）通过。完整 ASan/UBSan 32/32，ShellLoad、DocumentInteraction、MacKeyTranslation 各连续三轮通过。规范待实际远端效果确认后回填。
+- 第四轮 0a2568e4 的两次独立 Carbon 枚举均复现偏好查询与映射缓存回调。第五轮 9886eb95 的 Ubuntu 字体测试在 ASan/UBSan 与 TSan 均通过。macOS 26 退出屏障不再出现，14 条规则下仍有 23 个 CTest 失败。第六轮按隔离记录核对 26 组直接栈，增加五个具体系统匹配，共 19 条；未恢复 Qt 对话框和文件监视器的宽匹配。需重跑三平台。
+- 第六轮两位 gpt-6.1-terra（medium）检查所有权及匹配，gpt-6.2-sol（medium）独立终审完整差异，旧日志 26 组直接栈逐组核对通过。NSFont 与 FSEvents 依据系统调用栈和持有边界，未独立证明最终释放，仍有同栈遮蔽风险。本机 cargo sanitize --profile asan-ubsan 32/32，独立 Carbon 负控仅报告 731 B，退出 1。

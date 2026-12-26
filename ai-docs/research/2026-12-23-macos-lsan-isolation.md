@@ -115,3 +115,15 @@ ASAN_OPTIONS=detect_leaks=1 ctest --test-dir target/native/debug-sanitizer-addre
 - 临时对窗口入口实施同样时点调整，不加载规则，23 个窗口测试仍全部报错，还出现 QQmlMetaType 和 QQmlPropertyCache 的直接分配。放弃该变更。窗口、桌面入口及其他进程继续执行默认退出检查。
 - 去掉整个对话框、目录模型和文件监视 API 的匹配，保留已复现的 FSEvents 回调。去掉重复覆盖的字体枚举、构造、字体表和字形函数等匹配。首组缩减规则仍有 19 项失败，直接分配经过 TCGFontCache 的光学尺寸变体或 QCoreTextFontEngine 初始化。恢复这两条，移除仅在间接分配中观察到的 boundingBox 和 loadAdvancesForGlyphs，14 条候选规则下 32/32。未命中的历史间歇栈仍可能复发，应保留失败并重新取证。
 - Linux 单测曾在 [Qt 6.12 Nightly](https://github.com/VibeSTEM/caret/actions/runs/42446708689) 留下 320 B / 3 笔。按 [Fontconfig 初始化与清理说明](https://fontconfig.pages.freedesktop.org/fontconfig/fontconfig-devel/#FcFini)，仅在独立字体进程内的 Qt 对象全数析构后调用 FcFini。此后不能在未重新初始化时调用字体库。
+
+### macOS 26 与本机差异
+
+[第四轮纯 Carbon 对照](https://github.com/VibeSTEM/caret/actions/runs/51947560993/job/160611856161)在应用前执行，空对照正常，两次新进程按 US 布局过滤，均释放一个结果，各报 6048 B / 16 笔。两次均复现偏好读取和 CarbonCore 的 CacheFMMapData → CFPasteboardCopyData → CFRunLoop 注册取消处理器。处理器和 dispatch source 由系统创建并持有，外部只得到枚举数组。均未出现退出屏障，随后默认退出检查的布局测试仍有该屏障，合计 1792 B / 28 笔，不能靠预热消除。
+
+[第五轮 macOS 26.7.3](https://github.com/VibeSTEM/caret/actions/runs/51948823524/job/160615871448)使用 14 条候选规则和析构后检查，未再报告 sendExitBarrierWithTimeoutSync，布局仍报 2560 B / 40 笔，包含内部取消处理器。32 项中 23 项失败。逐一核对 26 组直接泄漏栈：
+
+- 17 组由 NSFont 类初始化在 CoreFoundation 注册通知，3 组由 CFPrefsSearchListSource 同步查询偏好，恢复前者并将后者限定到具体类和方法。
+- 5 组来自 FSEvents 建立两个方向的端口时设置 dispatch source 回调，调用者通过 Qt 监视目录，不持有内部端口。只匹配 create_d2f_port_source、create_f2d_private_port_source，不恢复三个 Qt 层匹配。
+- 1 组是独立 Carbon 对照复现的取消处理器。匹配 Carbon 的 CacheFMMapData，保留通用剪贴板、事件循环与 dispatch 分配器的检测。没有按分配大小、CoreAnalytics 或应用函数名匹配。
+
+[同轮 Linux](https://github.com/VibeSTEM/caret/actions/runs/51948823524/job/160615871619)移除 FcInit 抑制后 ASan/UBSan 31/31、TSan 8/8，字体回滚用例在两组均通过。

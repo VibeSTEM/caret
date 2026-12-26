@@ -4,7 +4,11 @@
 # 读取系统偏好和首次初始化 Objective-C 类时，系统保留偏好缓存及线程局部列表。
 # 空窗口和命令行测试也能触发，调用方无法取得这些内部对象。
 leak:CFPrefsPlistSource
+leak:CFPrefsSearchListSource synchronouslySendSystemMessage:andUserMessage:andDirectMessage:replyHandler:
 leak:_fetchInitializingClassList
+
+# NSFont 首次初始化时由系统向 CoreFoundation 注册通知，应用没有观察者句柄。
+leak:+[NSFont initialize]
 
 # Qt 枚举、回退和初始化字体时，CoreText 注册表与可变字体缓存保留字体描述符。
 # 应用不持有这些缓存。字体加载或回退逻辑变化时复测字体回滚与窗口退出。
@@ -20,8 +24,10 @@ leak:QCoreTextFontEngine::init
 leak:CGCMSConverterCreate
 leak:CGCMSConverterConvertColorComponents
 
-# 文件监视器退出时，FSEvents 回调仍可能持有系统对象。只匹配回调，
-# 保留对文件对话框和目录监视器自身分配的检测。
+# FSEvents 在创建双向通信端口时注册异步处理器，退出时仍可能保留回调。
+# 只匹配系统端口和回调函数，避免覆盖整个 Qt 对话框或文件监视 API。
+leak:create_d2f_port_source
+leak:create_f2d_private_port_source
 leak:implementation_callback_rpc
 
 # 独立枚举键盘布局并释放 Carbon 输入源数组后，系统工作线程仍会创建
@@ -29,3 +35,7 @@ leak:implementation_callback_rpc
 leak:invocation function for block in devices_connection_change_handler(unsigned int, void*)
 leak:__CPSNoticeNewConnection_block_invoke
 leak:____CFRunLoopSetOptionsReason_block_invoke_5
+
+# Carbon 初始化输入源缓存时，通过系统剪贴板服务请求映射数据。独立枚举并释放
+# 列表后仍可复现内部取消处理器分配，限定在映射缓存路径，避免匹配通用剪贴板读取。
+leak:CacheFMMapData
