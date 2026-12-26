@@ -31,3 +31,6 @@
 - 移除临时工作流差异，保留 10 条原断言，按 macOS 单独注册 Qml.MacKeyTranslation。隔离后首次 31/32，按独立复现调整两个 SkyLight 回调匹配后，完整 profile 32/32。两项 CTest 分别连续三轮 3/3 与 54/54，731 B 负控仍以 1 退出。`cargo format --check`、分层、clang-tidy 通过。未增加 CoreAnalytics 规则。回退时恢复原 QtTest 槽并同步撤销独立测试注册。
 - 第三轮两位 gpt-6.1-terra（medium）相对 70f96050 分别检查平台注册与断言、工作流与抑制证据，无阻塞发现。独立进程不再覆盖真实布局枚举和窗口交互共同退出的组合，不能由此认定原 CoreAnalytics 分配已释放。四条新增规则仍有同栈遮蔽风险，未改变 Nightly 阻断条件。
 - 第三轮 gpt-6.2-sol（medium）独立终审相对 70f96050 的完整差异及本机日志，无阻塞发现。沙箱 atos 启动失败（27/32 失败），宿主机重跑 `cargo sanitize --profile asan-ubsan` 32/32，两项定向 CTest 各连续三次通过；差异空白与相对链接检查通过。候选的远端验证待补。
+- [第三轮 Nightly](https://github.com/VibeSTEM/caret/actions/runs/51945025550/job/160603941714)（eb99228e）15/16，三平台 workspace、Windows/Linux sanitizer、macOS ObjC++ 和两项覆盖率通过。macOS 26.7.3 DocumentInteraction 通过，MacKeyTranslation 退出报 1536 B（24 笔），包括 CoreAnalytics 退出屏障和 TIS 首次初始化时的 CFRunLoop handler。此前独立对照都在应用之后。第四轮临时改在手动 macOS sanitizer 前运行独立 Carbon 空对照及两次相同枚举，对比 runner 首次与后续请求。该轮仅作诊断，不作为最终验收；取证后撤销探针。
+- 第四轮两位 gpt-6.1-terra（medium）检查所有权、触发范围和失败传播。缓存缺少 LLVM 时明确警告，探针失败不替代原检查。两次均为新进程，比较系统服务预热，不能证明单进程重复调用效果。本机 Bash 空对照通过、两次均释放一个结果，分别报告 2496/5464 B，未见目标退出屏障。actionlint 通过。
+- 第四轮 gpt-6.2-sol（medium）终审完整差异，无阻塞，actionlint、Bash 语法与空白检查通过。临时步骤共用作业超时，若系统 API 挂起则本轮无效，最终需无探针重跑。

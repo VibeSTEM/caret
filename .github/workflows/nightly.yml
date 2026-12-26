@@ -455,6 +455,51 @@ jobs:
           toolchain-hash: ${{ hashFiles('crates/caret-build/src/assets.rs', 'native/cmake/qt-provision.cmake', 'native/cmake/build-policy.cmake') }}
           sources-hash: ${{ hashFiles('native/**', 'tests/cpp/**', 'crates/caret-ffi/src/**', 'crates/caret-ffi/include/**', 'crates/caret-ffi/build.rs', 'crates/launcher/build.rs') }}
 
+      - name: Compare first and subsequent Carbon input source requests
+        continue-on-error: true
+        if: runner.os == 'macOS' && github.event_name == 'workflow_dispatch'
+        shell: bash
+        run: |
+          if [[ ! -d .toolchain/tools/llvm ]]; then
+            echo "::warning::No cached LLVM; Carbon comparison unavailable"
+            exit 1
+          fi
+          compiler=$(find "$PWD/.toolchain/tools/llvm" -path '*/bin/clang++' -print -quit)
+          if [[ ! -x "$compiler" ]]; then
+            echo "::warning::Missing clang++; Carbon comparison unavailable"
+            exit 1
+          fi
+          "$compiler" --version
+          export PATH="${compiler%/*}:$PATH"
+          probe="$RUNNER_TEMP/carbon-first"
+          "$compiler" -isysroot "$(xcrun --show-sdk-path)" -std=c++17 -fsanitize=address,undefined \
+            -framework Carbon -x c++ -o "$probe" - <<'CPP'
+          #include <Carbon/Carbon.h>
+          #include <cstdio>
+          int main(int argc, char**) {
+              if (argc == 1) return 0;
+              const void* keys[] = {kTISPropertyInputSourceID};
+              const void* values[] = {CFSTR("com.apple.keylayout.US")};
+              auto filter = CFDictionaryCreate(nullptr, keys, values, 1,
+                  &kCFTypeDictionaryKeyCallBacks, &kCFTypeDictionaryValueCallBacks);
+              if (!filter) return 2;
+              auto list = TISCreateInputSourceList(filter, true);
+              CFRelease(filter);
+              if (!list) return 3;
+              auto count = CFArrayGetCount(list);
+              CFRelease(list);
+              std::fprintf(stderr, "Released list with %ld entries\n", count);
+              return count ? 0 : 4;
+          }
+          CPP
+          export ASAN_OPTIONS=detect_leaks=1
+          unset LSAN_OPTIONS
+          "$probe" || echo "Control exited $?"
+          for n in 1 2; do
+            echo "Carbon request $n"
+            "$probe" enumerate || echo "Request exited $?"
+          done
+
       - name: Build and test with sanitizers
         shell: bash
         run: cargo sanitize
