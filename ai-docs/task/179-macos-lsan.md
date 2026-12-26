@@ -7,13 +7,13 @@
 
 ## 目标与范围
 
-按 [#303](https://github.com/VibeSTEM/caret/issues/303)、[测试规范](../standards/testing.md)与[隔离记录](../research/2026-12-23-macos-lsan-isolation.md)核对 #305 后的 Nightly。先用系统 API 独立复现，再仅匹配有所有权证据的系统函数。保留应用泄漏检测和全部用例，不改变键盘实现，不代替 #269。需在 macOS 26 runner 补证 CoreAnalytics。
+按 [#303](https://github.com/VibeSTEM/caret/issues/303)、[测试规范](../standards/testing.md)与[隔离记录](../research/2026-12-23-macos-lsan-isolation.md)核对 #305 后的 Nightly。先用系统 API 独立复现，再仅匹配有所有权证据的系统函数。保留应用泄漏检测和全部用例，不改变键盘实现，不代替 #269。需在 macOS 26 runner 验证拆分后两个进程的退出状态，CoreAnalytics 的分配归属仍待确认。
 
 ## 验收与回退
 
 - [x] macOS ASan/UBSan 和定向重复通过，故意泄漏仍失败。
 - [ ] 核实同一候选的三平台 workspace、sanitizer 与 macOS ObjC++。
-- [ ] 完成分领域检查和独立终审。
+- [x] 完成分领域检查和独立终审。
 
 若系统栈改变或涉及自有对象，移除对应 fixture 项，重跑独立探针和完整 profile。
 
@@ -27,3 +27,7 @@
 - [首轮分支 macOS 作业](https://github.com/VibeSTEM/caret/actions/runs/51940750775/job/160590516228)（4d54bdee，macOS 26.7.3 arm64）：应用仍有一笔 CoreAnalytics 64 B。独立 Carbon 空对照、立即退出与三次等待两秒的枚举均无该函数。其他 64 B 栈经过偏好设置或 CFRunLoop，不能据大小添加规则。第二轮手动诊断改用独立 Qt 事件循环，比较空对照和三个真实布局的 TIS/UCKeyTranslate，按应用时长增加 15 秒组，使用应用同一 fixture。
 - 第二轮两位 gpt-6.1-terra（medium）只读检查探针早退与抑制风险。补齐空列表和无布局数据时的释放，三布局翻译成功后才打印进入事件循环的标记；增加不加载 fixture 的 processEvents 组。没有完成标记的枚举不能用于退出栈归因。
 - 第二轮 gpt-6.2-sol（medium）终审相对 70f96050 完整差异，无阻塞。actionlint 与本机实际 Bash 步骤复验，六组均进入事件循环，立即退出 4096 B、无 suppression 的 processEvents 组 1128 B，其余通过。最后一组同时修改事件循环和 suppression，仅用于判断能否脱离 Caret 复现。
+- [第二轮分支作业](https://github.com/VibeSTEM/caret/actions/runs/51942365472/job/160595608657)（bb71e6f4）：六组进入事件循环，未复现应用退出栈。调整范围为把真实布局断言移到独立 macOS CTest 进程，保留全部断言和相同检测，移除临时工作流，不抑制 CoreAnalytics。验证两个进程分别退出的状态。
+- 移除临时工作流差异，保留 10 条原断言，按 macOS 单独注册 Qml.MacKeyTranslation。隔离后首次 31/32，按独立复现调整两个 SkyLight 回调匹配后，完整 profile 32/32。两项 CTest 分别连续三轮 3/3 与 54/54，731 B 负控仍以 1 退出。`cargo format --check`、分层、clang-tidy 通过。未增加 CoreAnalytics 规则。回退时恢复原 QtTest 槽并同步撤销独立测试注册。
+- 第三轮两位 gpt-6.1-terra（medium）相对 70f96050 分别检查平台注册与断言、工作流与抑制证据，无阻塞发现。独立进程不再覆盖真实布局枚举和窗口交互共同退出的组合，不能由此认定原 CoreAnalytics 分配已释放。四条新增规则仍有同栈遮蔽风险，未改变 Nightly 阻断条件。
+- 第三轮 gpt-6.2-sol（medium）独立终审相对 70f96050 的完整差异及本机日志，无阻塞发现。沙箱 atos 启动失败（27/32 失败），宿主机重跑 `cargo sanitize --profile asan-ubsan` 32/32，两项定向 CTest 各连续三次通过；差异空白与相对链接检查通过。候选的远端验证待补。

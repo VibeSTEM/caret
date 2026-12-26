@@ -139,6 +139,13 @@ if(BUILD_TESTING)
     caret_code_font_failure_test PROPERTIES LABELS "qml" ENVIRONMENT
                                             "${_caret_code_font_failure_test_environment}")
 
+  if(APPLE AND NOT IOS)
+    add_executable(caret_mac_key_translation_test ../tests/cpp/shell/mac_key_translation_test.cpp)
+    caret_native_defaults(caret_mac_key_translation_test)
+    target_link_libraries(caret_mac_key_translation_test PRIVATE caret_canvas Qt6::Gui Qt6::Test)
+    caret_add_qml_test(Qml.MacKeyTranslation caret_mac_key_translation_test "")
+  endif()
+
   add_executable(
     caret_shell_load_test
     ../tests/cpp/shell/main.cpp

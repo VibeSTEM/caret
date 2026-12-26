@@ -87,4 +87,10 @@ int main(int argc, char **argv) {
 - Carbon 探针将上文的枚举、读数量和释放循环 0、1、100 次，循环外等待 500 ms，每组启动五次。0 次全部干净，1 和 100 次每次都只有一笔设备更新的 1128 B，十次中另有四次出现 run loop 的 1128 B、三次出现 4096 B。前两条路径的分配均是工作线程内部调用 `__CFTSDGetTable`，分别从 SkyLight 的设备列表反序列化和 CoreFoundation 的 `____CFRunLoopSetOptionsReason_block_invoke_5` 进入。调用者持有并释放的唯一对象是枚举数组，两个异步栈都从 pthread 工作线程开始，其线程表没有通过 API 返回给调用者。
 - 仅链接 CoreText、CoreGraphics、CoreFoundation。每轮创建 DeviceRGB、256×128 的 8 位 premultiplied-last 位图、24 pt Helvetica，取得 A 对应字形，在 (32,32) 调用 `CTFontDrawGlyphs`，依次释放字体、上下文和颜色空间。1 和 100 轮各运行三次，六次均有一至两笔 24 B，均由 CoreGraphics 在 `CGCMSConverterConvertColorComponents` 内部分配，绘制接口不返回转换缓冲区。省略绘制的 100 轮对照三次均无该栈。另见绘制组 8 B、对照组 112 B，未据此添加抑制。
 
-在本机 Caret 完整测试中观察到的对应栈仅匹配上述三个具体函数。不能由此推断系统退出时已释放这些对象。LSan 按栈帧子串匹配，无法限定字节数，也可能遮住以后经过同一函数的应用分配，731 B 对照只验证独立栈，系统或 LLVM 更新时移除新增规则重测。使用新 fixture，在 Carbon 枚举一次后另由 noinline 函数分配 731 B 并丢弃指针，等待 1 秒退出。LSan 列出设备回调命中一次，仍报告独立的 731 B，退出码 1。
+首轮本机 Caret 完整测试只对上述三个系统路径添加匹配。不能由此推断系统退出时已释放这些对象。LSan 按栈帧子串匹配，无法限定字节数，也可能遮住以后经过同一函数的应用分配，731 B 对照只验证独立栈，系统或 LLVM 更新时移除新增规则重测。使用新 fixture，在 Carbon 枚举一次后另由 noinline 函数分配 731 B 并丢弃指针，等待 1 秒退出。LSan 列出设备回调命中一次，仍报告独立的 731 B，退出码 1。
+
+### 同 runner 取证与测试进程隔离
+
+macOS 26.7.3 arm64，镜像 20261215.0569.1，Qt 6.12.0 offscreen。[纯 Carbon 枚举](https://github.com/VibeSTEM/caret/actions/runs/51940750775/job/160590516228)与[独立 QtGui 三布局翻译](https://github.com/VibeSTEM/caret/actions/runs/51942365472/job/160595608657)都未出现应用报告中的 CoreAnalytics 退出栈。后者用 US、British、German 的输入源 ID 逐一获取布局，调用 UCKeyTranslate 后释放列表，运行 Qt 事件循环 0、2、15、15 秒，另测无 suppression 的 processEvents 版本。即便最后一组总数同为 1192 B，其中 64 B 也来自偏好读取的 dispatch_apply。不能按大小归因，保留 CoreAnalytics 检测。
+
+将真实布局查询从窗口交互移到独立的 Qml.MacKeyTranslation，保留全部 10 条断言。此时本机完整测试 31/32，新增测试 3/3 通过（含初始化与清理），退出报告 4096 B。它与纯 Carbon 五轮中四轮的栈相同，均由 SkyLight 的 `__CPSNoticeNewConnection_block_invoke` 调用 objc_autoreleasePoolPush 分配页。五次单跑中三次报告另一路径，经 `devices_connection_change_handler` 的异步块调用 CGSGetMainConnectionMachPort；这一栈也见于纯 Carbon 剩下一轮与远端独立枚举。两者的池都由系统工作线程创建，调用者不持有池指针。最终用这两个具体回调匹配，设备连接块同时覆盖前述设备更新的线程表，移除重复的更新函数规则。不匹配通用自动释放池、线程表或 dispatch 分配器。

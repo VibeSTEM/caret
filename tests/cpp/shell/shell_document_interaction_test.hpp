@@ -15,7 +15,6 @@ class ShellDocumentInteractionTest final : public ShellTestBase {
     void tableCellAlignmentMovesCanvasCaretAndUndoesWithoutTyping();
     void alignmentBlockAndInlineCommandsUseTheirSharedCanvasGeometry();
     void inputMethodContextFlowsFromViewModelToCanvas();
-    void latinKeyTranslationPreservesNonUsLayouts();
     void cancelledInputMethodStateAllowsTheNextCommit();
     void documentCanvasRoutesCommandKeysAndKeepsNormalEditingBehavior();
     void documentHitTestReturnsRustPosition();

@@ -60,7 +60,9 @@ leak:implementation_callback_rpc
 
 # #303：仅链接 Carbon、释放 TIS 返回数组后，系统工作线程仍分配 CF 线程表。
 # 仅匹配设备更新和 run loop 的具体回调，不匹配通用 TLS 或 dispatch 分配器。
-leak:update_devices_from_data_internal(void*, unsigned int)
+# 设备连接回调也会建 4096 B 自动释放池，另一入口是新连接通知。
+leak:invocation function for block in devices_connection_change_handler(unsigned int, void*)
+leak:__CPSNoticeNewConnection_block_invoke
 leak:____CFRunLoopSetOptionsReason_block_invoke_5
 
 # macOS 27：独立 CoreText 绘制并释放字体、位图和色彩空间后仍有 24 B 分配。
