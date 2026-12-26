@@ -2,6 +2,21 @@
 # library 与 GTest 也必须继承 ABI，不能仅修改业务 target。
 include_guard(GLOBAL)
 
+# CMake 的 Windows-Clang 用 -clang: 转发依赖文件参数，ccache 4.14 会拒绝整次编译。
+# 对 clang-cl + Ninja 恢复 Windows-MSVC 的依赖协议，让 Ninja 继续跟踪头文件。
+if(WIN32 AND CMAKE_GENERATOR STREQUAL "Ninja")
+  foreach(_caret_lang IN ITEMS C CXX)
+    get_filename_component(_caret_launcher "${CMAKE_${_caret_lang}_COMPILER_LAUNCHER}" NAME_WE)
+    if(_caret_launcher STREQUAL "ccache"
+       AND CMAKE_${_caret_lang}_COMPILER_ID STREQUAL "Clang"
+       AND CMAKE_${_caret_lang}_COMPILER_FRONTEND_VARIANT STREQUAL "MSVC"
+       AND CMAKE_DEPFILE_FLAGS_${_caret_lang} MATCHES "-clang:-MD")
+      set(CMAKE_DEPFILE_FLAGS_${_caret_lang} "/showIncludes")
+      set(CMAKE_${_caret_lang}_DEPFILE_FORMAT msvc)
+    endif()
+  endforeach()
+endif()
+
 get_property(_caret_multi_config GLOBAL PROPERTY GENERATOR_IS_MULTI_CONFIG)
 if(NOT _caret_multi_config AND NOT CMAKE_BUILD_TYPE)
   set(CMAKE_BUILD_TYPE

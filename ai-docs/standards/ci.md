@@ -10,7 +10,7 @@
 | --- | --- |
 | `ci.yml` | pull request 和 `main` push 在 Ubuntu 上按影响范围运行 8 个按需作业（`changes`、`format`、`dependencies`、`lint-cmake`、`lint-clippy`、`native`、`runner-tests`、`test-rust`）；`main` push 即时刷新主干缓存（精确命中跳过上传） |
 | `nightly.yml` | 错峰定时（`23 17 * * *`）跑三平台完整 workspace 测试（含 Windows 桌面链接）、全量 lint、macOS Objective-C++ 检查、覆盖率、定向 Miri、三平台 sanitizer 矩阵与 3 分片并行 Rust/Qt CPU/GPU 性能基准 |
-| `package.yml` | 每周日（`17 19 * * 0`）执行 Linux dry-run 演练；手动打三平台可搬迁的桌面包，上传 artifact |
+| `package.yml` | 每周日（`17 19 * * 0`）执行 Linux dry-run 演练；手动默认打三平台可搬迁的桌面包，上传 artifact。启用 `diagnose_windows_cache` 时仅打 Windows 包并报告原生缓存决策 |
 | `cache-measure.yml` | 仅手动在 main 上比较三个平台跨 runner 的 Rust 冷暖构建 |
 
 手动 Nightly 可用 `workspace_only=true` 只测三平台全量工作区，默认和定时运行保留全部诊断。Qt CPU 与 GPU 共用 release 构建目录，各自设置平台后端并独立上传报告。
