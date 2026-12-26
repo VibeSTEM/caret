@@ -478,8 +478,7 @@ jobs:
         uses: ./.github/actions/caret-sccache
         with:
           profile: debug
-          xtask-only: ${{ needs.changes.outputs.test_packages == '["caret-xtask"]' }}
-          selection: ${{ needs.changes.outputs.test_packages }}-${{ needs.changes.outputs.rust_needs_fonts }}
+          selection: ${{ join(fromJSON(needs.changes.outputs.test_packages), ',') }}
 
       - id: nextest
         uses: Yuki-Nagori/yuki-kit/.github/actions/cargo-tool-cache@68cf9869e3d59fe74c8d3a3da5dca7ac5ece9ed1

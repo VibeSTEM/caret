@@ -4,11 +4,8 @@ inputs:
   profile:
     description: debug or release
     required: true
-  xtask-only:
-    description: Keep standalone xtask builds out of application snapshots
-    default: "false"
   selection:
-    description: Ubuntu affected packages and extra test scope
+    description: Sorted Cargo package names joined by commas, empty for unfiltered jobs
     default: ""
   mode:
     description: restore, stats or save
@@ -35,7 +32,6 @@ runs:
       env:
         PROFILE: ${{ inputs.profile }}
         SELECTION: ${{ inputs.selection }}
-        XTASK_ONLY: ${{ inputs.xtask-only }}
         TOOLCHAIN: ${{ hashFiles('rust-toolchain.toml') }}
       run: |
         set -euo pipefail
@@ -46,11 +42,14 @@ runs:
         # Rust 还会嵌入字体、协议、QML 和测试夹具；用顶层 Git 树条目避免逐文件扫描。
         sources="$(git ls-tree -z HEAD -- .cargo .github Cargo.toml Cargo.lock crates native qml resources shared tests tools | git hash-object --stdin)"
         version=v0.23.0
-        case "$XTASK_ONLY" in
-          true) pool=xtask; size=32M ;;
-          false) pool=workspace; size=256M ;;
-          *) echo "::error::Invalid xtask-only flag"; exit 1 ;;
-        esac
+        # 单独测试 xtask 不消费应用静态库，避免它和全量构建相互逐出对象。
+        if [[ "$SELECTION" == caret-xtask ]]; then
+          pool=xtask
+          size=32M
+        else
+          pool=workspace
+          size=256M
+        fi
         prefix="caret-sccache-v2-$RUNNER_OS-$RUNNER_ARCH-$PROFILE-$version-$TOOLCHAIN-$pool-"
         scope="$GITHUB_JOB"
         if [[ -n "$SELECTION" ]]; then
