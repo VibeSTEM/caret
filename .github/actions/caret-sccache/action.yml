@@ -4,6 +4,9 @@ inputs:
   profile:
     description: debug or release
     required: true
+  xtask-only:
+    description: Keep standalone xtask builds out of application snapshots
+    default: "false"
   selection:
     description: Ubuntu affected packages and extra test scope
     default: ""
@@ -32,22 +35,33 @@ runs:
       env:
         PROFILE: ${{ inputs.profile }}
         SELECTION: ${{ inputs.selection }}
-        TOOLCHAIN: ${{ hashFiles('rust-toolchain.toml', '.github/actions/caret-sccache/action.yml') }}
+        XTASK_ONLY: ${{ inputs.xtask-only }}
+        TOOLCHAIN: ${{ hashFiles('rust-toolchain.toml') }}
       run: |
         set -euo pipefail
-        [[ "$PROFILE" == debug || "$PROFILE" == release ]]
-        [[ -n "$TOOLCHAIN" ]]
+        if [[ "$PROFILE" != debug && "$PROFILE" != release ]] || [[ -z "$TOOLCHAIN" ]]; then
+          echo "::error::Invalid Rust cache profile or missing toolchain hash"
+          exit 1
+        fi
         # Rust 还会嵌入字体、协议、QML 和测试夹具；用顶层 Git 树条目避免逐文件扫描。
         sources="$(git ls-tree -z HEAD -- .cargo .github Cargo.toml Cargo.lock crates native qml resources shared tests tools | git hash-object --stdin)"
-        prefix="caret-sccache-v1-$RUNNER_OS-$RUNNER_ARCH-$PROFILE-$TOOLCHAIN-"
+        version=v0.23.0
+        case "$XTASK_ONLY" in
+          true) pool=xtask; size=32M ;;
+          false) pool=workspace; size=256M ;;
+          *) echo "::error::Invalid xtask-only flag"; exit 1 ;;
+        esac
+        prefix="caret-sccache-v2-$RUNNER_OS-$RUNNER_ARCH-$PROFILE-$version-$TOOLCHAIN-$pool-"
         scope="$GITHUB_JOB"
         if [[ -n "$SELECTION" ]]; then
-          scope="$scope-$(printf '%s' "$SELECTION" | sha256sum | cut -d ' ' -f1)"
+          scope="$scope-$(printf '%s' "$SELECTION" | git hash-object --stdin)"
         fi
         {
-          echo "source_prefix=$prefix$sources-"
+          echo "version=$version"
+          echo "size=$size"
+          echo "scope_prefix=$prefix$scope-"
           echo "prefix=$prefix"
-          echo "key=$prefix$sources-$scope"
+          echo "key=$prefix$scope-$sources"
         } >> "$GITHUB_OUTPUT"
 
     - id: cache
@@ -57,15 +71,18 @@ runs:
         path: ${{ runner.temp }}/caret-sccache
         key: ${{ steps.setup.outputs.key }}
         restore-keys: |
-          ${{ steps.setup.outputs.source_prefix }}
+          ${{ steps.setup.outputs.scope_prefix }}
           ${{ steps.setup.outputs.prefix }}
 
     - name: Verify and enable sccache
       if: inputs.mode == 'restore'
       shell: bash
+      env:
+        VERSION: ${{ steps.setup.outputs.version }}
+        SIZE: ${{ steps.setup.outputs.size }}
+        SNAPSHOT_HIT: ${{ steps.cache.outputs.cache-hit }}
       run: |
         set -euo pipefail
-        version=v0.23.0
         binary=sccache
         case "$RUNNER_OS-$RUNNER_ARCH" in
           Linux-X64)
@@ -84,10 +101,17 @@ runs:
         if [[ "$RUNNER_OS" == Windows ]]; then root="$(cygpath -am "$root")"; fi
         mkdir -p "$root/caret-sccache"
         cd "$root/caret-sccache"
-        package="sccache-$version-$target"
+        package="sccache-$VERSION-$target"
+        if [[ "$SNAPSHOT_HIT" == true ]]; then
+          restored=exact
+        elif [[ -f "$package.tar.gz" ]]; then
+          restored=fallback
+        else
+          restored=cold
+        fi
         if [[ ! -f "$package.tar.gz" ]]; then
           curl -fsSL --retry 3 --max-time 90 --retry-max-time 180 \
-            "https://github.com/mozilla/sccache/releases/download/$version/$package.tar.gz" -o "$package.tar.gz"
+            "https://github.com/mozilla/sccache/releases/download/$VERSION/$package.tar.gz" -o "$package.tar.gz"
         fi
         if [[ "$RUNNER_OS" == macOS ]]; then
           echo "$sha  $package.tar.gz" | shasum -a 256 -c -
@@ -99,9 +123,10 @@ runs:
         {
           echo "RUSTC_WRAPPER=$root/$package/$binary"
           echo "SCCACHE_DIR=$root/caret-sccache/objects"
-          echo "SCCACHE_CACHE_SIZE=256M"
+          echo "SCCACHE_CACHE_SIZE=$SIZE"
           echo "SCCACHE_IDLE_TIMEOUT=0"
         } >> "$GITHUB_ENV"
+        echo "Rust cache snapshot: $restored ($SIZE budget)" | tee -a "$GITHUB_STEP_SUMMARY"
 
     - id: finish
       if: inputs.mode != 'restore'
@@ -113,8 +138,8 @@ runs:
           "$RUSTC_WRAPPER" --show-stats
           echo '```'
         } | tee -a "$GITHUB_STEP_SUMMARY"
-        "$RUSTC_WRAPPER" --stop-server
-        if [[ -d "$SCCACHE_DIR" && -n "$(find "$SCCACHE_DIR" -type f -print -quit)" ]]; then
+        "$RUSTC_WRAPPER" --stop-server > /dev/null
+        if [[ -d "$SCCACHE_DIR" && -n "$(find "$SCCACHE_DIR" -type f ! -name CACHEDIR.TAG -print -quit)" ]]; then
           echo "ready=true" >> "$GITHUB_OUTPUT"
         fi
 

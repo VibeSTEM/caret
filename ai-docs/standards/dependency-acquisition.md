@@ -74,4 +74,4 @@ CI 统一将 `CARGO_HOME` / `RUSTUP_HOME` 指向工作区 `.toolchain/{cargo,rus
 
 ### CI 专用 sccache
 
-[三平台 Rust 编译缓存](ci.md#rust-编译复用)使用 [Mozilla sccache v0.23.0](https://github.com/mozilla/sccache/releases/tag/v0.23.0) 的 Linux x86_64 musl、Windows x86_64 MSVC 和 macOS arm64 归档。版本和三个 SHA-256 固定在 [caret-sccache](../../.github/actions/caret-sccache/action.yml)。升级时同步核对三份摘要和归档路径。Kit path-cache 在 runner 临时目录恢复压缩包及 256 MiB 本地对象缓存。缺包时下载，每次解压前校验，下载重试耗尽或摘要不符时停止。此工具仅供指定 CI 作业使用，本地开发无需安装。
+[三平台 Rust 编译缓存](ci.md#rust-编译复用)使用 [Mozilla sccache v0.23.0](https://github.com/mozilla/sccache/releases/tag/v0.23.0) 的 Linux x86_64 musl、Windows x86_64 MSVC 和 macOS arm64 归档。版本和三个 SHA-256 固定在 [caret-sccache](../../.github/actions/caret-sccache/action.yml)。升级时同步核对三份摘要和归档路径。Kit path-cache 在 runner 临时目录恢复压缩包及本地对象缓存（仅选中 caret-xtask 时上限 32 MiB，其余 256 MiB，安装包另计）。缺包时下载，每次解压前校验，下载重试耗尽或摘要不符时停止。此工具仅供指定 CI 作业使用，本地开发无需安装。

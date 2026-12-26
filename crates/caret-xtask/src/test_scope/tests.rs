@@ -2,6 +2,88 @@
 
 use super::*;
 
+#[cfg(unix)]
+#[test]
+fn sccache_setup_scopes_selected_and_xtask_only_jobs() -> Result<(), Box<dyn Error>> {
+    let action = parse_workflow_yaml(include_str!(
+        "../../../../.github/actions/caret-sccache/action.yml"
+    ))?;
+    let steps = action["runs"]["steps"]
+        .as_vec()
+        .ok_or("sccache action steps are missing")?;
+    let setup = steps
+        .iter()
+        .find(|step| step["id"].as_str() == Some("setup"))
+        .ok_or("sccache setup step is missing")?;
+    let script = setup["run"]
+        .as_str()
+        .ok_or("sccache setup script is missing")?;
+
+    let run_setup = |selection: &str,
+                     xtask_only: bool|
+     -> Result<BTreeMap<String, String>, Box<dyn Error>> {
+        let script = script.replace(" >> \"$GITHUB_OUTPUT\"", "");
+        let output = std::process::Command::new("/bin/bash")
+            .arg("-c")
+            .arg(format!(
+                "git() {{ if [[ $1 == ls-tree ]]; then printf tree; else command git \"$@\"; fi; }}\n{script}"
+            ))
+            .env_clear()
+            .env("PATH", "/usr/bin:/bin")
+            .env("PROFILE", "debug")
+            .env("TOOLCHAIN", "toolchainhash")
+            .env("RUNNER_OS", "Linux")
+            .env("RUNNER_ARCH", "X64")
+            .env("GITHUB_JOB", "test-rust")
+            .env("SELECTION", selection)
+            .env("XTASK_ONLY", if xtask_only { "true" } else { "false" })
+            .output()?;
+        if !output.status.success() {
+            return Err(format!(
+                "sccache setup failed: {}",
+                String::from_utf8_lossy(&output.stderr)
+            )
+            .into());
+        }
+        Ok(String::from_utf8(output.stdout)?
+            .lines()
+            .filter_map(|line| line.split_once('='))
+            .map(|(k, v)| (k.to_owned(), v.to_owned()))
+            .collect())
+    };
+
+    let regular_a = run_setup(r#"["caret-app"]"#, false)?;
+    let regular_b = run_setup(r#"["caret-tests"]"#, false)?;
+    let isolated = run_setup(r#"["caret-xtask"]"#, true)?;
+    for values in [&regular_a, &regular_b, &isolated] {
+        assert!(values["scope_prefix"].starts_with(&values["prefix"]));
+        assert!(values["key"].starts_with(&values["scope_prefix"]));
+    }
+    assert_eq!(regular_a["prefix"], regular_b["prefix"]);
+    assert_ne!(regular_a["scope_prefix"], regular_b["scope_prefix"]);
+    assert_eq!(regular_a["size"], "256M");
+    assert_eq!(isolated["size"], "32M");
+    assert_ne!(isolated["prefix"], regular_a["prefix"]);
+
+    let restore_keys = steps
+        .iter()
+        .find(|step| step["id"].as_str() == Some("cache"))
+        .and_then(|step| step["with"]["restore-keys"].as_str())
+        .ok_or("sccache restore-keys are missing")?;
+    assert_eq!(
+        restore_keys
+            .lines()
+            .map(wrapped_expression_body)
+            .collect::<Vec<_>>(),
+        [
+            Some("steps.setup.outputs.scope_prefix"),
+            Some("steps.setup.outputs.prefix")
+        ]
+    );
+
+    Ok(())
+}
+
 #[test]
 fn sccache_wraps_selected_cargo_jobs() -> Result<(), Box<dyn Error>> {
     let ci = parse_workflow_yaml(include_str!("../../../../.github/workflows/ci.yml"))?;
@@ -87,16 +169,26 @@ fn sccache_wraps_selected_cargo_jobs() -> Result<(), Box<dyn Error>> {
         );
     }
 
-    let selection = ci["jobs"]["test-rust"]["steps"]
+    let setup = ci["jobs"]["test-rust"]["steps"]
         .as_vec()
         .and_then(|steps| {
             steps
                 .iter()
                 .find(|step| step["id"].as_str() == Some("sccache"))
         })
-        .and_then(|step| step["with"]["selection"].as_str())
-        .ok_or("missing affected-package cache scope")?;
-    assert!(selection.contains("needs.changes.outputs.test_packages"));
+        .ok_or("missing test-rust cache setup")?;
+    let inputs = &setup["with"];
+    assert!(
+        inputs["selection"]
+            .as_str()
+            .is_some_and(|value| value.contains("needs.changes.outputs.test_packages"))
+    );
+    assert_eq!(
+        inputs["xtask-only"]
+            .as_str()
+            .and_then(wrapped_expression_body),
+        Some("needs.changes.outputs.test_packages == '[\"caret-xtask\"]'"),
+    );
     let packages = package["jobs"]["package"]["strategy"]["matrix"]["include"]
         .as_str()
         .ok_or("missing package matrix")?;

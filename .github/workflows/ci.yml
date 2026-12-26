@@ -478,6 +478,7 @@ jobs:
         uses: ./.github/actions/caret-sccache
         with:
           profile: debug
+          xtask-only: ${{ needs.changes.outputs.test_packages == '["caret-xtask"]' }}
           selection: ${{ needs.changes.outputs.test_packages }}-${{ needs.changes.outputs.rust_needs_fonts }}
 
       - id: nextest
