@@ -10,9 +10,48 @@ use crate::paths::native_build_dir;
 pub(super) fn run(arguments: Vec<String>) -> Result<(), Box<dyn Error>> {
     match arguments.split_first() {
         Some((command, args)) if command == "hyperfine" => run_hyperfine(args),
+        Some((command, args)) if command == "cargo-tool" => run_cargo_tool(args),
         Some((command, _)) => Err(format!("未知 toolchain 命令：{command}").into()),
         None => verify_toolchain(),
     }
+}
+
+#[derive(Debug, PartialEq, Eq)]
+enum CargoToolAction {
+    Ensure,
+    PrintVersion,
+}
+
+fn parse_cargo_tool_args(arguments: &[String]) -> Result<(&str, CargoToolAction), String> {
+    match arguments {
+        [name] => Ok((name, CargoToolAction::Ensure)),
+        [name, flag] if flag == "--version" => Ok((name, CargoToolAction::PrintVersion)),
+        [_, flag] if flag.starts_with('-') => Err(format!("不支持 cargo-tool 参数：{flag}")),
+        _ => Err("用法：toolchain cargo-tool <name> [--version]".to_owned()),
+    }
+}
+
+fn cargo_tool(name: &str) -> Option<yuki_xtask::tools::CargoTool> {
+    [
+        yuki_xtask::tools::CARGO_NEXTEST,
+        yuki_xtask::tools::CARGO_DENY,
+        yuki_xtask::tools::CARGO_MACHETE,
+        yuki_xtask::tools::LLVM_COV,
+    ]
+    .into_iter()
+    .find(|tool| tool.crate_name == name)
+}
+
+fn run_cargo_tool(arguments: &[String]) -> Result<(), Box<dyn Error>> {
+    let (name, action) = parse_cargo_tool_args(arguments)?;
+    let tool = cargo_tool(name).ok_or_else(|| format!("未知 Cargo 工具：{name}"))?;
+    match action {
+        CargoToolAction::PrintVersion => println!("{}", tool.version),
+        CargoToolAction::Ensure => {
+            crate::command::ensure_cargo_tool(tool)?;
+        }
+    }
+    Ok(())
 }
 
 fn run_hyperfine(arguments: &[String]) -> Result<(), Box<dyn Error>> {
@@ -160,5 +199,42 @@ fn require_file(label: &str, path: &Path) -> Result<(), Box<dyn Error>> {
         Ok(())
     } else {
         Err(format!("{label} 不存在：{}", path.display()).into())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{CargoToolAction, cargo_tool, parse_cargo_tool_args};
+
+    fn args(values: &[&str]) -> Vec<String> {
+        values.iter().map(|value| (*value).to_owned()).collect()
+    }
+
+    #[test]
+    fn cargo_tool_args_accept_ensure_and_version_modes() {
+        assert_eq!(
+            parse_cargo_tool_args(&args(&["cargo-nextest"])),
+            Ok(("cargo-nextest", CargoToolAction::Ensure))
+        );
+        assert_eq!(
+            parse_cargo_tool_args(&args(&["cargo-nextest", "--version"])),
+            Ok(("cargo-nextest", CargoToolAction::PrintVersion))
+        );
+    }
+
+    #[test]
+    fn cargo_tool_args_reject_invalid_forms_before_tool_lookup() {
+        for values in [
+            &[][..],
+            &["cargo-nextest", "--install"],
+            &["cargo-nextest", "extra"],
+        ] {
+            assert!(parse_cargo_tool_args(&args(values)).is_err());
+        }
+        assert!(cargo_tool("unknown-tool").is_none());
+        assert_eq!(
+            cargo_tool("cargo-nextest").map(|tool| tool.crate_name),
+            Some("cargo-nextest")
+        );
     }
 }

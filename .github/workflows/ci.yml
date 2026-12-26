@@ -1,8 +1,8 @@
 # 质量与构建门禁（任务 006 / 160）。公共步骤复用 Yuki-Nagori/yuki-kit 共享 Action
-# 与本仓 .github/actions/*（changed-paths、caret-asset-cache、linux-font-prereqs、linux-gl-prereqs、caret-sccache）。
+# 与本仓 .github/actions/*（changed-paths、caret-cargo-tool、caret-asset-cache、linux-font-prereqs、linux-gl-prereqs、caret-sccache）。
 # - PR 与 main push 均在 Ubuntu 上按影响范围触发；main push 不取消并发运行，即时刷新主干缓存（精确命中跳过上传）；
-# - windows-desktop-link、sanitize-asan、miri 与全量 workspace nextest 归口 Nightly；
-# - 仅 test-native 保存 Linux ci-native ccache 与 native .toolchain 资产，lint-native 仅保存 clang-tidy 内容键缓存。
+# - windows-desktop-link、sanitize-asan、miri 与全量 workspace test 归口 Nightly；
+# - native lint 与测试共用一个 Linux 工作树、工具链、GL/资产及 ci-native ccache；按原触发条件独立执行。
 name: CI
 
 on:
@@ -160,7 +160,7 @@ jobs:
 
       - id: machete-cache
         if: ${{ !cancelled() && steps.deps.outcome == 'success' && needs.changes.outputs.rust_lint_packages != '[]' }}
-        uses: Yuki-Nagori/yuki-kit/.github/actions/cargo-tool-cache@87d4c45ce5175eebbee6415381dc9d94158e781b
+        uses: ./.github/actions/caret-cargo-tool
         with:
           tool: cargo-machete
 
@@ -169,16 +169,9 @@ jobs:
         shell: bash
         run: cargo lint machete --check
 
-      - uses: Yuki-Nagori/yuki-kit/.github/actions/cargo-tool-cache@87d4c45ce5175eebbee6415381dc9d94158e781b
-        if: ${{ !cancelled() && steps.machete-cache.outcome == 'success' }}
-        with:
-          tool: cargo-machete
-          mode: save
-          cache-hit: ${{ steps.machete-cache.outputs.cache-hit }}
-
       - id: deny-cache
         if: ${{ !cancelled() && steps.deps.outcome == 'success' && needs.changes.outputs.cargo_deps == 'true' }}
-        uses: Yuki-Nagori/yuki-kit/.github/actions/cargo-tool-cache@87d4c45ce5175eebbee6415381dc9d94158e781b
+        uses: ./.github/actions/caret-cargo-tool
         with:
           tool: cargo-deny
 
@@ -186,13 +179,6 @@ jobs:
         if: ${{ !cancelled() && steps.deny-cache.outcome == 'success' }}
         shell: bash
         run: cargo audit
-
-      - uses: Yuki-Nagori/yuki-kit/.github/actions/cargo-tool-cache@87d4c45ce5175eebbee6415381dc9d94158e781b
-        if: ${{ !cancelled() && steps.deny-cache.outcome == 'success' }}
-        with:
-          tool: cargo-deny
-          mode: save
-          cache-hit: ${{ steps.deny-cache.outputs.cache-hit }}
 
   lint-cmake:
     name: cargo lint (cmake, ubuntu)
@@ -277,16 +263,19 @@ jobs:
           mode: save
           cache-hit: ${{ steps.rust-cache.outputs.cache-hit }}
 
-  lint-native:
-    name: cargo lint (native, qmllint, ubuntu)
+  native:
+    name: cargo lint and test-native (ubuntu)
     needs: [changes]
     if: >-
       needs.changes.outputs.cpp_lint == 'true'
       || needs.changes.outputs.qml_lint == 'true'
+      || (needs.changes.outputs.native_labels != '[]'
+      && (needs.changes.outputs.cpp == 'true' || needs.changes.outputs.qml == 'true' || needs.changes.outputs.native == 'true'))
     runs-on: ubuntu-latest
-    timeout-minutes: 60
+    timeout-minutes: 90
     env:
       CMAKE_GENERATOR: Ninja
+      CARET_RUN_NATIVE_TESTS: ${{ needs.changes.outputs.native_labels != '[]' && (needs.changes.outputs.cpp == 'true' || needs.changes.outputs.qml == 'true' || needs.changes.outputs.native == 'true') }}
     steps:
       - uses: actions/checkout@v7
 
@@ -294,7 +283,8 @@ jobs:
 
       - uses: ./.github/actions/linux-gl-prereqs
 
-      - uses: ./.github/actions/caret-asset-cache
+      - id: assets
+        uses: ./.github/actions/caret-asset-cache
         with:
           llvm: "true"
           cmake_ninja: "true"
@@ -302,11 +292,13 @@ jobs:
           gtest: "true"
           python_uv: ${{ needs.changes.outputs.cpp_lint == 'true' }}
 
-      - uses: Yuki-Nagori/yuki-kit/.github/actions/rust-deps-cache@87d4c45ce5175eebbee6415381dc9d94158e781b
+      - id: rust-cache
+        uses: Yuki-Nagori/yuki-kit/.github/actions/rust-deps-cache@87d4c45ce5175eebbee6415381dc9d94158e781b
         with:
           profile: ci-check
 
-      - uses: Yuki-Nagori/yuki-kit/.github/actions/compiler-cache@87d4c45ce5175eebbee6415381dc9d94158e781b
+      - id: ccache
+        uses: Yuki-Nagori/yuki-kit/.github/actions/compiler-cache@87d4c45ce5175eebbee6415381dc9d94158e781b
         with:
           profile: ci-native
           toolchain-hash: ${{ hashFiles('crates/caret-build/src/assets.rs', 'native/cmake/qt-provision.cmake', 'native/cmake/build-policy.cmake') }}
@@ -328,6 +320,7 @@ jobs:
 
       - id: prepare
         name: Build native launcher and quality database once
+        if: needs.changes.outputs.cpp_lint == 'true' || needs.changes.outputs.qml_lint == 'true'
         shell: bash
         env:
           CARET_CHANGED_PATHS_JSON: ${{ needs.changes.outputs.changed_paths }}
@@ -363,13 +356,69 @@ jobs:
           CARET_FORCE_FULL: ${{ needs.changes.outputs.full_scope }}
         run: cargo lint cppcheck --changed --no-build --check
 
-      - if: ${{ !cancelled() && steps.prepare.outcome == 'success' && needs.changes.outputs.cpp_lint == 'true' && needs.changes.outputs.full_scope == 'true' }}
+      - id: cpp-test
+        name: Test affected C++ and native cases
+        if: ${{ !cancelled() && env.CARET_RUN_NATIVE_TESTS == 'true' && needs.changes.outputs.cpp == 'true' && steps.ccache.outcome == 'success' }}
+        shell: bash
+        env:
+          NATIVE_LABELS: ${{ needs.changes.outputs.native_labels }}
+          CARET_TEST_QML_LINT: "false"
+        run: |
+          labels="$(jq -r 'map(select(. != "qml")) | join("|")' <<< "$NATIVE_LABELS")"
+          if [[ -n "$labels" ]]; then
+            export CARET_TEST_CTEST_LABELS="^(${labels})$"
+            cargo test --locked --package caret-tests --test native
+          fi
+
+      - id: qml-test
+        name: Test affected QML cases
+        if: ${{ !cancelled() && env.CARET_RUN_NATIVE_TESTS == 'true' && needs.changes.outputs.qml == 'true' && steps.ccache.outcome == 'success' }}
+        shell: bash
+        env:
+          NATIVE_LABELS: ${{ needs.changes.outputs.native_labels }}
+          CARET_TEST_QML_LINT: "false"
+        run: |
+          labels="$(jq -r 'map(select(. == "qml")) | join("|")' <<< "$NATIVE_LABELS")"
+          if [[ -n "$labels" ]]; then
+            export CARET_TEST_CTEST_LABELS="^(${labels})$"
+            cargo test --locked --package caret-tests --test native
+          fi
+
+      - id: verify
+        name: Verify Cargo-provisioned toolchain
+        if: ${{ !cancelled() && env.CARET_RUN_NATIVE_TESTS == 'true' && steps.ccache.outcome == 'success' && (steps.cpp-test.outcome == 'success' || steps.cpp-test.outcome == 'skipped') && (steps.qml-test.outcome == 'success' || steps.qml-test.outcome == 'skipped') }}
+        shell: bash
+        run: cargo run --locked --package caret-xtask -- toolchain
+
+      - if: ${{ !cancelled() && needs.changes.outputs.cpp_lint == 'true' && needs.changes.outputs.full_scope == 'true' && steps.prepare.outcome == 'success' }}
         uses: Yuki-Nagori/yuki-kit/.github/actions/path-cache@87d4c45ce5175eebbee6415381dc9d94158e781b
         with:
           mode: save
           path: ${{ runner.temp }}/caret-clang-tidy-cache
           key: caret-clang-tidy-v2-${{ runner.os }}-${{ runner.arch }}-linux-${{ hashFiles('.clang-tidy', 'crates/caret-build/src/assets.rs', 'native/cmake/qt-provision.cmake', 'native/cmake/build-policy.cmake') }}-${{ hashFiles('native/**', 'tests/cpp/**', 'crates/caret-ffi/src/**', 'crates/caret-ffi/include/**') }}
           cache-hit: ${{ steps.tidy-cache.outputs.cache-hit }}
+
+      - if: ${{ !cancelled() && steps.verify.outcome == 'success' }}
+        uses: ./.github/actions/caret-asset-cache
+        with:
+          mode: save
+          llvm: "true"
+          cmake_ninja: "true"
+          qt: "true"
+          gtest: "true"
+          llvm_hit: ${{ steps.assets.outputs.llvm_hit }}
+          cmake_ninja_hit: ${{ steps.assets.outputs.cmake_ninja_hit }}
+          qt_hit: ${{ steps.assets.outputs.qt_hit }}
+          gtest_hit: ${{ steps.assets.outputs.gtest_hit }}
+
+      - if: ${{ !cancelled() && steps.verify.outcome == 'success' }}
+        uses: Yuki-Nagori/yuki-kit/.github/actions/compiler-cache@87d4c45ce5175eebbee6415381dc9d94158e781b
+        with:
+          mode: save
+          profile: ci-native
+          toolchain-hash: ${{ hashFiles('crates/caret-build/src/assets.rs', 'native/cmake/qt-provision.cmake', 'native/cmake/build-policy.cmake') }}
+          sources-hash: ${{ hashFiles('native/**', 'tests/cpp/**', 'crates/caret-ffi/src/**', 'crates/caret-ffi/include/**', 'crates/caret-ffi/build.rs', 'crates/launcher/build.rs') }}
+          cache-hit: ${{ steps.ccache.outputs.cache-hit }}
 
   runner-tests:
     name: caret-xtask selector self-test (ubuntu)
@@ -454,16 +503,16 @@ jobs:
           toolchain-hash: ${{ hashFiles('crates/caret-build/src/assets.rs', 'native/cmake/qt-provision.cmake', 'native/cmake/build-policy.cmake') }}
           sources-hash: ${{ hashFiles('native/**', 'tests/cpp/**', 'crates/caret-ffi/src/**', 'crates/caret-ffi/include/**', 'crates/caret-ffi/build.rs', 'crates/launcher/build.rs') }}
 
+      - id: nextest
+        uses: ./.github/actions/caret-cargo-tool
+        with:
+          tool: cargo-nextest
+
       - id: sccache
         uses: ./.github/actions/caret-sccache
         with:
           profile: debug
           selection: ${{ join(fromJSON(needs.changes.outputs.test_packages), ',') }}
-
-      - id: nextest
-        uses: Yuki-Nagori/yuki-kit/.github/actions/cargo-tool-cache@87d4c45ce5175eebbee6415381dc9d94158e781b
-        with:
-          tool: cargo-nextest
 
       - name: Check affected Rust benches
         if: needs.changes.outputs.bench_packages != '[]'
@@ -504,13 +553,6 @@ jobs:
         shell: bash
         run: cargo test --locked --package caret-app --lib
 
-      - uses: Yuki-Nagori/yuki-kit/.github/actions/cargo-tool-cache@87d4c45ce5175eebbee6415381dc9d94158e781b
-        if: ${{ !cancelled() }}
-        with:
-          tool: cargo-nextest
-          mode: save
-          cache-hit: ${{ steps.nextest.outputs.cache-hit }}
-
       - if: needs.changes.outputs.full_tests == 'true'
         uses: Yuki-Nagori/yuki-kit/.github/actions/rust-deps-cache@87d4c45ce5175eebbee6415381dc9d94158e781b
         with:
@@ -524,89 +566,3 @@ jobs:
           profile: debug
           cache-hit: ${{ steps.sccache.outputs.cache-hit }}
           key: ${{ steps.sccache.outputs.key }}
-
-  test-native:
-    name: cargo test-native (ubuntu)
-    needs: [changes]
-    if: >-
-      needs.changes.outputs.native_labels != '[]'
-      && (needs.changes.outputs.cpp == 'true' || needs.changes.outputs.qml == 'true' || needs.changes.outputs.native == 'true')
-    runs-on: ubuntu-latest
-    timeout-minutes: 60
-    env:
-      CMAKE_GENERATOR: Ninja
-    steps:
-      - uses: actions/checkout@v7
-
-      - uses: Yuki-Nagori/yuki-kit/.github/actions/project-toolchain@87d4c45ce5175eebbee6415381dc9d94158e781b
-
-      - uses: ./.github/actions/linux-gl-prereqs
-
-      - id: assets
-        uses: ./.github/actions/caret-asset-cache
-        with:
-          llvm: "true"
-          cmake_ninja: "true"
-          qt: "true"
-          gtest: "true"
-
-      - uses: Yuki-Nagori/yuki-kit/.github/actions/rust-deps-cache@87d4c45ce5175eebbee6415381dc9d94158e781b
-        with:
-          profile: ci-check
-
-      - id: ccache
-        uses: Yuki-Nagori/yuki-kit/.github/actions/compiler-cache@87d4c45ce5175eebbee6415381dc9d94158e781b
-        with:
-          profile: ci-native
-          toolchain-hash: ${{ hashFiles('crates/caret-build/src/assets.rs', 'native/cmake/qt-provision.cmake', 'native/cmake/build-policy.cmake') }}
-          sources-hash: ${{ hashFiles('native/**', 'tests/cpp/**', 'crates/caret-ffi/src/**', 'crates/caret-ffi/include/**', 'crates/caret-ffi/build.rs', 'crates/launcher/build.rs') }}
-
-      - name: Test affected C++ and native cases
-        if: needs.changes.outputs.cpp == 'true'
-        shell: bash
-        env:
-          NATIVE_LABELS: ${{ needs.changes.outputs.native_labels }}
-          CARET_TEST_QML_LINT: "false"
-        run: |
-          labels="$(jq -r 'map(select(. != "qml")) | join("|")' <<< "$NATIVE_LABELS")"
-          if [[ -n "$labels" ]]; then
-            export CARET_TEST_CTEST_LABELS="^(${labels})$"
-            cargo test --locked --package caret-tests --test native
-          fi
-
-      - name: Test affected QML cases
-        if: needs.changes.outputs.qml == 'true'
-        shell: bash
-        env:
-          NATIVE_LABELS: ${{ needs.changes.outputs.native_labels }}
-          CARET_TEST_QML_LINT: "false"
-        run: |
-          labels="$(jq -r 'map(select(. == "qml")) | join("|")' <<< "$NATIVE_LABELS")"
-          if [[ -n "$labels" ]]; then
-            export CARET_TEST_CTEST_LABELS="^(${labels})$"
-            cargo test --locked --package caret-tests --test native
-          fi
-
-      - name: Verify Cargo-provisioned toolchain
-        shell: bash
-        run: cargo run --locked --package caret-xtask -- toolchain
-
-      - uses: ./.github/actions/caret-asset-cache
-        with:
-          mode: save
-          llvm: "true"
-          cmake_ninja: "true"
-          qt: "true"
-          gtest: "true"
-          llvm_hit: ${{ steps.assets.outputs.llvm_hit }}
-          cmake_ninja_hit: ${{ steps.assets.outputs.cmake_ninja_hit }}
-          qt_hit: ${{ steps.assets.outputs.qt_hit }}
-          gtest_hit: ${{ steps.assets.outputs.gtest_hit }}
-
-      - uses: Yuki-Nagori/yuki-kit/.github/actions/compiler-cache@87d4c45ce5175eebbee6415381dc9d94158e781b
-        with:
-          mode: save
-          profile: ci-native
-          toolchain-hash: ${{ hashFiles('crates/caret-build/src/assets.rs', 'native/cmake/qt-provision.cmake', 'native/cmake/build-policy.cmake') }}
-          sources-hash: ${{ hashFiles('native/**', 'tests/cpp/**', 'crates/caret-ffi/src/**', 'crates/caret-ffi/include/**', 'crates/caret-ffi/build.rs', 'crates/launcher/build.rs') }}
-          cache-hit: ${{ steps.ccache.outputs.cache-hit }}

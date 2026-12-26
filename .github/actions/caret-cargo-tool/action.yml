@@ -1,0 +1,45 @@
+name: Prepare a locked Cargo tool
+description: Linux 质量工具按宿主与工具版本复用，安装过程与工作区编译缓存隔离。
+inputs:
+  tool:
+    description: yuki-xtask 管理的工具 crate 名
+    required: true
+runs:
+  using: composite
+  steps:
+    - id: identity
+      shell: bash
+      env:
+        TOOL: ${{ inputs.tool }}
+      run: |
+        set -euo pipefail
+        version="$(cargo run -q --locked -p caret-xtask -- toolchain cargo-tool "$TOOL" --version)"
+        [[ "$version" =~ ^[0-9][A-Za-z0-9._+-]*$ ]]
+        # shellcheck disable=SC1091
+        source /etc/os-release
+        host="$RUNNER_OS-$RUNNER_ARCH-$ID-$VERSION_ID"
+        {
+          echo "key=caret-cargo-tool-v1-$host-$TOOL-$version"
+          echo "kit=cargo-tool-v1-$host-$TOOL-host-$version"
+          echo "path=.toolchain/tools/$TOOL/$version-linux-$(uname -m)"
+        } >> "$GITHUB_OUTPUT"
+
+    - id: restore
+      uses: Yuki-Nagori/yuki-kit/.github/actions/path-cache@87d4c45ce5175eebbee6415381dc9d94158e781b
+      with:
+        key: ${{ steps.identity.outputs.key }}
+        path: ${{ steps.identity.outputs.path }}
+        # COMPAT(task 184; remove-task 184): 迁移期读同版本 Kit 成品，缺失则安装。CI 和 Nightly 发布四个新键后移除。
+        restore-keys: ${{ steps.identity.outputs.kit }}-${{ hashFiles('rust-toolchain.toml') }}
+
+    - shell: bash
+      env:
+        TOOL: ${{ inputs.tool }}
+      run: cargo run -q --locked -p caret-xtask -- toolchain cargo-tool "$TOOL"
+
+    - if: steps.restore.outputs.cache-hit != 'true'
+      uses: Yuki-Nagori/yuki-kit/.github/actions/path-cache@87d4c45ce5175eebbee6415381dc9d94158e781b
+      with:
+        mode: save
+        key: ${{ steps.identity.outputs.key }}
+        path: ${{ steps.identity.outputs.path }}

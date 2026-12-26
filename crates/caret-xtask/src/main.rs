@@ -55,12 +55,12 @@ fn main() -> ExitCode {
         }
         Some(command) => Err(format!(
             "未知命令 '{command}'；可用：quality、verify-changed、test、test-plan、test-scope、package、audit、lint、format、coverage、sanitize、\
-             ub-check、toolchain [hyperfine <参数>…]、performance"
+             ub-check、toolchain [hyperfine <参数>… | cargo-tool <name> [--version]]、performance"
         )
         .into()),
         None => Err(
             "缺少命令；可用：quality、verify-changed、test、test-plan、test-scope、package、audit、lint、format、coverage、sanitize、ub-check、\
-                 toolchain [hyperfine <参数>…]、performance"
+                 toolchain [hyperfine <参数>… | cargo-tool <name> [--version]]、performance"
                 .into(),
         ),
     };

@@ -9,6 +9,11 @@ on:
     # 分别与计划 UTC 17:23（上海次日 01:23）比较，记录触发和执行偏差。
     - cron: "23 17 * * *"
   workflow_dispatch:
+    inputs:
+      workspace_only:
+        description: 仅运行三平台完整工作区测试
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -119,6 +124,7 @@ jobs:
           key: ${{ steps.sccache.outputs.key }}
 
   full-lint:
+    if: ${{ !inputs.workspace_only }}
     name: full quality checks (ubuntu)
     runs-on: ubuntu-latest
     timeout-minutes: 120
@@ -164,12 +170,12 @@ jobs:
             caret-clang-tidy-v2-${{ runner.os }}-${{ runner.arch }}-linux-${{ hashFiles('.clang-tidy', 'crates/caret-build/src/assets.rs', 'native/cmake/qt-provision.cmake', 'native/cmake/build-policy.cmake') }}-
 
       - id: machete-cache
-        uses: Yuki-Nagori/yuki-kit/.github/actions/cargo-tool-cache@87d4c45ce5175eebbee6415381dc9d94158e781b
+        uses: ./.github/actions/caret-cargo-tool
         with:
           tool: cargo-machete
 
       - id: deny-cache
-        uses: Yuki-Nagori/yuki-kit/.github/actions/cargo-tool-cache@87d4c45ce5175eebbee6415381dc9d94158e781b
+        uses: ./.github/actions/caret-cargo-tool
         with:
           tool: cargo-deny
 
@@ -180,20 +186,6 @@ jobs:
           cargo lint --check
           cargo audit
 
-      - uses: Yuki-Nagori/yuki-kit/.github/actions/cargo-tool-cache@87d4c45ce5175eebbee6415381dc9d94158e781b
-        if: ${{ !cancelled() }}
-        with:
-          tool: cargo-machete
-          mode: save
-          cache-hit: ${{ steps.machete-cache.outputs.cache-hit }}
-
-      - uses: Yuki-Nagori/yuki-kit/.github/actions/cargo-tool-cache@87d4c45ce5175eebbee6415381dc9d94158e781b
-        if: ${{ !cancelled() }}
-        with:
-          tool: cargo-deny
-          mode: save
-          cache-hit: ${{ steps.deny-cache.outputs.cache-hit }}
-
       - if: ${{ success() }}
         uses: Yuki-Nagori/yuki-kit/.github/actions/path-cache@87d4c45ce5175eebbee6415381dc9d94158e781b
         with:
@@ -203,6 +195,7 @@ jobs:
           cache-hit: ${{ steps.tidy-cache.outputs.cache-hit }}
 
   objcxx-lint:
+    if: ${{ !inputs.workspace_only }}
     name: full Objective-C++ checks (macOS)
     runs-on: macos-latest
     timeout-minutes: 60
@@ -257,6 +250,7 @@ jobs:
           cache-hit: ${{ steps.tidy-cache.outputs.cache-hit }}
 
   rust-coverage:
+    if: ${{ !inputs.workspace_only }}
     name: full Rust coverage gate (ubuntu)
     runs-on: ubuntu-latest
     timeout-minutes: 45
@@ -279,20 +273,13 @@ jobs:
           profile: nightly-coverage
 
       - id: llvm-cov-cache
-        uses: Yuki-Nagori/yuki-kit/.github/actions/cargo-tool-cache@87d4c45ce5175eebbee6415381dc9d94158e781b
+        uses: ./.github/actions/caret-cargo-tool
         with:
           tool: cargo-llvm-cov
 
       - name: Run Rust coverage gate
         shell: bash
         run: cargo coverage
-
-      - uses: Yuki-Nagori/yuki-kit/.github/actions/cargo-tool-cache@87d4c45ce5175eebbee6415381dc9d94158e781b
-        if: ${{ !cancelled() }}
-        with:
-          tool: cargo-llvm-cov
-          mode: save
-          cache-hit: ${{ steps.llvm-cov-cache.outputs.cache-hit }}
 
       - uses: Yuki-Nagori/yuki-kit/.github/actions/rust-deps-cache@87d4c45ce5175eebbee6415381dc9d94158e781b
         with:
@@ -310,6 +297,7 @@ jobs:
           retention-days: 30
 
   native-coverage:
+    if: ${{ !inputs.workspace_only }}
     name: native C++ 85% coverage gate (ubuntu)
     runs-on: ubuntu-latest
     timeout-minutes: 90
@@ -368,6 +356,7 @@ jobs:
           retention-days: 30
 
   miri:
+    if: ${{ !inputs.workspace_only }}
     name: rust miri UB checks (ubuntu)
     runs-on: ubuntu-latest
     timeout-minutes: 30
@@ -432,6 +421,7 @@ jobs:
           ready: ${{ steps.miri-ready.outputs.ready }}
 
   sanitize:
+    if: ${{ !inputs.workspace_only }}
     name: sanitizer matrix (${{ matrix.os }})
     strategy:
       fail-fast: false
@@ -490,6 +480,7 @@ jobs:
           profile: debug
 
   rust-cpu-performance:
+    if: ${{ !inputs.workspace_only }}
     name: Rust CPU performance sample (${{ matrix.label }}, ubuntu)
     strategy:
       fail-fast: false
@@ -575,83 +566,13 @@ jobs:
           if-no-files-found: warn
           retention-days: 30
 
-  qt-cpu-performance:
-    name: Qt CPU performance sample (ubuntu)
+  qt-performance:
+    if: ${{ !inputs.workspace_only }}
+    name: Qt CPU and GPU performance samples (ubuntu)
     runs-on: ubuntu-latest
     timeout-minutes: 90
     env:
       CMAKE_GENERATOR: Ninja
-      QT_QPA_PLATFORM: offscreen
-      # 同 Rust CPU：报告写入 runner 临时目录，避免预创建 target 破坏 CACHEDIR.TAG。
-      CARET_PERF_REPORT_DIR: ${{ github.workspace }}/performance-ci
-    steps:
-      - uses: actions/checkout@v7
-
-      - uses: Yuki-Nagori/yuki-kit/.github/actions/project-toolchain@87d4c45ce5175eebbee6415381dc9d94158e781b
-
-      - uses: ./.github/actions/linux-gl-prereqs
-
-      - uses: ./.github/actions/caret-asset-cache
-        with:
-          llvm: "true"
-          cmake_ninja: "true"
-          qt: "true"
-          gtest: "true"
-
-      - uses: Yuki-Nagori/yuki-kit/.github/actions/rust-deps-cache@87d4c45ce5175eebbee6415381dc9d94158e781b
-        with:
-          profile: ci-release
-          cargo-profile: release
-
-      - id: ccache
-        uses: Yuki-Nagori/yuki-kit/.github/actions/compiler-cache@87d4c45ce5175eebbee6415381dc9d94158e781b
-        with:
-          profile: release-perf
-          toolchain-hash: ${{ hashFiles('crates/caret-build/src/assets.rs', 'native/cmake/qt-provision.cmake', 'native/cmake/build-policy.cmake') }}
-          sources-hash: ${{ hashFiles('native/**', 'tests/cpp/**', 'tests/performance/qt/**', 'crates/caret-ffi/src/**', 'crates/caret-ffi/include/**', 'crates/caret-ffi/build.rs', 'crates/launcher/build.rs') }}
-
-      - name: Run headless Qt CPU performance suite
-        shell: bash
-        run: |
-          set -euo pipefail
-          report_dir="$CARET_PERF_REPORT_DIR"
-          mkdir -p "$report_dir"
-          {
-            printf 'commit=%s\n' "$GITHUB_SHA"
-            printf 'runner_os=%s\n' "$RUNNER_OS"
-            printf 'runner_arch=%s\n' "$RUNNER_ARCH"
-            printf 'cpu_model=%s\n' "$(lscpu | awk -F: '/Model name/ {gsub(/^[[:space:]]+/, "", $2); print $2; exit}')"
-            printf 'build_type=Release\n'
-            printf 'font_source=synthetic_rgba8_glyph_images\n'
-            printf 'started_at_utc=%s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)"
-            cargo performance qt cpu --samples 31
-          } 2>&1 | tee "$report_dir/qt-cpu.log"
-
-      - uses: Yuki-Nagori/yuki-kit/.github/actions/compiler-cache@87d4c45ce5175eebbee6415381dc9d94158e781b
-        with:
-          mode: save
-          profile: release-perf
-          toolchain-hash: ${{ hashFiles('crates/caret-build/src/assets.rs', 'native/cmake/qt-provision.cmake', 'native/cmake/build-policy.cmake') }}
-          sources-hash: ${{ hashFiles('native/**', 'tests/cpp/**', 'tests/performance/qt/**', 'crates/caret-ffi/src/**', 'crates/caret-ffi/include/**', 'crates/caret-ffi/build.rs', 'crates/launcher/build.rs') }}
-          cache-hit: ${{ steps.ccache.outputs.cache-hit }}
-
-      - name: Upload Qt CPU performance report
-        if: always()
-        uses: actions/upload-artifact@v7
-        with:
-          name: qt-cpu-performance-${{ github.run_id }}-${{ github.run_attempt }}
-          path: ${{ env.CARET_PERF_REPORT_DIR }}/
-          if-no-files-found: warn
-          retention-days: 30
-
-  qt-gpu-performance:
-    name: Qt headless GPU performance sample (ubuntu)
-    runs-on: ubuntu-latest
-    timeout-minutes: 90
-    env:
-      CMAKE_GENERATOR: Ninja
-      QT_QPA_PLATFORM: xcb
-      QSG_RHI_BACKEND: opengl
       # 同 Rust CPU：报告写入 runner 临时目录，避免预创建 target 破坏 CACHEDIR.TAG。
       CARET_PERF_REPORT_DIR: ${{ github.workspace }}/performance-ci
     steps:
@@ -675,18 +596,19 @@ jobs:
           profile: ci-release
           cargo-profile: release
 
-      - uses: Yuki-Nagori/yuki-kit/.github/actions/compiler-cache@87d4c45ce5175eebbee6415381dc9d94158e781b
+      - id: ccache
+        uses: Yuki-Nagori/yuki-kit/.github/actions/compiler-cache@87d4c45ce5175eebbee6415381dc9d94158e781b
         with:
           profile: release-perf
           toolchain-hash: ${{ hashFiles('crates/caret-build/src/assets.rs', 'native/cmake/qt-provision.cmake', 'native/cmake/build-policy.cmake') }}
           sources-hash: ${{ hashFiles('native/**', 'tests/cpp/**', 'tests/performance/qt/**', 'crates/caret-ffi/src/**', 'crates/caret-ffi/include/**', 'crates/caret-ffi/build.rs', 'crates/launcher/build.rs') }}
 
-      - name: Run headless Qt GPU performance suite
+      - id: metadata
+        name: Record shared Qt benchmark environment
         shell: bash
         run: |
           set -euo pipefail
-          report_dir="$CARET_PERF_REPORT_DIR"
-          mkdir -p "$report_dir"
+          mkdir -p "$CARET_PERF_REPORT_DIR"
           {
             printf 'commit=%s\n' "$GITHUB_SHA"
             printf 'runner_os=%s\n' "$RUNNER_OS"
@@ -694,15 +616,54 @@ jobs:
             printf 'cpu_model=%s\n' "$(lscpu | awk -F: '/Model name/ {gsub(/^[[:space:]]+/, "", $2); print $2; exit}')"
             printf 'build_type=Release\n'
             printf 'font_source=synthetic_rgba8_glyph_images\n'
+          } > "$CARET_PERF_REPORT_DIR/environment"
+
+      - name: Run headless Qt CPU performance suite
+        shell: bash
+        env:
+          QT_QPA_PLATFORM: offscreen
+        run: |
+          {
+            cat "$CARET_PERF_REPORT_DIR/environment"
+            printf 'started_at_utc=%s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+            cargo performance qt cpu --samples 31
+          } 2>&1 | tee "$CARET_PERF_REPORT_DIR/qt-cpu.log"
+
+      - name: Run headless Qt GPU performance suite
+        if: ${{ !cancelled() && steps.metadata.outcome == 'success' }}
+        shell: bash
+        env:
+          QT_QPA_PLATFORM: xcb
+          QSG_RHI_BACKEND: opengl
+        run: |
+          {
+            cat "$CARET_PERF_REPORT_DIR/environment"
             printf 'started_at_utc=%s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)"
             xvfb-run -a cargo performance qt gpu --samples 31
-          } 2>&1 | tee "$report_dir/qt-gpu.log"
+          } 2>&1 | tee "$CARET_PERF_REPORT_DIR/qt-gpu.log"
+
+      - uses: Yuki-Nagori/yuki-kit/.github/actions/compiler-cache@87d4c45ce5175eebbee6415381dc9d94158e781b
+        with:
+          mode: save
+          profile: release-perf
+          toolchain-hash: ${{ hashFiles('crates/caret-build/src/assets.rs', 'native/cmake/qt-provision.cmake', 'native/cmake/build-policy.cmake') }}
+          sources-hash: ${{ hashFiles('native/**', 'tests/cpp/**', 'tests/performance/qt/**', 'crates/caret-ffi/src/**', 'crates/caret-ffi/include/**', 'crates/caret-ffi/build.rs', 'crates/launcher/build.rs') }}
+          cache-hit: ${{ steps.ccache.outputs.cache-hit }}
+
+      - name: Upload Qt CPU performance report
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: qt-cpu-performance-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ env.CARET_PERF_REPORT_DIR }}/qt-cpu.log
+          if-no-files-found: warn
+          retention-days: 30
 
       - name: Upload Qt GPU performance report
         if: always()
         uses: actions/upload-artifact@v7
         with:
           name: qt-gpu-performance-${{ github.run_id }}-${{ github.run_attempt }}
-          path: ${{ env.CARET_PERF_REPORT_DIR }}/
+          path: ${{ env.CARET_PERF_REPORT_DIR }}/qt-gpu.log
           if-no-files-found: warn
           retention-days: 30
