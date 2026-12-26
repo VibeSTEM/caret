@@ -4,10 +4,15 @@
 # 属宿主能力，不进项目依赖。
 name: Install Linux GL prerequisites
 description: apt 安装 Qt、QML 和系统字体发现所需的 Linux 宿主依赖
+inputs:
+  xvfb:
+    description: 是否同时安装 headless X server
+    required: false
+    default: "false"
 runs:
   using: composite
   steps:
-    - uses: Yuki-Nagori/yuki-kit/.github/actions/linux-apt-install@68cf9869e3d59fe74c8d3a3da5dca7ac5ece9ed1
+    - uses: Yuki-Nagori/yuki-kit/.github/actions/linux-apt-install@87d4c45ce5175eebbee6415381dc9d94158e781b
       with:
         packages: >-
           libgl-dev libegl1 libxkbcommon-dev libxkbcommon0 libgl1-mesa-dri
@@ -15,3 +20,4 @@ runs:
           libxcb-render-util0 libxcb-shape0 libxcb-shm0 libxcb-sync1 libxcb-util1
           libxcb-xfixes0 libxcb-xkb1 libxcb-xinerama0 libxkbcommon-x11-0
           libfontconfig1-dev fonts-noto-color-emoji fonts-wqy-zenhei
+          ${{ inputs.xvfb == 'true' && 'xvfb' || '' }}

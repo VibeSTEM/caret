@@ -1,0 +1,60 @@
+# 手动对照，两个作业使用相同源码、工具链和空 Cargo target。避免日常 CI 为测量而重建。
+name: Rust cache measurement
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  CARGO_INCREMENTAL: "0"
+  CARGO_HOME: ${{ github.workspace }}/.toolchain/cargo
+  RUSTUP_HOME: ${{ github.workspace }}/.toolchain/rustup
+
+jobs:
+  cold:
+    if: github.ref == 'refs/heads/main'
+    strategy: &platforms
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-2022, macos-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 25
+    steps: &measure
+      - uses: actions/checkout@v7
+      - uses: Yuki-Nagori/yuki-kit/.github/actions/project-toolchain@87d4c45ce5175eebbee6415381dc9d94158e781b
+      - name: Prepare locked host sources
+        shell: bash
+        run: |
+          set -euo pipefail
+          host="$(rustc -vV | awk '/^host:/ {print $2}' | tr -d '\r')"
+          cargo fetch --locked --target "${host:?}"
+      - id: cache
+        uses: ./.github/actions/caret-sccache
+        with:
+          profile: debug
+          measurement: "true"
+      - name: Compile engine and xtask
+        shell: bash
+        env:
+          HIT: ${{ steps.cache.outputs.cache-hit }}
+        run: |
+          set -euo pipefail
+          if [[ "$GITHUB_JOB" == warm && "$HIT" != true ]] || [[ "$GITHUB_JOB" == cold && "$HIT" == true ]]; then
+            echo "::error::Unexpected snapshot state for $GITHUB_JOB"
+            exit 1
+          fi
+          time cargo build --locked --offline -p caret-engine -p caret-xtask
+      - uses: ./.github/actions/caret-sccache
+        with:
+          profile: debug
+          mode: ${{ github.job == 'cold' && 'save' || 'stats' }}
+          key: ${{ steps.cache.outputs.key }}
+          cache-hit: ${{ steps.cache.outputs.cache-hit }}
+
+  warm:
+    needs: cold
+    strategy: *platforms
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 25
+    steps: *measure

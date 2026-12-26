@@ -33,8 +33,8 @@ impl ParleyParagraphLayout {
     }
 
     fn shaping_boundaries(&self) -> std::borrow::Cow<'_, [usize]> {
-        self.shaping_offsets.as_ref().map_or_else(
-            || std::borrow::Cow::Borrowed(self.grapheme_boundaries.as_slice()),
+        self.shaping_offsets.as_ref().map_or(
+            std::borrow::Cow::Borrowed(self.grapheme_boundaries.as_slice()),
             |map| std::borrow::Cow::Owned(map.shaped_boundaries(&self.grapheme_boundaries)),
         )
     }

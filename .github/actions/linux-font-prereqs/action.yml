@@ -4,6 +4,6 @@ description: apt 安装 Fontconfig 与最小中文/emoji smoke 字体
 runs:
   using: composite
   steps:
-    - uses: Yuki-Nagori/yuki-kit/.github/actions/linux-apt-install@68cf9869e3d59fe74c8d3a3da5dca7ac5ece9ed1
+    - uses: Yuki-Nagori/yuki-kit/.github/actions/linux-apt-install@87d4c45ce5175eebbee6415381dc9d94158e781b
       with:
         packages: libfontconfig1 fonts-noto-color-emoji fonts-wqy-zenhei

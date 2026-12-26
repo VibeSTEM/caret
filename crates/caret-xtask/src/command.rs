@@ -124,15 +124,12 @@ mod tests {
             .get_args()
             .map(std::ffi::OsStr::to_os_string)
             .collect::<Vec<_>>();
-        let boundary = args
-            .iter()
-            .position(|arg| arg == "--")
+        let (options, passthrough) = args
+            .split_once(|arg| arg == "--")
             .ok_or("missing passthrough")?;
-        assert!(boundary >= 2);
-        assert_eq!(args[boundary - 2], "--target-dir");
-        assert_eq!(args[boundary - 1], target_root());
+        assert!(options.ends_with(&["--target-dir".into(), target_root().into()]));
         assert_eq!(
-            &args[boundary + 1..],
+            passthrough,
             &[
                 std::ffi::OsString::from("--nocapture"),
                 "--target-dir".into()

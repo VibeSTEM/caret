@@ -7,6 +7,9 @@ inputs:
   selection:
     description: Sorted Cargo package names joined by commas, empty for unfiltered jobs
     default: ""
+  measurement:
+    description: Isolate cold and warm jobs within one measurement run
+    default: "false"
   mode:
     description: restore, stats or save
     default: restore
@@ -30,6 +33,7 @@ runs:
       if: inputs.mode == 'restore'
       shell: bash
       env:
+        MEASUREMENT: ${{ inputs.measurement }}
         PROFILE: ${{ inputs.profile }}
         SELECTION: ${{ inputs.selection }}
         TOOLCHAIN: ${{ hashFiles('rust-toolchain.toml') }}
@@ -52,6 +56,11 @@ runs:
         fi
         prefix="caret-sccache-v2-$RUNNER_OS-$RUNNER_ARCH-$PROFILE-$version-$TOOLCHAIN-$pool-"
         scope="$GITHUB_JOB"
+        # 独立前缀阻止日常作业回退到诊断快照，冷热作业只共享本轮精确键。
+        if [[ "${MEASUREMENT:-false}" == true ]]; then
+          prefix="measure-$GITHUB_RUN_ID-$prefix"
+          scope=paired
+        fi
         if [[ -n "$SELECTION" ]]; then
           scope="$scope-$(printf '%s' "$SELECTION" | git hash-object --stdin)"
         fi
@@ -65,7 +74,7 @@ runs:
 
     - id: cache
       if: inputs.mode == 'restore'
-      uses: Yuki-Nagori/yuki-kit/.github/actions/path-cache@68cf9869e3d59fe74c8d3a3da5dca7ac5ece9ed1
+      uses: Yuki-Nagori/yuki-kit/.github/actions/path-cache@87d4c45ce5175eebbee6415381dc9d94158e781b
       with:
         path: ${{ runner.temp }}/caret-sccache
         key: ${{ steps.setup.outputs.key }}
@@ -143,7 +152,7 @@ runs:
         fi
 
     - if: inputs.mode == 'save' && steps.finish.outputs.ready == 'true'
-      uses: Yuki-Nagori/yuki-kit/.github/actions/path-cache@68cf9869e3d59fe74c8d3a3da5dca7ac5ece9ed1
+      uses: Yuki-Nagori/yuki-kit/.github/actions/path-cache@87d4c45ce5175eebbee6415381dc9d94158e781b
       with:
         mode: save
         path: ${{ runner.temp }}/caret-sccache

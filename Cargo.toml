@@ -21,9 +21,9 @@ default-members = ["crates/launcher"]
 [workspace.package]
 version = "0.1.0"
 edition = "2024"
-# 支持下限由当前使用的标准库 / 依赖 API 决定（MSRV 与锁定工具链统一为 1.100）。
+# 支持下限由当前使用的标准库 / 依赖 API 决定（MSRV 与锁定工具链统一为 1.101）。
 # 日常工具链由 rust-toolchain.toml 锁定；resolver 3 按此下限解析依赖。
-rust-version = "1.100"
+rust-version = "1.101"
 license = "Apache-2.0"
 repository = "https://github.com/VibeSTEM/caret"
 
@@ -38,8 +38,8 @@ caret-math = { path = "crates/caret-math", version = "0.1.0" }
 caret-structure = { path = "crates/caret-structure", version = "0.1.0" }
 caret-ffi = { path = "crates/caret-ffi", version = "0.1.0" }
 caret-font-roles = { path = "crates/caret-font-roles", version = "0.1.0" }
-yuki-platform = { version = "0.1.0", git = "https://github.com/Yuki-Nagori/yuki-kit", rev = "68cf9869e3d59fe74c8d3a3da5dca7ac5ece9ed1" }
-yuki-xtask = { version = "0.1.0", git = "https://github.com/Yuki-Nagori/yuki-kit", rev = "68cf9869e3d59fe74c8d3a3da5dca7ac5ece9ed1" }
+yuki-platform = { version = "0.1.0", git = "https://github.com/Yuki-Nagori/yuki-kit", rev = "87d4c45ce5175eebbee6415381dc9d94158e781b" }
+yuki-xtask = { version = "0.1.0", git = "https://github.com/Yuki-Nagori/yuki-kit", rev = "87d4c45ce5175eebbee6415381dc9d94158e781b" }
 vibestem-grid-layout = { version = "0.1.0", git = "https://github.com/VibeSTEM/vibestem-kit", rev = "a2c9917c0228280c860728b6074fb271a163e171" }
 vibestem-dsl-core = { version = "0.1.0", git = "https://github.com/VibeSTEM/vibestem-kit", rev = "a2c9917c0228280c860728b6074fb271a163e171" }
 cxx = "=1.0.202"

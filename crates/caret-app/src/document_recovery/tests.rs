@@ -542,30 +542,39 @@ fn cross_process_lease_hides_and_protects_an_active_recovery_item()
 fn recovery_operation_lock_rejects_concurrent_load_update_and_remove()
 -> Result<(), Box<dyn std::error::Error>> {
     let (root, _cleanup) = recovery_fixture()?;
-    let storage = DocumentRecoveryStorage::new(root.join("recovery"));
-    let id = storage.store(
-        RecoveryKind::LocalDocument,
-        &PathBuf::from("/documents/draft.cdoc"),
-        None,
-        b"cdoc",
+    // 直接准备已提交的条目。Miri 不支持目录 fsync，原子写入由独立往返测试覆盖。
+    let storage = DocumentRecoveryStorage::new(root.clone());
+    let id = "abcd";
+    let envelope = serde_json::json!({
+        "schema": super::ENVELOPE_SCHEMA,
+        "kind": RecoveryKind::LocalDocument,
+        "original_path": "/documents/draft.cdoc",
+        "created_unix_seconds": 10,
+        "payload_base64": "Y2RvYw=="
+    });
+    fs::write(
+        root.join(format!("{id}.json")),
+        serde_json::to_vec(&envelope)?,
     )?;
-    let _lease = storage.lock_operations()?;
+    let lease = storage.lock_operations()?;
 
-    assert!(matches!(storage.load(&id), Err(super::RecoveryError::Busy)));
+    assert!(matches!(storage.load(id), Err(super::RecoveryError::Busy)));
     assert!(matches!(
         storage.update(
-            &id,
+            id,
             RecoveryKind::LocalDocument,
-            &PathBuf::from("/documents/draft.cdoc"),
+            Path::new("/documents/draft.cdoc"),
             None,
             b"overwritten",
         ),
         Err(super::RecoveryError::Busy)
     ));
     assert!(matches!(
-        storage.remove(&id),
+        storage.remove(id),
         Err(super::RecoveryError::Busy)
     ));
+    drop(lease);
+    assert_eq!(storage.load(id)?.1, b"cdoc");
     Ok(())
 }
 
