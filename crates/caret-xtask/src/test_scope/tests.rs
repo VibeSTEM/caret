@@ -2,115 +2,7 @@
 
 use super::*;
 
-#[test]
-fn sccache_wraps_selected_cargo_jobs() -> Result<(), Box<dyn Error>> {
-    let ci = parse_workflow_yaml(include_str!("../../../../.github/workflows/ci.yml"))?;
-    let nightly = parse_workflow_yaml(include_str!("../../../../.github/workflows/nightly.yml"))?;
-    let package = parse_workflow_yaml(include_str!("../../../../.github/workflows/package.yml"))?;
-
-    for (job, profile, final_mode, command) in [
-        (
-            &ci["jobs"]["test-rust"],
-            "debug",
-            "save",
-            "cargo check --locked --benches",
-        ),
-        (
-            &nightly["jobs"]["full-tests"],
-            "debug",
-            "save",
-            "cargo test --locked --workspace",
-        ),
-        (
-            &nightly["jobs"]["sanitize"],
-            "debug",
-            "stats",
-            "cargo sanitize",
-        ),
-        (
-            &package["jobs"]["package"],
-            "release",
-            "save",
-            "cargo run --locked --release",
-        ),
-    ] {
-        let steps = job["steps"]
-            .as_vec()
-            .ok_or("workflow job steps are missing")?;
-        let sccache_steps = steps
-            .iter()
-            .enumerate()
-            .filter(|(_, step)| step["uses"].as_str() == Some("./.github/actions/caret-sccache"))
-            .collect::<Vec<_>>();
-        assert_eq!(
-            sccache_steps.len(),
-            2,
-            "expected setup and final sccache steps"
-        );
-        let (setup_index, setup) = sccache_steps[0];
-        let (final_index, final_step) = sccache_steps[1];
-        assert_eq!(setup["id"].as_str(), Some("sccache"));
-        assert_eq!(setup["with"]["profile"].as_str(), Some(profile));
-        assert_eq!(final_step["with"]["profile"].as_str(), Some(profile));
-        assert_eq!(final_step["with"]["mode"].as_str(), Some(final_mode));
-        if final_mode == "save" {
-            assert_eq!(
-                wrapped_expression_body(final_step["with"]["key"].as_str().unwrap_or_default()),
-                Some("steps.sccache.outputs.key")
-            );
-            assert_eq!(
-                wrapped_expression_body(
-                    final_step["with"]["cache-hit"].as_str().unwrap_or_default()
-                ),
-                Some("steps.sccache.outputs.cache-hit")
-            );
-        }
-        assert!(
-            steps[setup_index + 1..final_index]
-                .iter()
-                .any(|step| step["run"]
-                    .as_str()
-                    .is_some_and(|run| run.contains(command))),
-            "sccache must cover actual Cargo work"
-        );
-    }
-
-    for name in ["miri", "rust-coverage", "native-coverage"] {
-        let steps = nightly["jobs"][name]["steps"]
-            .as_vec()
-            .ok_or("specialized workflow job steps are missing")?;
-        assert!(
-            !steps
-                .iter()
-                .any(|step| step["uses"].as_str() == Some("./.github/actions/caret-sccache")),
-            "sccache must not be injected into {name}"
-        );
-    }
-
-    let selection = ci["jobs"]["test-rust"]["steps"]
-        .as_vec()
-        .and_then(|steps| {
-            steps
-                .iter()
-                .find(|step| step["id"].as_str() == Some("sccache"))
-        })
-        .and_then(|step| step["with"]["selection"].as_str())
-        .ok_or("missing affected-package cache scope")?;
-    assert!(selection.contains("needs.changes.outputs.test_packages"));
-    let packages = package["jobs"]["package"]["strategy"]["matrix"]["include"]
-        .as_str()
-        .ok_or("missing package matrix")?;
-    for os in ["macos-latest", "ubuntu-latest", "windows-2022"] {
-        for job in ["full-tests", "sanitize"] {
-            let runners = nightly["jobs"][job]["strategy"]["matrix"]["os"]
-                .as_vec()
-                .ok_or("missing nightly matrix")?;
-            assert!(runners.iter().any(|runner| runner.as_str() == Some(os)));
-        }
-        assert!(packages.contains(os));
-    }
-    Ok(())
-}
+mod sccache;
 
 #[test]
 fn reverse_dependency_closure_is_transitive() {
@@ -855,29 +747,41 @@ cargo() {
   printf 'changed_paths=[]\nformat=true\nfull_scope=true\n'
 }
 "#;
+    action_outputs(
+        &format!("{HARNESS}\n{script}"),
+        &[
+            ("EVENT_NAME", "push"),
+            ("BASE_SHA", ""),
+            ("BEFORE", before),
+            ("DIFF_MODE", diff_mode),
+        ],
+    )
+}
+
+#[cfg(unix)]
+fn action_outputs(script: &str, env: &[(&str, &str)]) -> Result<String, Box<dyn Error>> {
+    let root = repository_root()?;
     let timestamp = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH)?;
     let output_path = std::env::temp_dir().join(format!(
-        "caret-empty-ci-scope-{}-{}",
+        "caret-action-output-{}-{}",
         std::process::id(),
         timestamp.as_nanos()
     ));
     std::fs::File::create_new(&output_path)?;
     let output = std::process::Command::new("/bin/bash")
-        .args(["-c", &format!("{HARNESS}\n{script}")])
+        .args(["-c", script])
+        .current_dir(root)
         .env_clear()
         .env("PATH", "/usr/bin:/bin")
+        .envs(env.iter().copied())
         .env("GITHUB_OUTPUT", &output_path)
-        .env("EVENT_NAME", "push")
-        .env("BASE_SHA", "")
-        .env("BEFORE", before)
-        .env("DIFF_MODE", diff_mode)
         .output();
     let published = std::fs::read_to_string(&output_path);
     std::fs::remove_file(output_path)?;
     let output = output?;
     if !output.status.success() {
         return Err(format!(
-            "action filter script failed ({}): {}",
+            "action script failed ({}): {}",
             output.status,
             String::from_utf8_lossy(&output.stderr)
         )
@@ -993,36 +897,17 @@ cargo() {
   printf '%s' "$SELECTOR_OUTPUTS"
 }
 "#;
-    let timestamp = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH)?;
-    let output_path = std::env::temp_dir().join(format!(
-        "caret-format-route-{}-{}",
-        std::process::id(),
-        timestamp.as_nanos()
-    ));
-    std::fs::File::create_new(&output_path)?;
-    let output = std::process::Command::new("/bin/bash")
-        .args(["-c", &format!("{HARNESS}\n{script}")])
-        .env_clear()
-        .env("PATH", "/nonexistent")
-        .env("GITHUB_OUTPUT", &output_path)
-        .env("EVENT_NAME", "pull_request")
-        .env("BASE_SHA", "deadbeef")
-        .env("BEFORE", "")
-        .env("BENCHMARK", QT_FORMAT_BENCHMARK)
-        .env("SELECTOR_OUTPUTS", expected_outputs)
-        .output();
-    let published = std::fs::read_to_string(&output_path);
-    std::fs::remove_file(output_path)?;
-    let output = output?;
-    if !output.status.success() {
-        return Err(format!(
-            "action filter script failed ({}): {}",
-            output.status,
-            String::from_utf8_lossy(&output.stderr)
-        )
-        .into());
-    }
-    Ok(published?)
+    action_outputs(
+        &format!("{HARNESS}\n{script}"),
+        &[
+            ("PATH", "/nonexistent"),
+            ("EVENT_NAME", "pull_request"),
+            ("BASE_SHA", "deadbeef"),
+            ("BEFORE", ""),
+            ("BENCHMARK", QT_FORMAT_BENCHMARK),
+            ("SELECTOR_OUTPUTS", expected_outputs),
+        ],
+    )
 }
 
 #[test]

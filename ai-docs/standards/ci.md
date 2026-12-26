@@ -47,4 +47,6 @@ GoogleTest 与 GoogleMock 1.18.0 静态 SDK 已统一迁至上游 `Yuki-Nagori/y
 
 [任务 180](../task/180-ci-sccache.md) 的 `caret-sccache` 在日常 Ubuntu `test-rust`、Nightly 三平台 `full-tests` 和 `sanitize`、打包矩阵中设置 `RUSTC_WRAPPER`。保留第三方依赖缓存和 CMake 的 ccache。Miri、覆盖率、Clippy 和性能采样不注入此包装器。
 
-快照按系统、架构、debug/release、工具链和 action 内容隔离。精确键还区分 Rust 输入、作业和日常选包范围。依次回退到相同源码、相同配置的最近快照，具体编译能否复用由 sccache 判定。作业摘要中的 Rust hits/misses 与快照命中分别统计。只有成功的可信主线构建可通过 Kit 保存非空快照，精确命中跳过上传。sanitizer 只读共享 debug 快照。链接、构建脚本执行和测试仍按 Cargo 与现有选择器运行。
+[任务 182](../task/182-ci-sccache-reuse.md) 的 v2 快照按系统、架构、debug/release、Rust 工具链、sccache 版本和负载隔离。单独测试 `caret-xtask` 时只读取小快照，避免取回应用静态库；其他选包共用工作区快照。精确键还包含作业、选包和输入树。未精确匹配时先找同作业同选包的快照，再找同配置同负载的最近快照。版本或归档格式不兼容时更新版本或键前缀。
+
+作业摘要区分精确恢复（exact）、前缀回退（fallback）和无快照（cold）。实际复用看 Rust hits/misses，Cargo 已跳过的编译与不可缓存的二进制链接不计入分母。只有成功的可信主线构建可通过 Kit 保存非空快照，精确命中跳过上传。sanitizer 只读共享 debug 快照。链接、构建脚本执行和测试仍按 Cargo 与现有选择器运行。
