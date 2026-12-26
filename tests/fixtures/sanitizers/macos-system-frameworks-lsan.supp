@@ -57,3 +57,12 @@ leak:QFileSystemWatcher::addPath
 # 符号名取自同一失败日志的 FSEvents 模块；另有两条分配栈只剩 FSEvents/
 # CoreFoundation 帧、没有 Qt 帧，靠这一帧抑制。
 leak:implementation_callback_rpc
+
+# #303：仅链接 Carbon、释放 TIS 返回数组后，系统工作线程仍分配 CF 线程表。
+# 仅匹配设备更新和 run loop 的具体回调，不匹配通用 TLS 或 dispatch 分配器。
+leak:update_devices_from_data_internal(void*, unsigned int)
+leak:____CFRunLoopSetOptionsReason_block_invoke_5
+
+# macOS 27：独立 CoreText 绘制并释放字体、位图和色彩空间后仍有 24 B 分配。
+# 证据见 ai-docs/research/2026-12-23-macos-lsan-isolation.md，系统或 LLVM 升级后复查。
+leak:CGCMSConverterConvertColorComponents

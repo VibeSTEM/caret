@@ -77,3 +77,14 @@ int main(int argc, char **argv) {
 ```
 
 进一步删除 Qt，单独编译 Carbon 探针（从上例删除 Qt 头和 `QGuiApplication`，并将 `main` 改为无参数），使用相同 Clang、SDK、sanitizer、LSan 配置并只链接 `-framework Carbon`：五次均有 1128 字节 SkyLight 设备回调栈及 4096 字节自动释放池分配；其中两次还多一笔 1128 字节分配。该结果支持此设备回调栈不依赖 Qt 或 Caret，但尚未证明系统线程退出时对象生命周期或泄漏归属，不能单凭此结果添加 suppression。后续需调查退出期回调与所有权，并重新运行 #294 之后的实际三平台 Nightly。不得仅凭系统栈、一次成功或此探针的 24 字节结果认定 #303 已解决，也不全局关闭 LSan。
+
+## 2026-12-26 对照与所有权
+
+同一 main `70f96050` 的三轮 macos-26-arm64 Nightly，Qml.DocumentInteraction 均 55/55。退出时 [51448002204](https://github.com/VibeSTEM/caret/actions/runs/51448002204) 和 [51674849335](https://github.com/VibeSTEM/caret/actions/runs/51674849335) 仅报告 CoreAnalytics 64 B，[51854084317](https://github.com/VibeSTEM/caret/actions/runs/51854084317/job/160313499410) 另有 SkyLight 1128 B。最新一轮镜像 20261215.0569.1。64 B 的分配链为系统退出处理器 → `CoreAnalytics::Client::sendExitBarrierWithTimeoutSync` → dispatch_async → continuation 分配。本机未复现，保留检测，待同 runner 独立取证。
+
+本机环境同上，使用修改前 fixture 与同版 LLVM。两组系统探针均不链接 Qt 或 Caret。
+
+- Carbon 探针将上文的枚举、读数量和释放循环 0、1、100 次，循环外等待 500 ms，每组启动五次。0 次全部干净，1 和 100 次每次都只有一笔设备更新的 1128 B，十次中另有四次出现 run loop 的 1128 B、三次出现 4096 B。前两条路径的分配均是工作线程内部调用 `__CFTSDGetTable`，分别从 SkyLight 的设备列表反序列化和 CoreFoundation 的 `____CFRunLoopSetOptionsReason_block_invoke_5` 进入。调用者持有并释放的唯一对象是枚举数组，两个异步栈都从 pthread 工作线程开始，其线程表没有通过 API 返回给调用者。
+- 仅链接 CoreText、CoreGraphics、CoreFoundation。每轮创建 DeviceRGB、256×128 的 8 位 premultiplied-last 位图、24 pt Helvetica，取得 A 对应字形，在 (32,32) 调用 `CTFontDrawGlyphs`，依次释放字体、上下文和颜色空间。1 和 100 轮各运行三次，六次均有一至两笔 24 B，均由 CoreGraphics 在 `CGCMSConverterConvertColorComponents` 内部分配，绘制接口不返回转换缓冲区。省略绘制的 100 轮对照三次均无该栈。另见绘制组 8 B、对照组 112 B，未据此添加抑制。
+
+在本机 Caret 完整测试中观察到的对应栈仅匹配上述三个具体函数。不能由此推断系统退出时已释放这些对象。LSan 按栈帧子串匹配，无法限定字节数，也可能遮住以后经过同一函数的应用分配，731 B 对照只验证独立栈，系统或 LLVM 更新时移除新增规则重测。使用新 fixture，在 Carbon 枚举一次后另由 noinline 函数分配 731 B 并丢弃指针，等待 1 秒退出。LSan 列出设备回调命中一次，仍报告独立的 731 B，退出码 1。

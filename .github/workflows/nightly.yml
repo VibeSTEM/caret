@@ -459,6 +459,39 @@ jobs:
         shell: bash
         run: cargo sanitize
 
+      # #303：手动复验时在同一 runner 独立取证，保留原 sanitizer 步骤的失败状态。
+      - name: Isolate macOS input source allocations
+        if: ${{ !cancelled() && runner.os == 'macOS' && github.event_name == 'workflow_dispatch' }}
+        shell: bash
+        run: |
+          cache=target/native/debug-sanitizer-address-undefined/CMakeCache.txt
+          compiler=$(sed -n 's/^CMAKE_CXX_COMPILER:[^=]*=//p' "$cache")
+          sdk=$(sed -n 's/^CMAKE_OSX_SYSROOT:[^=]*=//p' "$cache")
+          probe="$RUNNER_TEMP/carbon-probe"
+          "$compiler" -isysroot "$sdk" -std=c++17 -fsanitize=address,undefined -framework Carbon -x c++ -o "$probe" - <<'CPP'
+          #include <Carbon/Carbon.h>
+          #include <unistd.h>
+          int main(int argc, char**) {
+              if (argc == 1) return 0;
+              auto sources = TISCreateInputSourceList(nullptr, true);
+              if (!sources) return 2;
+              auto count = CFArrayGetCount(sources);
+              CFRelease(sources);
+              if (argc > 2) sleep(2);
+              return count > 0 ? 0 : 3;
+          }
+          CPP
+          export PATH="${compiler%/*}:$PATH"
+          export ASAN_OPTIONS=detect_leaks=1
+          unset LSAN_OPTIONS
+          echo 'Control'
+          "$probe" || echo "Control exited $?"
+          "$probe" enumerate || echo "Immediate exit probe returned $?"
+          for i in 1 2 3; do
+            echo "TIS enumeration $i"
+            "$probe" enumerate wait || echo "Probe exited $?"
+          done
+
       - uses: Yuki-Nagori/yuki-kit/.github/actions/compiler-cache@68cf9869e3d59fe74c8d3a3da5dca7ac5ece9ed1
         with:
           mode: save

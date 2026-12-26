@@ -1,6 +1,6 @@
 # Task 索引
 
-更新日期：2026-12-23。非平凡改动先从[模板](task/_template.md)建 task，在本索引登记，然后再动代码。行为规格在[架构](architecture/README.md)和[规范](standards/README.md)。2026-10-25 删去未执行的旧队列，现行任务从 001 重新编号。
+更新日期：2026-12-26。非平凡改动先从[模板](task/_template.md)建 task，在本索引登记，然后再动代码。行为规格在[架构](architecture/README.md)和[规范](standards/README.md)。2026-10-25 删去未执行的旧队列，现行任务从 001 重新编号。
 
 ## 使用方式
 
@@ -210,5 +210,6 @@
 | 176 | 数学界面 | [公式编号与引用界面集成](task/176-equation-reference-ui.md) | P1 | 173、174、175 | L | draft |
 | 177 | 数学语义 | [Align 逐行与组编号](task/177-align-row-group-numbering.md) | P1 | 176 | L | draft |
 | 178 | 数学语义 | [公式章节编号策略与最终验收](task/178-equation-section-numbering-acceptance.md) | P1 | 176、177 | L | draft |
+| 179 | CI | [macOS Nightly 泄漏隔离](task/179-macos-lsan.md) | P1 | 006 | M | in-progress |
 
 分类描述任务主题；里程碑和实施边界写在对应任务中。任务拆分、状态变更及执行记录以各任务文档为准。
