@@ -1471,3 +1471,87 @@ fn fine_grained_format_and_asset_outputs_follow_path_scope() -> Result<(), Box<d
     }
     Ok(())
 }
+
+#[test]
+fn affected_rust_benches_have_an_independent_package_scope() -> Result<(), Box<dyn Error>> {
+    let root = repository_root()?;
+    let all = r#"["caret-app","caret-engine","caret-layout"]"#;
+    for (path, expected) in [
+        ("Cargo.toml", all),
+        ("crates/caret-xtask/src/main.rs", "[]"),
+        ("tests/performance/rust/cpu/layout_criterion.rs", all),
+        ("crates/caret-doc/src/lib.rs", all),
+        (
+            "tests/performance/rust/cpu/document_view_input_criterion.rs",
+            r#"["caret-app"]"#,
+        ),
+    ] {
+        let mut bytes = Vec::new();
+        make_plan(&[path.into()], &root)?.write_github_outputs(&mut bytes)?;
+        let output = String::from_utf8(bytes)?;
+        assert_eq!(
+            output
+                .lines()
+                .find_map(|line| line.strip_prefix("bench_packages=")),
+            Some(expected),
+            "{path}"
+        );
+    }
+
+    let action = parse_workflow_yaml(include_str!(
+        "../../../../.github/actions/changed-paths/action.yml"
+    ))?;
+    let workflow = parse_workflow_yaml(include_str!("../../../../.github/workflows/ci.yml"))?;
+    assert_eq!(
+        action["outputs"]["bench_packages"]["value"].as_str(),
+        Some("${{ steps.filter.outputs.bench_packages }}")
+    );
+    assert_eq!(
+        workflow["jobs"]["changes"]["outputs"]["bench_packages"].as_str(),
+        Some("${{ steps.filter.outputs.bench_packages }}")
+    );
+    let steps = workflow["jobs"]["test-rust"]["steps"]
+        .as_vec()
+        .ok_or("missing Rust test steps")?;
+    let bench_index = steps
+        .iter()
+        .position(|step| step["name"].as_str() == Some("Check affected Rust benches"))
+        .ok_or("missing bench step")?;
+    let validation = steps[..bench_index]
+        .iter()
+        .find(|step| step["name"].as_str() == Some("Validate affected Rust package selection"))
+        .ok_or("missing package validation before bench check")?;
+    let bench = &steps[bench_index];
+    assert_eq!(
+        validation["env"]["BENCH_PACKAGES"],
+        bench["env"]["BENCH_PACKAGES"]
+    );
+    assert_eq!(
+        validation["env"]["TEST_PACKAGES"].as_str(),
+        Some("${{ needs.changes.outputs.test_packages }}")
+    );
+    let command = bench["run"].as_str().ok_or("missing bench command")?;
+    assert!(command.contains("$BENCH_PACKAGES") && !command.contains("$TEST_PACKAGES"));
+    assert_eq!(
+        bench["env"]["BENCH_PACKAGES"].as_str(),
+        Some("${{ needs.changes.outputs.bench_packages }}")
+    );
+    assert_eq!(
+        bench["if"].as_str(),
+        Some("needs.changes.outputs.bench_packages != '[]'")
+    );
+    for name in [
+        "Test affected Rust packages",
+        "Build affected Rust binary targets",
+    ] {
+        let step = steps
+            .iter()
+            .find(|step| step["name"].as_str() == Some(name))
+            .ok_or_else(|| format!("missing {name} step"))?;
+        assert_eq!(
+            step["env"]["TEST_PACKAGES"].as_str(),
+            Some("${{ needs.changes.outputs.test_packages }}")
+        );
+    }
+    Ok(())
+}

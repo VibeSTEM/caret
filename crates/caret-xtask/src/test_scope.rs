@@ -1,5 +1,8 @@
 //! PR 与本地共用的受影响测试规划和分层执行。
 //! `qml_lint` 单独追踪静态 QML 源/bridge 影响，不随全量 Rust/native 测试自动扩大。
+//
+// SPDX-License-Identifier: Apache-2.0
+// 署名：Yuki Lu
 
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::error::Error;
@@ -58,6 +61,7 @@ struct Plan {
     sanitize_asan: bool,
     rust_lint_packages: BTreeSet<String>,
     rust_format_packages: BTreeSet<String>,
+    bench_packages: BTreeSet<String>,
     packages_l1: BTreeSet<String>,
     packages_l2: BTreeSet<String>,
     native_labels: BTreeSet<String>,
@@ -152,6 +156,11 @@ impl Plan {
             "rust_format_packages={}",
             json_array(&self.rust_format_packages)?
         )?;
+        writeln!(
+            output,
+            "bench_packages={}",
+            json_array(&self.bench_packages)?
+        )?;
         writeln!(output, "test_packages={packages}")?;
         writeln!(output, "test_packages_l1={packages_l1}")?;
         writeln!(output, "test_packages_l2={packages_l2}")?;
@@ -165,6 +174,7 @@ impl Plan {
 struct Package {
     manifest: PathBuf,
     targets: Vec<PathBuf>,
+    has_bench: bool,
     dependencies: Vec<String>,
 }
 
@@ -988,6 +998,13 @@ fn make_plan(paths: &[String], root: &Path) -> Result<Plan, Box<dyn Error>> {
         &reverse,
         native_dependency_changed,
     );
+    // --benches 也会构建普通 lib/bin 的测试入口；这些入口由后续 nextest 覆盖。
+    plan.bench_packages = plan
+        .packages_l1
+        .union(&plan.packages_l2)
+        .filter(|name| packages.get(*name).is_some_and(|package| package.has_bench))
+        .cloned()
+        .collect();
     derive_ci_flags(&mut plan, paths, all_packages, rust_source_packages);
     Ok(plan)
 }
@@ -1254,12 +1271,20 @@ fn load_cargo_packages(root: &Path) -> Result<Packages, Box<dyn Error>> {
                 .as_str()
                 .ok_or("Cargo package 缺少 manifest_path")?,
         );
-        let targets = package["targets"]
+        let mut targets = Vec::new();
+        let mut has_bench = false;
+        for target in package["targets"]
             .as_array()
-            .into_iter()
-            .flatten()
-            .filter_map(|target| target["src_path"].as_str().map(PathBuf::from))
-            .collect();
+            .ok_or("Cargo package 缺少 targets")?
+        {
+            let kinds = target["kind"].as_array().ok_or("Cargo target 缺少 kind")?;
+            has_bench |= kinds.iter().any(|kind| kind == "bench");
+            targets.push(PathBuf::from(
+                target["src_path"]
+                    .as_str()
+                    .ok_or("Cargo target 缺少 src_path")?,
+            ));
+        }
         let dependencies = package["dependencies"]
             .as_array()
             .into_iter()
@@ -1271,6 +1296,7 @@ fn load_cargo_packages(root: &Path) -> Result<Packages, Box<dyn Error>> {
             Package {
                 manifest,
                 targets,
+                has_bench,
                 dependencies,
             },
         );

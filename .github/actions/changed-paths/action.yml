@@ -71,6 +71,8 @@ outputs:
     value: ${{ steps.filter.outputs.rust_lint_packages }}
   test_packages:
     value: ${{ steps.filter.outputs.test_packages }}
+  bench_packages:
+    value: ${{ steps.filter.outputs.bench_packages }}
   test_packages_l1:
     value: ${{ steps.filter.outputs.test_packages_l1 }}
   test_packages_l2:

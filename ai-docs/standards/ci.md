@@ -1,6 +1,6 @@
 # 持续集成
 
-更新日期：2026-12-23。CI 配置从 panta `ee84d95` 移植，workflow、action、缓存键和环境变量中的前缀改成 `caret`。保留质量检查机制和矩阵，裁掉不适用的领域目标。
+更新日期：2026-12-27。CI 配置从 panta `ee84d95` 移植，workflow、action、缓存键和环境变量中的前缀改成 `caret`。保留质量检查机制和矩阵，裁掉不适用的领域目标。
 
 三条 workflow 与配套 action 已在本仓库；本地验证和远程运行证据分别记录在[任务 006](../task/006-infra-ci.md)及后续任务记录中。配置存在不表示远程运行已通过。
 
@@ -25,7 +25,7 @@
   - `lint-layering` 仅运行纯 Rust `cargo lint layering --no-build --check`，不再进入 `lint-native` 触发 C++/Qt 构建；
   - `format`、`lint-clippy` 与 `test-rust` 按需恢复 `.toolchain/` 单个资产与最小宿主库（纯 Rust 不下载 Qt/LLVM/GL/ccache；无需 GL 的字体测试仅装 `linux-font-prereqs`）；
   - `lint-native` 共享单次 launcher 构建运行 `qmllint`、`clang-tidy`、`include-cleaner`、`cppcheck`（仅保存内容键 `clang-tidy` 缓存，不保存 `ci-native` `ccache`）；
-  - `test-rust` 合并原 `check` 中的 Rust 测试与 `math-backend`（`cargo check --benches` + 单次 `cargo nextest run` + 按需 `cargo build`）；
+  - `test-rust` 合并原 `check` 中的 Rust 测试与 `math-backend`。仅对选中且声明独立基准目标的包运行 `cargo check --benches`，单次 `cargo nextest run` 和后续 `cargo build` 仍使用完整受影响包集合；
   - `test-native` 运行受影响 C++/native 与 QML CTest，并作为 Linux 上 `ci-native` `ccache` 与 native `.toolchain/` 资产的唯一保存方。
 - 格式检查覆盖 Rust、C++ / CXX、CMake、QML 和 `.vs`。只更改 Qt 性能基准的 C++ 源码或头文件时，增量 CI 仅执行 `format`（且只恢复 LLVM）。
 - `runner-tests` 的调度自测通过 Qt 基准单文件输入核对 `format=true`，并检查从 `changed-paths` action、`changes` 任务输出到 `format` 任务条件和实际执行步骤的转发。仅修改 CI 路由时也会运行这条自测。
