@@ -3,6 +3,11 @@ name: Package desktop builds
 
 on:
   workflow_dispatch:
+    inputs:
+      diagnose_windows_cache:
+        description: 仅打 Windows 包并汇总原生编译缓存诊断
+        type: boolean
+        default: false
   schedule:
     - cron: "17 19 * * 0" # 每周非整点（周日 UTC 19:17）执行 Linux 打包干跑演练
 
@@ -26,7 +31,9 @@ jobs:
       matrix:
         include: >-
           ${{
-            github.event_name == 'schedule'
+            inputs.diagnose_windows_cache
+            && fromJSON('[{"os":"windows-2022","platform":"windows-x86_64","archive":"caret-windows-x86_64.zip"}]')
+            || github.event_name == 'schedule'
             && fromJSON('[{"os":"ubuntu-latest","platform":"linux-x86_64","archive":"caret-linux-x86_64.tar.gz"}]')
             || fromJSON('[{"os":"macos-latest","platform":"macos-arm64","archive":"caret-macos-arm64.zip"},{"os":"windows-2022","platform":"windows-x86_64","archive":"caret-windows-x86_64.zip"},{"os":"ubuntu-latest","platform":"linux-x86_64","archive":"caret-linux-x86_64.tar.gz"}]')
           }}
@@ -68,9 +75,29 @@ jobs:
       - name: Set macOS deployment target
         if: runner.os == 'macOS'
         run: echo "MACOSX_DEPLOYMENT_TARGET=14.4" >> "$GITHUB_ENV"
+      - name: Enable Windows compiler cache diagnostics
+        if: inputs.diagnose_windows_cache && runner.os == 'Windows'
+        shell: pwsh
+        run: '"CCACHE_LOGFILE=$env:RUNNER_TEMP\caret-ccache.log" >> $env:GITHUB_ENV'
       - name: Build and install release application
         shell: bash
         run: cargo run --locked --release --package caret-xtask -- package "$PACKAGE_DIR"
+      - name: Report Windows compiler cache decisions
+        if: ${{ !cancelled() && inputs.diagnose_windows_cache && runner.os == 'Windows' }}
+        continue-on-error: true
+        shell: pwsh
+        run: |
+          ccache --show-stats --verbose
+          if (!$env:CCACHE_LOGFILE -or !(Test-Path -LiteralPath $env:CCACHE_LOGFILE)) {
+            throw 'Missing compiler cache diagnostic log'
+          }
+          # 仅汇总状态和白名单中的选项，不上传原始日志。
+          $results = @(Get-Content -LiteralPath $env:CCACHE_LOGFILE | ForEach-Object {
+            if ($_ -cmatch 'Result: ([a-z_]+)$') { $Matches[1] }
+            elseif ($_ -match 'unsupported (?:compiler )?option:? ([-/](?:Zi|Yc|Yu|showIncludes|sourceDependencies|FS|MP|Z7)|--)$') { "option $($Matches[1])" }
+          })
+          if (!$results.Count) { throw 'No compiler cache decisions in diagnostic log' }
+          $results | Group-Object | Sort-Object Count -Descending | Format-Table Count, Name
       - name: Verify Windows manifest embedding setup
         if: runner.os == 'Windows'
         shell: pwsh

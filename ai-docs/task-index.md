@@ -216,5 +216,6 @@
 | 182 | CI | [三平台 sccache 零命中诊断](task/182-ci-sccache-reuse.md) | P1 | 180、181 | M | in-progress |
 | 183 | CI | [Rust 1.101 与跨 runner 缓存实测](task/183-ci-rust-101.md) | P1 | 182 | M | in-progress |
 | 184 | CI | [工具、Qt 与三平台暖缓存流水线](task/184-ci-warm-pipelines.md) | P1 | 183 | M | in-progress |
+| 185 | CI | [Windows 原生缓存诊断](task/185-windows-native-cache.md) | P1 | 184 | S | in-progress |
 
 分类描述任务主题；里程碑和实施边界写在对应任务中。任务拆分、状态变更及执行记录以各任务文档为准。
