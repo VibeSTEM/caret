@@ -24,3 +24,6 @@
 - `actionlint .github/workflows/nightly.yml` 通过；本机抽取临时步骤用 Bash 执行，空对照通过，枚举可见 4096 B 系统栈，未观察到 64 B。探针非零只记录，原始 cargo sanitize 的非零仍阻断。三平台候选结果与覆盖率待远端。
 - 两位 gpt-6.1-terra（medium）独立检查相对 70f96050 的 fixture、工作流与证据。补记同栈遮蔽风险；采纳控制组非零仍继续和探针取消加载 suppression 的建议，仅调整临时探针，应用配置不变。
 - 独立终审 gpt-6.2-sol（medium）复核完整差异，发现前序 CI 检查漏看符号器路径，已对齐 xtask 将托管编译器目录置于 PATH 首位。重新检查 actionlint、Bash 执行与文档链接。
+- [首轮分支 macOS 作业](https://github.com/VibeSTEM/caret/actions/runs/51940750775/job/160590516228)（4d54bdee，macOS 26.7.3 arm64）：应用仍有一笔 CoreAnalytics 64 B。独立 Carbon 空对照、立即退出与三次等待两秒的枚举均无该函数。其他 64 B 栈经过偏好设置或 CFRunLoop，不能据大小添加规则。第二轮手动诊断改用独立 Qt 事件循环，比较空对照和三个真实布局的 TIS/UCKeyTranslate，按应用时长增加 15 秒组，使用应用同一 fixture。
+- 第二轮两位 gpt-6.1-terra（medium）只读检查探针早退与抑制风险。补齐空列表和无布局数据时的释放，三布局翻译成功后才打印进入事件循环的标记；增加不加载 fixture 的 processEvents 组。没有完成标记的枚举不能用于退出栈归因。
+- 第二轮 gpt-6.2-sol（medium）终审相对 70f96050 完整差异，无阻塞。actionlint 与本机实际 Bash 步骤复验，六组均进入事件循环，立即退出 4096 B、无 suppression 的 processEvents 组 1128 B，其余通过。最后一组同时修改事件循环和 suppression，仅用于判断能否脱离 Caret 复现。
