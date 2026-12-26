@@ -1,6 +1,6 @@
 # 跨平台验收台账
 
-更新日期：2026-12-23。首次盘点基线：`ed1aaaabd4839e2d7f048f53fa4b78d7147d7476`（main，#302）。
+更新日期：2026-12-26。首次盘点基线：`ed1aaaabd4839e2d7f048f53fa4b78d7147d7476`（main，#302）。
 
 本页集中维护 **已实现能力的跨平台验收证据与缺口**，不另造行为规格，也不把未实现功能迁成等待验收的事项。行为与完成标准仍由 [任务索引](task-index.md)、各任务、[测试规范](standards/testing.md)和[验证与评审](standards/validation-and-review.md)定义；此处是执行入口与证据索引。不要为同一平台缺口横跨多个 issue 重复登记。
 
@@ -17,9 +17,12 @@
 | --- | --- | --- | --- | --- |
 | [2026-12-22 Nightly](https://github.com/VibeSTEM/caret/actions/runs/51182785609)（`89749c1`）workspace | 通过 | 通过 | 通过 | 已执行三平台全量测试，旧版本证据 |
 | 同轮 sanitizer | **失败** | 通过 | 通过 | macOS Qml.DocumentInteraction 55/55 通过但 LSan 1192 bytes，CTest 30/31；[#303](https://github.com/VibeSTEM/caret/issues/303) |
-| 同轮 macOS Objective-C++ lint | **失败** | 不适用 | 不适用 | 当前 main 源码仍有 const 返回值告警；#303 |
+| 同轮 macOS Objective-C++ lint | **失败** | 不适用 | 不适用 | 当时的 const 返回值告警已由 #305 修复；#303 |
 | [2026-12-23 main CI](https://github.com/VibeSTEM/caret/actions/runs/51341625191)（`ed1aaaab`） | 未运行 | 未运行 | 通过 | Ubuntu test-rust、test-native 等作业成功，按需跳过作业不记为通过 |
-| #294 后新 Nightly | 待验 | 待验 | 待验 | [夜间工作流](../.github/workflows/nightly.yml)已将 Windows 链接/完整 workspace、sanitizer 等收口；[旧分支 push 失败](https://github.com/VibeSTEM/caret/actions/runs/51309857537)无 job，现已将 runner.temp 配置改为步骤运行时 RUNNER_TEMP，本次 actionlint 通过，实际新 Nightly 尚待执行 |
+| [2026-12-25 Nightly](https://github.com/VibeSTEM/caret/actions/runs/51854084317)（`70f96050`）workspace | 通过 | 通过 | 通过 | #294 后实际执行，同轮 [macOS Objective-C++](https://github.com/VibeSTEM/caret/actions/runs/51854084317/job/160313499422) 通过 |
+| 同轮 sanitizer | **失败** | 通过 | 通过 | [macOS](https://github.com/VibeSTEM/caret/actions/runs/51854084317/job/160313499410) 30/31，见 [#303 隔离记录](research/2026-12-23-macos-lsan-isolation.md) |
+| [2026-12-26 分支 Nightly](https://github.com/VibeSTEM/caret/actions/runs/51949961782)（`e8c4f8f7`）sanitizer | 通过 | 通过 | 通过 | [macOS 两组各 32/32](https://github.com/VibeSTEM/caret/actions/runs/51949961782/job/160619443705)，[Linux 已移除字体例外](https://github.com/VibeSTEM/caret/actions/runs/51949961782/job/160619443914)，合并后仍需 main 回执 |
+| 同一分支提交 workspace | 通过 | 通过 | 通过 | [macOS 重试](https://github.com/VibeSTEM/caret/actions/runs/51949961782/job/160624908460)取得 runner 后通过 |
 | 周度 Linux 打包（任务 [123](task/123-coverage-ratchet-and-package-schedule.md)） | 不适用 | 不适用 | **历史通过** | [2026-12-20 schedule 50688352237](https://github.com/VibeSTEM/caret/actions/runs/50688352237)，package (linux-x86_64) 成功；123 中“等待首次定时执行”已过时，回填时不需重跑以证明首次成功 |
 | [三平台 package 手动演练](../.github/workflows/package.yml) | 待当前版本 | 待当前版本 | 待当前版本 | 新 Kit/CI 变更后同 commit 验证安装树、运行资源、移除开发环境变量后启动；签名/PE 检查按现行工作流，不把 Linux 定时 dry-run 当三平台验收 |
 
@@ -75,7 +78,7 @@ cargo run --locked
 | [#269](https://github.com/VibeSTEM/caret/issues/269) | 主要是外部真实窗口/输入法验收 | 使用 CP-02/03/04/05 中当前已实现能力；三平台实窗以及任务 069/078 明确回执后再闭环。macOS 定向通过不等于完整手测；不要仅凭 Linux CI/Windows 链接关单 |
 | [#263](https://github.com/VibeSTEM/caret/issues/263) | 实现与基准路线图 | 第一阶段剩余线程偏好接线，第二阶段帧编码/后台打开及后续阶段按实测热点推进；不是纯平台验收。源码 `crates/caret-app/src/settings/preferences.rs` 仅校验 `layout_threads`；`crates/caret-engine/src/layout/produce.rs` 提供 setter 但没有 app/FFI/native/QML 调用；[concurrency](architecture/core/concurrency.md) 明确透传及设置控件待后续。先将有效偏好贯通完整布局及 background 服务，确认 1/2/4/Auto 实际 worker count、预算裁剪、选择保存/重开、小文档/单段快路、稳定顺序；不再重做段落并行本体 |
 | [#271](https://github.com/VibeSTEM/caret/issues/271) | 新功能与 schema 决策 | [math](architecture/editor/math.md) 明确当前只支持无编号公式；[166](task/166-cdoc-evolution-matrix.md) 已冻结兼容规则。前置为 M1 独立视觉门槛与 M3 互操作契约；先确定单式 Equation 的稳定目标身份、编号/抑制、label/ref、重名/未解析和版本策略，前置满足后再更改 schema 并实现正文引用和撤销/重排/持久化。Align 行级、TeX 对应语义后续另分阶段，不把当前未实现形式标记为验收通过 |
-| [#303](https://github.com/VibeSTEM/caret/issues/303) | 实际 CI 阻塞 | 修复当前源中 const QString return 的 clang-tidy；对 Qml.DocumentInteraction 的系统栈 LSan 报告做定向重复/最小复现、核实所有权，不能直接全局 suppression；新 Nightly 实际通过后关闭。与 #269 真实输入法门槛独立 |
+| [#303](https://github.com/VibeSTEM/caret/issues/303) | 待主线复验 | 分支三平台 sanitizer 已通过，见[隔离记录](research/2026-12-23-macos-lsan-isolation.md)。合并后核对 main 同轮 workspace、sanitizer 与 macOS ObjC++ 后再关闭。与 #269 真实输入法门槛独立 |
 
 补充核查：#268 已关闭的是独立数学度量测试基础，不代表 LaTeX 视觉完全对齐。任务 [168](task/168-math-lualatex-baseline.md) 的 13 个固定字体样本有 11 个达目标容差；`matrix_pmatrix` ΔW=-0.592em、`cases_piecewise` ΔW=+2.388em、ΔH=ΔD=-0.561em 是显式 `knownGap` 护栏，属于布局算法后续验证，不是 Windows/Linux 验收。不要提高正常容差或删掉已知缺口来消掉问题。也不要把已关闭的 #273/#275/#277–#283 重新作为无条件外部堵塞；若后续复测发现独立新缺陷，提供最新 commit 和可重现证据另行跟进。
 
@@ -83,10 +86,12 @@ cargo run --locked
 
 | 日期 | CP-ID／子场景 | SHA | OS / Qt / 后端 / DPR / 输入源 | 级别 | 命令或人工步骤 | 预期与实际 | 状态／证据／问题 |
 | --- | --- | --- | --- | --- | --- | --- | --- |
+| 2026-12-26 UTC | 分支 Nightly | e8c4f8f7 | 三平台 runner / Qt 6.12.0 / offscreen，DPR 未核实 | A | 手动执行 | 三平台 workspace 和 sanitizer 通过 | 见第 2 节，待合并后主线复验 |
+| 2026-12-25 UTC | Nightly | 70f96050 | 三平台 runner / Qt 6.12.0 / offscreen，DPR 未核实 | A | 定时执行 | 三平台 workspace、ObjC++、Windows/Linux sanitizer 通过，macOS sanitizer 失败 | 见第 2 节，#303 |
 | 待执行 | CP-02 / CP-03 — Windows 真窗口 | — | — | C | — | — | 待验 |
 | 待执行 | CP-02 / CP-03 — Linux X11 / Wayland 分开 | — | — | C | — | — | 待验 |
 | 待执行 | CP-02 / CP-03 — macOS 完整物理键与 IME | — | — | C | — | — | 待验 |
 
 每轮先填回执，再更新矩阵；同一日志只链接一次，保留原提交证据。将通过/失败证据回链原 task、issue；纯验收缺口可在本文件集中跟踪，避免重复登记。若环境不可用只记待验，不标 blocked 的实现工作；真正失败的行有对应 issue 和可操作解除条件。
 
-本次整理仅检查仓库公开 issue/评论、任务文档、源码 grep、实际 Actions job 日志以及本机 `actionlint .github/workflows/nightly.yml`（退出 0）；未进行三平台构建、手动 IME 实验或 benchmark。仍待合入后的实际 Nightly 与真实窗口验收。
+2026-12-23 初次整理仅检查仓库公开 issue/评论、任务文档、源码 grep、实际 Actions job 日志以及本机 `actionlint .github/workflows/nightly.yml`（退出 0）；未进行三平台构建、手动 IME 实验或 benchmark。后续 Nightly 结果见第 2 节，真实窗口仍待验。

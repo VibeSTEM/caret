@@ -10,6 +10,9 @@
 #include <QRegularExpression>
 #include <QtCore/qlogging.h>
 #include <QtTest/qtestcase.h>
+#ifdef CARET_TEST_FONTCONFIG_CLEANUP
+#include <fontconfig/fontconfig.h>
+#endif
 
 class CodeFontFailureTest final : public QObject {
     Q_OBJECT
@@ -30,9 +33,17 @@ class CodeFontFailureTest final : public QObject {
 };
 
 auto main(int argc, char** argv) -> int {
-    QGuiApplication application(argc, argv);
-    CodeFontFailureTest test;
-    return QTest::qExec(&test, argc, argv);
+    int result;
+    {
+        QGuiApplication application(argc, argv);
+        CodeFontFailureTest test;
+        result = QTest::qExec(&test, argc, argv);
+    }
+#ifdef CARET_TEST_FONTCONFIG_CLEANUP
+    // Qt 和测试对象析构后释放 Fontconfig 的进程级缓存。
+    FcFini();
+#endif
+    return result;
 }
 
 #include "code_font_failure_test.moc"

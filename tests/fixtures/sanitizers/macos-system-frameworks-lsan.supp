@@ -1,59 +1,41 @@
-# LSan 抑制按任意栈帧的函数名做子串匹配（compiler-rt TemplateMatch），因此每项只写
-# 单个 Qt/系统函数名；复查时先确认未抑制报告的栈里是否含 caret 自有帧。
+# LSan 在任意栈帧上做子串匹配，可能同时隐藏经过该帧的应用分配。
+# macOS、Qt 或 LLVM 升级时先取消这些规则，复查原始分配栈与调用方所有权。
 
-# macOS 26 上 Qt 翻译初始化会留下进程级 CoreFoundation 偏好设置缓存。
+# 读取系统偏好和首次初始化 Objective-C 类时，系统保留偏好缓存及线程局部列表。
+# 空窗口和命令行测试也能触发，调用方无法取得这些内部对象。
 leak:CFPrefsPlistSource
-leak:synchronouslySendSystemMessage:andUserMessage:andDirectMessage
-
-# macOS 字体后端首次使用 NSFont 时会注册进程级 CoreFoundation 通知观察者。
-leak:+[NSFont initialize]
-
-# Qt 字体发现和绘制会初始化进程级 CoreText/CoreGraphics 字体缓存。
-leak:TGlobalFontRegistry
-leak:QCoreTextFontDatabase::populateFontDatabase
-leak:QCoreTextFontEngine::init
-
-# Apple 色彩转换会在进程生命周期内保留 CoreGraphics ColorSync 转换缓存。
-leak:CGCMSConverterCreate
-
-# CoreText 回退字体发现会在进程生命周期内保留字体描述符和可变字体缓存根对象。
-leak:TDescriptorSource::CopyDescriptorUncached
-leak:TCGFontCache::CopyFontWithOpticalSizeVariation
-
-# macOS 26 的字体注册表会在 XPC 回调中保留已解码的 URL 对象。
-leak:XTCopyPropertiesForFontsMatchingRequest
-leak:XTCopyPropertiesForFont
-
-# Qt 6.12.0 / macOS 27 的完整 ASan/UBSan CTest 仍命中以下 CoreText 路径；
-# 未抑制报告保留在 task 067 中，作为剩余生命周期调查项。
-leak:QCoreTextFontDatabase::invalidate
-leak:QCoreTextFontDatabase::fallbacksForFamily
-leak:QCoreTextFontEngine::boundingBox
-leak:QCoreTextFontEngine::QCoreTextFontEngine
-leak:QCoreTextFontEngine::loadAdvancesForGlyphs
-leak:QCoreTextFontEngine::ct_getSfntTable
-
-# macOS 系统菜单字体初始化期间，CoreText 保留进程生命周期内的字体缓存。
-leak:_refreshMenuFontsIfNeeded
-
-# macOS 26 Nightly 的两笔泄漏报告来自 LaunchServices 通知注册回调。
-leak:LaunchServices::notifyd::NotifyToken::RegisterDispatch
-
-# Nightly 45923495672 的 Qml.ShellLoad 退出时，libdispatch 工作线程留下
-# Objective-C 运行时的线程局部类初始化列表（120 字节，3 次分配）。
-# 只匹配分配该列表的函数；macOS 或 LLVM 更新后复查。
+leak:CFPrefsSearchListSource synchronouslySendSystemMessage:andUserMessage:andDirectMessage:replyHandler:
 leak:_fetchInitializingClassList
 
-# macOS Nightly 的 Qml.ShellLoad 偶发泄漏（issue #152；run 44646139582 的
-# macos-latest job 135989089454 报 5736 字节、10 次分配）来自 Qt FileDialog/
-# 文件夹监视器与 macOS FSEvents 的进程级资源：QQuickFileDialog 打开时
-# QQuickFolderListModel 为当前文件夹创建 QFileSystemWatcher，FSEvents 回调和
-# libdispatch 源会保留自动释放池、CFNumber 和 dispatch 源直到进程退出。
-# 泄漏栈不含 caret 自有帧；未抑制报告保留在任务 103，Qt 更新或
-# FileDialog/文件监视器生命周期改变后复查。
-leak:QQuickFileDialog
-leak:QQuickFolderListModel::setFolder
-leak:QFileSystemWatcher::addPath
-# 符号名取自同一失败日志的 FSEvents 模块；另有两条分配栈只剩 FSEvents/
-# CoreFoundation 帧、没有 Qt 帧，靠这一帧抑制。
+# NSFont 首次初始化时由系统向 CoreFoundation 注册通知，应用没有观察者句柄。
+leak:+[NSFont initialize]
+
+# Qt 枚举、回退和初始化字体时，CoreText 注册表与可变字体缓存保留字体描述符。
+# 应用不持有这些缓存。字体加载或回退逻辑变化时复测字体回滚与窗口退出。
+leak:TGlobalFontRegistry
+leak:TDescriptorSource::CopyDescriptorUncached
+leak:TCGFontCache::CopyFontWithOpticalSizeVariation
+leak:XTCopyPropertiesForFont
+leak:QCoreTextFontDatabase::fallbacksForFamily
+leak:QCoreTextFontEngine::init
+
+# CoreGraphics 创建色彩转换缓存。独立绘制字形并释放字体、位图和色彩空间后，
+# 仍报告颜色分量转换的内部分配，绘制接口没有返回该缓冲区。
+leak:CGCMSConverterCreate
+leak:CGCMSConverterConvertColorComponents
+
+# FSEvents 在创建双向通信端口时注册异步处理器，退出时仍可能保留回调。
+# 只匹配系统端口和回调函数，避免覆盖整个 Qt 对话框或文件监视 API。
+leak:create_d2f_port_source
+leak:create_f2d_private_port_source
 leak:implementation_callback_rpc
+
+# 独立枚举键盘布局并释放 Carbon 输入源数组后，系统工作线程仍会创建
+# 自动释放池和线程表。只匹配具体回调，避免覆盖通用分配器或整个事件循环。
+leak:invocation function for block in devices_connection_change_handler(unsigned int, void*)
+leak:__CPSNoticeNewConnection_block_invoke
+leak:____CFRunLoopSetOptionsReason_block_invoke_5
+
+# Carbon 初始化输入源缓存时，通过系统剪贴板服务请求映射数据。独立枚举并释放
+# 列表后仍可复现内部取消处理器分配，限定在映射缓存路径，避免匹配通用剪贴板读取。
+leak:CacheFMMapData
