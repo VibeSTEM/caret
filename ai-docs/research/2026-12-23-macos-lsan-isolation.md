@@ -94,3 +94,24 @@ int main(int argc, char **argv) {
 macOS 26.7.3 arm64，镜像 20261215.0569.1，Qt 6.12.0 offscreen。[纯 Carbon 枚举](https://github.com/VibeSTEM/caret/actions/runs/51940750775/job/160590516228)与[独立 QtGui 三布局翻译](https://github.com/VibeSTEM/caret/actions/runs/51942365472/job/160595608657)都未出现应用报告中的 CoreAnalytics 退出栈。后者用 US、British、German 的输入源 ID 逐一获取布局，调用 UCKeyTranslate 后释放列表，运行 Qt 事件循环 0、2、15、15 秒，另测无 suppression 的 processEvents 版本。即便最后一组总数同为 1192 B，其中 64 B 也来自偏好读取的 dispatch_apply。不能按大小归因，保留 CoreAnalytics 检测。
 
 将真实布局查询从窗口交互移到独立的 Qml.MacKeyTranslation，保留全部 10 条断言。此时本机完整测试 31/32，新增测试 3/3 通过（含初始化与清理），退出报告 4096 B。它与纯 Carbon 五轮中四轮的栈相同，均由 SkyLight 的 `__CPSNoticeNewConnection_block_invoke` 调用 objc_autoreleasePoolPush 分配页。五次单跑中三次报告另一路径，经 `devices_connection_change_handler` 的异步块调用 CGSGetMainConnectionMachPort；这一栈也见于纯 Carbon 剩下一轮与远端独立枚举。两者的池都由系统工作线程创建，调用者不持有池指针。最终用这两个具体回调匹配，设备连接块同时覆盖前述设备更新的线程表，移除重复的更新函数规则。不匹配通用自动释放池、线程表或 dispatch 分配器。
+
+### 测试析构与进程退出之间的检查
+
+[eb99228e 的 macOS 26.7.3 作业](https://github.com/VibeSTEM/caret/actions/runs/51945025550/job/160603941714)中，窗口测试通过，独立布局进程仍报告 1536 B / 24 笔。一个直接分配来自 CoreAnalytics 的 atExitHandler，另一个由 TISCreateInputSourceList 初始化输入源缓存时在 CFPasteboard 的 run loop 注册取消处理器。二者均为 64 B，不能归为同一路径。后者有应用调用帧，源中创建的目标 ID、过滤字典、返回数组由 ScopedCfRef 释放，布局对象和属性为借用，调用者没有获得系统回调的句柄。
+
+LLVM 22.1.7 随附的 `sanitizer/lsan_interface.h` 说明 `__lsan_do_leak_check()` 将默认退出检查移到首次调用点，随后调用无效。只在独立布局测试的 ASan 构建使用。先退出持有 Qt 应用和测试对象的函数，再检查仍不可达的分配，保留 QtTest 返回码。它无法检测此后静态析构时产生或才失去引用的泄漏，不能证明系统释放了先前的对象。临时在该测试槽写入 `auto* lost = new volatile char[731]; lost[0] = 1;`，QtTest 3/3 通过，LSan 指向该槽并报告 731 B / 1 笔，CTest 退出 8。撤销注入后完整 32/32、该测试连续十次通过。
+
+### 现有例外复核
+
+本机 macOS 27.2.1 arm64、Qt 6.12.0 offscreen，沿用上文 LLVM 和构建。用以下命令保留足够长的失败栈，比较原始报告和候选规则。每轮使用同一套二进制，窗口时点实验单独重编并在实验后恢复。
+
+```sh
+unset LSAN_OPTIONS
+ASAN_OPTIONS=detect_leaks=1 ctest --test-dir target/native/debug-sanitizer-address-undefined \
+  --output-on-failure --test-output-size-failed 50000000 -j2
+```
+
+- 不加载任何规则时 29/32 失败。逐栈检查直接分配，未发现以 Caret 为直接分配者的证据，不能据此排除间接所有权问题。常见根路径包括 CoreFoundation 偏好读取、Objective-C 线程初始化、CoreText 字体注册、可变字体、图形颜色转换、FSEvents 和 SkyLight。布局进程提前检查仍有 9632 B / 10 笔。
+- 临时对窗口入口实施同样时点调整，不加载规则，23 个窗口测试仍全部报错，还出现 QQmlMetaType 和 QQmlPropertyCache 的直接分配。放弃该变更。窗口、桌面入口及其他进程继续执行默认退出检查。
+- 去掉整个对话框、目录模型和文件监视 API 的匹配，保留已复现的 FSEvents 回调。去掉重复覆盖的字体枚举、构造、字体表和字形函数等匹配。首组缩减规则仍有 19 项失败，直接分配经过 TCGFontCache 的光学尺寸变体或 QCoreTextFontEngine 初始化。恢复这两条，移除仅在间接分配中观察到的 boundingBox 和 loadAdvancesForGlyphs，14 条候选规则下 32/32。未命中的历史间歇栈仍可能复发，应保留失败并重新取证。
+- Linux 单测曾在 [Qt 6.12 Nightly](https://github.com/VibeSTEM/caret/actions/runs/42446708689) 留下 320 B / 3 笔。按 [Fontconfig 初始化与清理说明](https://fontconfig.pages.freedesktop.org/fontconfig/fontconfig-devel/#FcFini)，仅在独立字体进程内的 Qt 对象全数析构后调用 FcFini。此后不能在未重新初始化时调用字体库。

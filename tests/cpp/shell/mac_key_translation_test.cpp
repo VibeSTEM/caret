@@ -4,9 +4,16 @@
 // 署名：Yuki Lu
 
 #include "document_canvas/latin_key_translation.hpp"
+#include <QCoreApplication>
+#include <QGuiApplication>
 #include <QObject>
 #include <QString>
+#include <QtCore/qnamespace.h>
 #include <QtTest/qtest.h>
+#include <QtTest/qtestcase.h>
+#if __has_feature(address_sanitizer)
+#include <sanitizer/lsan_interface.h>
+#endif
 
 class MacKeyTranslationTest final : public QObject {
     Q_OBJECT
@@ -50,5 +57,21 @@ void MacKeyTranslationTest::latinKeyTranslationPreservesNonUsLayouts() {
     QVERIFY(caret::latinTextForKey(0x2Au, kCocoaCommandFlag).isEmpty());
 }
 
-QTEST_MAIN(MacKeyTranslationTest)
+static int runLayoutTests(int argc, char** argv) {
+    QGuiApplication app(argc, argv);
+    QCoreApplication::setAttribute(Qt::AA_Use96Dpi);
+    MacKeyTranslationTest test;
+    QTEST_SET_MAIN_SOURCE_PATH
+    return QTest::qExec(&test, argc, argv);
+}
+
+int main(int argc, char** argv) {
+    const int result = runLayoutTests(argc, argv);
+#if __has_feature(address_sanitizer)
+    // 在测试和 Qt 应用析构后检查一次，避免把后续 CoreAnalytics 退出回调的分配归到布局测试。
+    __lsan_do_leak_check();
+#endif
+    return result;
+}
+
 #include "mac_key_translation_test.moc"

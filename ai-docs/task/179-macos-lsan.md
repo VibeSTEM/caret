@@ -34,3 +34,8 @@
 - [第三轮 Nightly](https://github.com/VibeSTEM/caret/actions/runs/51945025550/job/160603941714)（eb99228e）15/16，三平台 workspace、Windows/Linux sanitizer、macOS ObjC++ 和两项覆盖率通过。macOS 26.7.3 DocumentInteraction 通过，MacKeyTranslation 退出报 1536 B（24 笔），包括 CoreAnalytics 退出屏障和 TIS 首次初始化时的 CFRunLoop handler。此前独立对照都在应用之后。第四轮临时改在手动 macOS sanitizer 前运行独立 Carbon 空对照及两次相同枚举，对比 runner 首次与后续请求。该轮仅作诊断，不作为最终验收；取证后撤销探针。
 - 第四轮两位 gpt-6.1-terra（medium）检查所有权、触发范围和失败传播。缓存缺少 LLVM 时明确警告，探针失败不替代原检查。两次均为新进程，比较系统服务预热，不能证明单进程重复调用效果。本机 Bash 空对照通过、两次均释放一个结果，分别报告 2496/5464 B，未见目标退出屏障。actionlint 通过。
 - 第四轮 gpt-6.2-sol（medium）终审完整差异，无阻塞，actionlint、Bash 语法与空白检查通过。临时步骤共用作业超时，若系统 API 挂起则本轮无效，最终需无探针重跑。
+- 调整范围：仅在独立键盘测试的 ASan 构建中，使用 LLVM 的一次性泄漏检查，在 Qt 应用和测试对象析构后、系统退出处理器前执行。该进程此后的静态析构不再检测，其他 CTest 保持默认退出检查。以同一测试入口注入 731 B 验证失败状态，撤销注入后复测，不增加退出栈规则。
+- 扩展复核范围：按维护者要求审计现有 LSan 排除，macOS 完整 CTest 无抑制取样、核对系统与应用所有权，复查 Linux 单测 FcInit。只在实测有效、覆盖变化可解释时调整检测时点，保留可检出泄漏的负控。有效做法回写测试规范，独立列出无法在应用层释放的外部对象和未确认项。
+- 第五轮候选移除临时诊断。Linux 部分由 gpt-6-luna（medium）独立实施，字体失败测试在 Qt 和测试对象析构后执行 FcFini，删掉原 FcInit 规则，复用已有 Fontconfig 开发依赖，独立 BUILD_TESTING 也需该依赖。macOS 无抑制时 29/32 失败，提前检查窗口仍有 23/23 失败，恢复窗口默认检查。仅独立布局测试调整时点，槽内故意泄漏 731 B 令 CTest 退出 8，撤销后连续十次通过。28 条 macOS 规则缩为 14 条，本机 CTest 32/32。证据与保留风险见隔离记录。
+- 两位 gpt-6.1-terra（medium）复核 macOS 检测边界和 Linux 清理。独立布局进程没有应用运行时和自有静态清理逻辑，接受该测试在 Qt 析构后结束检测的限制，不能据此推断进程退出无泄漏。其余应用与窗口测试保留默认退出检查。远端需验证两平台，历史间歇栈若复发则重新取证。
+- 第五轮 gpt-6.2-sol（medium）独立终审相对 70f96050 完整差异，未发现阻塞。macOS 基线为 24 条，第三轮为 28 条，本轮为 14 条。注释只说明原因、边界和复查条件。修复 include-cleaner 指出的 Qt 直接头依赖后，`cargo format --check`、clang-tidy 与 includes（各 58/58）通过。完整 ASan/UBSan 32/32，ShellLoad、DocumentInteraction、MacKeyTranslation 各连续三轮通过。规范待实际远端效果确认后回填。
