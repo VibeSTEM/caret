@@ -20,7 +20,6 @@ runs:
         host="$RUNNER_OS-$RUNNER_ARCH-$ID-$VERSION_ID"
         {
           echo "key=caret-cargo-tool-v1-$host-$TOOL-$version"
-          echo "kit=cargo-tool-v1-$host-$TOOL-host-$version"
           echo "path=.toolchain/tools/$TOOL/$version-linux-$(uname -m)"
         } >> "$GITHUB_OUTPUT"
 
@@ -29,8 +28,6 @@ runs:
       with:
         key: ${{ steps.identity.outputs.key }}
         path: ${{ steps.identity.outputs.path }}
-        # COMPAT(task 184; remove-task 184): 迁移期读同版本 Kit 成品，缺失则安装。CI 和 Nightly 发布四个新键后移除。
-        restore-keys: ${{ steps.identity.outputs.kit }}-${{ hashFiles('rust-toolchain.toml') }}
 
     - shell: bash
       env:
