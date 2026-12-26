@@ -71,3 +71,7 @@ CI 统一将 `CARGO_HOME` / `RUSTUP_HOME` 指向工作区 `.toolchain/{cargo,rus
 - `ccache` 编译器缓存与 `clang-tidy` 结果缓存：通过 `compiler-cache`（`ccache-v1` 内容键，收敛为 `ci-native`、`coverage`、`sanitize`、`release`、`release-perf` 五个 profile，区分打包与 Qt 性能基准编译选项）注入 `CMAKE_*_COMPILER_LAUNCHER=ccache`（不改变 `compile_commands.json` 内托管 LLVM 编译器身份校验）；CI 中的 `clang-tidy` 缓存经内容键 `path-cache` 存放在 runner 临时目录并通过 `CARET_CLANG_TIDY_CACHE_DIR` 传递（仅全量扫描发布），避免在 Cargo 运行前预创建 `target/` 破坏 `CACHEDIR.TAG`。
 
 上述 Rust 编译缓存、`ccache`、资产缓存与分析缓存在 PR 中只恢复不保存，仅可信 `main` 事件保存且精确命中跳过上传；`.toolchain/` 命中缓存后仍核对目录里的版本和摘要。
+
+### CI 专用 sccache
+
+[三平台 Rust 编译缓存](ci.md#rust-编译复用)使用 [Mozilla sccache v0.23.0](https://github.com/mozilla/sccache/releases/tag/v0.23.0) 的 Linux x86_64 musl、Windows x86_64 MSVC 和 macOS arm64 归档。版本和三个 SHA-256 固定在 [caret-sccache](../../.github/actions/caret-sccache/action.yml)。升级时同步核对三份摘要和归档路径。Kit path-cache 在 runner 临时目录恢复压缩包及 256 MiB 本地对象缓存。缺包时下载，每次解压前校验，下载重试耗尽或摘要不符时停止。此工具仅供指定 CI 作业使用，本地开发无需安装。
